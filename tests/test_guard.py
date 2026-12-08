@@ -515,6 +515,11 @@ class TestClearPermit:
             (dict(volts=14.2), "clear_engine_running"),
             (dict(volts=float("nan")), "clear_engine_running"),
             (dict(rpm=float("nan")), "clear_engine_running"),
+            (dict(volts=-0.1), "clear_bad_voltage"),
+            (dict(volts=-12.4), "clear_bad_voltage"),
+            (dict(volts=20.1), "clear_bad_voltage"),
+            (dict(volts=124.0), "clear_bad_voltage"),
+            (dict(volts=float("inf")), "clear_bad_voltage"),
         ],
     )
     def test_refused(self, tmp_path, kw, error):
@@ -566,6 +571,32 @@ class TestClearCodes:
             clear()
         assert cm.value.error == error
         assert "04" not in s.written and "ATH1" not in s.written
+
+    @pytest.mark.parametrize("where", ["missing", "outside", "traversal", "none"])
+    def test_saved_scan_is_checked_before_any_read(self, tmp_path, where):
+        scans = tmp_path / "scans"
+        scans.mkdir()
+        outside = tmp_path / "scan.md"
+        outside.write_text("scan\n", encoding="utf-8")
+        scan = {
+            "missing": scans / "scan_nope.md",
+            "outside": outside,
+            "traversal": scans / ".." / "scan.md",
+            "none": None,
+        }[where]
+        s = FakeSerial(CAR_OFF)
+        with pytest.raises(GuardRefusal) as cm:
+            Elm(s, "fake", 38400).clear_codes(True, scan, scans, wait=0.2)
+        assert cm.value.error == "clear_no_saved_scan"
+        assert s.written == []
+
+    @pytest.mark.parametrize("atrv", ["-1.0V", "25.3V", "124V"])
+    def test_out_of_range_voltage_reading_refuses(self, tmp_path, atrv):
+        s, clear = self.run(tmp_path, {**CAR_OFF, "ATRV": [atrv]})
+        with pytest.raises(GuardRefusal) as cm:
+            clear()
+        assert cm.value.error == "clear_bad_voltage"
+        assert "04" not in s.written
 
     def test_not_confirmed_never_talks_to_the_car(self, tmp_path):
         s, clear = self.run(tmp_path, CAR_OFF, confirmed=False)

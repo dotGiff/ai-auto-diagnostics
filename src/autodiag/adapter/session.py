@@ -98,8 +98,7 @@ class Elm:
         """Clear codes (mode 04): read 0100, battery voltage and RPM in this session, check them with
         guard.clear_permit, and only then send 04 (headers on). Returns the permit (with the readings) and the 04
         reply."""
-        if not confirmed:  # refuse before talking to the car at all
-            guard.clear_permit(False, saved_scan, scan_dir, False, None, None)
+        guard.clear_precheck(confirmed, saved_scan, scan_dir)  # the yes and the saved scan, before any read
         self.cmd("ATH0")  # readings parse without headers
         ecu = bool(hexbytes(self.cmd(SESSION_START_REQUEST, wait=SESSION_START_WAIT)))
         volts = parse_volts(self.cmd("ATRV"))

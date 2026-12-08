@@ -29,11 +29,14 @@ NO_HOME_OK = {"init", "migrate", "commands"}
 def _initialized_home(data_home, old_checkout, monkeypatch):
     """Run every contract test against an initialized temp data home, from a folder that holds a sample old
     car-diag checkout named `car-diag` (for `migrate`'s example), and one vehicle `demo-car` (a Ford, nothing
-    saved yet) for the capture commands' examples."""
+    saved yet) for the capture commands' examples, and `scanned-car` (one saved scan) for `clear`."""
     (old_checkout.parent / "photo.jpg").write_bytes((FIXTURES / "photo" / "towel.jpg").read_bytes())
     demo = data_home / "vehicles" / "demo-car"
     demo.mkdir(parents=True)
     (demo / "profile.md").write_text("# Demo car\n\n- Make: Ford\n", encoding="utf-8")
+    scanned = data_home / "vehicles" / "scanned-car" / "scans"  # `clear` needs a saved scan of the car
+    scanned.mkdir(parents=True)
+    (scanned / "scan_2026-01-01_0900.md").write_text("# Scan\n", encoding="utf-8")
     monkeypatch.chdir(old_checkout.parent)
 
 
@@ -46,6 +49,13 @@ CONTRACT_REPLIES = {
     "0100": ["41 00 BF 3F A8 13"],
     "0120": ["41 20 00 00 11 00"],
     "010C1006083438": ["41 0C 0B B8 10 01 F4 06 80 08 80 34 80 00 80 00 38 80 00 80 00"],
+    # `clear`: engine off, the clear accepted, nothing left after it
+    "010C": ["41 0C 00 00"],
+    "04": ["44"],
+    "03": ["43 00"],
+    "07": ["47 00"],
+    "0A": ["4A 00"],
+    "0101": ["41 01 00 07 65 00"],
 }
 
 

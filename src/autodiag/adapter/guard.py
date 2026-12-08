@@ -473,6 +473,7 @@ def link_blocked(cmd: str, profile: MakeProfile | None) -> str | None:
 # ------------------------------------------------------------------------------------------- clearing codes
 CLEAR_REQUEST = "04"
 RUNNING_V = 13.0  # at the OBD port: this or more means the engine (alternator) is running; clear refuses
+VOLTS_RANGE = (0.0, 20.0)  # a 12 V car's port reads inside this; outside it the reading is wrong, so clear refuses
 
 
 @dataclass(frozen=True)
@@ -494,8 +495,40 @@ def clear_permit(
 ) -> ClearPermit:
     """A ClearPermit, or a GuardRefusal naming the check that failed. Checks, in order: the owner's yes
     (`--yes`), a scan of this car saved first (a file under `scan_dir`), the ECU answered 0100 (key on), RPM and
-    voltage readable, engine off (RPM 0 and voltage under RUNNING_V). The session takes the readings itself, right
-    before it sends 04 (`Elm.clear_codes`)."""
+    voltage readable, voltage inside VOLTS_RANGE, engine off (RPM 0 and voltage under RUNNING_V). The session takes
+    the readings itself, right before it sends 04 (`Elm.clear_codes`), and runs clear_precheck before any of them."""
+    scan = clear_precheck(confirmed, saved_scan, scan_dir)
+    if not ecu_answered:
+        raise GuardRefusal(
+            "clear_no_ecu", "The ECU did not answer 0100.", "Turn the ignition to ON (engine off), then retry."
+        )
+    if rpm is None or volts is None:
+        raise GuardRefusal(
+            "clear_unconfirmed_engine_off",
+            "Couldn't read RPM or voltage, so can't confirm the engine is off.",
+            "Check the adapter is seated, key on and engine off, then retry.",
+        )
+    if volts < VOLTS_RANGE[0] or volts > VOLTS_RANGE[1]:  # NaN passes here and is refused just below
+        raise GuardRefusal(
+            "clear_bad_voltage",
+            f"The adapter read {volts:g} V at the port, which no 12 V car shows, so the engine-off check can't be "
+            "trusted.",
+            "Check the adapter is seated (ATRV should read about 12 V with the key on), then retry.",
+        )
+    if rpm != 0 or not volts < RUNNING_V:  # `not <` so a NaN reading refuses too
+        raise GuardRefusal(
+            "clear_engine_running",
+            f"The engine appears to be running (RPM {rpm:g}, battery {volts:g} V; running is RPM > 0 or "
+            f"voltage >= {RUNNING_V:g} V).",
+            "Turn the engine off, leave the key on, and retry.",
+        )
+    return ClearPermit(rpm=rpm, volts=volts, saved_scan=str(scan))
+
+
+def clear_precheck(confirmed: bool, saved_scan: Path | None, scan_dir: Path) -> Path:
+    """The clear checks that need nothing from the car: the owner's yes and a saved scan of this car (a file under
+    `scan_dir`, after resolving links and `..`). Returns the resolved scan path, or raises a GuardRefusal.
+    `Elm.clear_codes` runs this before it sends anything."""
     if not confirmed:
         raise GuardRefusal(
             "clear_not_confirmed",
@@ -510,21 +543,4 @@ def clear_permit(
             "No saved scan for this car, so clearing would erase codes nobody has recorded.",
             "Run a scan of this car first and keep its file, then clear.",
         )
-    if not ecu_answered:
-        raise GuardRefusal(
-            "clear_no_ecu", "The ECU did not answer 0100.", "Turn the ignition to ON (engine off), then retry."
-        )
-    if rpm is None or volts is None:
-        raise GuardRefusal(
-            "clear_unconfirmed_engine_off",
-            "Couldn't read RPM or voltage, so can't confirm the engine is off.",
-            "Check the adapter is seated, key on and engine off, then retry.",
-        )
-    if rpm != 0 or not volts < RUNNING_V:  # `not <` so a NaN reading refuses too
-        raise GuardRefusal(
-            "clear_engine_running",
-            f"The engine appears to be running (RPM {rpm:g}, battery {volts:g} V; running is RPM > 0 or "
-            f"voltage >= {RUNNING_V:g} V).",
-            "Turn the engine off, leave the key on, and retry.",
-        )
-    return ClearPermit(rpm=rpm, volts=volts, saved_scan=str(scan))
+    return scan
