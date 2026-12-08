@@ -42,7 +42,8 @@ class _Tee(io.TextIOBase):
         return len(s)
 
     def flush(self) -> None:
-        self.out.flush()
+        if not getattr(self.out, "closed", False):  # also runs from __del__, after the stream may be gone
+            self.out.flush()
 
 
 @contextlib.contextmanager

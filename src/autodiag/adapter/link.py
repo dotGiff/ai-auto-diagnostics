@@ -21,7 +21,8 @@ from pathlib import Path
 
 from autodiag import home
 from autodiag import scan_data as sd
-from autodiag.adapter.guard import BUS_CMDS, DEFAULT_HEADER, Module, Refused, module_blocked, norm, validate
+from autodiag.adapter import guard
+from autodiag.adapter.guard import BUS_CMDS, DEFAULT_HEADER, Module, Refused, module_blocked, norm
 
 PENDING_WAIT = 5.0  # seconds to keep listening after 7F xx 78 (UDS P2* extended timing)
 SUPPORT_FILE = "module_support.json"  # per vehicle: which identifiers answered, with the date checked
@@ -106,7 +107,7 @@ class ModuleLink:
     after the link closes: restore leaves headers off, the receive filter reset and re-armed, and header 7DF."""
 
     def __init__(self, elm, profile, wait=2.0):
-        self.elm, self.profile, self.wait = elm, validate(profile), wait
+        self.elm, self.profile, self.wait = elm, guard.validate(profile), wait
         self.default = profile.default_bus()
         self._bus, self._target, self._h1 = self.default, None, False
         self.restored = None

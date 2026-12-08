@@ -175,8 +175,10 @@ def open_adapter(setting: str, lock_path: Path, start_ecu: bool = False) -> Elm:
                 e._close_port()
                 e = None
         if errors:
-            cause, fix, _ = open_error_help(*errors[0])
-            raise AdapterError("port_unavailable", cause, fix)
+            cause, fix, can_wait = open_error_help(*errors[0])
+            err = AdapterError("port_unavailable", cause, fix)
+            err.can_wait = can_wait
+            raise err
         raise AdapterError(
             "no_answer",
             f"Port(s) {', '.join(ports)} opened but nothing answered ATI at any baud rate.",
@@ -187,6 +189,45 @@ def open_adapter(setting: str, lock_path: Path, start_ecu: bool = False) -> Elm:
             e._close_port()
         lock.release()
         raise
+
+
+WAIT_SAYS = {
+    "no_port": "Waiting for the OBD adapter to be plugged in...",
+    "no_answer": "The adapter's port is there but the adapter doesn't answer (its plug isn't in the car yet?); "
+    "waiting...",
+}
+
+
+def wait_for_adapter(setting: str, lock_path: Path, limit: float, poll: float = 2.0, opener=None) -> Elm:
+    """open_adapter, retried for up to `limit` seconds: waits for the port to appear AND the adapter to answer (with
+    the laptop's USB in first, the port exists while the adapter has no power until its plug goes into the car).
+    A busy port or adapter lock is said once and waited out; a port this user may not open (permission denied)
+    stops now, since waiting won't fix it. An adapter unplugged mid-probe just means keep waiting.
+    opener(): open once (default open_adapter(setting, lock_path))."""
+    opener = opener or (lambda: open_adapter(setting, lock_path))
+    end = time.time() + limit
+    said: set[str] = set()
+    while True:
+        try:
+            return opener()
+        except AdapterError as ex:
+            if ex.error == "port_unavailable" and not getattr(ex, "can_wait", True):
+                raise
+            if ex.error not in WAIT_SAYS and ex.error not in ("port_unavailable", "port_busy"):
+                raise
+            if ex.error not in said:
+                print(WAIT_SAYS.get(ex.error) or f"{ex.cause} {ex.fix} Waiting...", flush=True)
+                said.add(ex.error)
+            last = ex
+        except (OSError, serial.SerialException) as ex:  # unplugged mid-probe
+            last = AdapterError("port_unavailable", f"The adapter went away while opening it ({ex}).", "Replug it.")
+        if time.time() >= end:
+            raise AdapterError(
+                "adapter_wait_timeout",
+                f"No working adapter within {limit:.0f} s (last: {last.cause})",
+                last.fix,
+            )
+        time.sleep(poll)
 
 
 def _is_elm(reply: list[str]) -> bool:

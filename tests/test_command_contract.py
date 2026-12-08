@@ -36,7 +36,7 @@ def _initialized_home(data_home, old_checkout, monkeypatch):
 @pytest.fixture(autouse=True)
 def _fake_adapter(monkeypatch):
     """Commands that use the adapter talk to a fake ELM327 (tests/fake_adapter.py); no real port is opened."""
-    install_fake_adapter(monkeypatch)
+    install_fake_adapter(monkeypatch, can_headers=True)
 
 
 def _listed_names(capsys) -> list[str]:

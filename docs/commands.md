@@ -76,6 +76,43 @@ Arguments:
 
 Result keys: `command`, `format`, `files`, `home`, `data_format`, `already_set_up`, `env_line`, `plugin_install`.
 
+## `autodiag live`
+
+Print coolant, RPM and fuel trims once a second (nothing saved).
+
+```
+autodiag live [<seconds>] [--vehicle <NAME>] [--port <port>] [--json]
+```
+
+Arguments:
+
+- `seconds` (positional, optional): how long to watch (default: until Ctrl-C).
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
+
+Result keys: `command`, `format`, `files`, `readings`, `last`.
+
+## `autodiag log`
+
+Log Mode 01 live data to logs/<date>_<test>.csv (optionally the make profile's enhanced columns).
+
+```
+autodiag log <test> [<seconds>] [--wait <S>] [--cue <TEXT>] [--out <PATH>] [--enhanced] [--vehicle <NAME>] [--port <port>] [--json]
+```
+
+Arguments:
+
+- `test` (positional, required): test name, used in the file name (e.g. warm_idle_2500, test_drive).
+- `seconds` (positional, optional): how long to log (default 300). Default: `300.0`.
+- `--wait` (option, optional): wait up to S seconds (default 600) for the adapter and key on before logging. Default: `0.0`.
+- `--cue` (option, optional): say TEXT once the first row is saved.
+- `--out` (option, optional): write exactly this CSV (refuses to overwrite).
+- `--enhanced` (option, optional): also log the make profile's Mode 22 columns.
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
+
+Result keys: `command`, `format`, `files`, `log`, `rows`, `seconds`, `captures`.
+
 ## `autodiag migrate`
 
 Copy cars and settings from an old car-diag checkout into the data home. Safe to run again.

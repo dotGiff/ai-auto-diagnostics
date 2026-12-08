@@ -22,12 +22,14 @@ REPLIES = {
 
 
 class FakeSerial:
-    def __init__(self, replies=None) -> None:
+    def __init__(self, replies=None, can_headers=False) -> None:
         self.replies = dict(REPLIES if replies is None else replies)
         self.written: list[str] = []
         self._in = b""
         self._out = b""
         self.closed = False
+        self.can_headers = can_headers  # with ATH1, OBD replies carry the ECU's CAN ID and length, like a CAN car
+        self.headers = False
 
     def reset_input_buffer(self) -> None:
         self._out = b""
@@ -40,7 +42,11 @@ class FakeSerial:
             self.written.append(c)  # an empty line too: a bare CR makes a real ELM repeat its last command
             if not c:
                 continue
+            if c in ("ATH0", "ATH1", "ATZ", "ATD"):
+                self.headers = c == "ATH1"
             reply = self.replies.get(c, ["OK"])
+            if self.can_headers and self.headers:
+                reply = [f"7E8 {len(r.split()):02X} {r}" if r[:1] == "4" else r for r in reply]
             self._out += ("\r".join(reply) + "\r\r>").encode()
         return len(data)
 
@@ -52,14 +58,15 @@ class FakeSerial:
         self.closed = True
 
 
-def install(monkeypatch, replies=None) -> list[FakeSerial]:
-    """Route session.open_serial to fakes. Returns the list of fakes opened, newest last."""
+def install(monkeypatch, replies=None, can_headers=False) -> list[FakeSerial]:
+    """Route session.open_serial to fakes. Returns the list of fakes opened, newest last. can_headers: ATH1 makes
+    OBD replies come back as `7E8 <len> <reply>`."""
     opened: list[FakeSerial] = []
 
     def fake_open(port, baud):
         if port != FAKE_PORT:
             raise serial.SerialException(f"[Errno 2] could not open port {port}: No such file or directory")
-        s = FakeSerial(replies)
+        s = FakeSerial(replies, can_headers)
         opened.append(s)
         return s
 
