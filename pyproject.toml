@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ai-auto-diagnostics"
-version = "0.1.0.dev0"
+dynamic = ["version"]
 description = "Read-only OBD-II car diagnostics from the command line, built for people and any AI agent."
 readme = "README.md"
 license = "MIT"
@@ -26,8 +26,16 @@ dev = ["pytest>=8", "ruff>=0.6"]
 [project.scripts]
 autodiag = "autodiag.cli:main"
 
+# The version lives in one place: src/autodiag/__init__.py. See RELEASING.md.
+[tool.hatch.version]
+path = "src/autodiag/__init__.py"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/autodiag"]
+
+# Planning files and CI config stay in the repo, out of the sdist.
+[tool.hatch.build.targets.sdist]
+exclude = ["/tickets", "/.github"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
