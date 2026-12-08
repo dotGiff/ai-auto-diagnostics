@@ -146,6 +146,11 @@ def test_code_checkout_marker(tmp_path):
     assert home.code_checkout_marker(tmp_path) == tmp_path / "pyproject.toml"
 
 
+def test_subfolder_of_a_checkout_is_a_checkout(tmp_path):
+    (tmp_path / "pyproject.toml").write_text("")
+    assert home.code_checkout_marker(tmp_path / "a" / "b") == tmp_path / "pyproject.toml"
+
+
 def test_own_checkout_and_subfolders_are_checkouts():
     repo = Path(__file__).resolve().parents[1]
     assert home.code_checkout_marker(repo / "src" / "autodiag") is not None

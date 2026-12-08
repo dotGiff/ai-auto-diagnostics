@@ -26,17 +26,11 @@ CLAUDE_FILE = "CLAUDE.md"
 
 VEHICLES_DIR = "vehicles"
 LISTINGS_DIR = "listings"
-# The folders inside one vehicle folder.
-VEHICLE_SUBDIRS = ("scans", "logs", "reports", "docs", "photos")
 
 # A vehicle folder name: lowercase words joined by hyphens, like `2014-honda-accord`.
 _VEHICLE_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 _INIT_FIX = "Run `autodiag init` to create the data home, or set AUTODIAG_HOME to an existing one."
-
-
-# The source checkout this module runs from, if it is one (an editable install). None for an installed wheel.
-_OWN_CHECKOUT = Path(__file__).resolve().parents[2]
 
 
 def home_dir() -> Path:
@@ -66,17 +60,16 @@ def listings_dir(home: Path) -> Path:
 
 
 def code_checkout_marker(path: Path) -> Path | None:
-    """The file that shows `path` is, or is inside, a code checkout; None if it is not.
+    """The `pyproject.toml` that shows `path` is, or is inside, a code checkout; None if it is not.
 
-    A folder holding a `pyproject.toml` is a checkout. So is any folder inside autodiag's own source checkout:
-    the code never writes inside its own folder.
+    Checks `path` and every folder above it, so a data home can't land inside a repo (autodiag's own included) and
+    get committed with the code.
     """
-    marker = path / "pyproject.toml"
-    if marker.exists():
-        return marker
-    own = _OWN_CHECKOUT / "pyproject.toml"
-    if own.exists() and path.resolve().is_relative_to(_OWN_CHECKOUT):
-        return own
+    resolved = path.resolve()
+    for folder in (resolved, *resolved.parents):
+        marker = folder / "pyproject.toml"
+        if marker.exists():
+            return marker
     return None
 
 

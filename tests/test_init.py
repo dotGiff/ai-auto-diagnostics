@@ -104,7 +104,7 @@ def test_other_path_prints_the_env_line(tmp_path, capsys):
     target = tmp_path / "elsewhere"
     code, out = run_json(capsys, str(target))
     assert code == 0
-    assert out["env_line"] == f'export AUTODIAG_HOME="{target}"'
+    assert out["env_line"] == f"export AUTODIAG_HOME={target}"
     assert (target / ".autodiag-format").exists()
 
 
@@ -119,3 +119,24 @@ def test_creates_missing_parents(tmp_path, capsys):
     target = tmp_path / "a" / "b" / "autodiag"
     assert run_json(capsys, str(target))[0] == 0
     assert target.is_dir()
+
+
+def test_refuses_a_folder_inside_a_checkout(tmp_path, capsys):
+    (tmp_path / "pyproject.toml").write_text("")
+    code, out = run_json(capsys, str(tmp_path / "data" / "autodiag"))
+    assert out["error"] == "code_checkout"
+    assert not (tmp_path / "data").exists()
+
+
+def test_recreated_folder_counts_as_a_change(data_home, capsys):
+    home.listings_dir(data_home).rmdir()
+    code, out = run_json(capsys)
+    assert out["already_set_up"] is False
+    assert out["files"] == []
+    assert home.listings_dir(data_home).is_dir()
+
+
+def test_env_line_quotes_odd_paths(tmp_path, capsys):
+    target = tmp_path / "a b$c"
+    code, out = run_json(capsys, str(target))
+    assert out["env_line"] == f"export AUTODIAG_HOME='{target}'"

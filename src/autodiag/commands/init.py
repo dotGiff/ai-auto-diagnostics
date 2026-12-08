@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import shlex
 from importlib import resources
 from pathlib import Path
 
@@ -36,7 +37,7 @@ def _check_target(path: Path) -> None:
         raise DataError(
             "code_checkout",
             f"{path} is a code checkout ({marker} exists). The data home must be a folder of its own.",
-            f"Pick a folder outside any code checkout, like {home.DEFAULT_HOME}, and set AUTODIAG_HOME to it.",
+            f"Pass a folder outside any code checkout, like {home.DEFAULT_HOME}, or set AUTODIAG_HOME to one.",
         )
     if path.exists() and not path.is_dir():
         raise DataError(
@@ -60,6 +61,15 @@ def _write_new(path: Path, text: str) -> bool:
     return True
 
 
+def _make_dir(path: Path) -> bool:
+    """Create the folder `path` unless it exists. True if it made it."""
+    try:
+        path.mkdir()
+    except FileExistsError:
+        return False
+    return True
+
+
 def _add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("path", nargs="?", help=f"folder to use (default: $AUTODIAG_HOME, else {home.DEFAULT_HOME})")
 
@@ -70,8 +80,7 @@ def _run(ns: argparse.Namespace) -> Result:
     try:
         target.mkdir(parents=True, exist_ok=True)
         written = [str(p) for p, text in _files(target) if _write_new(p, text)]
-        home.vehicles_dir(target).mkdir(exist_ok=True)
-        home.listings_dir(target).mkdir(exist_ok=True)
+        made_dirs = [_make_dir(d) for d in (home.vehicles_dir(target), home.listings_dir(target))]
     except OSError as exc:
         raise DataError(
             "cannot_write_home",
@@ -79,10 +88,11 @@ def _run(ns: argparse.Namespace) -> Result:
             "Check the folder's permissions, or pick another folder.",
         ) from exc
 
-    env_line = None if target == home.home_dir() else f'export {home.ENV_HOME}="{target}"'
+    changed = bool(written) or any(made_dirs)
+    env_line = None if target == home.home_dir() else f"export {home.ENV_HOME}={shlex.quote(str(target))}"
     lines = [
         f"Data home: {target} (data format {home.FORMAT_VERSION})",
-        "Set up." if written else "Already set up; nothing changed.",
+        "Set up." if changed else "Already set up; nothing changed.",
     ]
     if env_line:
         lines += ["", "Other commands look in AUTODIAG_HOME. Add this to your shell profile:", f"  {env_line}"]
@@ -91,7 +101,7 @@ def _run(ns: argparse.Namespace) -> Result:
         data={
             "home": str(target),
             "data_format": home.FORMAT_VERSION,
-            "already_set_up": not written,
+            "already_set_up": not changed,
             "env_line": env_line,
             "plugin_install": list(PLUGIN_INSTALL),
         },

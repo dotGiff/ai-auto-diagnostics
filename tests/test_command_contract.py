@@ -126,6 +126,8 @@ def test_only_known_commands_skip_the_data_home():
     assert {c.name for c in COMMANDS if not c.needs_home} <= NO_HOME_OK
 
 
+# Skipped (empty) until slice 3 adds the first command that needs a data home; tests/test_home.py covers the CLI
+# gate with a fake command meanwhile.
 @pytest.mark.parametrize("command", NEEDS_HOME, ids=[c.name for c in NEEDS_HOME])
 def test_missing_data_home_says_run_init(command, capsys, tmp_path, monkeypatch):
     monkeypatch.setenv("AUTODIAG_HOME", str(tmp_path / "missing"))
