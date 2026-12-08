@@ -23,6 +23,7 @@ FORMAT_FILE = ".autodiag-format"
 CONFIG_FILE = "config.toml"
 AGENTS_FILE = "AGENTS.md"
 CLAUDE_FILE = "CLAUDE.md"
+ADAPTER_LOCK_FILE = ".adapter.lock"
 
 VEHICLES_DIR = "vehicles"
 LISTINGS_DIR = "listings"
@@ -49,6 +50,11 @@ def format_path(home: Path) -> Path:
 
 def config_path(home: Path) -> Path:
     return home / CONFIG_FILE
+
+
+def adapter_lock_path(home: Path) -> Path:
+    """The lock file that lets one process at a time own the OBD adapter's serial port."""
+    return home / ADAPTER_LOCK_FILE
 
 
 def vehicles_dir(home: Path) -> Path:

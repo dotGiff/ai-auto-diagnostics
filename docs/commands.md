@@ -64,6 +64,50 @@ Arguments:
 
 Result keys: `command`, `format`, `files`, `home`, `old_checkout`, `counts`, `changed`, `voice`, `env_vars`, `notes`.
 
+## `autodiag ports`
+
+List serial ports and which look like an OBD adapter. Never opens a port.
+
+```
+autodiag ports [--port <port>] [--json]
+```
+
+Arguments:
+
+- `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
+
+Result keys: `command`, `format`, `files`, `port_setting`, `candidates`, `ports`.
+
+## `autodiag probe`
+
+Check the OBD adapter answers: firmware, device and battery voltage. Reads nothing from the car.
+
+```
+autodiag probe [--port <port>] [--json]
+```
+
+Arguments:
+
+- `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
+
+Result keys: `command`, `format`, `files`, `port`, `baud`, `elm_id`, `stn_firmware`, `device`, `battery`.
+
+## `autodiag raw`
+
+Send read-only OBD requests and adapter commands; print the raw replies.
+
+```
+autodiag raw <command>... [--wait <S>] [--port <port>] [--json]
+```
+
+Arguments:
+
+- `commands` (positional, required): an OBD request (modes 01 02 03 05 06 07 09 0A) or AT/ST command.
+- `--wait` (option, optional): key off: keep asking for up to S seconds. Default: `0.0`.
+- `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
+
+Result keys: `command`, `format`, `files`, `replies`, `stopped`, `skipped`.
+
 ## `autodiag triage`
 
 Sort a scan's trouble codes into families, safety first, with the first test for each.
