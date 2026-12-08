@@ -89,7 +89,10 @@ def render_llms_txt(commands: list[dict[str, Any]]) -> str:
         "",
         "## Commands",
         "",
-        *(f"- `{c['usage']}`: {c['summary']} Result keys: {', '.join(c['result_keys'])}." for c in commands),
+        *(
+            f"- `{c['usage']}`: {c['summary'].rstrip('.')}. Result keys: {', '.join(c['result_keys'])}."
+            for c in commands
+        ),
         "",
         "## Docs",
         "",
@@ -112,7 +115,9 @@ def stale() -> list[Path]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m autodiag.docs_gen", description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(
+        prog="python -m autodiag.docs_gen", description="Generate docs/commands.md and llms.txt."
+    )
     parser.add_argument("--check", action="store_true", help="fail if a generated file is out of date")
     args = parser.parse_args(argv)
     if not (REPO_ROOT / "pyproject.toml").exists():

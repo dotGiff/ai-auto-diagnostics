@@ -14,7 +14,8 @@ from dataclasses import dataclass
 from enum import IntEnum
 from typing import Any
 
-# Bump when a key in the JSON envelope changes meaning or goes away. Adding a key is not a bump.
+# Versions the `--json` envelope only. Bump when a key changes meaning or goes away; adding a key is not a bump.
+# Separate from the data format version (`.autodiag-format`); slice 2 decides whether to tie the two together.
 JSON_FORMAT = 1
 
 # Keys every successful `--json` result carries, on top of the command's own `result_keys`.
@@ -106,21 +107,20 @@ def add_json_flag(parser: argparse.ArgumentParser, default: Any) -> None:
     parser.add_argument("--json", action="store_true", default=default, help="print the result as JSON")
 
 
-def add_command_arguments(command: Command, parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+def add_command_arguments(command: Command, parser: argparse.ArgumentParser) -> None:
     """Add `command`'s own arguments and `--json` to `parser`. Used by the CLI and by the catalog."""
     if command.add_arguments is not None:
         command.add_arguments(parser)
     # SUPPRESS keeps a subcommand from resetting a top-level `--json` to False.
     add_json_flag(parser, argparse.SUPPRESS)
     parser.set_defaults(_command=command)
-    return parser
 
 
 def render_json(command: str, result: Result) -> str:
     payload: dict[str, Any] = {"command": command, "format": JSON_FORMAT}
     payload.update(result.data)
     payload["files"] = list(result.files)
-    return json.dumps(payload, indent=2, sort_keys=False, default=str)
+    return json.dumps(payload, indent=2, default=str)
 
 
 def render_text(result: Result) -> str:

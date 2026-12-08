@@ -145,6 +145,23 @@ def test_system_exit_in_a_command_is_internal_error(monkeypatch, capsys):
     assert "sys.exit(7)" in payload["cause"]
 
 
+def test_command_returning_none_is_internal_error(monkeypatch, capsys):
+    _fake(monkeypatch, lambda ns: None)
+    monkeypatch.delenv("AUTODIAG_DEBUG", raising=False)
+    assert cli.main(["fake", "--json"]) == ExitCode.INTERNAL
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["error"] == "internal" and "returned NoneType" in payload["cause"]
+
+
+def test_unrenderable_result_is_internal_error(monkeypatch, capsys):
+    loop: list = []
+    loop.append(loop)
+    _fake(monkeypatch, lambda ns: Result(data={"loop": loop}))
+    monkeypatch.delenv("AUTODIAG_DEBUG", raising=False)
+    assert cli.main(["fake", "--json"]) == ExitCode.INTERNAL
+    assert json.loads(capsys.readouterr().out)["error"] == "internal"
+
+
 def test_debug_env_reraises_unexpected_exception(monkeypatch):
     def run(ns: argparse.Namespace) -> Result:
         raise KeyError("boom")
@@ -190,6 +207,18 @@ def test_module_name_must_match_command_name(extra_command_module):
         """,
     )
     with pytest.raises(RuntimeError, match="autodiag.commands.other"):
+        all_commands()
+
+
+def test_command_name_with_underscore_is_refused(extra_command_module):
+    extra_command_module(
+        "read_vin",
+        """
+        from autodiag.contract import Command, Result
+        COMMAND = Command(name="read_vin", summary="R.", run=lambda ns: Result(data={}), result_keys=())
+        """,
+    )
+    with pytest.raises(RuntimeError, match="use hyphens"):
         all_commands()
 
 

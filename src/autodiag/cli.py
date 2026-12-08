@@ -68,9 +68,12 @@ def _json_requested(args: Sequence[str]) -> bool:
 
 def _run(command: Command, ns: argparse.Namespace) -> Result:
     try:
-        return command.run(ns)
+        result = command.run(ns)
     except SystemExit as exc:
         raise RuntimeError(f"command {command.name!r} called sys.exit({exc.code!r}) instead of returning") from exc
+    if not isinstance(result, Result):
+        raise RuntimeError(f"command {command.name!r} returned {type(result).__name__}, not a Result")
+    return result
 
 
 def _emit_error(err: UserError, as_json: bool) -> int:
@@ -101,6 +104,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.print_help()
             return int(ExitCode.OK)
         result = _run(command, ns)
+        # Render inside the try so data that cannot be rendered is an internal error, not a traceback.
+        output = render_json(command.name, result) if as_json else render_text(result)
     except UserError as err:
         return _emit_error(err, as_json)
     except Exception as exc:
@@ -113,7 +118,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             exit_code=ExitCode.INTERNAL,
         )
         return _emit_error(internal, as_json)
-    print(render_json(command.name, result) if as_json else render_text(result))
+    print(output)
     return int(ExitCode.OK)
 
 

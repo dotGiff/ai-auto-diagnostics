@@ -60,8 +60,7 @@ def test_json_parses_and_has_listed_keys(command, capsys):
     assert main([command.name, *command.example_argv, "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
     listed = next(d for d in describe_all() if d["name"] == command.name)["result_keys"]
-    assert set(listed) <= set(payload)
-    assert set(command.result_keys) <= set(payload)
+    assert set(payload) == set(listed)
     assert payload["command"] == command.name
     assert isinstance(payload["files"], list)
 

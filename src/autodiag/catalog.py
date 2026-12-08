@@ -11,7 +11,7 @@ from typing import Any
 from autodiag.contract import BASE_KEYS, Command, add_command_arguments
 from autodiag.registry import all_commands
 
-_HIDDEN_DESTS = {"help", "json"}
+_HIDDEN_DESTS = {"json"}
 # nargs values that accept zero values. argparse may still mark such a positional `required`, but leaving it out
 # is never an error, so the catalog calls it optional.
 _ZERO_OK_NARGS = ("?", "*", argparse.REMAINDER)
