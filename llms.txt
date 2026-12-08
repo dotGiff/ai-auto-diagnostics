@@ -1,0 +1,25 @@
+# ai-auto-diagnostics
+
+> Read-only OBD-II car diagnostics from the command line. Install `ai-auto-diagnostics`, run `autodiag`.
+> Every command is a primitive: one job, runs with no agent, `--json` output, errors that name the fix.
+
+Call `autodiag commands --json` for the live list of commands, arguments and result keys. On failure a
+command prints `{error, cause, fix}` (stdout with `--json`, stderr otherwise) and exits non-zero.
+
+## Exit codes
+
+- 0: ok
+- 1: a bug in autodiag (the fix says how to report it)
+- 2: bad usage: unknown command, missing or bad argument
+- 3: adapter or serial port
+- 4: data home or file format
+- 5: refused by the read-only guard
+
+## Commands
+
+- `autodiag commands [<name>]`: List every command with its arguments and result keys. Result keys: command, format, files, commands.
+
+## Docs
+
+- [Command reference](docs/commands.md): arguments, result keys and exit codes for every command
+- [README](README.md): install and safety

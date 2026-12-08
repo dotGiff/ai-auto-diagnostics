@@ -1,0 +1,123 @@
+"""The command contract every `autodiag` command follows.
+
+A command returns a `Result`. `cli.py` renders it as text (default) or JSON (`--json`). A user error is raised as a
+`UserError` and rendered as `{error, cause, fix}` with a fixed exit code. Commands never print and never call
+`sys.exit` themselves.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from enum import IntEnum
+from typing import Any
+
+# Bump when a key in the JSON envelope changes meaning or goes away. Adding a key is not a bump.
+JSON_FORMAT = 1
+
+# Keys every successful `--json` result carries, on top of the command's own `result_keys`.
+BASE_KEYS = ("command", "format", "files")
+
+
+class ExitCode(IntEnum):
+    OK = 0
+    INTERNAL = 1  # a bug, not a user error
+    USAGE = 2
+    ADAPTER = 3  # adapter or serial port
+    DATA = 4  # data home or file format
+    GUARD = 5  # refused by the read-only guard
+
+
+class UserError(Exception):
+    """A problem the user can fix. `error` is a short stable code, `cause` says what happened, `fix` says what to do."""
+
+    exit_code: ExitCode = ExitCode.USAGE
+
+    def __init__(self, error: str, cause: str, fix: str, exit_code: ExitCode | None = None) -> None:
+        if not (error and cause and fix):
+            raise ValueError("UserError needs a non-empty error, cause and fix")
+        super().__init__(cause)
+        self.error = error
+        self.cause = cause
+        self.fix = fix
+        if exit_code is not None:
+            self.exit_code = exit_code
+
+    def to_dict(self) -> dict[str, str]:
+        return {"error": self.error, "cause": self.cause, "fix": self.fix}
+
+
+class UsageError(UserError):
+    exit_code = ExitCode.USAGE
+
+
+class AdapterError(UserError):
+    exit_code = ExitCode.ADAPTER
+
+
+class DataError(UserError):
+    exit_code = ExitCode.DATA
+
+
+class GuardRefusal(UserError):
+    exit_code = ExitCode.GUARD
+
+
+@dataclass(frozen=True)
+class Result:
+    """What a command returns. `data` holds the command's `result_keys`; `files` lists every file it wrote."""
+
+    data: Mapping[str, Any]
+    text: str | None = None
+    files: Sequence[str] = ()
+
+
+@dataclass(frozen=True)
+class Command:
+    """One `autodiag` subcommand. Each lives in its own module under `autodiag.commands` as `COMMAND = Command(...)`.
+
+    `example_argv` must succeed in the contract tests; `error_argv` must raise a `UserError` with `error_exit`.
+    """
+
+    name: str
+    summary: str
+    run: Callable[[argparse.Namespace], Result]
+    result_keys: tuple[str, ...]
+    example_argv: tuple[str, ...] = ()
+    error_argv: tuple[str, ...] | None = None
+    error_exit: ExitCode = ExitCode.USAGE
+    add_arguments: Callable[[argparse.ArgumentParser], None] | None = None
+    description: str | None = None
+
+
+def render_json(command: str, result: Result) -> str:
+    payload: dict[str, Any] = {"command": command, "format": JSON_FORMAT}
+    payload.update(result.data)
+    payload["files"] = list(result.files)
+    return json.dumps(payload, indent=2, sort_keys=False, default=str)
+
+
+def render_text(result: Result) -> str:
+    if result.text is not None:
+        body = result.text.rstrip("\n")
+    else:
+        body = "\n".join(f"{key}: {_plain(value)}" for key, value in result.data.items())
+    if result.files:
+        body += "\n" + "\n".join(f"wrote {path}" for path in result.files)
+    return body
+
+
+def render_error_json(err: UserError) -> str:
+    return json.dumps(err.to_dict(), indent=2)
+
+
+def render_error_text(err: UserError) -> str:
+    return f"autodiag: {err.cause}\nfix: {err.fix}"
+
+
+def _plain(value: Any) -> str:
+    if isinstance(value, list | tuple):
+        return ", ".join(str(v) for v in value)
+    return str(value)
