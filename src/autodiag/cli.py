@@ -28,6 +28,8 @@ from autodiag.contract import (
 )
 from autodiag.registry import all_commands
 
+INTERRUPTED = 130  # 128 + SIGINT, what a shell reports for a Ctrl-C
+
 
 class _Parser(argparse.ArgumentParser):
     """argparse that raises a `UsageError` instead of printing usage and exiting.
@@ -110,6 +112,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         output = render_json(command.name, result) if as_json else render_text(result)
     except UserError as err:
         return _emit_error(err, as_json)
+    except KeyboardInterrupt:
+        # Ctrl-C: the command's `with` blocks have already closed the port and released the adapter lock.
+        print("Stopped (Ctrl-C). Files already written are kept.", file=sys.stderr)
+        return INTERRUPTED
     except Exception as exc:
         if os.environ.get("AUTODIAG_DEBUG"):
             raise
