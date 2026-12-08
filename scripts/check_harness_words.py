@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Harness-word check: fail if harness-neutral files name one harness.
 
-Covered: everything under `skills/`, and `templates/AGENTS.md`.
-Exempt: `.claude-plugin/` and `templates/CLAUDE.md` (they exist for that harness).
+Covered: everything under `skills/`, and the `AGENTS.md` template `autodiag init` writes.
+Exempt: `.claude-plugin/` and the `CLAUDE.md` template (they exist for that harness).
 
 Stdlib only, so CI can run it before installing anything.
 """
@@ -17,8 +17,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 COVERED_DIRS = ("skills",)
-COVERED_FILES = ("templates/AGENTS.md",)
-EXEMPT = (".claude-plugin/", "templates/CLAUDE.md")
+TEMPLATES = "src/autodiag/templates/"
+COVERED_FILES = (TEMPLATES + "AGENTS.md",)
+EXEMPT = (".claude-plugin/", TEMPLATES + "CLAUDE.md")
 
 # Tool names that only exist in Claude Code.
 CLAUDE_ONLY_TOOLS = (
@@ -108,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"harness-word check: FAIL, {len(findings)} finding(s) in {count} file(s).")
         print(
             "Fix: say 'the agent' or 'AGENTS.md', name an autodiag command, or move harness wording to "
-            "templates/CLAUDE.md or .claude-plugin/."
+            f"{TEMPLATES}CLAUDE.md or .claude-plugin/."
         )
         return 1
     print(f"harness-word check: OK, {count} file(s) scanned.")
