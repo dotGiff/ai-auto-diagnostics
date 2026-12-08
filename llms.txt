@@ -19,6 +19,7 @@ command prints `{error, cause, fix}` (stdout with `--json`, stderr otherwise) an
 
 - `autodiag commands [<name>]`: List every command with its arguments and result keys. Result keys: command, format, files, commands.
 - `autodiag init [<path>]`: Create the data home (~/autodiag, or AUTODIAG_HOME). Safe to run again. Result keys: command, format, files, home, data_format, already_set_up, env_line, plugin_install.
+- `autodiag migrate <old_checkout>`: Copy cars and settings from an old car-diag checkout into the data home. Safe to run again. Result keys: command, format, files, home, old_checkout, counts, counts_match, voice, env_vars, notes.
 
 ## Docs
 

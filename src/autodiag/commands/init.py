@@ -31,7 +31,8 @@ def _files(path: Path) -> list[tuple[Path, str]]:
     ]
 
 
-def _check_target(path: Path) -> None:
+def check_target(path: Path) -> None:
+    """Refuse a data home target that is a code checkout, not a folder, or in a newer data format."""
     marker = home.code_checkout_marker(path)
     if marker is not None:
         raise DataError(
@@ -74,9 +75,11 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("path", nargs="?", help=f"folder to use (default: $AUTODIAG_HOME, else {home.DEFAULT_HOME})")
 
 
-def _run(ns: argparse.Namespace) -> Result:
-    target = home.as_home(ns.path) if ns.path else home.home_dir()
-    _check_target(target)
+def set_up(target: Path) -> tuple[list[str], bool]:
+    """Create whatever the data home at `target` is missing. Returns the files written and whether anything changed.
+
+    Call `check_target` first. Never overwrites a file.
+    """
     try:
         target.mkdir(parents=True, exist_ok=True)
         written = [str(p) for p, text in _files(target) if _write_new(p, text)]
@@ -87,8 +90,13 @@ def _run(ns: argparse.Namespace) -> Result:
             f"Could not set up {target}: {exc.strerror or exc}.",
             "Check the folder's permissions, or pick another folder.",
         ) from exc
+    return written, bool(written) or any(made_dirs)
 
-    changed = bool(written) or any(made_dirs)
+
+def _run(ns: argparse.Namespace) -> Result:
+    target = home.as_home(ns.path) if ns.path else home.home_dir()
+    check_target(target)
+    written, changed = set_up(target)
     env_line = None if target == home.home_dir() else f"export {home.ENV_HOME}={shlex.quote(str(target))}"
     lines = [
         f"Data home: {target} (data format {home.FORMAT_VERSION})",

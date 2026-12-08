@@ -1,3 +1,4 @@
+import json
 import sys
 from pathlib import Path
 
@@ -25,3 +26,36 @@ def data_home(temp_home, capsys) -> Path:
     assert main(["init"]) == 0
     capsys.readouterr()
     return temp_home
+
+
+# A made-up car: no real VIN (only a 6-character tail), no places, no names.
+OLD_CHECKOUT_FILES = {
+    "vehicles/2014-honda-accord/profile.md": "# 2014 Honda Accord\n\nVIN ending 4F2A91. Bought used.\n",
+    "vehicles/2014-honda-accord/repair-log.csv": "date,item\n2026-01-02,oil change\n",
+    "vehicles/2014-honda-accord/scans/scan_2026-01-02_0930.md": "# Scan\n\nNo codes.\n",
+    "vehicles/2014-honda-accord/logs/log_2026-01-02_0935.csv": "t,rpm\n0,750\n1,760\n",
+    "vehicles/2014-honda-accord/reports/car-file.md": "# Car file\n\nStatus: OK\n",
+    "vehicles/2009-toyota-corolla/profile.md": "# 2009 Toyota Corolla\n",
+}
+
+
+def make_old_checkout(path: Path, settings: object = None) -> Path:
+    """A small car-diag checkout at `path`: two cars, a binary photo, an empty folder and `.car-diag.json`."""
+    for rel, text in OLD_CHECKOUT_FILES.items():
+        (path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (path / rel).write_text(text)
+    (path / "vehicles/.gitkeep").write_text("")
+    (path / "vehicles/2014-honda-accord/photos").mkdir()
+    (path / "vehicles/2014-honda-accord/photos/dash.jpg").write_bytes(bytes(range(256)) * 4)
+    (path / "vehicles/2014-honda-accord/docs").mkdir()
+    if settings is None:
+        settings = {"voice": False, "sync": {"remote": "git@example.com:someone/devlog.git", "owner": "someone"}}
+    if settings is not False:
+        (path / ".car-diag.json").write_text(json.dumps(settings))
+    return path
+
+
+@pytest.fixture
+def old_checkout(tmp_path) -> Path:
+    """A made-up car-diag checkout named `car-diag`, the name `autodiag migrate`'s example uses."""
+    return make_old_checkout(tmp_path / "work" / "car-diag")

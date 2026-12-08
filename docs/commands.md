@@ -49,3 +49,17 @@ Arguments:
 - `path` (positional, optional): folder to use (default: $AUTODIAG_HOME, else ~/autodiag).
 
 Result keys: `command`, `format`, `files`, `home`, `data_format`, `already_set_up`, `env_line`, `plugin_install`.
+
+## `autodiag migrate`
+
+Copy cars and settings from an old car-diag checkout into the data home. Safe to run again.
+
+```
+autodiag migrate <old_checkout> [--json]
+```
+
+Arguments:
+
+- `old_checkout` (positional, required): the car-diag checkout folder, the one that holds vehicles/.
+
+Result keys: `command`, `format`, `files`, `home`, `old_checkout`, `counts`, `counts_match`, `voice`, `env_vars`, `notes`.

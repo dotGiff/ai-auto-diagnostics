@@ -59,6 +59,11 @@ def listings_dir(home: Path) -> Path:
     return home / LISTINGS_DIR
 
 
+def old_vehicles_dir(old_checkout: Path) -> Path:
+    """The cars folder of an old car-diag checkout. Same layout as the data home's, so `migrate` is a copy."""
+    return old_checkout / VEHICLES_DIR
+
+
 def code_checkout_marker(path: Path) -> Path | None:
     """The `pyproject.toml` that shows `path` is, or is inside, a code checkout; None if it is not.
 
@@ -118,6 +123,10 @@ def require_home(write: bool = False) -> Path:
         raise DataError("no_data_home", f"{home} has no {FORMAT_FILE}, so it is not an autodiag data home.", _INIT_FIX)
     check_format(home, version, write)
     return home
+
+
+def is_vehicle_name(name: str) -> bool:
+    return bool(_VEHICLE_NAME.match(name))
 
 
 def check_vehicle_name(name: str) -> str:
