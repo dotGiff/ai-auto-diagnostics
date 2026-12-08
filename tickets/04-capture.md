@@ -1,7 +1,7 @@
 id: 4
 title: capture/
 release: 0.1
-status: todo
+status: done (qa passed 2026-12-08; no-obd test guard fixed after)
 depends_on: 3
 
 ## Scope

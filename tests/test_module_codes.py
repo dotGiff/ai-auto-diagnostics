@@ -97,9 +97,12 @@ class Decode(unittest.TestCase):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 mc.decode_records(data)
 
-    def test_descriptions_only_for_generic_codes(self):
+    @unittest.skipUnless(HAVE_OBD, "generic descriptions come from python-OBD (the [obd] extra)")
+    def test_generic_codes_get_descriptions(self):
         self.assertIn("Anti-Lock Brake", mc.describe("U0121"))
         self.assertIn("Lean", mc.describe("P0171"))
+
+    def test_maker_codes_are_never_described(self):
         for code in ("B1A89", "C1145", "U2100", "B1318", "P1450"):
             self.assertEqual(mc.describe(code), mc.NOT_LOOKED_UP, code)
 
