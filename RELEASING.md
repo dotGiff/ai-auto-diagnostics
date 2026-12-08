@@ -8,7 +8,7 @@ release can be yanked but never deleted.
 
 | Trigger | Publishes to | GitHub environment |
 |---|---|---|
-| Run by hand (Actions, Release, Run workflow) | Test PyPI, a dry run | `testpypi` |
+| Run by hand on `main` (Actions, Release, Run workflow) | Test PyPI, a dry run | `testpypi` |
 | Push a tag `vX.Y.Z` | PyPI | `pypi` |
 
 Both paths run the full CI first (`ci.yml`: personal-data check on the tree and the full history, harness-word
@@ -27,20 +27,24 @@ version). Use [PEP 440](https://peps.python.org/pep-0440/) versions: `0.1.0`, `0
 Do these once, in this order. Until they are done the publish jobs fail at the upload step and nothing is sent.
 
 1. **GitHub environments.** Repo Settings, Environments, create two:
-   - `testpypi`: no rules needed.
    - `pypi`: add yourself as a required reviewer, and under deployment branches and tags allow only tags
      matching `v*`. Each PyPI publish then waits for your approval in the Actions run.
+   - `testpypi`: limit deployment branches to `main`. The workflow also skips the publish on any other branch.
 
-   Required reviewers on a private repo need a paid GitHub plan. On the free plan, set them once the repo is
-   public. Until then the gate is that only you push `v*` tags.
-2. **Test PyPI pending publisher.** Sign in at https://test.pypi.org, go to Your account, Publishing, and add a
+   GitHub plan limits: on Free, Pro and Team, required reviewers only work on a public repo, and the `v*` tag
+   rule on a private repo needs Pro or Team. While the repo is private, pushing the tag is the yes.
+2. **Tag ruleset.** Repo Settings, Rules, Rulesets, New tag ruleset: target tags matching `v*`, restrict
+   creations, updates and deletions, and add yourself (repository admin) to the bypass list. A tag push runs the
+   `release.yml` stored in the tagged commit, so only you should be able to make release tags. If your plan does
+   not offer rulesets on a private repo, add it when the repo goes public.
+3. **Test PyPI pending publisher.** Sign in at https://test.pypi.org, go to Your account, Publishing, and add a
    new pending publisher (GitHub tab):
    - PyPI project name: `ai-auto-diagnostics`
    - Owner: `dotGiff`
    - Repository name: `ai-auto-diagnostics`
    - Workflow name: `release.yml`
    - Environment name: `testpypi`
-3. **PyPI pending publisher.** Same form at https://pypi.org, Your account, Publishing:
+4. **PyPI pending publisher.** Same form at https://pypi.org, Your account, Publishing:
    - PyPI project name: `ai-auto-diagnostics`
    - Owner: `dotGiff`
    - Repository name: `ai-auto-diagnostics`
@@ -58,9 +62,8 @@ publisher becomes a normal one.
 3. Check it installed:
 
    ```sh
-   python -m venv /tmp/try && /tmp/try/bin/pip install \
-     --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ \
-     ai-auto-diagnostics==0.1.0rc1
+   python -m venv /tmp/try && /tmp/try/bin/pip install --no-deps \
+     --index-url https://test.pypi.org/simple/ ai-auto-diagnostics==0.1.0rc1
    /tmp/try/bin/autodiag --version
    ```
 

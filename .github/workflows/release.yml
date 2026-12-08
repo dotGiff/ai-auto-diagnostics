@@ -1,8 +1,8 @@
 name: Release
 
 # Publishes with PyPI trusted publishing (OIDC). No token is stored anywhere. See RELEASING.md.
-#   Push a tag vX.Y.Z  -> full checks, build, then PyPI (environment `pypi`).
-#   Run by hand        -> full checks, build, then Test PyPI (environment `testpypi`), a dry run.
+#   Push a tag vX.Y.Z   -> full checks, build, then PyPI (environment `pypi`).
+#   Run by hand on main -> full checks, build, then Test PyPI (environment `testpypi`), a dry run.
 
 on:
   push:
@@ -28,14 +28,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0  # the main-branch check below needs history
+          fetch-depth: 0  # fetches every branch, so origin/main is there for the check below
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - name: Tagged commit is on main
         if: github.ref_type == 'tag'
         run: |
-          git fetch --no-tags origin main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
             echo "Tag $GITHUB_REF_NAME points at a commit that is not on main. Fix: tag a commit on main."
             exit 1
@@ -63,7 +63,7 @@ jobs:
 
   testpypi:
     name: Publish to Test PyPI
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     environment:
@@ -76,7 +76,7 @@ jobs:
         with:
           name: dist
           path: dist/
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
 
@@ -95,4 +95,4 @@ jobs:
         with:
           name: dist
           path: dist/
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3

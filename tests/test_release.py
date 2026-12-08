@@ -1,5 +1,6 @@
 """Release plumbing: one version source, and the check the release workflow runs before publishing."""
 
+import re
 import tomllib
 from pathlib import Path
 
@@ -93,3 +94,43 @@ def test_missing_version_line_fails(repo):
 )
 def test_dist_version(name, version):
     assert crv.dist_version(name) == version
+
+
+@pytest.mark.parametrize("version", ["0.1.0-rc1", "0.1.0RC1", "v0.1.0", "0.1.0.dev"])
+def test_non_normalized_version_fails(repo, version):
+    (repo / crv.VERSION_FILE).write_text(f'__version__ = "{version}"\n')
+    assert any("not in normalized PEP 440 form" in p for p in crv.check(repo, None, None))
+
+
+def jobs(workflow: str) -> dict[str, str]:
+    """Top-level job blocks of a workflow file, by job id (plain text, so no YAML dependency)."""
+    text = (REPO_ROOT / ".github/workflows" / workflow).read_text()
+    body = text.split("\njobs:\n", 1)[1]
+    parts = re.split(r"^  ([\w-]+):\n", body, flags=re.MULTILINE)
+    return dict(zip(parts[1::2], parts[2::2], strict=True))
+
+
+def test_release_workflow_wiring():
+    release = jobs("release.yml")
+    assert set(release) == {"checks", "build", "testpypi", "pypi"}
+    assert "uses: ./.github/workflows/ci.yml" in release["checks"]
+    assert "needs: checks" in release["build"]
+    for job in ("testpypi", "pypi"):
+        assert "needs: build" in release[job]
+        assert f"name: {job}\n" in release[job]  # environment name RELEASING.md tells the owner to create
+        assert "id-token: write" in release[job]
+    assert "github.ref == 'refs/heads/main'" in release["testpypi"]
+    assert "repository-url: https://test.pypi.org/legacy/" in release["testpypi"]
+    assert "github.ref_type == 'tag'" in release["pypi"]
+    assert "repository-url" not in release["pypi"]
+    for job in ("checks", "build"):
+        assert "id-token" not in release[job]
+    text = (REPO_ROOT / ".github/workflows/release.yml").read_text()
+    assert "secrets." not in text  # trusted publishing only, no stored token
+    assert "workflow_call:" in (REPO_ROOT / ".github/workflows/ci.yml").read_text()
+
+
+def test_releasing_doc_names_the_workflow_and_environments():
+    doc = (REPO_ROOT / "RELEASING.md").read_text()
+    for needle in ("Workflow name: `release.yml`", "Environment name: `pypi`", "Environment name: `testpypi`"):
+        assert needle in doc

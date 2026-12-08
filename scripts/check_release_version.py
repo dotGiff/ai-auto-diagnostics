@@ -17,6 +17,8 @@ from pathlib import Path
 VERSION_FILE = "src/autodiag/__init__.py"
 DIST_NAME = "ai_auto_diagnostics"
 VERSION_RE = re.compile(r'^__version__\s*=\s*"([^"]+)"\s*$', re.MULTILINE)
+# PEP 440 in its normalized form, the form build tools write into file names.
+CANONICAL_RE = re.compile(r"^\d+(\.\d+)*((a|b|rc)\d+)?(\.post\d+)?(\.dev\d+)?$")
 
 
 def read_version(root: Path) -> str | None:
@@ -36,6 +38,11 @@ def check(root: Path, tag: str | None, dist: Path | None) -> list[str]:
     version = read_version(root)
     if version is None:
         return [f'no `__version__ = "..."` line in {VERSION_FILE}. Fix: put the version back there.']
+    if not CANONICAL_RE.match(version):
+        return [
+            f"__version__ {version} is not in normalized PEP 440 form. "
+            "Fix: write it like 0.1.0, 0.1.0rc1, 0.1.0.post1 or 0.1.0.dev1."
+        ]
     problems = []
     if tag is not None and tag.removeprefix("v") != version:
         problems.append(
