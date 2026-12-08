@@ -209,3 +209,82 @@ def test_history_scans_deleted_paths(tree):
 def test_empty_repo_history_passes(tree):
     init_repo(tree)
     assert cpd.main(["--root", str(tree), "--history"]) == 0
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        ", ".join(["40.7128", "-74.0060"]),  # 4 places, written by hand
+        "; ".join(["40.7128", "-74.0060"]),
+        " ".join(["40.71280", "-74.00600"]),  # whitespace only
+        "  ".join(["-74.00600", "40.71280"]),  # whitespace only, longitude first
+        " ".join(["1.2345", "40.71280", "-74.00600"]),  # a skipped 4-place pair does not hide the next pair
+    ],
+)
+def test_short_and_space_separated_pairs_fail(tree, text):
+    write(tree, "notes.md", text + "\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+
+
+def test_obd_float_columns_pass(tree):
+    write(
+        tree,
+        "obd.csv",
+        "maf,load\n3.4211,12.5432\n"  # 4 places, bare comma
+        "3.4211 12.5432\n"  # 4 places, whitespace table
+        + ", ".join(["0.015625", "81.6875", "97.296875"])  # OBDb scaled samples: binary fractions
+        + "\n"
+        + " ".join(["2.34375", "-10.15625"])  # fuel trims, whitespace
+        + "\n",
+    )
+    assert cpd.main(["--root", str(tree)]) == 0
+
+
+@pytest.mark.parametrize("local", ["noreply", "no-reply"])
+def test_noreply_on_a_personal_domain_fails(tree, local):
+    write(tree, "a.md", local + "@" + "gmail.com\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+
+
+def test_github_noreply_passes(tree):
+    write(tree, "a.md", "noreply" + "@" + "github.com\n")
+    assert cpd.main(["--root", str(tree)]) == 0
+
+
+@pytest.mark.parametrize(
+    "split",
+    [
+        " ".join([FAKE_VIN[:5], FAKE_VIN[5:11], FAKE_VIN[11:]]),
+        "-".join([FAKE_VIN[:9], FAKE_VIN[9:]]),
+        "VIN " + " ".join([FAKE_VIN[:3], FAKE_VIN[3:]]),
+    ],
+)
+def test_split_vin_fails(tree, capsys, split):
+    write(tree, "car.md", split + "\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+    out = capsys.readouterr().out
+    assert "full VIN (split)" in out
+    assert split not in out
+    assert FAKE_VIN[-6:] in out
+
+
+def test_allowlisted_split_vin_passes(tree):
+    write(tree, "car.md", "-".join([FAKE_VIN[:9], FAKE_VIN[9:]]) + "\n")
+    write(tree, cpd.ALLOWLIST_PATH, f'vins = ["{FAKE_VIN}"]\n')
+    assert cpd.main(["--root", str(tree)]) == 0
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "the module answered " + "J1979 0100 at once",  # prose next to codes
+        "and permanent " + "P0455 stayed",
+        "550e8400-e29b-41d4-a716-446655440000",  # UUID
+        "2026-12-08 487722b 55277f5 665bc2a",  # date and short shas
+        '<path d="M330 500M330 ' + '500L415 473.4L419.7 262"/>',  # SVG path data
+        "x-" + "-".join([FAKE_VIN[:9], FAKE_VIN[9:]]),  # inside a longer hyphenated token
+    ],
+)
+def test_split_vin_lookalikes_pass(tree, text):
+    write(tree, "notes.md", text + "\n")
+    assert cpd.main(["--root", str(tree)]) == 0

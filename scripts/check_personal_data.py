@@ -22,6 +22,7 @@ import sys
 import tomllib
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 
 ALLOWLIST_PATH = "scripts/personal-data-allowlist.toml"
@@ -29,8 +30,7 @@ ALLOWLIST_PATH = "scripts/personal-data-allowlist.toml"
 # Always allowed, on top of the allow-list file.
 DEFAULT_EMAIL_ALLOW = (
     "*@users.noreply.github.com",
-    "noreply@*",
-    "no-reply@*",
+    "noreply@github.com",
     "*@example.com",
     "*@example.org",
     "*@example.net",
@@ -45,16 +45,29 @@ SKIP_DIRS = {".git", ".venv", "venv", "__pycache__", ".pytest_cache", ".ruff_cac
 # VIN alphabet: digits and letters except I, O, Q. 17 characters, not part of a longer token.
 VIN_RE = re.compile(r"(?<![A-Za-z0-9])([A-HJ-NPR-Za-hj-npr-z0-9]{17})(?![A-Za-z0-9])")
 EMAIL_RE = re.compile(r"(?<![\w.+-])([\w.+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
-# Two decimals with 5 to 8 places each (about 1 m precision), split by a comma, semicolon or tab, in either order
-# (GeoJSON and KML put longitude first). More than 8 places is float noise, not a coordinate.
-_COORD = r"(-?\d{1,3}\.\d{5,8})(?!\d)"
-LATLONG_PAIR_RE = re.compile(r"(?<![\d.])" + _COORD + r"(?:\s*[,;]\s*|\t+)" + _COORD + r"(?!\.)")
+# Two decimals with 4 to 8 places each (about 10 m to 1 mm), in either order (GeoJSON and KML put longitude
+# first). More than 8 places is float noise, not a coordinate. Tolerance, to keep OBD logs quiet:
+# - 5 to 8 places: any comma, semicolon or whitespace between them.
+# - 4 places: only "comma or semicolon, then a space", the way people write a pair by hand. A bare comma or
+#   whitespace between two 4-place floats is how OBD CSVs and tables print sensor columns, so it passes.
+_COORD = r"(-?\d{1,3}\.(\d{4,8}))(?!\d)"
+# A lookahead, so a skipped 4-place pair does not hide the next pair on the line.
+LATLONG_PAIR_RE = re.compile(r"(?<![\d.-])(?=" + _COORD + r"(\s*[,;]\s*|\s+)" + _COORD + r"(?!\.))")
+_HAND_WRITTEN_SEP_RE = re.compile(r"\s*[,;]\s+")
 # A lat, lng, lon, latitude or longitude key (also gps_lat, lat_deg) followed by a decimal with 3+ places.
 LATLONG_KEY_RE = re.compile(
     r"""(?i)(?<![a-z])(lat|lng|lon|latitude|longitude)(?![a-z])\w*["']?\s*[:=]\s*["']?-?\d{1,3}\.\d{3,}"""
 )
-# OBD fuel trims step in 100/128 % (0.78125), so adjacent trim columns look like a 5-place pair.
-TRIM_STEP = 0.78125
+# A VIN split into 2 or 3 pieces by single spaces or hyphens (5+6+6 with spaces, 9+8 with a hyphen).
+# Each piece is 3+ characters and holds a digit or is all capitals; ISO 3779 puts digits in the last 4 places;
+# 3+ letters and no "." at either end keep SVG path data ("500M330 500L415 473") out.
+# Together with the no-I-O-Q alphabet this stays quiet on prose next to codes ("answered J1979 0100"), dates,
+# short shas and UUIDs.
+_VIN_PIECE_RE = re.compile(r"[A-Za-z0-9]+")
+# OBD values are raw integers times a power-of-two scale (fuel trims step in 100/128 % = 0.78125, temperatures in
+# 1/16 or 1/64), so two exact binary fractions side by side are sensor columns. A real 4+ place coordinate is a
+# binary fraction about 1 time in 625 per value.
+MAX_SCALE_DENOMINATOR = 2**16
 
 
 @dataclass(frozen=True)
@@ -112,16 +125,53 @@ def mask_email(email: str) -> str:
     return f"{local[:1]}***@***.{domain.rsplit('.', 1)[-1]}"
 
 
-def _is_trim_step(x: float) -> bool:
-    return abs(x / TRIM_STEP - round(x / TRIM_STEP)) < 1e-9
+def _is_binary_fraction(text: str) -> bool:
+    den = Fraction(text).denominator
+    return den <= MAX_SCALE_DENOMINATOR and den & (den - 1) == 0
 
 
-def _is_coordinate_pair(a: float, b: float) -> bool:
-    if (abs(a) < 1 and abs(b) < 1) or (_is_trim_step(a) and _is_trim_step(b)):
+def _is_coordinate_pair(a_text: str, b_text: str) -> bool:
+    a, b = float(a_text), float(b_text)
+    if (abs(a) < 1 and abs(b) < 1) or (_is_binary_fraction(a_text) and _is_binary_fraction(b_text)):
         return False
     lat_first = abs(a) <= 90 and abs(b) <= 180
     lon_first = abs(b) <= 90 and abs(a) <= 180
     return lat_first or lon_first
+
+
+def _has_digit(s: str) -> bool:
+    return any(c.isdigit() for c in s)
+
+
+def split_vins(line: str) -> Iterator[str]:
+    """17-character VINs written as 2 or 3 pieces joined by one space or hyphen each."""
+    pieces = list(_VIN_PIECE_RE.finditer(line))
+    for i in range(len(pieces)):
+        start = pieces[i].start()
+        if start >= 2 and line[start - 1] == "-" and line[start - 2].isalnum():
+            continue  # middle of a longer hyphenated token
+        for n in (2, 3):
+            window = pieces[i : i + n]
+            if len(window) < n:
+                break
+            seps = [line[a.end() : b.start()] for a, b in itertools.pairwise(window)]
+            if any(sep not in (" ", "-") for sep in seps):
+                break
+            end = window[-1].end()
+            if line[end : end + 1] == "-" and line[end + 1 : end + 2].isalnum():
+                continue  # continues as a longer hyphenated token
+            if line[start - 1 : start] == "." or line[end : end + 1] == ".":
+                continue  # part of a decimal number, as in SVG path data
+            token = "".join(m.group() for m in window)
+            if (
+                len(token) == 17
+                and all(len(m.group()) >= 3 and (_has_digit(m.group()) or m.group().isupper()) for m in window)
+                and VIN_RE.fullmatch(token)
+                and token[-4:].isdigit()
+                and sum(c.isalpha() for c in token) >= 3
+                and _looks_like_vin(token)
+            ):
+                yield token
 
 
 def scan_text(text: str, where: str, allow: Allowlist) -> list[Finding]:
@@ -131,14 +181,21 @@ def scan_text(text: str, where: str, allow: Allowlist) -> list[Finding]:
             token = m.group(1)
             if _looks_like_vin(token) and not allow.vin_ok(token):
                 findings.append(Finding(where, lineno, "full VIN", mask_vin(token)))
+        for token in split_vins(line):
+            if not allow.vin_ok(token):
+                findings.append(Finding(where, lineno, "full VIN (split)", mask_vin(token)))
         for m in EMAIL_RE.finditer(line):
             email = m.group(1)
             if not allow.email_ok(email):
                 findings.append(Finding(where, lineno, "email address", mask_email(email)))
         for m in LATLONG_PAIR_RE.finditer(line):
-            a, b = float(m.group(1)), float(m.group(2))
+            a, places_a, sep, b, places_b = m.groups()
+            if min(len(places_a), len(places_b)) == 4 and not _HAND_WRITTEN_SEP_RE.fullmatch(sep):
+                continue
             if _is_coordinate_pair(a, b):
-                findings.append(Finding(where, lineno, "lat/long pair", f"{a:.0f}, {b:.0f} (rounded)"))
+                shown = f"{float(a):.0f}, {float(b):.0f} (rounded)"
+                findings.append(Finding(where, lineno, "lat/long pair", shown))
+                break  # one per line
         if LATLONG_KEY_RE.search(line):
             findings.append(Finding(where, lineno, "labelled coordinate", "lat/long value"))
     return findings

@@ -4,5 +4,5 @@
 # Fake VINs (valid check digit) written by scripts/sanitize_fixtures.py in slice 4.
 vins = []
 
-# Extra email patterns (fnmatch, case-insensitive). GitHub noreply, noreply@ and example.* are built in.
+# Extra email patterns (fnmatch, case-insensitive). Built in: *@users.noreply.github.com, noreply@github.com, example.* and git@*.
 emails = []

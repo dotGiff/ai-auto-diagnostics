@@ -19,3 +19,7 @@ depends_on: none
 
 ## Done when
 CI green on an empty package; the checks fail on a planted VIN and a planted `CLAUDE.md` mention.
+
+## Notes
+- Known gaps in `check_personal_data.py`, left on purpose: emails written as "name at domain dot com", and
+  anything inside files with NUL bytes (treated as binary and skipped).
