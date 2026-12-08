@@ -13,5 +13,9 @@ depends_on: none
 - `scripts/check_harness_words.py`: `CLAUDE.md`, `.claude/`, Claude-only tool names or "Claude Doc" in `skills/` or
   `templates/AGENTS.md`. `.claude-plugin/` and `templates/CLAUDE.md` exempt.
 
+## After the first push
+- Mark the Linux and macOS test jobs and the checks job as required in branch protection (GitHub settings,
+  the owner's call).
+
 ## Done when
 CI green on an empty package; the checks fail on a planted VIN and a planted `CLAUDE.md` mention.

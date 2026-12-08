@@ -23,6 +23,8 @@ EXEMPT = (".claude-plugin/", "templates/CLAUDE.md")
 # Tool names that only exist in Claude Code.
 CLAUDE_ONLY_TOOLS = (
     "AskUserQuestion",
+    "SendMessage",
+    "ToolSearch",
     "BashOutput",
     "EnterPlanMode",
     "ExitPlanMode",
@@ -36,8 +38,9 @@ CLAUDE_ONLY_TOOLS = (
 )
 
 RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("CLAUDE.md", re.compile(r"(?i)\bclaude\.md\b")),
-    (".claude/ path", re.compile(r"(?i)(?<![\w-])\.claude/")),
+    ("CLAUDE.md", re.compile(r"(?i)\bclaude(?:\.local)?\.md\b")),
+    (".claude/ path", re.compile(r"(?i)(?<![\w-])\.claude(?![\w.-])")),
+    ("Claude plugin variable", re.compile(r"\bCLAUDE_PLUGIN_ROOT\b|\bsubagent_type\b")),
     ("Claude Doc", re.compile(r"(?i)\bclaude\s+docs?\b")),
     ("Claude-only tool name", re.compile(r"\b(?:" + "|".join(CLAUDE_ONLY_TOOLS) + r")\b")),
 )

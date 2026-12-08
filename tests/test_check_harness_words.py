@@ -70,3 +70,18 @@ def test_plugin_folder_name_is_not_a_dot_claude_path(tree):
 
 def test_this_repo_is_clean(capsys):
     assert chw.main(["--root", str(REPO_ROOT)]) == 0, capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Look in ~/" + ".claude for settings.",
+        "CLAUDE" + ".local.md holds it.",
+        "${CLAUDE_" + "PLUGIN_ROOT}/bin",
+        "Spawn with subagent" + "_type set.",
+        "Use Tool" + "Search first.",
+    ],
+)
+def test_near_miss_harness_words_fail(tree, text):
+    write(tree, "skills/scan/SKILL.md", text + "\n")
+    assert chw.main(["--root", str(tree)]) == 1

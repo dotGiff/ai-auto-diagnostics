@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import itertools
 import os
 import re
 import subprocess
@@ -33,17 +34,27 @@ DEFAULT_EMAIL_ALLOW = (
     "*@example.com",
     "*@example.org",
     "*@example.net",
+    "git@*",  # SSH clone URLs
 )
+
+# Domains whose last label is a file extension are image names like logo@2x.png, not addresses.
+NOT_EMAIL_TLDS = {"png", "jpg", "jpeg", "gif", "svg", "webp", "heic", "py", "md", "txt", "json", "csv"}
 
 SKIP_DIRS = {".git", ".venv", "venv", "__pycache__", ".pytest_cache", ".ruff_cache", "build", "dist", "node_modules"}
 
 # VIN alphabet: digits and letters except I, O, Q. 17 characters, not part of a longer token.
 VIN_RE = re.compile(r"(?<![A-Za-z0-9])([A-HJ-NPR-Za-hj-npr-z0-9]{17})(?![A-Za-z0-9])")
 EMAIL_RE = re.compile(r"(?<![\w.+-])([\w.+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
-# Two comma-separated decimals with 5+ places each (about 1 m precision).
-LATLONG_PAIR_RE = re.compile(r"(?<![\d.])(-?\d{1,2}\.\d{5,})\s*,\s*(-?\d{1,3}\.\d{5,})(?![\d.])")
-# A lat, lng, lon, latitude or longitude key followed by a decimal with 3+ places.
-LATLONG_KEY_RE = re.compile(r"""(?i)["']?\b(lat|lng|lon|latitude|longitude)\b["']?\s*[:=]\s*["']?-?\d{1,3}\.\d{3,}""")
+# Two decimals with 5 to 8 places each (about 1 m precision), split by a comma, semicolon or tab, in either order
+# (GeoJSON and KML put longitude first). More than 8 places is float noise, not a coordinate.
+_COORD = r"(-?\d{1,3}\.\d{5,8})(?!\d)"
+LATLONG_PAIR_RE = re.compile(r"(?<![\d.])" + _COORD + r"(?:\s*[,;]\s*|\t+)" + _COORD + r"(?!\.)")
+# A lat, lng, lon, latitude or longitude key (also gps_lat, lat_deg) followed by a decimal with 3+ places.
+LATLONG_KEY_RE = re.compile(
+    r"""(?i)(?<![a-z])(lat|lng|lon|latitude|longitude)(?![a-z])\w*["']?\s*[:=]\s*["']?-?\d{1,3}\.\d{3,}"""
+)
+# OBD fuel trims step in 100/128 % (0.78125), so adjacent trim columns look like a 5-place pair.
+TRIM_STEP = 0.78125
 
 
 @dataclass(frozen=True)
@@ -77,6 +88,8 @@ class Allowlist:
 
     def email_ok(self, email: str) -> bool:
         low = email.lower()
+        if low.rsplit(".", 1)[-1] in NOT_EMAIL_TLDS:
+            return True
         return any(fnmatch.fnmatch(low, pat.lower()) for pat in self.emails)
 
 
@@ -94,8 +107,21 @@ def mask_vin(vin: str) -> str:
 
 
 def mask_email(email: str) -> str:
+    """Keep the first letter and the top-level label only: a family domain names a person."""
     local, _, domain = email.partition("@")
-    return f"{local[:1]}***@{domain}"
+    return f"{local[:1]}***@***.{domain.rsplit('.', 1)[-1]}"
+
+
+def _is_trim_step(x: float) -> bool:
+    return abs(x / TRIM_STEP - round(x / TRIM_STEP)) < 1e-9
+
+
+def _is_coordinate_pair(a: float, b: float) -> bool:
+    if (abs(a) < 1 and abs(b) < 1) or (_is_trim_step(a) and _is_trim_step(b)):
+        return False
+    lat_first = abs(a) <= 90 and abs(b) <= 180
+    lon_first = abs(b) <= 90 and abs(a) <= 180
+    return lat_first or lon_first
 
 
 def scan_text(text: str, where: str, allow: Allowlist) -> list[Finding]:
@@ -110,16 +136,24 @@ def scan_text(text: str, where: str, allow: Allowlist) -> list[Finding]:
             if not allow.email_ok(email):
                 findings.append(Finding(where, lineno, "email address", mask_email(email)))
         for m in LATLONG_PAIR_RE.finditer(line):
-            lat, lon = float(m.group(1)), float(m.group(2))
-            if abs(lat) <= 90 and abs(lon) <= 180 and (lat, lon) != (0.0, 0.0):
-                findings.append(Finding(where, lineno, "lat/long pair", f"{lat:.1f}, {lon:.1f} (rounded)"))
+            a, b = float(m.group(1)), float(m.group(2))
+            if _is_coordinate_pair(a, b):
+                findings.append(Finding(where, lineno, "lat/long pair", f"{a:.0f}, {b:.0f} (rounded)"))
         if LATLONG_KEY_RE.search(line):
             findings.append(Finding(where, lineno, "labelled coordinate", "lat/long value"))
     return findings
 
 
 def _decode(data: bytes) -> str | None:
-    if b"\0" in data[:8192]:
+    head = data[:8192]
+    if head.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", errors="replace")
+    if b"\0" in head:
+        # UTF-16 without a BOM: every other byte is NUL in ASCII text.
+        if head[1::2].count(0) > len(head) // 4:
+            return data.decode("utf-16-le", errors="replace")
+        if head[0::2].count(0) > len(head) // 4:
+            return data.decode("utf-16-be", errors="replace")
         return None  # binary
     return data.decode("utf-8", errors="replace")
 
@@ -135,7 +169,7 @@ def _git(root: Path, *args: str, stdin: bytes | None = None) -> bytes:
 def working_tree_files(root: Path) -> Iterator[Path]:
     if _is_git_repo(root):
         out = _git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-        for rel in sorted(set(filter(None, out.decode().split("\0")))):
+        for rel in sorted(set(filter(None, os.fsdecode(out).split("\0")))):
             path = root / rel
             if path.is_file():
                 yield path
@@ -148,7 +182,7 @@ def working_tree_files(root: Path) -> Iterator[Path]:
 
 def history_blobs(root: Path) -> Iterator[tuple[str, bytes]]:
     """Every blob reachable from any ref, once each, with one path it was seen at."""
-    out = _git(root, "rev-list", "--objects", "--all").decode()
+    out = os.fsdecode(_git(root, "rev-list", "--objects", "--all"))
     paths: dict[str, str] = {}
     for line in out.splitlines():
         sha, _, path = line.partition(" ")
@@ -171,14 +205,35 @@ def history_blobs(root: Path) -> Iterator[tuple[str, bytes]]:
         pos = end + 1
 
 
+def history_metadata(root: Path) -> Iterator[tuple[str, bytes]]:
+    """What a push publishes besides file contents: commit authors, committers and messages, tag messages, and
+    every path that ever existed."""
+    if not _git(root, "rev-list", "--all", "--max-count=1").strip():
+        return
+    log = _git(root, "log", "--all", "--format=commit %h%n%an <%ae>%n%cn <%ce>%n%B")
+    yield "commit metadata", log
+    tags = _git(
+        root, "for-each-ref", "refs/tags", "--format=%(refname:short)%0a%(taggername) %(taggeremail)%0a%(contents)"
+    )
+    if tags.strip():
+        yield "tag metadata", tags
+    paths = sorted(
+        {ln.partition(" ")[2] for ln in os.fsdecode(_git(root, "rev-list", "--objects", "--all")).splitlines()}
+    )
+    yield "paths in history", "\n".join(p for p in paths if p).encode()
+
+
 def run(root: Path, history: bool, allow: Allowlist) -> tuple[int, list[Finding]]:
     findings: list[Finding] = []
     count = 0
     sources: Iterable[tuple[str, bytes]]
     if history:
-        sources = history_blobs(root)
+        sources = itertools.chain(history_metadata(root), history_blobs(root))
     else:
-        sources = ((str(p.relative_to(root)), p.read_bytes()) for p in working_tree_files(root))
+        files = list(working_tree_files(root))
+        rels = [p.relative_to(root).as_posix() for p in files]
+        names = ("file paths", "\n".join(rels).encode())
+        sources = itertools.chain([names], zip(rels, (p.read_bytes() for p in files), strict=True))
     for where, data in sources:
         text = _decode(data)
         if text is None:

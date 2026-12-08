@@ -13,11 +13,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # full history, so a value added and removed within one push is still caught
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - name: Personal-data check (working tree)
         run: python scripts/check_personal_data.py
+      - name: Personal-data check (full history)
+        run: python scripts/check_personal_data.py --history
       - name: Harness-word check
         run: python scripts/check_harness_words.py
 

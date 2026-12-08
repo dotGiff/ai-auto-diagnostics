@@ -141,3 +141,71 @@ def test_history_catches_a_vin_removed_from_the_tree(tree, capsys):
 
 def test_this_repo_is_clean(capsys):
     assert cpd.main(["--root", str(REPO_ROOT)]) == 0, capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"coordinates": [' + ", ".join(["-111.65432", "40.12345"]) + "]}",  # GeoJSON, longitude first
+        "<coordinates>" + ",".join(["-122.41942", "37.77493", "0"]) + "</coordinates>",  # KML
+        "\t".join(["40.12345", "-111.65432"]),  # tab-separated
+        '{"gps_lat": ' + "40.123456}",  # prefixed key
+    ],
+)
+def test_other_coordinate_shapes_fail(tree, text):
+    write(tree, "geo.txt", text + "\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+
+
+def test_fuel_trim_and_float_noise_pass(tree):
+    write(tree, "obd.csv", "stft,ltft\n0.78125,2.34375\n-3.90625,10.15625\n14.700000000000001,0.1\n")
+    assert cpd.main(["--root", str(tree)]) == 0
+
+
+def test_clone_url_and_image_names_pass(tree):
+    write(tree, "README.md", "git clone " + "git" + "@github.com:owner/repo.git\n![logo](logo" + "@2x.png)\n")
+    assert cpd.main(["--root", str(tree)]) == 0
+
+
+def test_email_domain_is_masked(tree, capsys):
+    write(tree, "a.md", "x" + "@" + "familyname.net\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+    assert "familyname" not in capsys.readouterr().out
+
+
+def test_vin_in_a_file_name_fails(tree):
+    write(tree, f"cars/{FAKE_VIN}.md", "notes\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+
+
+def test_utf16_file_is_scanned(tree):
+    (tree / "export.csv").write_bytes(f"vin\n{FAKE_VIN}\n".encode("utf-16"))
+    assert cpd.main(["--root", str(tree)]) == 1
+
+
+def test_history_scans_commit_metadata(tree, capsys):
+    init_repo(tree)
+    git(tree, "commit", "-q", "--allow-empty", "-m", f"add car {FAKE_VIN}")
+    assert cpd.main(["--root", str(tree), "--history"]) == 1
+    assert "commit metadata" in capsys.readouterr().out
+
+
+def test_history_scans_author_email(tree):
+    init_repo(tree)
+    git(tree, "-c", "user.email=" + "real" + "@" + "mailbox.test", "commit", "-q", "--allow-empty", "-m", "x")
+    assert cpd.main(["--root", str(tree), "--history"]) == 1
+
+
+def test_history_scans_deleted_paths(tree):
+    init_repo(tree)
+    write(tree, f"{FAKE_VIN}.md", "x\n")
+    git(tree, "add", "-A")
+    git(tree, "commit", "-qm", "add")
+    git(tree, "rm", "-q", f"{FAKE_VIN}.md")
+    git(tree, "commit", "-qm", "rm")
+    assert cpd.main(["--root", str(tree), "--history"]) == 1
+
+
+def test_empty_repo_history_passes(tree):
+    init_repo(tree)
+    assert cpd.main(["--root", str(tree), "--history"]) == 0
