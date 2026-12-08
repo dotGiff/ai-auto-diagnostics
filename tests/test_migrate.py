@@ -40,7 +40,7 @@ def run(capsys, old, *extra, as_json=True):
 def test_copies_every_car_with_equal_counts(temp_home, old_checkout, capsys):
     code, out = run(capsys, old_checkout)
     assert code == 0
-    assert out["counts_match"] is True
+    assert out["changed"] is True
     by_name = {v["name"]: v for v in out["counts"]}
     assert set(by_name) == {"2014-honda-accord", "2009-toyota-corolla"}
     assert sum(v["old_files"] for v in by_name.values()) == OLD_FILE_COUNT
@@ -74,6 +74,7 @@ def test_second_run_changes_nothing(temp_home, old_checkout, capsys):
     code, out = run(capsys, old_checkout)
     assert code == 0
     assert out["files"] == []
+    assert out["changed"] is False
     assert all(v["copied"] == 0 and v["already_there"] == v["old_files"] for v in out["counts"])
     assert tree_digest(temp_home) == before
     code, text = run(capsys, old_checkout, as_json=False)
@@ -168,8 +169,8 @@ def test_text_shows_counts_per_vehicle(old_checkout, capsys):
     code, text = run(capsys, old_checkout, as_json=False)
     assert code == 0
     row = next(line for line in text.out.splitlines() if line.startswith("2014-honda-accord"))
-    assert row.split() == ["2014-honda-accord", "6", "6", "6"]
-    assert f"All {OLD_FILE_COUNT} files from the old checkout are in the data home." in text.out
+    assert row.split() == ["2014-honda-accord", "6", "6", "6", "0"]
+    assert f"{OLD_FILE_COUNT} files from the old checkout are in the data home: {OLD_FILE_COUNT} copied now" in text.out
 
 
 def test_links_and_stray_files_are_skipped_with_a_note(old_checkout, tmp_path, capsys):
@@ -181,11 +182,89 @@ def test_links_and_stray_files_are_skipped_with_a_note(old_checkout, tmp_path, c
     (old_checkout / "vehicles/notes.txt").write_text("stray\n")
     code, out = run(capsys, old_checkout)
     assert code == 0
-    assert out["counts_match"] is True
+    assert out["changed"] is True
     assert {v["name"] for v in out["counts"]} == {"2014-honda-accord", "2009-toyota-corolla"}
     notes = " ".join(out["notes"])
     for name in ("link.txt", "linked-dir", "linked-car", "notes.txt"):
         assert name in notes
+    assert sum(v["skipped"] for v in out["counts"]) == 2
+    code, text = run(capsys, old_checkout, as_json=False)
+    assert "4 link(s) or special file(s) were not copied" in text.out
+
+
+@pytest.mark.parametrize("link", ["car", "vehicles", "subfolder"])
+def test_never_writes_through_a_link_into_the_old_checkout(data_home, old_checkout, link, capsys):
+    before = tree_digest(old_checkout)
+    vehicles = home.vehicles_dir(data_home)
+    if link == "car":
+        os.symlink(old_checkout / "vehicles/2009-toyota-corolla", vehicles / "2014-honda-accord")
+    elif link == "vehicles":
+        vehicles.rmdir()
+        os.symlink(old_checkout / "vehicles", vehicles)
+    else:
+        (vehicles / "2014-honda-accord").mkdir()
+        os.symlink(old_checkout / "vehicles/2009-toyota-corolla", vehicles / "2014-honda-accord/scans")
+    code, out = run(capsys, old_checkout)
+    assert code == ExitCode.DATA
+    assert out["error"] == "home_overlaps_old_checkout"
+    assert tree_digest(old_checkout) == before
+
+
+def test_an_unreadable_old_folder_fails_the_count_check(old_checkout, capsys):
+    scans = old_checkout / "vehicles/2014-honda-accord/scans"
+    scans.chmod(0)
+    try:
+        code, out = run(capsys, old_checkout)
+    finally:
+        scans.chmod(0o755)
+    assert code == ExitCode.DATA
+    assert out["error"] == "count_mismatch"
+    assert "scans/ (could not list" in out["cause"]
+
+
+def test_a_failed_date_copy_is_only_a_note(temp_home, old_checkout, monkeypatch, capsys):
+    def no_stat(src, dest):
+        raise OSError(1, "Operation not permitted")
+
+    monkeypatch.setattr(migrate.shutil, "copystat", no_stat)
+    code, out = run(capsys, old_checkout)
+    assert code == 0
+    assert len(out["files"]) > OLD_FILE_COUNT
+    assert any("could not keep its date" in n for n in out["notes"])
+
+
+def test_linked_old_vehicles_folder_is_refused(tmp_path, capsys):
+    real = make_old_checkout(tmp_path / "real")
+    old = tmp_path / "car-diag"
+    old.mkdir()
+    os.symlink(real / "vehicles", old / "vehicles")
+    code, out = run(capsys, old)
+    assert code == ExitCode.DATA
+    assert out["error"] == "old_vehicles_is_a_link"
+
+
+def test_car_diag_vehicles_elsewhere_is_a_note(old_checkout, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("CAR_DIAG_VEHICLES", str(tmp_path / "elsewhere"))
+    code, out = run(capsys, old_checkout)
+    assert code == 0
+    assert any("CAR_DIAG_VEHICLES points somewhere other" in n for n in out["notes"])
+    assert str(tmp_path / "elsewhere") not in json.dumps(out)
+
+
+def test_extra_setting_values_are_never_printed(old_checkout, capsys):
+    (old_checkout / ".car-diag.json").write_text(json.dumps({"voice": True, "token": "a-secret-value"}))
+    code, out = run(capsys, old_checkout)
+    assert code == 0
+    assert any("token" in n for n in out["notes"])
+    assert "a-secret-value" not in json.dumps(out)
+
+
+def test_a_broken_config_still_copies_the_cars(data_home, old_checkout, capsys):
+    home.config_path(data_home).write_text("[voice\n")
+    code, out = run(capsys, old_checkout)
+    assert code == 0
+    assert "not carried over" in out["voice"]
+    assert (home.vehicles_dir(data_home) / "2014-honda-accord/profile.md").exists()
 
 
 def test_odd_vehicle_name_is_copied_with_a_note(temp_home, old_checkout, capsys):

@@ -172,6 +172,17 @@ def list_vehicles(home: Path) -> list[str]:
     return sorted(p.name for p in root.iterdir() if p.is_dir() and _VEHICLE_NAME.match(p.name))
 
 
+def replace_text(path: Path, text: str) -> None:
+    """Replace the file at `path` with `text` in one step, so a crash leaves the old or the new file, never half."""
+    tmp = path.with_name(f".{path.name}.autodiag-tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def stamp(when: dt.datetime | None = None) -> str:
     """The time part of a file name: `YYYY-MM-DD_HHMM`, local time."""
     return (when or dt.datetime.now()).strftime("%Y-%m-%d_%H%M")

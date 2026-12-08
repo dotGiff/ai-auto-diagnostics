@@ -26,7 +26,7 @@ OLD_PLACEHOLDERS = {".gitkeep", ".DS_Store"}
 
 # What each old `CAR_DIAG_*` env var became. None: autodiag 0.1 has no such setting.
 ENV_RENAMES: dict[str, tuple[str | None, str]] = {
-    "CAR_DIAG_VOICE": ("AUTODIAG_VOICE", "same values (1/0, on/off)"),
+    "CAR_DIAG_VOICE": (config.SETTINGS["voice.enabled"].env, "same values (1/0, on/off)"),
     "CAR_DIAG_VEHICLES": (home.ENV_HOME, f"points at the data home, the folder that holds {home.VEHICLES_DIR}/"),
     "CAR_DIAG_CONFIG": (None, "settings live in config.toml in the data home"),
 }
@@ -42,7 +42,9 @@ class VehicleCount:
     copied: list[str] = field(default_factory=list)
     already_there: int = 0
     differ: list[str] = field(default_factory=list)  # in both places with different content; the data home's kept
-    failed: list[str] = field(default_factory=list)  # could not be copied
+    failed: list[str] = field(default_factory=list)  # could not be copied or listed
+    skipped: int = 0  # links and special files, which are not copied
+    made_dirs: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -53,6 +55,7 @@ class VehicleCount:
             "already_there": self.already_there,
             "differ": self.differ,
             "failed": self.failed,
+            "skipped": self.skipped,
         }
 
 
@@ -69,25 +72,52 @@ def _check_old(old: Path, target: Path) -> Path:
             _OLD_FIX,
         )
     vehicles = home.old_vehicles_dir(old)
-    if not vehicles.is_dir() or vehicles.is_symlink():
+    if vehicles.is_symlink():
+        raise DataError(
+            "old_vehicles_is_a_link",
+            f"{vehicles} is a link, and migrate copies only a real folder.",
+            f"Copy the linked folder's contents into a real {home.VEHICLES_DIR}/ folder in a copy of the checkout, "
+            "and migrate that copy.",
+        )
+    if not vehicles.is_dir():
         raise DataError(
             "not_old_checkout",
             f"{old} has no {home.VEHICLES_DIR}/ folder, so it is not a car-diag checkout.",
             _OLD_FIX,
         )
     old_real, target_real = old.resolve(), target.resolve()
-    if old_real == target_real or old_real in target_real.parents or target_real in old_real.parents:
-        raise DataError(
-            "home_overlaps_old_checkout",
-            f"The data home {target} and the old checkout {old} overlap. migrate never writes to the old checkout.",
-            f"Set AUTODIAG_HOME to a folder outside the old checkout, like {home.DEFAULT_HOME}.",
-        )
+    if _inside(target_real, old_real) or target_real in old_real.parents:
+        raise _overlap(target, old)
     return vehicles
+
+
+def _inside(path: Path, folder: Path) -> bool:
+    return path == folder or folder in path.parents
+
+
+def _overlap(path: Path, old: Path) -> DataError:
+    return DataError(
+        "home_overlaps_old_checkout",
+        f"The data home at {path} reaches into the old checkout {old}, through its location or a link. migrate "
+        "never writes to the old checkout.",
+        f"Set AUTODIAG_HOME to a folder outside the old checkout, like {home.DEFAULT_HOME}, with no links into it.",
+    )
+
+
+def _guard(path: Path, old_real: Path) -> None:
+    """Refuse to write at `path` if it resolves, through any link, into the old checkout."""
+    if _inside(path.resolve(), old_real):
+        raise _overlap(path, old_real)
 
 
 def _read_old_settings(old: Path, notes: list[str]) -> bool | None:
     """The old `voice` setting, or None if there is none to carry over. Adds a note for anything dropped."""
     path = old / OLD_SETTINGS
+    if not path.exists():
+        return None
+    if not path.is_file():
+        notes.append(f"{path} is not a regular file, so no settings carried over. Edit config.toml by hand.")
+        return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -130,12 +160,9 @@ def _write_config(target: Path, voice: bool | None, written: list[str], notes: l
     if current == wanted:
         return f"voice {_on_off(voice)} (already in config.toml)"
     if current == config.template():
-        tmp = path.with_name(path.name + ".migrate-tmp")
         try:
-            tmp.write_text(wanted, encoding="utf-8")
-            os.replace(tmp, path)
+            home.replace_text(path, wanted)
         except OSError as exc:
-            tmp.unlink(missing_ok=True)
             raise DataError(
                 "cannot_write_home", f"Could not write {path}: {exc.strerror or exc}.", "Check the file's permissions."
             ) from exc
@@ -173,34 +200,52 @@ def _copy_new(src: Path, dest: Path) -> None:
             fout.close()
             dest.unlink(missing_ok=True)
             raise
-    shutil.copystat(src, dest)
+
+
+def _copy_times(src: Path, dest: Path, rel: str, notes: list[str]) -> None:
+    """Carry the old file's times and mode over. The bytes are what matter, so a failure here is only a note."""
+    try:
+        shutil.copystat(src, dest)
+    except OSError as exc:
+        notes.append(f"Copied {rel} but could not keep its date and permissions ({exc.strerror or exc}).")
 
 
 def _same(src: Path, dest: Path) -> bool:
     return dest.is_file() and not dest.is_symlink() and filecmp.cmp(src, dest, shallow=False)
 
 
-def _copy_vehicle(src_root: Path, dest_root: Path, notes: list[str]) -> VehicleCount:
+def _copy_vehicle(src_root: Path, dest_root: Path, old_real: Path, notes: list[str]) -> VehicleCount:
     count = VehicleCount(src_root.name)
-    for folder, dirs, files in os.walk(src_root):
+
+    def unlisted(exc: OSError) -> None:
+        rel = Path(exc.filename or src_root).relative_to(src_root).as_posix()
+        count.failed.append(f"{rel}/ (could not list: {exc.strerror or exc})")
+
+    for folder, dirs, files in os.walk(src_root, onerror=unlisted):
         here = Path(folder)
         rel_folder = here.relative_to(src_root)
         for d in sorted(d for d in dirs if (here / d).is_symlink()):
+            count.skipped += 1
             notes.append(f"Skipped {src_root.name}/{(rel_folder / d).as_posix()}: it is a link, not a folder.")
         dirs[:] = sorted(d for d in dirs if not (here / d).is_symlink())
-        try:
-            # Empty folders (photos/, docs/) carry over too, so the car's layout matches.
-            (dest_root / rel_folder).mkdir(parents=True, exist_ok=True)
-        except OSError:
-            pass  # each file below then fails and is counted
+        dest_folder = dest_root / rel_folder
+        _guard(dest_folder, old_real)
+        if not dest_folder.is_dir():
+            try:
+                # Empty folders (photos/, docs/) carry over too, so the car's layout matches.
+                dest_folder.mkdir(parents=True, exist_ok=True)
+                count.made_dirs = True
+            except OSError:
+                pass  # each file below then fails and is counted
         for name in sorted(files):
             src = here / name
             rel = (rel_folder / name).as_posix()
             if src.is_symlink() or not src.is_file():
+                count.skipped += 1
                 notes.append(f"Skipped {src_root.name}/{rel}: it is not a regular file.")
                 continue
             count.old_files += 1
-            dest = dest_root / rel_folder / name
+            dest = dest_folder / name
             try:
                 if dest.exists() or dest.is_symlink():
                     if _same(src, dest):
@@ -210,6 +255,7 @@ def _copy_vehicle(src_root: Path, dest_root: Path, notes: list[str]) -> VehicleC
                 else:
                     _copy_new(src, dest)
                     count.copied.append(str(dest))
+                    _copy_times(src, dest, f"{src_root.name}/{rel}", notes)
             except OSError as exc:
                 count.failed.append(f"{rel} ({exc.strerror or exc})")
             if dest.is_file() and not dest.is_symlink():
@@ -217,10 +263,14 @@ def _copy_vehicle(src_root: Path, dest_root: Path, notes: list[str]) -> VehicleC
     return count
 
 
-def _copy_vehicles(old_vehicles: Path, target: Path, notes: list[str]) -> list[VehicleCount]:
+def _copy_vehicles(
+    old_vehicles: Path, target: Path, old_real: Path, notes: list[str]
+) -> tuple[list[VehicleCount], int]:
     counts = []
+    skipped = 0
     for entry in sorted(old_vehicles.iterdir()):
         if entry.is_symlink():
+            skipped += 1
             notes.append(f"Skipped {home.VEHICLES_DIR}/{entry.name}: it is a link, not a folder.")
         elif entry.is_dir():
             dest = home.vehicles_dir(target) / entry.name
@@ -230,44 +280,60 @@ def _copy_vehicles(old_vehicles: Path, target: Path, notes: list[str]) -> list[V
                     f"{dest} exists and is not a folder, so vehicle {entry.name!r} can't be copied there.",
                     f"Move {dest} aside, then run `autodiag migrate` again.",
                 )
-            counts.append(_copy_vehicle(entry, dest, notes))
+            counts.append(_copy_vehicle(entry, dest, old_real, notes))
             if not home.is_vehicle_name(entry.name):
                 notes.append(
                     f"{home.VEHICLES_DIR}/{entry.name} is not a valid vehicle name, so autodiag commands won't list "
                     "it. Rename it to lowercase letters, digits and hyphens, like 2014-honda-accord."
                 )
         elif entry.name not in OLD_PLACEHOLDERS:
+            skipped += 1
             notes.append(f"Skipped {home.VEHICLES_DIR}/{entry.name}: it is a file, not a vehicle folder.")
-    return counts
+    return counts, skipped
 
 
 def _table(counts: list[VehicleCount]) -> list[str]:
     if not counts:
         return ["No vehicles in the old checkout."]
-    rows = [("vehicle", "old", "in data home", "copied now")]
-    rows += [(c.name, str(c.old_files), str(c.in_home), str(len(c.copied))) for c in counts]
-    widths = [max(len(r[i]) for r in rows) for i in range(4)]
+    rows = [("vehicle", "old", "in data home", "copied now", "differ")]
+    rows += [(c.name, str(c.old_files), str(c.in_home), str(len(c.copied)), str(len(c.differ))) for c in counts]
+    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     return [
         "  ".join(cell.ljust(w) if i == 0 else cell.rjust(w) for i, (cell, w) in enumerate(zip(r, widths, strict=True)))
         for r in rows
     ]
 
 
+def _old_vehicles_env_note(old_vehicles: Path, notes: list[str]) -> None:
+    raw = os.environ.get("CAR_DIAG_VEHICLES", "").strip()
+    if raw and Path(raw).expanduser().resolve() != old_vehicles.resolve():
+        notes.append(
+            "CAR_DIAG_VEHICLES points somewhere other than this checkout's cars folder, so the cars there were not "
+            "copied. Rerun migrate on a checkout whose cars folder holds them."
+        )
+
+
 def _run(ns: argparse.Namespace) -> Result:
     old = home.as_home(ns.old_checkout)
     target = home.home_dir()
     old_vehicles = _check_old(old, target)
+    old_real = old.resolve()
     init.check_target(target)
 
     notes: list[str] = []
     voice = _read_old_settings(old, notes)
-    written, _ = init.set_up(target)
-    voice_summary = _write_config(target, voice, written, notes)
-    counts = _copy_vehicles(old_vehicles, target, notes)
+    _old_vehicles_env_note(old_vehicles, notes)
+    written, set_up_changed = init.set_up(target)
+    counts, skipped_top = _copy_vehicles(old_vehicles, target, old_real, notes)
     written += [path for c in counts for path in c.copied]
+    try:
+        voice_summary = _write_config(target, voice, written, notes)
+    except DataError as err:
+        voice_summary = "not carried over (config.toml could not be read or written)"
+        notes.append(f"{err.cause} {err.fix}")
     env_vars = _env_vars()
 
-    short = [c for c in counts if c.in_home != c.old_files]
+    short = [c for c in counts if c.in_home != c.old_files or c.failed]
     if short:
         detail = "; ".join(
             f"{c.name}: {c.old_files} in the old checkout, {c.in_home} in the data home"
@@ -287,9 +353,19 @@ def _run(ns: argparse.Namespace) -> Result:
             )
 
     total = sum(c.old_files for c in counts)
-    lines = [f"Data home: {target}", f"Old checkout: {old} (read only, not changed)", "", *_table(counts), ""]
-    lines.append(f"All {total} files from the old checkout are in the data home.")
-    if not any(c.copied for c in counts) and not written:
+    copied = sum(len(c.copied) for c in counts)
+    differ = sum(len(c.differ) for c in counts)
+    skipped = skipped_top + sum(c.skipped for c in counts)
+    summary = f"{total} files from the old checkout are in the data home: {copied} copied now, " + (
+        f"{total - copied - differ} already there."
+        if not differ
+        else f"{total - copied - differ} already there, {differ} kept the data home's different copy."
+    )
+    lines = [f"Data home: {target}", f"Old checkout: {old} (read only, not changed)", "", *_table(counts), "", summary]
+    if skipped:
+        lines.append(f"{skipped} link(s) or special file(s) were not copied; the notes below name them.")
+    changed = bool(written) or set_up_changed or any(c.made_dirs for c in counts)
+    if not changed:
         lines.append("Already migrated; nothing changed.")
     lines.append(f"Settings: {voice_summary}.")
     if env_vars:
@@ -305,7 +381,7 @@ def _run(ns: argparse.Namespace) -> Result:
             "home": str(target),
             "old_checkout": str(old),
             "counts": [c.to_dict() for c in counts],
-            "counts_match": True,
+            "changed": changed,
             "voice": voice_summary,
             "env_vars": env_vars,
             "notes": notes,
@@ -319,7 +395,7 @@ COMMAND = Command(
     name="migrate",
     summary="Copy cars and settings from an old car-diag checkout into the data home. Safe to run again.",
     run=_run,
-    result_keys=("home", "old_checkout", "counts", "counts_match", "voice", "env_vars", "notes"),
+    result_keys=("home", "old_checkout", "counts", "changed", "voice", "env_vars", "notes"),
     add_arguments=_add_arguments,
     example_argv=("car-diag",),
     error_argv=("/dev/null",),

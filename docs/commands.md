@@ -62,4 +62,4 @@ Arguments:
 
 - `old_checkout` (positional, required): the car-diag checkout folder, the one that holds vehicles/.
 
-Result keys: `command`, `format`, `files`, `home`, `old_checkout`, `counts`, `counts_match`, `voice`, `env_vars`, `notes`.
+Result keys: `command`, `format`, `files`, `home`, `old_checkout`, `counts`, `changed`, `voice`, `env_vars`, `notes`.
