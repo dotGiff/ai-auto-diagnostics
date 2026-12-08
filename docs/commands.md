@@ -36,6 +36,32 @@ Arguments:
 
 Result keys: `command`, `format`, `files`, `commands`.
 
+## `autodiag cue`
+
+Speak a cue for a hands-on step (and print it as a CUE line), optionally after waiting on a log.
+
+```
+autodiag cue [<text>] [--stats] [--when <GLOB>] [--active] [--until <COND>] [--timeout <S>] [--delay <S>] [--for <S>] [--then <then>] [--confirm <COND>] [--repeat <S>] [--poll <S>] [--vehicle <NAME>] [--json]
+```
+
+Arguments:
+
+- `text` (positional, optional): what to say.
+- `--stats` (option, optional): say a summary of the newest (key-on) scan (read-only).
+- `--when` (option, optional): wait until a file matching GLOB (in the vehicle folder) exists.
+- `--active` (option, optional): ...and was written in the last 15 s.
+- `--until` (option, optional): ...and its last row meets COND. Default: `[]`.
+- `--timeout` (option, optional): give up after S seconds. Default: `0`.
+- `--delay` (option, optional): then wait S more seconds. Default: `0`.
+- `--for` (option, optional): count down S seconds. Default: `0`.
+- `--then` (option, optional): say this at the end.
+- `--confirm` (option, optional): repeat TEXT until COND. Default: `[]`.
+- `--repeat` (option, optional): seconds between repeats (--confirm). Default: `10`.
+- `--poll` (option, optional): seconds between file checks. Default: `0.5`.
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+
+Result keys: `command`, `format`, `files`, `cues`.
+
 ## `autodiag init`
 
 Create the data home (~/autodiag, or AUTODIAG_HOME). Safe to run again.

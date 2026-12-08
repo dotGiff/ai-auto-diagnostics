@@ -18,6 +18,7 @@ command prints `{error, cause, fix}` (stdout with `--json`, stderr otherwise) an
 ## Commands
 
 - `autodiag commands [<name>]`: List every command with its arguments and result keys. Result keys: command, format, files, commands.
+- `autodiag cue [<text>] [--stats] [--when <GLOB>] [--active] [--until <COND>] [--timeout <S>] [--delay <S>] [--for <S>] [--then <then>] [--confirm <COND>] [--repeat <S>] [--poll <S>] [--vehicle <NAME>]`: Speak a cue for a hands-on step (and print it as a CUE line), optionally after waiting on a log. Result keys: command, format, files, cues.
 - `autodiag init [<path>]`: Create the data home (~/autodiag, or AUTODIAG_HOME). Safe to run again. Result keys: command, format, files, home, data_format, already_set_up, env_line, plugin_install.
 - `autodiag migrate <old_checkout>`: Copy cars and settings from an old car-diag checkout into the data home. Safe to run again. Result keys: command, format, files, home, old_checkout, counts, changed, voice, env_vars, notes.
 - `autodiag ports [--port <port>]`: List serial ports and which look like an OBD adapter. Never opens a port. Result keys: command, format, files, port_setting, candidates, ports.
