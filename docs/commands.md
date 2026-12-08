@@ -22,6 +22,23 @@ Every command takes `--help` and `--json`. Text is the default output; `--json` 
 | 4 | data home or file format |
 | 5 | refused by the read-only guard |
 
+## `autodiag cat-temp`
+
+Check whether the two catalyst temps are one shared PCM value (read-only capture).
+
+```
+autodiag cat-temp [--rounds <rounds>] [--verdict <FILE>] [--vehicle <NAME>] [--port <port>] [--json]
+```
+
+Arguments:
+
+- `--rounds` (option, optional): rounds of 013C, 013D, 013C3D (default 3). Default: `3`.
+- `--verdict` (option, optional): read a saved capture instead (no adapter).
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
+
+Result keys: `command`, `format`, `files`, `capture`, `verdict`, `rounds`, `paired`, `singles`, `reason`.
+
 ## `autodiag commands`
 
 List every command with its arguments and result keys.
