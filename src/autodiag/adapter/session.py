@@ -1,9 +1,10 @@
 """The ELM327/STN session: open the adapter, talk to it, close it. The only code that writes to the serial port.
 
 Ported from the old repo's `obd_tool.py` (Elm, open_adapter, the reply checks). Every write goes through the guard:
-`cmd` takes generic OBD-II (`guard.blocked`), `link_cmd` takes what a module link may send (`guard.link_blocked`;
-the link checks `guard.module_blocked` for each request first), and `clear_codes` sends mode 04 only with a
-`guard.ClearPermit`. The session holds the port lock (`adapter/lock.py`) from open to close.
+`cmd` takes generic OBD-II (`guard.blocked`), `link_cmd` the adapter commands a module link may send for a profile
+(`guard.link_blocked`), `link_request` a make profile's named read to the module the header points at
+(`guard.module_blocked`), and `clear_codes` sends mode 04 only after it reads key on, engine off itself and
+`guard.clear_permit` passes. The session holds the port lock (`adapter/lock.py`) from open to close.
 """
 
 from __future__ import annotations
@@ -25,6 +26,10 @@ WAKE_S = 0.2  # after the wake-up CRs, before ATI
 # protocol. A session that needs the ECU sends 0100 with this long wait first.
 SESSION_START_WAIT = 10.0
 SESSION_START_REQUEST = "0100"
+RESETS = ("ATZ", "ATWS", "ATD")  # put the adapter's header back to its default
+# A wake-up ATI can come back as garbage after whatever the adapter had half-read; ask twice. (The old repo sent bare
+# CRs first, but a bare CR makes an ELM repeat its last command, which could have been 04.)
+WAKE_TRIES = 2
 
 
 def open_serial(port: str, baud: int):
@@ -38,6 +43,7 @@ class Elm:
 
     def __init__(self, s, port: str, baud: int, lock: PortLock | None = None) -> None:
         self.s, self.port, self.baud, self.lock = s, port, baud, lock
+        self.header: str | None = None  # the ATSH a module link set; None = the adapter's default
 
     def _write(self, c: str, wait: float) -> list[str]:
         """Send one command and read its reply lines. Private: every caller checks the guard first."""
@@ -56,24 +62,52 @@ class Elm:
         why = guard.blocked(c)
         if why:
             raise guard.Refused(f"Refused {c!r}: {why}. Nothing was sent.")
-        return self._write(guard.normalize(c), wait)
+        n = guard.normalize(c)
+        if n in RESETS:
+            self.header = None
+        return self._write(n, wait)
 
-    def link_cmd(self, c: str, wait: float = 2.0) -> list[str]:
-        """Send one module-link command exactly as given (LINK_CMDS). A request must pass guard.module_blocked
-        first; the link that composes it does that check."""
-        why = guard.link_blocked(c)
+    def link_cmd(self, c: str, profile: guard.MakeProfile | None, wait: float = 2.0) -> list[str]:
+        """Send one module-link adapter command (header, receive filter, headers on/off, bus switch) exactly as
+        given. ATSH and ATCRA may only name module IDs in `profile`."""
+        why = guard.link_blocked(c, profile)
         if why:
             raise guard.Refused(f"Refused: {why}. Nothing was sent.")
-        return self._write(c, wait)
+        reply = self._write(c, wait)
+        if c.startswith("ATSH "):
+            self.header = c.split(" ", 1)[1]
+        return reply
 
-    def clear_codes(self, permit: guard.ClearPermit, wait: float = 15.0) -> list[str]:
-        """Send mode 04 (clear codes). Only with a permit from guard.clear_permit."""
-        if not isinstance(permit, guard.ClearPermit) or not permit.valid():
-            raise guard.Refused(
-                "Refused mode 04: no clear permit. Nothing was sent.",
-                "Clear codes only through the clear command, which runs its checks first.",
-            )
-        return self._write(guard.CLEAR_REQUEST, wait)
+    def link_request(
+        self, profile: guard.MakeProfile | None, bus: str, request_id: str, request: str, wait: float = 2.0
+    ) -> list[str]:
+        """Send a make profile's named read to module `request_id` on `bus`. The header must already point at that
+        module (link_cmd ATSH), so the read can't go anywhere else."""
+        why = guard.module_blocked(profile, bus, request_id, request)
+        if why is None and guard.LINK_CMDS.fullmatch(request) is None:
+            why = f"request {request!r} is not written the way the module link sends it"
+        if why is None and self.header != guard.norm(request_id):
+            why = f"the header is {self.header or 'not set'}, not module {guard.norm(request_id)}"
+        if why:
+            raise guard.Refused(f"Refused {request!r}: {why}. Nothing was sent.")
+        return self._write(request, wait)
+
+    def clear_codes(
+        self, confirmed: bool, saved_scan: Path | None, scan_dir: Path, wait: float = 15.0
+    ) -> tuple[guard.ClearPermit, list[str]]:
+        """Clear codes (mode 04): read 0100, battery voltage and RPM in this session, check them with
+        guard.clear_permit, and only then send 04 (headers on). Returns the permit (with the readings) and the 04
+        reply."""
+        if not confirmed:  # refuse before talking to the car at all
+            guard.clear_permit(False, saved_scan, scan_dir, False, None, None)
+        self.cmd("ATH0")  # readings parse without headers
+        ecu = bool(hexbytes(self.cmd(SESSION_START_REQUEST, wait=SESSION_START_WAIT)))
+        volts = parse_volts(self.cmd("ATRV"))
+        rpm_b = hexbytes(self.cmd("010C", wait=3))
+        rpm = (256 * rpm_b[2] + rpm_b[3]) / 4 if len(rpm_b) >= 4 and rpm_b[:2] == [0x41, 0x0C] else None
+        permit = guard.clear_permit(confirmed, saved_scan, scan_dir, ecu, rpm, volts)
+        self.cmd("ATH1")  # the 04 reply per ECU, as the old clear read it; headers stay on for the caller's check
+        return permit, self._write(guard.CLEAR_REQUEST, wait)
 
     def more(self, wait: float = 1.0) -> list[str]:
         """Reply lines still arriving after cmd() returned (a module's late answer after 7F xx 78); [] if none."""
@@ -115,6 +149,7 @@ def open_adapter(setting: str, lock_path: Path, start_ecu: bool = False) -> Elm:
     if not ports:
         raise AdapterError("no_port", "No OBD adapter port found.", no_port_help())
     lock = PortLock(lock_path).acquire()
+    e = None
     try:
         errors: list[tuple[str, Exception]] = []
         for port in ports:
@@ -126,10 +161,8 @@ def open_adapter(setting: str, lock_path: Path, start_ecu: bool = False) -> Elm:
                     break
                 e = Elm(s, port, baud, lock)
                 try:
-                    s.write(b"\r\r")
                     time.sleep(WAKE_S)
-                    r = e.cmd("ATI", wait=1.5)
-                    if any("ELM" in ln or "STN" in ln for ln in r):
+                    if any(_is_elm(e.cmd("ATI", wait=1.5)) for _ in range(WAKE_TRIES)):
                         for c in INIT_CMDS:
                             e.cmd(c, wait=3)
                         if start_ecu:
@@ -137,8 +170,10 @@ def open_adapter(setting: str, lock_path: Path, start_ecu: bool = False) -> Elm:
                         return e
                 except (OSError, serial.SerialException):  # unplugged / re-enumerated mid-probe
                     e._close_port()
+                    e = None
                     break
                 e._close_port()
+                e = None
         if errors:
             cause, fix, _ = open_error_help(*errors[0])
             raise AdapterError("port_unavailable", cause, fix)
@@ -148,8 +183,38 @@ def open_adapter(setting: str, lock_path: Path, start_ecu: bool = False) -> Elm:
             "Check the adapter's plug is in the car's OBD port, or unplug and replug it, then retry.",
         )
     except BaseException:
+        if e is not None:
+            e._close_port()
         lock.release()
         raise
+
+
+def _is_elm(reply: list[str]) -> bool:
+    return any("ELM" in ln or "STN" in ln for ln in reply)
+
+
+def hexbytes(lines: list[str]) -> list[int]:
+    """Join ELM reply lines into a list of bytes, skipping status text. (Old repo's obd_tool.hexbytes.)"""
+    out: list[int] = []
+    for ln in lines:
+        if any(w in ln for w in ("SEARCHING", "NO DATA", "ERROR", "STOPPED", "UNABLE", "?")):
+            continue
+        ln = ln.split(":", 1)[-1] if ":" in ln and len(ln.split(":")[0]) <= 2 else ln
+        try:
+            out += [int(x, 16) for x in ln.split()]
+        except ValueError:
+            pass
+    return out
+
+
+def parse_volts(lines: list[str]) -> float | None:
+    """`12.4V` -> 12.4. (Old repo's obd_tool.parse_volts.)"""
+    for ln in lines:
+        try:
+            return float(ln.upper().rstrip("V"))
+        except ValueError:
+            continue
+    return None
 
 
 # ------------------------------------------------------------------------------------------- reply checks

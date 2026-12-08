@@ -67,8 +67,11 @@ class PortLock:
                 "Check the data home's permissions.",
             ) from exc
         if not _try_lock(f):
-            f.seek(0)
-            holder = f.read().strip() or "unknown"
+            try:
+                f.seek(0)
+                holder = f.read().strip() or "unknown"
+            except OSError:  # Windows: the holder's locked byte can't be read
+                holder = "unknown"
             f.close()
             raise AdapterError(
                 "port_busy",

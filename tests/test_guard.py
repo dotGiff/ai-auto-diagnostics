@@ -3,9 +3,10 @@
 Ported from the old repo: `tests/test_obd_tool.py` RawGuardAllowList (#38) and `tests/test_make_profile.py`
 CoreBlocklist, Guard, RawUnchanged and the validate() cases of ReviewRound1-3 (#78). Changes: imports and names
 (`obd_tool.blocked` -> `guard.blocked`, `mp.guard` -> `guard.module_blocked`, `ModuleLink._send` ->
-`Elm.link_cmd`), and FORD is a test profile with the same PCM IDs, DIDs, services and buses (the real Ford profile
-moves in slice 4). The rest is new for slice 3: a make profile can't add a mode, the guard's lists can't be changed
-at run time, every write the session makes is checked, and clearing codes needs a permit.
+`Elm.link_cmd(c, profile)`, with requests now sent by `Elm.link_request`), and FORD is a test profile with
+the same PCM IDs, DIDs, services and buses (the real Ford profile moves in slice 4). The rest is new for slice 3:
+a make profile can't add a mode, the guard's lists can't be changed at run time, every write the session makes is
+checked, and clearing codes needs a permit and the session's own readings.
 """
 
 import dataclasses
@@ -311,14 +312,94 @@ class TestLinkSend:
         e = Elm(s, "fake", 38400)
         for c in ["STP\r53", "ATH1\n", "22\x001E1C"]:
             with pytest.raises(guard.Refused):
-                e.link_cmd(c)
+                e.link_cmd(c, FORD)
         assert s.written == []
 
     def test_link_allow_list(self):
-        for c in ["ATH1", "ATH0", "ATSH 7E0", "ATCRA 7E8", "ATCRA", "ATTP 6", "STP 33", "STP 53", "STPR", "22 1E1C"]:
-            assert guard.link_blocked(c) is None, c
+        for c in [
+            "ATH1",
+            "ATH0",
+            "ATSH 7E0",
+            "ATSH 726",
+            "ATSH 7DF",
+            "ATCRA 7E8",
+            "ATCRA",
+            "ATTP 6",
+            "STP 33",
+            "STP 53",
+            "STPR",
+        ]:
+            assert guard.link_blocked(c, FORD) is None, c
         for c in ["ATCAF0", "STPX D:04", "STP 51", "STMA", "ATMA", "ATSH7E0", "ATSH 18DA10F1", "ATTP 1", "stp 53"]:
-            assert guard.link_blocked(c) is not None, c
+            assert guard.link_blocked(c, FORD) is not None, c
+
+    @pytest.mark.parametrize("c", ["04", "14", "1101", "2E 1E1C 00", "27 01", "31 01 FF00", "22 1E1C", "3E00"])
+    def test_link_cmd_refuses_every_request(self, c):
+        """Requests go through link_request and the module guard, never link_cmd."""
+        s = FakeSerial()
+        with pytest.raises(guard.Refused):
+            Elm(s, "fake", 38400).link_cmd(c, FORD)
+        assert s.written == []
+
+    @pytest.mark.parametrize("c", ["ATSH 3B3", "ATSH 7E1", "ATCRA 7E0", "ATCRA 3BB"])
+    def test_header_and_filter_must_name_a_profile_module(self, c):
+        s = FakeSerial()
+        with pytest.raises(guard.Refused):
+            Elm(s, "fake", 38400).link_cmd(c, FORD)
+        assert s.written == []
+
+    def test_no_profile_no_link(self):
+        s = FakeSerial()
+        for c in ["ATH1", "ATSH 7E0", "STP 53"]:
+            assert guard.link_blocked(c, None) is not None, c
+            with pytest.raises(guard.Refused):
+                Elm(s, "fake", 38400).link_cmd(c, None)
+        assert s.written == []
+
+
+class TestLinkRequest:
+    def test_read_goes_to_the_module_the_header_names(self):
+        s = FakeSerial({"22 1E1C": ["62 1E 1C 00 50"]})
+        e = Elm(s, "fake", 38400)
+        e.link_cmd("ATSH 7E0", FORD)
+        assert e.link_request(FORD, "HS-CAN", "7E0", "22 1E1C") == ["62 1E 1C 00 50"]
+        assert s.written == ["ATSH 7E0", "22 1E1C"]
+
+    def test_refused_without_a_matching_header(self):
+        s = FakeSerial()
+        e = Elm(s, "fake", 38400)
+        with pytest.raises(guard.Refused):
+            e.link_request(FORD, "HS-CAN", "7E0", "22 1E1C")  # no ATSH yet
+        e.link_cmd("ATSH 726", FORD)
+        with pytest.raises(guard.Refused):
+            e.link_request(FORD, "HS-CAN", "7E0", "22 1E1C")  # header points at the BCM
+        assert s.written == ["ATSH 726"]
+
+    def test_reset_clears_the_header(self):
+        s = FakeSerial()
+        e = Elm(s, "fake", 38400)
+        e.link_cmd("ATSH 7E0", FORD)
+        e.cmd("ATZ")
+        with pytest.raises(guard.Refused):
+            e.link_request(FORD, "HS-CAN", "7E0", "22 1E1C")
+        assert s.written == ["ATSH 7E0", "ATZ"]
+
+    @pytest.mark.parametrize("req", ["04", "2E 1E1C 00", "22 FFFF", "1101", "19 02 FF"])
+    def test_module_guard_applies(self, req):
+        s = FakeSerial()
+        e = Elm(s, "fake", 38400)
+        e.link_cmd("ATSH 7E0", FORD)
+        with pytest.raises(guard.Refused):
+            e.link_request(FORD, "HS-CAN", "7E0", req)
+        assert s.written == ["ATSH 7E0"]
+
+    def test_no_profile_no_request(self):
+        s = FakeSerial()
+        e = Elm(s, "fake", 38400)
+        e.header = "7E0"
+        with pytest.raises(guard.Refused):
+            e.link_request(None, "HS-CAN", "7E0", "22 1E1C")
+        assert s.written == []
 
 
 # ------------------------------------------------------------------------------------------- new in slice 3
@@ -388,17 +469,16 @@ class TestSessionWritesGoThroughTheGuard:
         assert s.written == ["0100", "010004"]
 
     def test_no_write_path_outside_the_session(self):
-        """Only adapter/session.py writes to a serial port in the package."""
+        """Only adapter/session.py opens or writes to a serial port in the package."""
         from pathlib import Path
 
         import autodiag
 
         src = Path(autodiag.__file__).parent
-        writers = [
-            p.relative_to(src).as_posix()
-            for p in src.rglob("*.py")
-            if re.search(r"\.write\(\s*\(?[^)]*encode\(|\.write\(b['\"]", p.read_text(encoding="utf-8"))
-        ]
+        pat = re.compile(
+            r"serial\.Serial\(|open_serial\(|os\.write\(|\.s\.write\(|\.write\(\s*\(?[^)]*encode\(|\.write\(b['\"]"
+        )
+        writers = [p.relative_to(src).as_posix() for p in src.rglob("*.py") if pat.search(p.read_text("utf-8"))]
         assert writers == ["adapter/session.py"]
 
 
@@ -408,12 +488,16 @@ class TestClearPermit:
         p.write_text("scan\n", encoding="utf-8")
         return p
 
+    def args(self, tmp_path, **kw):
+        a = dict(
+            confirmed=True, saved_scan=self.scan(tmp_path), scan_dir=tmp_path, ecu_answered=True, rpm=0.0, volts=12.4
+        )
+        a.update(kw)
+        return a
+
     def test_all_checks_pass(self, tmp_path):
-        permit = guard.clear_permit(True, self.scan(tmp_path), True, 0.0, 12.4)
-        assert permit.valid()
-        s = FakeSerial({"04": ["44"]})
-        assert Elm(s, "fake", 38400).clear_codes(permit) == ["44"]
-        assert s.written == ["04"]
+        permit = guard.clear_permit(**self.args(tmp_path))
+        assert (permit.rpm, permit.volts) == (0.0, 12.4)
 
     @pytest.mark.parametrize(
         "kw, error",
@@ -421,33 +505,70 @@ class TestClearPermit:
             (dict(confirmed=False), "clear_not_confirmed"),
             (dict(saved_scan=None), "clear_no_saved_scan"),
             (dict(saved_scan="missing"), "clear_no_saved_scan"),
+            (dict(saved_scan="outside"), "clear_no_saved_scan"),
             (dict(ecu_answered=False), "clear_no_ecu"),
             (dict(rpm=None), "clear_unconfirmed_engine_off"),
             (dict(volts=None), "clear_unconfirmed_engine_off"),
             (dict(rpm=750.0), "clear_engine_running"),
             (dict(volts=13.0), "clear_engine_running"),
             (dict(volts=14.2), "clear_engine_running"),
+            (dict(volts=float("nan")), "clear_engine_running"),
+            (dict(rpm=float("nan")), "clear_engine_running"),
         ],
     )
     def test_refused(self, tmp_path, kw, error):
-        args = dict(confirmed=True, saved_scan=self.scan(tmp_path), ecu_answered=True, rpm=0.0, volts=12.4)
-        if kw.get("saved_scan") == "missing":
-            kw = dict(saved_scan=tmp_path / "no-scan.md")
-        args.update(kw)
+        scans = tmp_path / "scans"
+        scans.mkdir()
+        inside = scans / "scan.md"
+        inside.write_text("scan\n", encoding="utf-8")
+        special = {"missing": scans / "no-scan.md", "outside": self.scan(tmp_path)}  # outside: real, not in scans
+        if kw.get("saved_scan") in special:
+            kw = dict(saved_scan=special[kw["saved_scan"]])
+        a = dict(confirmed=True, saved_scan=inside, scan_dir=scans, ecu_answered=True, rpm=0.0, volts=12.4)
+        a.update(kw)
         with pytest.raises(GuardRefusal) as cm:
-            guard.clear_permit(**args)
+            guard.clear_permit(**a)
         assert cm.value.error == error
         assert cm.value.exit_code == ExitCode.GUARD
 
-    @pytest.mark.parametrize("permit", [None, "yes", True])
-    def test_clear_without_a_real_permit_is_refused_unsent(self, permit):
-        s = FakeSerial()
-        with pytest.raises(GuardRefusal):
-            Elm(s, "fake", 38400).clear_codes(permit)
-        assert s.written == []
 
-    def test_hand_made_permit_is_refused_unsent(self):
-        s = FakeSerial()
-        with pytest.raises(GuardRefusal):
-            Elm(s, "fake", 38400).clear_codes(guard.ClearPermit(rpm=0.0, volts=12.0, saved_scan="x"))
+CAR_OFF = {"0100": ["41 00 BE 3F A8 13"], "ATRV": ["12.4V"], "010C": ["41 0C 00 00"], "04": ["44"]}
+
+
+class TestClearCodes:
+    def run(self, tmp_path, replies, confirmed=True):
+        scan = tmp_path / "scan.md"
+        scan.write_text("scan\n", encoding="utf-8")
+        s = FakeSerial(replies)
+        return s, lambda: Elm(s, "fake", 38400).clear_codes(confirmed, scan, tmp_path, wait=0.2)
+
+    def test_sends_04_only_after_its_own_readings_pass(self, tmp_path):
+        s, clear = self.run(tmp_path, CAR_OFF)
+        permit, reply = clear()
+        assert reply == ["44"]
+        assert (permit.rpm, permit.volts) == (0.0, 12.4)
+        assert s.written == ["ATH0", "0100", "ATRV", "010C", "ATH1", "04"]
+
+    @pytest.mark.parametrize(
+        "change, error",
+        [
+            ({"010C": ["41 0C 0B B8"]}, "clear_engine_running"),  # 750 rpm
+            ({"ATRV": ["14.1V"]}, "clear_engine_running"),
+            ({"ATRV": ["?"]}, "clear_unconfirmed_engine_off"),
+            ({"010C": ["NO DATA"]}, "clear_unconfirmed_engine_off"),
+            ({"0100": ["UNABLE TO CONNECT"]}, "clear_no_ecu"),
+        ],
+    )
+    def test_refused_readings_send_nothing_that_clears(self, tmp_path, change, error):
+        s, clear = self.run(tmp_path, {**CAR_OFF, **change})
+        with pytest.raises(GuardRefusal) as cm:
+            clear()
+        assert cm.value.error == error
+        assert "04" not in s.written and "ATH1" not in s.written
+
+    def test_not_confirmed_never_talks_to_the_car(self, tmp_path):
+        s, clear = self.run(tmp_path, CAR_OFF, confirmed=False)
+        with pytest.raises(GuardRefusal) as cm:
+            clear()
+        assert cm.value.error == "clear_not_confirmed"
         assert s.written == []

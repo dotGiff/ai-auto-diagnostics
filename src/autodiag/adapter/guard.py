@@ -6,16 +6,16 @@ and it checks one of these before every write:
 
 - `blocked(cmd)`: generic OBD-II. Read-only modes (READ_MODES: 01, 02, 03, 05, 06, 07, 09, 0A) and informational
   adapter commands (ADAPTER_CMDS). Everything else is refused: 04, 22, UDS, ATCAF0, STPX, ATSH...
-- `link_blocked(cmd)`: what a module link may write (LINK_CMDS): ATH0/1, ATSH and ATCRA with a 3-digit ID, the bus
-  switches, ATTP to re-arm the receive filter, and a request. A request also needs `module_blocked` first.
+- `link_blocked(cmd, profile)`: the adapter commands a module link may write (LINK_CMDS): ATH0/1, ATSH and ATCRA
+  with a module ID from the profile, the bus switches, ATTP to re-arm the receive filter.
 - `module_blocked(profile, bus, request_id, request)`: a make profile's enhanced reads. The request ID must be in
   the profile's module table on that bus, the service one the profile enables, a 22 read exactly one DID the
   profile names for that module.
 - `validate(profile)`: a make profile can name modules, identifiers and read services from ENABLEABLE. It can never
   enable a CORE_BLOCKED service or add a mode: a profile that tries is refused when it loads (ProfileError).
-- `clear_permit(...)`: clearing codes (mode 04) is the one write to the car. The session sends it only with a
-  ClearPermit, which this module gives only after the owner said yes (`--yes`), a scan was saved, the ECU answered,
-  and RPM and battery voltage show key on, engine off.
+- `clear_permit(...)`: clearing codes (mode 04) is the one write to the car. The session sends it only after it
+  reads 0100, ATRV and 010C itself and this check passes: the owner said yes (`--yes`), a scan of the car was saved,
+  the ECU answered, and RPM and battery voltage show key on, engine off.
 
 Nothing in a make profile, a config file or an argument can widen these lists.
 """
@@ -435,6 +435,8 @@ def module_blocked(profile: MakeProfile | None, bus: str, request_id: str, reque
     key = next((k for k in map(norm, profile.services) if c.startswith(k)), None)
     if key is None:
         return f"service {sid} is not a read the {profile.make} profile names"
+    if key not in ENABLEABLE:  # only a profile that skipped validate() gets here
+        return f"service {key} is not one core allows a profile to enable"
     if len(c) != ENABLEABLE[key]:
         if key == "22" and len(c) > 6:
             return "one DID per request (this asks for more than one)"
@@ -446,13 +448,25 @@ def module_blocked(profile: MakeProfile | None, bus: str, request_id: str, reque
     return None
 
 
-def link_blocked(cmd: str) -> str | None:
-    """None if a module link may write `cmd` exactly as given; else the reason. A control character (CR, LF,
-    NUL...) would split or corrupt the command, so it is refused before anything is written."""
+def link_blocked(cmd: str, profile: MakeProfile | None) -> str | None:
+    """None if a module link may write this adapter command exactly as given; else the reason. Requests are not
+    adapter commands: they go through `module_blocked` (the session's `link_request`). A control character (CR, LF,
+    NUL...) would split or corrupt the command, so it is refused before anything is written. ATSH may only name the
+    functional header or a module request ID in the profile, ATCRA only a module response ID, so a header can't
+    point a later read at some other CAN ID."""
     if _CONTROL.search(cmd):
         return f"adapter command {cmd!r} contains a control character"
     if not LINK_CMDS.fullmatch(cmd):
         return f"adapter command {cmd!r} is not one the module link sends (LINK_CMDS allow-list)"
+    if not cmd.startswith(("AT", "ST")):
+        return f"{cmd!r} is a request, not an adapter command: send it with the module guard (link_request)"
+    if profile is None:
+        return "no make profile for this car: no module link"
+    arg = cmd.split(" ", 1)[1] if " " in cmd else ""
+    if cmd.startswith("ATSH") and arg != DEFAULT_HEADER and arg not in {m.request_id for m in profile.modules}:
+        return f"header {arg} is not a module request ID in the {profile.make} profile"
+    if cmd.startswith("ATCRA") and arg and arg not in {m.response_id for m in profile.modules}:
+        return f"receive filter {arg} is not a module response ID in the {profile.make} profile"
     return None
 
 
@@ -460,28 +474,28 @@ def link_blocked(cmd: str) -> str | None:
 CLEAR_REQUEST = "04"
 RUNNING_V = 13.0  # at the OBD port: this or more means the engine (alternator) is running; clear refuses
 
-_PERMIT_KEY = object()
-
 
 @dataclass(frozen=True)
 class ClearPermit:
-    """Proof that every clear-codes check passed. Only `clear_permit` makes a valid one."""
+    """Every clear-codes check passed, with the readings that showed it."""
 
     rpm: float
     volts: float
     saved_scan: str
-    _key: object = None
-
-    def valid(self) -> bool:
-        return self._key is _PERMIT_KEY
 
 
 def clear_permit(
-    confirmed: bool, saved_scan: Path | None, ecu_answered: bool, rpm: float | None, volts: float | None
+    confirmed: bool,
+    saved_scan: Path | None,
+    scan_dir: Path,
+    ecu_answered: bool,
+    rpm: float | None,
+    volts: float | None,
 ) -> ClearPermit:
     """A ClearPermit, or a GuardRefusal naming the check that failed. Checks, in order: the owner's yes
-    (`--yes`), a scan saved first, the ECU answered 0100 (key on), RPM and voltage readable, engine off
-    (RPM 0 and voltage under RUNNING_V)."""
+    (`--yes`), a scan of this car saved first (a file under `scan_dir`), the ECU answered 0100 (key on), RPM and
+    voltage readable, engine off (RPM 0 and voltage under RUNNING_V). The session takes the readings itself, right
+    before it sends 04 (`Elm.clear_codes`)."""
     if not confirmed:
         raise GuardRefusal(
             "clear_not_confirmed",
@@ -489,11 +503,12 @@ def clear_permit(
             "will see 'monitors incomplete').",
             "Only with the owner's explicit approval, key on, engine off: rerun with --yes.",
         )
-    if saved_scan is None or not Path(saved_scan).is_file():
+    scan = Path(saved_scan).resolve() if saved_scan is not None else None
+    if scan is None or not scan.is_file() or not scan.is_relative_to(Path(scan_dir).resolve()):
         raise GuardRefusal(
             "clear_no_saved_scan",
             "No saved scan for this car, so clearing would erase codes nobody has recorded.",
-            "Run a scan first and keep its file, then clear.",
+            "Run a scan of this car first and keep its file, then clear.",
         )
     if not ecu_answered:
         raise GuardRefusal(
@@ -505,11 +520,11 @@ def clear_permit(
             "Couldn't read RPM or voltage, so can't confirm the engine is off.",
             "Check the adapter is seated, key on and engine off, then retry.",
         )
-    if rpm != 0 or volts >= RUNNING_V:
+    if rpm != 0 or not volts < RUNNING_V:  # `not <` so a NaN reading refuses too
         raise GuardRefusal(
             "clear_engine_running",
             f"The engine appears to be running (RPM {rpm:g}, battery {volts:g} V; running is RPM > 0 or "
             f"voltage >= {RUNNING_V:g} V).",
             "Turn the engine off, leave the key on, and retry.",
         )
-    return ClearPermit(rpm=rpm, volts=volts, saved_scan=str(saved_scan), _key=_PERMIT_KEY)
+    return ClearPermit(rpm=rpm, volts=volts, saved_scan=str(scan))

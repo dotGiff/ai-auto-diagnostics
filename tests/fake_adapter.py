@@ -37,9 +37,9 @@ class FakeSerial:
         while b"\r" in self._in:
             line, self._in = self._in.split(b"\r", 1)
             c = line.decode()
+            self.written.append(c)  # an empty line too: a bare CR makes a real ELM repeat its last command
             if not c:
                 continue
-            self.written.append(c)
             reply = self.replies.get(c, ["OK"])
             self._out += ("\r".join(reply) + "\r\r>").encode()
         return len(data)
