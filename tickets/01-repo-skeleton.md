@@ -1,0 +1,17 @@
+id: 1
+title: Repo skeleton, CI, personal-data and harness-word checks
+release: 0.1
+status: built locally; CI runs after the first push
+depends_on: none
+
+## Scope
+- `pyproject.toml`: install name `ai-auto-diagnostics`, import and command `autodiag`, src layout, Python 3.11+.
+- MIT `LICENSE`, `src/autodiag/cli.py` stub.
+- GitHub Actions CI: macOS and Linux required, Windows non-blocking.
+- `scripts/check_personal_data.py`: full VIN not on the fake allow-list, email outside the allow-list, lat/long
+  pairs. Working tree on every push; `--history` for the pre-public gate.
+- `scripts/check_harness_words.py`: `CLAUDE.md`, `.claude/`, Claude-only tool names or "Claude Doc" in `skills/` or
+  `templates/AGENTS.md`. `.claude-plugin/` and `templates/CLAUDE.md` exempt.
+
+## Done when
+CI green on an empty package; the checks fail on a planted VIN and a planted `CLAUDE.md` mention.
