@@ -1,0 +1,345 @@
+"""The module link: talk to one module through the adapter with a make profile, and always put the adapter back.
+
+Ported from the old make_profile.py (issue #78). The profile interface, `validate` and the allow-lists live in
+`autodiag.adapter.guard`; every byte this module writes goes through `Elm.link_cmd` (adapter commands) or
+`Elm.link_request` (a profile's named read), which check the guard before anything is sent.
+
+Replies: 7F <sid> 31 = "not supported on this car", 7F <sid> 78 = busy (keep listening), silence = "no answer",
+a cut-short or mismatched reply = "unreadable". None of them is ever a value of zero.
+
+#101: restore() sends ATCRA, then ATTP <protocol> on the default bus. A bare ATCRA leaves the OBDLink's CAN
+filter open ("re-armed only when ATSP, ATTP or STP is issued", OBDLink FRPM rev. F p. 13), so every module's
+broadcast frames flood the next request's reply and enhanced and drive logs lose rows.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from autodiag import home
+from autodiag import scan_data as sd
+from autodiag.adapter import guard
+from autodiag.adapter.guard import BUS_CMDS, DEFAULT_HEADER, Module, Refused, module_blocked, norm
+
+PENDING_WAIT = 5.0  # seconds to keep listening after 7F xx 78 (UDS P2* extended timing)
+SUPPORT_FILE = "module_support.json"  # per vehicle: which identifiers answered, with the date checked
+UNAVAILABLE = "not available on this adapter or firmware"
+
+STATUS_TEXT = {
+    "ok": "answered",
+    "not_supported": "not supported on this car (7F 31)",
+    "service_not_supported": "service not supported by this module (7F 11/12)",
+    "refused": "refused by the module (negative reply)",
+    "no_answer": "no answer",
+    "unreadable": "reply unreadable (cut short or not what was asked)",
+}
+
+
+class LinkError(RuntimeError):
+    """An adapter setup step (ATH1, ATSH, ATCRA, a bus switch) didn't answer as expected: nothing was asked."""
+
+
+class BusError(LinkError):
+    """A bus switch the adapter didn't accept. unavailable: the enter command answered "?" (the adapter or its
+    firmware doesn't have that bus); bus: the bus it tried to enter (None when leaving failed)."""
+
+    def __init__(self, msg, bus=None, unavailable=False):
+        super().__init__(msg)
+        self.bus, self.unavailable = bus, unavailable
+
+
+# ----------------------------------------------------------------------------------------------- replies
+@dataclass
+class Reply:
+    status: str  # ok | not_supported | service_not_supported | refused | no_answer | unreadable
+    data: list = field(default_factory=list)  # positive reply bytes after the service byte (22: after the DID)
+    nrc: int = None
+    lines: list = field(default_factory=list)
+
+
+def _pending(msg):
+    return len(msg) >= 3 and msg[0] == 0x7F and msg[2] == 0x78
+
+
+def classify(lines, module, request):
+    """Reply lines (ATH1) for one request -> Reply. Only frames from the module's response ID count."""
+    c = norm(request)
+    sid = int(c[:2], 16)
+    msgs = sd.ecu_messages(lines).get(module.response_id, [])
+    finals = [m for m in msgs if not _pending(m)]
+    if not finals:
+        return Reply("no_answer", lines=list(lines))
+    if sd._short_can([ln for ln in lines if ln.split()[:1] == [module.response_id]]):
+        return Reply("unreadable", lines=list(lines))
+    m = finals[-1]
+    if len(m) >= 3 and m[0] == 0x7F and m[1] == sid:
+        st = {0x31: "not_supported", 0x11: "service_not_supported", 0x12: "service_not_supported"}
+        return Reply(st.get(m[2], "refused"), nrc=m[2], lines=list(lines))
+    if not m or m[0] != sid + 0x40:
+        return Reply("unreadable", lines=list(lines))
+    # The positive reply echoes what was asked: 22 -> the DID, 19 01/19 02 -> the sub-function, 3E 00 -> 00.
+    # Anything else (e.g. 59 04 for a 19 02 request) is an answer to another question: unreadable, never ok.
+    echo = bytes.fromhex(c[2:6]) if c[:2] == "22" else bytes.fromhex(c[2:4]) if c[:2] in ("19", "3E") else b""
+    if bytes(m[1 : 1 + len(echo)]) != echo:
+        return Reply("unreadable", lines=list(lines))
+    skip = len(echo) if c[:2] == "22" else 0  # data: 22 after the DID; 19/3E after the service byte (as before)
+    return Reply("ok", data=list(m[1 + skip :]), lines=list(lines))
+
+
+# ----------------------------------------------------------------------------------------------- transport
+class ModuleLink:
+    """Talk to one module at a time through the adapter, and always put the adapter back.
+
+        with ModuleLink(elm, profile) as link:
+            reply = link.request(profile.module("ENG"), "22 ABCD")   # one DID from the profile
+
+    elm: an adapter.session.Elm (or a fake with link_cmd and link_request), optionally more(wait) -> [lines] for a
+    reply still coming after 7F xx 78. Per module it sends ATH1 (once), ATSH <request ID>, ATCRA <response ID>; the
+    adapter's automatic ISO-TP flow control then goes to response ID - 8 (OBDLink FRPM section 12). On a module
+    on another bus it first sends that bus's `enter` commands. On exit (normal, error, Ctrl-C) it sends ATCRA,
+    ATSH 7DF, ATH0 and, if it switched, the bus's `leave` + `confirm`. `restored` is True only when all of that
+    went through (each restore command answered OK, the bus confirm answered as expected).
+
+    A caller that shares the adapter with its own setup (obd_log runs with ATH1 on) must re-send that setup
+    after the link closes: restore leaves headers off, the receive filter reset and re-armed, and header 7DF."""
+
+    def __init__(self, elm, profile, wait=2.0):
+        self.elm, self.profile, self.wait = elm, guard.validate(profile), wait
+        self.default = profile.default_bus()
+        self._bus, self._target, self._h1 = self.default, None, False
+        self.restored = None
+        self.restore_problems = []
+        self.entered = []  # extra buses this link switched to (restore then leaves and confirms the default)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.restore()
+        return False
+
+    def _send(self, cmd):
+        """The one place this link writes an adapter command. The session checks it with guard.link_blocked
+        (control characters, the LINK_CMDS allow-list, module IDs from this profile) before anything is written."""
+        return self.elm.link_cmd(cmd, self.profile, wait=self.wait)
+
+    @staticmethod
+    def _core(cmd):
+        """Core's own string for a profile's bus command (validated to be exactly one of BUS_CMDS)."""
+        return BUS_CMDS[BUS_CMDS.index(cmd)]
+
+    def _switch(self, bus):
+        if bus.name == self._bus.name:
+            return
+        self._target = None
+        if not self._bus.default:
+            self._leave()
+        if not bus.default:
+            changed = False  # has any enter command taken effect (or might it have)?
+            for c in bus.enter:
+                cmd = self._core(c)
+                try:
+                    r = self._send(cmd)
+                except BaseException:
+                    self._mark(bus)  # sent, reply unknown: it may have switched, so restore must leave it
+                    raise
+                if any(ln.strip().upper() == "OK" for ln in r):
+                    changed = True
+                    self._mark(bus)
+                    continue
+                if any(ln.strip() == "?" for ln in r) and not changed:
+                    # the adapter rejected the command: it never left the default bus, so there is nothing to
+                    # leave (a plain ELM327 answers ? to STP 33 / STPR as well: sending them would be a false
+                    # "not restored")
+                    raise BusError(f"{bus.name} {UNAVAILABLE} ({cmd} answered ?)", bus=bus.name, unavailable=True)
+                self._mark(bus)  # an unexpected reply: state unknown, leave it to be safe
+                raise BusError(
+                    f"{bus.name}: couldn't switch ({cmd}: expected OK, got {' | '.join(r) if r else 'no reply'})",
+                    bus=bus.name,
+                )
+            if bus.enter_confirm:
+                cmd, want = self._core(bus.enter_confirm[0]), str(bus.enter_confirm[1])
+                why = self._step(cmd, want)
+                if why:  # switched on paper only: nothing heard there would mean anything
+                    raise BusError(
+                        f"{bus.name} switch not confirmed ({why}): treated as not available, its modules unknown",
+                        bus=bus.name,
+                        unavailable=True,
+                    )
+
+    def _mark(self, bus):
+        """From here on the adapter is (or may be) on `bus`: restore must leave it and confirm the default."""
+        self._bus = bus
+        if bus.name not in self.entered:
+            self.entered.append(bus.name)
+
+    def _leave_steps(self):
+        steps = [(self._core(c), "OK") for c in self._bus.leave]
+        if self._bus.confirm:
+            steps.append((self._core(self._bus.confirm[0]), str(self._bus.confirm[1])))
+        return steps
+
+    def _step(self, cmd, want):
+        """Send one adapter command; None when its reply has the expected line, else what went wrong."""
+        r = self._send(cmd)
+        if any(ln.strip().upper() == want for ln in r):
+            return None
+        return f"{cmd}: expected {want}, got {' | '.join(r) if r else 'no reply'}"
+
+    def _leave(self):
+        for cmd, want in self._leave_steps():
+            why = self._step(cmd, want)
+            if why:
+                raise BusError(f"couldn't get back to {self.default.name}: {why}")
+        self._bus = self.default
+
+    def request(self, module, request):
+        """Send one guarded request to `module` (the profile's own Module, or its name) -> Reply. Every request is
+        resolved through the profile by name; an unknown name or a Module that differs from the profile's entry
+        (another response ID, bus or request ID) raises Refused before anything is written."""
+        name = module.name if isinstance(module, Module) else module
+        mod = self.profile.module(name) if isinstance(name, str) else None
+        if mod is None:
+            raise Refused(f"module {name} is not in the {self.profile.make} profile")
+        if isinstance(module, Module) and module != mod:
+            # Only the profile's own entry: a caller's copy with another response ID, bus or request ID
+            # would steer ATCRA / flow control or the bus switch outside what validate() checked.
+            raise Refused(
+                f"module {name} doesn't match the {self.profile.make} profile's entry "
+                "(pass the profile's own Module or its name)"
+            )
+        why = module_blocked(self.profile, mod.bus, mod.request_id, request)
+        if why:
+            raise Refused(f"Refused {request!r}: {why}. Nothing was sent.")
+        self._switch(self.profile.bus(mod.bus))
+        if self._target != mod:  # keyed on the resolved entry, not just its name
+            self._target = None  # until every setup step answered OK
+            steps = ([] if self._h1 else [("ATH1", "OK")]) + [
+                (f"ATSH {mod.request_id}", "OK"),
+                (f"ATCRA {mod.response_id}", "OK"),
+            ]
+            for cmd, want in steps:
+                why = self._step(cmd, want)
+                if why:
+                    raise LinkError(f"adapter setup for the {mod.name} failed ({why}); nothing was asked")
+                if cmd == "ATH1":
+                    self._h1 = True
+            self._target = mod
+        c = norm(request)
+        lines = self.elm.link_request(self.profile, mod.bus, mod.request_id, f"{c[:2]} {c[2:]}".strip(), wait=self.wait)
+        rep = classify(lines, mod, c)
+        msgs = sd.ecu_messages(lines).get(mod.response_id, [])
+        if rep.status == "no_answer" and msgs and all(_pending(m) for m in msgs):  # busy: keep listening
+            more = getattr(self.elm, "more", None)
+            end = time.time() + PENDING_WAIT
+            while more and time.time() < end:
+                extra = more(min(1.0, PENDING_WAIT))
+                lines = lines + extra
+                rep = classify(lines, mod, c)
+                if rep.status != "no_answer":
+                    break
+                if not extra:
+                    time.sleep(0.05)
+        return rep
+
+    def restore(self, headers_on=False, before_step=None):
+        """Put the adapter back the way the other tools expect. Every step is sent even if an earlier one
+        failed or a second Ctrl-C arrives; each failing step is named in restore_problems ("ATSH 7DF: expected
+        OK, got ?"). A Ctrl-C during restore is re-raised after the last step.
+        headers_on=True: back to a logger's running state instead (obd_log --enhanced between batches): receive
+        filter off, header 7DF and ATH1 (sent, not assumed: an adapter that
+        reset mid-batch comes back with headers off).
+        before_step(): called before each step (obd_log's heartbeat while it retries a silent adapter)."""
+        self.restore_problems = []
+        steps = [("ATCRA", "OK")]
+        if self._bus.default:  # re-arm the hardware filter (REARM_PROTOCOLS); `leave` (STP 33) does it otherwise
+            steps.append((f"ATTP {self.default.protocol}", "OK"))
+        steps += [(f"ATSH {DEFAULT_HEADER}", "OK"), ("ATH1" if headers_on else "ATH0", "OK")]
+        if not self._bus.default:
+            steps += self._leave_steps()
+        stop = None
+        for cmd, want in steps:
+            try:
+                if before_step:
+                    before_step()
+                why = self._step(cmd, want)
+            except KeyboardInterrupt as ex:
+                why, stop = f"{cmd}: interrupted during restore", stop or ex
+            except BaseException as ex:  # noqa: BLE001  (report it; keep restoring)
+                why = f"{cmd}: {ex or type(ex).__name__}"
+            if why:
+                self.restore_problems.append(why)
+        self._bus, self._target = self.default, None
+        self._h1 = headers_on and not self.restore_problems
+        self.restored = not self.restore_problems
+        if stop:
+            raise stop
+        return self.restored
+
+
+def read_did(link, did):
+    """One DID through a ModuleLink -> {did, name, status, value, unit, raw, nrc}. value is None unless the
+    module answered with exactly the bytes the table expects."""
+    rep = link.request(did.module, f"22{did.did}")
+    status, value = rep.status, None
+    if status == "ok":
+        value = did.decode(rep.data)
+        if value is None:
+            status = "unreadable"
+    return {
+        "did": did.did,
+        "name": did.name,
+        "module": did.module,
+        "status": status,
+        "value": value,
+        "unit": did.unit,
+        "raw": " ".join(f"{b:02X}" for b in rep.data) if status == "ok" else None,
+        "nrc": rep.nrc,
+    }
+
+
+# ----------------------------------------------------------------------------------------------- per-car support
+def load_support(vehicle_dir):
+    p = Path(vehicle_dir) / SUPPORT_FILE
+    if not p.is_file():
+        return {}
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except ValueError:
+        return {}
+
+
+SUPPORT_STATUS = {"ok": "supported"}
+
+
+def record_support(vehicle_dir, profile, results, checked):
+    """Merge this run's answers into <vehicle>/module_support.json (status per DID with the date checked)."""
+    data = load_support(vehicle_dir) or {"schema": 1}
+    data["make"] = profile.make
+    data["checked"] = checked
+    mods = data.setdefault("modules", {})
+    for r in results:
+        m = profile.module(r["module"])
+        entry = mods.setdefault(m.name, {})
+        entry.update(request_id=m.request_id, response_id=m.response_id, bus=m.bus)
+        entry.setdefault("dids", {})[r["did"]] = {
+            "status": SUPPORT_STATUS.get(r["status"], r["status"]),
+            "checked": checked,
+        }
+    p = Path(vehicle_dir) / SUPPORT_FILE
+    home.replace_text(p, json.dumps(data, indent=1) + "\n")
+    return p
+
+
+def supported_dids(vehicle_dir, profile):
+    """DIDs this car answered before (per module_support.json), in profile order; None if never probed."""
+    sup = load_support(vehicle_dir)
+    if not sup or sup.get("make") != profile.make:
+        return None
+    mods = sup.get("modules", {})
+    return [
+        d for d in profile.dids if mods.get(d.module, {}).get("dids", {}).get(d.did, {}).get("status") == "supported"
+    ]

@@ -5,14 +5,17 @@ A new command gets these for free once its module defines `COMMAND` with `exampl
 
 import json
 import pkgutil
+from pathlib import Path
 
 import pytest
 
 from autodiag import commands as commands_pkg
+from autodiag.capture import photo
 from autodiag.catalog import describe_all
 from autodiag.cli import main
 from autodiag.contract import BASE_KEYS, Command, ExitCode
 from autodiag.registry import all_commands
+from fake_adapter import REPLIES as FAKE_REPLIES
 from fake_adapter import install as install_fake_adapter
 
 COMMANDS = list(all_commands().values())
@@ -25,14 +28,48 @@ NO_HOME_OK = {"init", "migrate", "commands"}
 @pytest.fixture(autouse=True)
 def _initialized_home(data_home, old_checkout, monkeypatch):
     """Run every contract test against an initialized temp data home, from a folder that holds a sample old
-    car-diag checkout named `car-diag` (for `migrate`'s example)."""
+    car-diag checkout named `car-diag` (for `migrate`'s example), and one vehicle `demo-car` (a Ford, nothing
+    saved yet) for the capture commands' examples, and `scanned-car` (one saved scan) for `clear`."""
+    (old_checkout.parent / "photo.jpg").write_bytes((FIXTURES / "photo" / "towel.jpg").read_bytes())
+    demo = data_home / "vehicles" / "demo-car"
+    demo.mkdir(parents=True)
+    (demo / "profile.md").write_text("# Demo car\n\n- Make: Ford\n", encoding="utf-8")
+    scanned = data_home / "vehicles" / "scanned-car" / "scans"  # `clear` needs a saved scan of the car
+    scanned.mkdir(parents=True)
+    (scanned / "scan_2026-01-01_0900.md").write_text("# Scan\n", encoding="utf-8")
     monkeypatch.chdir(old_checkout.parent)
+
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+# The default fake car, plus what `leak-hunt` needs: PIDs 08 (STFT bank 2), 34 and 38 (wideband lambda) and one
+# 6-PID reply for its request.
+CONTRACT_REPLIES = {
+    **FAKE_REPLIES,
+    "0100": ["41 00 BF 3F A8 13"],
+    "0120": ["41 20 00 00 11 00"],
+    "010C1006083438": ["41 0C 0B B8 10 01 F4 06 80 08 80 34 80 00 80 00 38 80 00 80 00"],
+    # `clear`: engine off, the clear accepted, nothing left after it
+    "010C": ["41 0C 00 00"],
+    "04": ["44"],
+    "03": ["43 00"],
+    "07": ["47 00"],
+    "0A": ["4A 00"],
+    "0101": ["41 01 00 07 65 00"],
+}
 
 
 @pytest.fixture(autouse=True)
 def _fake_adapter(monkeypatch):
     """Commands that use the adapter talk to a fake ELM327 (tests/fake_adapter.py); no real port is opened."""
-    install_fake_adapter(monkeypatch)
+    install_fake_adapter(monkeypatch, CONTRACT_REPLIES, can_headers=True)
+    monkeypatch.setattr(photo, "CONVERTERS", (_copy_converter,))  # no image tools needed
+
+
+def _copy_converter(src, dst, mx):
+    """Stands in for sips / Pillow / ImageMagick: copies the JPEG as is."""
+    dst.write_bytes(src.read_bytes())
+    return True
 
 
 def _listed_names(capsys) -> list[str]:

@@ -469,7 +469,8 @@ class TestSessionWritesGoThroughTheGuard:
         assert s.written == ["0100", "010004"]
 
     def test_no_write_path_outside_the_session(self):
-        """Only adapter/session.py opens or writes to a serial port in the package."""
+        """Only adapter/session.py and python-OBD's guarded port (adapter/protocol_autodiag.py, checked in
+        tests/test_scan.py) write to a serial port in the package."""
         from pathlib import Path
 
         import autodiag
@@ -479,7 +480,7 @@ class TestSessionWritesGoThroughTheGuard:
             r"serial\.Serial\(|open_serial\(|os\.write\(|\.s\.write\(|\.write\(\s*\(?[^)]*encode\(|\.write\(b['\"]"
         )
         writers = [p.relative_to(src).as_posix() for p in src.rglob("*.py") if pat.search(p.read_text("utf-8"))]
-        assert writers == ["adapter/session.py"]
+        assert sorted(writers) == ["adapter/protocol_autodiag.py", "adapter/session.py"]
 
 
 class TestClearPermit:
@@ -514,14 +515,19 @@ class TestClearPermit:
             (dict(volts=14.2), "clear_engine_running"),
             (dict(volts=float("nan")), "clear_engine_running"),
             (dict(rpm=float("nan")), "clear_engine_running"),
+            (dict(volts=-0.1), "clear_bad_voltage"),
+            (dict(volts=-12.4), "clear_bad_voltage"),
+            (dict(volts=20.1), "clear_bad_voltage"),
+            (dict(volts=124.0), "clear_bad_voltage"),
+            (dict(volts=float("inf")), "clear_bad_voltage"),
         ],
     )
     def test_refused(self, tmp_path, kw, error):
         scans = tmp_path / "scans"
         scans.mkdir()
-        inside = scans / "scan.md"
+        inside = scans / "scan_2026-01-01_0900.md"
         inside.write_text("scan\n", encoding="utf-8")
-        special = {"missing": scans / "no-scan.md", "outside": self.scan(tmp_path)}  # outside: real, not in scans
+        special = {"missing": scans / "scan_missing.md", "outside": self.scan(tmp_path)}  # outside: real, not in scans
         if kw.get("saved_scan") in special:
             kw = dict(saved_scan=special[kw["saved_scan"]])
         a = dict(confirmed=True, saved_scan=inside, scan_dir=scans, ecu_answered=True, rpm=0.0, volts=12.4)
@@ -537,7 +543,7 @@ CAR_OFF = {"0100": ["41 00 BE 3F A8 13"], "ATRV": ["12.4V"], "010C": ["41 0C 00 
 
 class TestClearCodes:
     def run(self, tmp_path, replies, confirmed=True):
-        scan = tmp_path / "scan.md"
+        scan = tmp_path / "scan_2026-01-01_0900.md"
         scan.write_text("scan\n", encoding="utf-8")
         s = FakeSerial(replies)
         return s, lambda: Elm(s, "fake", 38400).clear_codes(confirmed, scan, tmp_path, wait=0.2)
@@ -565,6 +571,50 @@ class TestClearCodes:
             clear()
         assert cm.value.error == error
         assert "04" not in s.written and "ATH1" not in s.written
+
+    @pytest.mark.parametrize("where", ["missing", "outside", "traversal", "none"])
+    def test_saved_scan_is_checked_before_any_read(self, tmp_path, where):
+        scans = tmp_path / "scans"
+        scans.mkdir()
+        outside = tmp_path / "scan_2026-01-01_0900.md"
+        outside.write_text("scan\n", encoding="utf-8")
+        scan = {
+            "missing": scans / "scan_nope.md",
+            "outside": outside,
+            "traversal": scans / ".." / "scan_2026-01-01_0900.md",
+            "none": None,
+        }[where]
+        s = FakeSerial(CAR_OFF)
+        with pytest.raises(GuardRefusal) as cm:
+            Elm(s, "fake", 38400).clear_codes(True, scan, scans, wait=0.2)
+        assert cm.value.error == "clear_no_saved_scan"
+        assert s.written == []
+
+    def test_other_files_in_scans_are_not_a_saved_scan(self, tmp_path):
+        scans = tmp_path / "scans"
+        scans.mkdir()
+        other = scans / "2026-01-01_cat_temp_capture.txt"
+        other.write_text("013C: ['41 3C 12 5F']\n", encoding="utf-8")
+        s = FakeSerial(CAR_OFF)
+        with pytest.raises(GuardRefusal) as cm:
+            Elm(s, "fake", 38400).clear_codes(True, other, scans, wait=0.2)
+        assert cm.value.error == "clear_no_saved_scan" and s.written == []
+
+    def test_refuses_while_a_module_header_is_set(self, tmp_path):
+        s, _ = self.run(tmp_path, CAR_OFF)
+        e = Elm(s, "fake", 38400)
+        e.header = "7E0"
+        with pytest.raises(GuardRefusal) as cm:
+            e.clear_codes(True, tmp_path / "scan_2026-01-01_0900.md", tmp_path, wait=0.2)
+        assert cm.value.error == "clear_header_set" and s.written == []
+
+    @pytest.mark.parametrize("atrv", ["-1.0V", "25.3V", "124V"])
+    def test_out_of_range_voltage_reading_refuses(self, tmp_path, atrv):
+        s, clear = self.run(tmp_path, {**CAR_OFF, "ATRV": [atrv]})
+        with pytest.raises(GuardRefusal) as cm:
+            clear()
+        assert cm.value.error == "clear_bad_voltage"
+        assert "04" not in s.written
 
     def test_not_confirmed_never_talks_to_the_car(self, tmp_path):
         s, clear = self.run(tmp_path, CAR_OFF, confirmed=False)

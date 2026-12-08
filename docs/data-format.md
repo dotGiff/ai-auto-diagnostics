@@ -49,10 +49,48 @@ Files autodiag writes for a capture or report are timestamped: `<kind>_<YYYY-MM-
 example `scan_2026-12-08_0930.md`. autodiag never replaces a file. If the name is taken it adds `_2`, `_3` and so on:
 `scan_2026-12-08_0930_2.md`.
 
+Logs keep car-diag's names, date first, so logs moved by `autodiag migrate` sort with new ones and the analysis
+commands find both.
+
+| File | Written by |
+| --- | --- |
+| `scans/scan_<stamp>.md` and its `.json` twin | `autodiag scan` (JSON keys below) |
+| `scans/enhanced_<stamp>.md` | `autodiag module read` (the make profile's Mode 22 values) |
+| `scans/<date>_cat_temp_capture.txt` | `autodiag cat-temp`: one `<request>: ['<reply line>', ...]` per line |
+| `logs/<date>_<test>.csv`, then `logs/<date>_<HHMM>_<test>.csv` if taken | `autodiag log` (`--out` writes exactly the path given) |
+| `logs/<log stem>_capture_<HHMMSS>_<trigger>.json` | `autodiag log`, when a trigger fires during the log |
+| `logs/<date>_<HHMM>_leak_hunt.csv` | `autodiag leak-hunt` |
+| `photos/<name>.jpg` | `autodiag photo` (no EXIF, GPS, XMP or comments) |
+
+A log CSV has one row per sample: `t_s`, `wall`, then one column per PID the car reports (names in
+`capture/log.py`, `PIDS`), forward-filled between reads, then the make profile's enhanced columns with `--enhanced`.
+
 ## Scan files
 
-`scans/scan_<stamp>.json`, written by `autodiag scan` (slice 4 documents every key). Scan schema 1. `autodiag triage`
-reads only these keys and ignores the rest:
+`scans/scan_<stamp>.json`, written by `autodiag scan`. Scan schema 1. Top-level keys (the full description, nested
+keys included, is the docstring of `src/autodiag/scan_data.py`):
+
+| Key | Value |
+| --- | --- |
+| `schema` | 1; bumped on any change a reader must know about |
+| `source` | `"obd_tool"` (read live) or `"markdown"` (converted from an older `.md`) |
+| `file`, `taken_at` | the file stem and `YYYY-MM-DDTHH:MM` local time |
+| `battery_v`, `protocol` | ATRV at the port, the OBD protocol |
+| `vin`, `vin_last6` | the VIN as read, and its last 6 characters (show users only `vin_last6`) |
+| `calibration` | `{"calid": {ECU: [...]}, "cvn": {ECU: [...]}}` from Mode 09 |
+| `ecus` | per ECU: its header and its stored, pending and permanent codes |
+| `codes` | `{"stored", "pending", "permanent"}` across all ECUs |
+| `mil`, `dtc_count`, `ignition` | check engine light, confirmed-code count, `"spark"` or `"compression"` |
+| `readiness` | `{MONITOR: "complete" \| "incomplete" \| "not_supported"}` |
+| `since_clear`, `mil_on` | distance, warm-ups and minutes since codes were cleared, and with the light on |
+| `pids`, `freeze_frame` | key-on PID snapshot and the freeze frame, `{name: {"value", "units"}}` |
+| `mode06` | on-board test results, one row per test |
+| `raw_dtc` | the Mode 03, 07 and 0A reply lines as received |
+| `dtc_undecoded` | optional: modes whose codes couldn't be read (unknown, not empty) |
+| `not_read` | optional: sections that couldn't be read this scan (their empty values are unknown) |
+| `module_codes` | optional, `scan --modules` only: other modules' codes by UDS 19 02 |
+
+`autodiag triage` reads only these keys and ignores the rest:
 
 - `schema`: whole number; triage refuses a newer one.
 - `codes`: `{"stored": [...], "pending": [...], "permanent": [...]}`, trouble codes like `P0171`.

@@ -22,6 +22,40 @@ Every command takes `--help` and `--json`. Text is the default output; `--json` 
 | 4 | data home or file format |
 | 5 | refused by the read-only guard |
 
+## `autodiag cat-temp`
+
+Check whether the two catalyst temps are one shared PCM value (read-only capture).
+
+```
+autodiag cat-temp [--rounds <rounds>] [--verdict <FILE>] [--vehicle <NAME>] [--port <port>] [--json]
+```
+
+Arguments:
+
+- `--rounds` (option, optional): rounds of 013C, 013D, 013C3D (default 3). Default: `3`.
+- `--verdict` (option, optional): read a saved capture instead (no adapter).
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
+
+Result keys: `command`, `format`, `files`, `capture`, `verdict`, `rounds`, `paired`, `singles`, `reason`.
+
+## `autodiag clear`
+
+Clear diagnostic codes (owner's yes, a saved scan, engine off), then read back what is left.
+
+```
+autodiag clear [--yes] [--scan <FILE>] [--vehicle <NAME>] [--port <port>] [--json]
+```
+
+Arguments:
+
+- `--yes` (option, optional): the owner approved clearing this car's codes.
+- `--scan` (option, optional): the saved scan to keep on record (default: the newest).
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
+
+Result keys: `command`, `format`, `files`, `rpm`, `volts`, `saved_scan`, `result`, `left`, `mil_on`.
+
 ## `autodiag commands`
 
 List every command with its arguments and result keys.
@@ -35,6 +69,32 @@ Arguments:
 - `name` (positional, optional): show only this command.
 
 Result keys: `command`, `format`, `files`, `commands`.
+
+## `autodiag cue`
+
+Speak a cue for a hands-on step (and print it as a CUE line), optionally after waiting on a log.
+
+```
+autodiag cue [<text>] [--stats] [--when <GLOB>] [--active] [--until <COND>] [--timeout <S>] [--delay <S>] [--for <S>] [--then <then>] [--confirm <COND>] [--repeat <S>] [--poll <S>] [--vehicle <NAME>] [--json]
+```
+
+Arguments:
+
+- `text` (positional, optional): what to say.
+- `--stats` (option, optional): say a summary of the newest (key-on) scan (read-only).
+- `--when` (option, optional): wait until a file matching GLOB (in the vehicle folder) exists.
+- `--active` (option, optional): ...and was written in the last 15 s.
+- `--until` (option, optional): ...and its last row meets COND. Default: `[]`.
+- `--timeout` (option, optional): give up after S seconds. Default: `0`.
+- `--delay` (option, optional): then wait S more seconds. Default: `0`.
+- `--for` (option, optional): count down S seconds. Default: `0`.
+- `--then` (option, optional): say this at the end.
+- `--confirm` (option, optional): repeat TEXT until COND. Default: `[]`.
+- `--repeat` (option, optional): seconds between repeats (--confirm). Default: `10`.
+- `--poll` (option, optional): seconds between file checks. Default: `0.5`.
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+
+Result keys: `command`, `format`, `files`, `cues`.
 
 ## `autodiag init`
 
@@ -50,6 +110,59 @@ Arguments:
 
 Result keys: `command`, `format`, `files`, `home`, `data_format`, `already_set_up`, `env_line`, `plugin_install`.
 
+## `autodiag leak-hunt`
+
+Hunt for a vacuum leak at idle: says when the fuel trims drop as you spray (logs every sample).
+
+```
+autodiag leak-hunt [<minutes>] [--vehicle <NAME>] [--port <port>] [--json]
+```
+
+Arguments:
+
+- `minutes` (positional, optional): how long to hunt (default 30). Default: `30.0`.
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
+
+Result keys: `command`, `format`, `files`, `log`, `rows`, `hits`.
+
+## `autodiag live`
+
+Print coolant, RPM and fuel trims once a second (nothing saved).
+
+```
+autodiag live [<seconds>] [--vehicle <NAME>] [--port <port>] [--json]
+```
+
+Arguments:
+
+- `seconds` (positional, optional): how long to watch (default: until Ctrl-C).
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
+
+Result keys: `command`, `format`, `files`, `readings`, `last`.
+
+## `autodiag log`
+
+Log Mode 01 live data to logs/<date>_<test>.csv (optionally the make profile's enhanced columns).
+
+```
+autodiag log <test> [<seconds>] [--wait <S>] [--cue <TEXT>] [--out <PATH>] [--enhanced] [--vehicle <NAME>] [--port <port>] [--json]
+```
+
+Arguments:
+
+- `test` (positional, required): test name, used in the file name (e.g. warm_idle_2500, test_drive).
+- `seconds` (positional, optional): how long to log (default 300). Default: `300.0`.
+- `--wait` (option, optional): wait up to S seconds (default 600) for the adapter and key on before logging. Default: `0.0`.
+- `--cue` (option, optional): say TEXT once the first row is saved.
+- `--out` (option, optional): write exactly this CSV (refuses to overwrite).
+- `--enhanced` (option, optional): also log the make profile's Mode 22 columns.
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
+
+Result keys: `command`, `format`, `files`, `log`, `rows`, `seconds`, `captures`.
+
 ## `autodiag migrate`
 
 Copy cars and settings from an old car-diag checkout into the data home. Safe to run again.
@@ -63,6 +176,41 @@ Arguments:
 - `old_checkout` (positional, required): the car-diag checkout folder, the one that holds vehicles/.
 
 Result keys: `command`, `format`, `files`, `home`, `old_checkout`, `counts`, `changed`, `voice`, `env_vars`, `notes`.
+
+## `autodiag module`
+
+Read-only manufacturer module reads (info, discover, probe, read) through the car's make profile.
+
+```
+autodiag module <action> [<DID>...] [--all] [--vehicle <NAME>] [--port <port>] [--json]
+```
+
+Arguments:
+
+- `action` (positional, required): info: the make profile, its modules and DIDs and what the last probe and discovery found (no adapter). discover: parked, key on, which modules answer (saves module_inventory.json and scans/modules_<stamp>.md + .json). probe: key on, ask every DID once (saves module_support.json). read: read the DIDs the probe found supported, or the ones named. Choices: `info`, `discover`, `probe`, `read`.
+- `dids` (positional, optional): read: these DIDs only (from `module info`).
+- `--all` (option, optional): probe/read: also ask modules discovery found silent.
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
+
+Result keys: `command`, `format`, `files`, `action`, `make`, `chosen_by`, `adapter_restored`, `details`.
+
+## `autodiag photo`
+
+Convert a photo or screenshot to a small JPEG with no metadata (no GPS), into the vehicle's photos/.
+
+```
+autodiag photo <image> [--out <PATH>] [--max <max>] [--vehicle <NAME>] [--json]
+```
+
+Arguments:
+
+- `image` (positional, required): the photo or screenshot to convert.
+- `--out` (option, optional): write exactly this JPEG (refuses to overwrite).
+- `--max` (option, optional): longest side in pixels (default 1400). Default: `1400`.
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+
+Result keys: `command`, `format`, `files`, `photo`, `converter`.
 
 ## `autodiag ports`
 
@@ -107,6 +255,23 @@ Arguments:
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
 Result keys: `command`, `format`, `files`, `replies`, `stopped`, `skipped`.
+
+## `autodiag scan`
+
+Ignition ON: read codes, readiness, freeze frame and Mode 6; save a scan (.md + .json).
+
+```
+autodiag scan [--modules] [--all] [--vehicle <NAME>] [--port <port>] [--json]
+```
+
+Arguments:
+
+- `--modules` (option, optional): also read trouble codes from every module the make profile lists (UDS 19 02, read-only).
+- `--all` (option, optional): with --modules: also ask modules discovery found silent.
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
+
+Result keys: `command`, `format`, `files`, `scan`.
 
 ## `autodiag triage`
 
