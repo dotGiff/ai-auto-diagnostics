@@ -90,6 +90,24 @@ Arguments:
 
 Result keys: `command`, `format`, `files`, `home`, `old_checkout`, `counts`, `changed`, `voice`, `env_vars`, `notes`.
 
+## `autodiag module`
+
+Read-only manufacturer module reads (info, discover, probe, read) through the car's make profile.
+
+```
+autodiag module <action> [<DID>...] [--all] [--vehicle <NAME>] [--port <port>] [--json]
+```
+
+Arguments:
+
+- `action` (positional, required): info: the make profile, its modules and DIDs and what the last probe and discovery found (no adapter). discover: parked, key on, which modules answer (saves module_inventory.json and scans/modules_<stamp>.md + .json). probe: key on, ask every DID once (saves module_support.json). read: read the DIDs the probe found supported, or the ones named. Choices: `info`, `discover`, `probe`, `read`.
+- `dids` (positional, optional): read: these DIDs only (from `module info`).
+- `--all` (option, optional): probe/read: also ask modules discovery found silent.
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
+
+Result keys: `command`, `format`, `files`, `action`, `make`, `chosen_by`, `adapter_restored`, `details`.
+
 ## `autodiag ports`
 
 List serial ports and which look like an OBD adapter. Never opens a port.
@@ -133,6 +151,23 @@ Arguments:
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
 Result keys: `command`, `format`, `files`, `replies`, `stopped`, `skipped`.
+
+## `autodiag scan`
+
+Ignition ON: read codes, readiness, freeze frame and Mode 6; save a scan (.md + .json).
+
+```
+autodiag scan [--modules] [--all] [--vehicle <NAME>] [--port <port>] [--json]
+```
+
+Arguments:
+
+- `--modules` (option, optional): also read trouble codes from every module the make profile lists (UDS 19 02, read-only).
+- `--all` (option, optional): with --modules: also ask modules discovery found silent.
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
+
+Result keys: `command`, `format`, `files`, `scan`.
 
 ## `autodiag triage`
 

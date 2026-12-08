@@ -25,9 +25,11 @@ NO_HOME_OK = {"init", "migrate", "commands"}
 @pytest.fixture(autouse=True)
 def _initialized_home(data_home, old_checkout, monkeypatch):
     """Run every contract test against an initialized temp data home, from a folder that holds a sample old
-    car-diag checkout named `car-diag` (for `migrate`'s example), with one empty vehicle `demo-car` (for the
-    capture commands' examples)."""
-    (data_home / "vehicles" / "demo-car").mkdir(parents=True)
+    car-diag checkout named `car-diag` (for `migrate`'s example), and one vehicle `demo-car` (a Ford, nothing
+    saved yet) for the capture commands' examples."""
+    demo = data_home / "vehicles" / "demo-car"
+    demo.mkdir(parents=True)
+    (demo / "profile.md").write_text("# Demo car\n\n- Make: Ford\n", encoding="utf-8")
     monkeypatch.chdir(old_checkout.parent)
 
 

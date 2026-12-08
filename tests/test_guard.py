@@ -469,7 +469,8 @@ class TestSessionWritesGoThroughTheGuard:
         assert s.written == ["0100", "010004"]
 
     def test_no_write_path_outside_the_session(self):
-        """Only adapter/session.py opens or writes to a serial port in the package."""
+        """Only adapter/session.py and python-OBD's guarded port (adapter/protocol_autodiag.py, checked in
+        tests/test_scan.py) write to a serial port in the package."""
         from pathlib import Path
 
         import autodiag
@@ -479,7 +480,7 @@ class TestSessionWritesGoThroughTheGuard:
             r"serial\.Serial\(|open_serial\(|os\.write\(|\.s\.write\(|\.write\(\s*\(?[^)]*encode\(|\.write\(b['\"]"
         )
         writers = [p.relative_to(src).as_posix() for p in src.rglob("*.py") if pat.search(p.read_text("utf-8"))]
-        assert writers == ["adapter/session.py"]
+        assert sorted(writers) == ["adapter/protocol_autodiag.py", "adapter/session.py"]
 
 
 class TestClearPermit:

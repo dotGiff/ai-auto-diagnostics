@@ -67,3 +67,15 @@ def install(monkeypatch, replies=None) -> list[FakeSerial]:
     monkeypatch.setattr(session, "WAKE_S", 0)
     monkeypatch.setenv("AUTODIAG_PORT", FAKE_PORT)
     return opened
+
+
+class LinkFake:
+    """Mixin for a scripted fake with `cmd(c, wait)`: gives it the real session's `link_cmd` and `link_request`, so
+    every module-link write in a test goes through the same guard checks as on the car, then lands in `cmd`."""
+
+    header = None
+    link_cmd = session.Elm.link_cmd
+    link_request = session.Elm.link_request
+
+    def _write(self, c, wait):
+        return self.cmd(c, wait=wait)

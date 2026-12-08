@@ -21,9 +21,11 @@ command prints `{error, cause, fix}` (stdout with `--json`, stderr otherwise) an
 - `autodiag cue [<text>] [--stats] [--when <GLOB>] [--active] [--until <COND>] [--timeout <S>] [--delay <S>] [--for <S>] [--then <then>] [--confirm <COND>] [--repeat <S>] [--poll <S>] [--vehicle <NAME>]`: Speak a cue for a hands-on step (and print it as a CUE line), optionally after waiting on a log. Result keys: command, format, files, cues.
 - `autodiag init [<path>]`: Create the data home (~/autodiag, or AUTODIAG_HOME). Safe to run again. Result keys: command, format, files, home, data_format, already_set_up, env_line, plugin_install.
 - `autodiag migrate <old_checkout>`: Copy cars and settings from an old car-diag checkout into the data home. Safe to run again. Result keys: command, format, files, home, old_checkout, counts, changed, voice, env_vars, notes.
+- `autodiag module <action> [<DID>...] [--all] [--vehicle <NAME>] [--port <port>]`: Read-only manufacturer module reads (info, discover, probe, read) through the car's make profile. Result keys: command, format, files, action, make, chosen_by, adapter_restored, details.
 - `autodiag ports [--port <port>]`: List serial ports and which look like an OBD adapter. Never opens a port. Result keys: command, format, files, port_setting, candidates, ports.
 - `autodiag probe [--port <port>]`: Check the OBD adapter answers: firmware, device and battery voltage. Reads nothing from the car. Result keys: command, format, files, port, baud, elm_id, stn_firmware, device, battery.
 - `autodiag raw <command>... [--wait <S>] [--port <port>]`: Send read-only OBD requests and adapter commands; print the raw replies. Result keys: command, format, files, replies, stopped, skipped.
+- `autodiag scan [--modules] [--all] [--vehicle <NAME>] [--port <port>]`: Ignition ON: read codes, readiness, freeze frame and Mode 6; save a scan (.md + .json). Result keys: command, format, files, scan.
 - `autodiag triage [<scan>] [--codes <codes>]`: Sort a scan's trouble codes into families, safety first, with the first test for each. Result keys: command, format, files, scan, mil, codes, unread, safety, safety_stops, no_codes.
 
 ## Docs
