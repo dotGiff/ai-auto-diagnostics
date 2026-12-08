@@ -41,6 +41,9 @@ action = "The converter may be glowing or clogged. Avoid long idling and hard dr
 # Which family to work first. Lower rank first; fix root causes before symptoms. Rank 1 is the safety row: its
 # codes are the safety level, and `safety_stop` names the stop to check. Rank 12 (no codes, symptom only) has no
 # codes; the command says it when a scan has none.
+# Rows match codes only. The old rows also named signs no code carries (coolant over 110 C, battery light) and
+# described codes by wording ("circuit low/high/open", "excluding circuit codes"): those stay with the skill and the
+# safety stops. So O2 circuit codes such as P0131 land at rank 8, and only the codes listed here are rank 3.
 [[triage]]
 rank = 1
 id = "safety_misfire"

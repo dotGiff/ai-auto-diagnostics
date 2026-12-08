@@ -96,6 +96,8 @@ def tables() -> Tables:
     stop_ids = {s["id"] for s in stops}
     for row in triage:
         stop = row.fields.get("safety_stop")
+        if (row.fields["rank"] == 1) != (stop is not None):
+            raise RuntimeError(f"triage row {row.fields['id']!r}: rank 1 rows, and only they, name a safety stop")
         if stop is not None and stop not in stop_ids:
             raise RuntimeError(f"triage row {row.fields['id']!r} names an unknown safety stop {stop!r}")
     return Tables(stops, triage, _rows(raw["families"]), raw["unlisted"]["note"], raw["no_codes"]["note"])
@@ -177,8 +179,8 @@ def load_scan(path: Path) -> tuple[dict[str, list[str]], list[str], bool | None]
         raise _bad_scan(path, exc.strerror or str(exc)) from exc
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise _bad_scan(path, "not JSON") from exc
-    if not isinstance(rec, dict) or not isinstance(rec.get("codes"), dict):
-        raise _bad_scan(path, "no codes section")
+    if not isinstance(rec, dict):
+        raise _bad_scan(path, "not a scan record")
     schema = rec.get("schema")
     if isinstance(schema, int) and not isinstance(schema, bool) and schema > SCAN_SCHEMA:
         raise DataError(
@@ -186,6 +188,8 @@ def load_scan(path: Path) -> tuple[dict[str, list[str]], list[str], bool | None]
             f"{path} uses scan schema {schema}; this autodiag reads up to {SCAN_SCHEMA}.",
             "Upgrade autodiag (`pip install -U ai-auto-diagnostics`).",
         )
+    if not isinstance(rec.get("codes"), dict):
+        raise _bad_scan(path, "no codes section")
     found: dict[str, list[str]] = {}
     for kind in CODE_KINDS:
         codes = rec["codes"].get(kind, [])
@@ -198,7 +202,9 @@ def load_scan(path: Path) -> tuple[dict[str, list[str]], list[str], bool | None]
             if kind not in kinds:
                 kinds.append(kind)
     undecoded = rec.get("dtc_undecoded") or []
-    unread = [_MODE_KIND[m] for m in _MODE_KIND if isinstance(undecoded, list) and m in undecoded]
+    if not isinstance(undecoded, list):
+        raise _bad_scan(path, "dtc_undecoded is not a list")
+    unread = [_MODE_KIND[m] for m in _MODE_KIND if m in undecoded]
     mil = rec.get("mil")
     return found, unread, mil if isinstance(mil, bool) else None
 

@@ -223,6 +223,8 @@ def test_safety_code_leads_the_text(data_home, tmp_path, capsys):
         (json.dumps({"schema": 1, "codes": {"stored": "P0171"}}), "bad_scan"),
         (json.dumps({"schema": 1, "codes": {"stored": ["P01"]}}), "bad_scan"),
         (json.dumps({"schema": 2, "codes": {}}), "scan_too_new"),
+        (json.dumps({"schema": 2}), "scan_too_new"),
+        (json.dumps({"schema": 1, "codes": {}, "dtc_undecoded": "07"}), "bad_scan"),
     ],
 )
 def test_bad_scan_file(data_home, tmp_path, capsys, content, error):
