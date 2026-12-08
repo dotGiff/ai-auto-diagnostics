@@ -608,8 +608,6 @@ class NoExtraBus(unittest.TestCase):
 class NotDuringDriveLogging(unittest.TestCase):
     def test_loggers_never_touch_the_module_link_or_switch_bus(self):
         for f in ("capture/log.py", "capture/leak_hunt.py"):
-            if not (SRC / f).exists():  # PORT-PENDING: log and leak hunt land in the next commits
-                continue
             src = (SRC / f).read_text(encoding="utf-8")
             # obd_log --enhanced (#82) reads the make profile's log DIDs through a ModuleLink, on the default
             # (HS-CAN) bus only: test_enhanced_log pins that it never addresses another bus or sends STP.

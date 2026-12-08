@@ -93,6 +93,22 @@ Arguments:
 
 Result keys: `command`, `format`, `files`, `home`, `data_format`, `already_set_up`, `env_line`, `plugin_install`.
 
+## `autodiag leak-hunt`
+
+Hunt for a vacuum leak at idle: says when the fuel trims drop as you spray (logs every sample).
+
+```
+autodiag leak-hunt [<minutes>] [--vehicle <NAME>] [--port <port>] [--json]
+```
+
+Arguments:
+
+- `minutes` (positional, optional): how long to hunt (default 30). Default: `30.0`.
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
+
+Result keys: `command`, `format`, `files`, `log`, `rows`, `hits`.
+
 ## `autodiag live`
 
 Print coolant, RPM and fuel trims once a second (nothing saved).

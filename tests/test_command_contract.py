@@ -13,6 +13,7 @@ from autodiag.catalog import describe_all
 from autodiag.cli import main
 from autodiag.contract import BASE_KEYS, Command, ExitCode
 from autodiag.registry import all_commands
+from fake_adapter import REPLIES as FAKE_REPLIES
 from fake_adapter import install as install_fake_adapter
 
 COMMANDS = list(all_commands().values())
@@ -33,10 +34,20 @@ def _initialized_home(data_home, old_checkout, monkeypatch):
     monkeypatch.chdir(old_checkout.parent)
 
 
+# The default fake car, plus what `leak-hunt` needs: PIDs 08 (STFT bank 2), 34 and 38 (wideband lambda) and one
+# 6-PID reply for its request.
+CONTRACT_REPLIES = {
+    **FAKE_REPLIES,
+    "0100": ["41 00 BF 3F A8 13"],
+    "0120": ["41 20 00 00 11 00"],
+    "010C1006083438": ["41 0C 0B B8 10 01 F4 06 80 08 80 34 80 00 80 00 38 80 00 80 00"],
+}
+
+
 @pytest.fixture(autouse=True)
 def _fake_adapter(monkeypatch):
     """Commands that use the adapter talk to a fake ELM327 (tests/fake_adapter.py); no real port is opened."""
-    install_fake_adapter(monkeypatch, can_headers=True)
+    install_fake_adapter(monkeypatch, CONTRACT_REPLIES, can_headers=True)
 
 
 def _listed_names(capsys) -> list[str]:

@@ -21,6 +21,20 @@ REPLIES = {
 }
 
 
+def _can_frames(reply: str, header: str = "7E8") -> list[str]:
+    """One ECU message as an ELM327 prints it with ATH1 on CAN 11-bit: a single frame up to 7 bytes, else an ISO-TP
+    first frame (10 LL) and consecutive frames (21, 22 ...)."""
+    b = reply.split()
+    if len(b) <= 7:
+        return [f"{header} {len(b):02X} {reply}"]
+    lines = [f"{header} 10 {len(b):02X} " + " ".join(b[:6])]
+    rest, seq = b[6:], 1
+    while rest:
+        lines.append(f"{header} {0x20 | (seq & 0xF):02X} " + " ".join(rest[:7]))
+        rest, seq = rest[7:], seq + 1
+    return lines
+
+
 class FakeSerial:
     def __init__(self, replies=None, can_headers=False) -> None:
         self.replies = dict(REPLIES if replies is None else replies)
@@ -46,7 +60,7 @@ class FakeSerial:
                 self.headers = c == "ATH1"
             reply = self.replies.get(c, ["OK"])
             if self.can_headers and self.headers:
-                reply = [f"7E8 {len(r.split()):02X} {r}" if r[:1] == "4" else r for r in reply]
+                reply = [ln for r in reply for ln in (_can_frames(r) if r[:1] == "4" else [r])]
             self._out += ("\r".join(reply) + "\r\r>").encode()
         return len(data)
 
