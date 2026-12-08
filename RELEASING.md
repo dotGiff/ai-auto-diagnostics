@@ -31,8 +31,10 @@ Do these once, in this order. Until they are done the publish jobs fail at the u
      matching `v*`. Each PyPI publish then waits for your approval in the Actions run.
    - `testpypi`: limit deployment branches to `main`. The workflow also skips the publish on any other branch.
 
-   GitHub plan limits: on Free, Pro and Team, required reviewers only work on a public repo, and the `v*` tag
-   rule on a private repo needs Pro or Team. While the repo is private, pushing the tag is the yes.
+   GitHub plan limits: on Free, environments (with their branch and tag limits) can only be set up on a public
+   repo; on Pro and Team, private repos get environments but required reviewers still need a public repo. The
+   `v*` tag rule on a private repo needs Pro or Team. While the repo is private on Free, do steps 1 and 2 when it
+   goes public; until then, pushing the tag is the yes. Check your plan first.
 2. **Tag ruleset.** Repo Settings, Rules, Rulesets, New tag ruleset: target tags matching `v*`, restrict
    creations, updates and deletions, and add yourself (repository admin) to the bypass list. A tag push runs the
    `release.yml` stored in the tagged commit, so only you should be able to make release tags. If your plan does

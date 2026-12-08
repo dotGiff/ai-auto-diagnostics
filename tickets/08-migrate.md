@@ -1,7 +1,7 @@
 id: 8
 title: autodiag migrate
 release: 0.1
-status: todo
+status: done (qa passed 2026-12-08; CI waits on first push)
 depends_on: 2
 
 ## Scope

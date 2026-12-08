@@ -1,7 +1,7 @@
 id: 1
 title: Repo skeleton, CI, personal-data and harness-word checks
 release: 0.1
-status: built locally; CI runs after the first push
+status: done (qa passed 2026-12-08; CI waits on first push)
 depends_on: none
 
 ## Scope

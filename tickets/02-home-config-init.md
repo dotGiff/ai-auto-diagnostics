@@ -1,7 +1,7 @@
 id: 2
 title: home.py, config.py, autodiag init, data format v1
 release: 0.1
-status: todo
+status: done (qa passed 2026-12-08; CI waits on first push)
 depends_on: 1b
 
 ## Scope

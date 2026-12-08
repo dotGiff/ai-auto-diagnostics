@@ -1,7 +1,7 @@
 id: 1b
 title: Command contract in cli.py
 release: 0.1
-status: todo
+status: done (qa passed 2026-12-08; CI waits on first push)
 depends_on: 1
 
 ## Scope

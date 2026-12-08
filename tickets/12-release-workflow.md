@@ -1,7 +1,7 @@
 id: 12
 title: Release workflow
 release: 0.1
-status: todo
+status: built; Test PyPI upload waits on owner setup
 depends_on: 2
 
 ## Scope
