@@ -17,7 +17,7 @@ import serial
 from autodiag.adapter import guard
 from autodiag.adapter.lock import PortLock
 from autodiag.adapter.ports import find_ports, no_port_help, open_error_help
-from autodiag.contract import AdapterError
+from autodiag.contract import AdapterError, GuardRefusal
 
 BAUDS = (115200, 38400, 9600, 230400, 500000, 57600)
 INIT_CMDS = ("ATZ", "ATE0", "ATL0", "ATS1", "ATH0", "ATSP0")
@@ -99,6 +99,12 @@ class Elm:
         guard.clear_permit, and only then send 04 (headers on). Returns the permit (with the readings) and the 04
         reply."""
         guard.clear_precheck(confirmed, saved_scan, scan_dir)  # the yes and the saved scan, before any read
+        if self.header is not None:  # a module link set ATSH: 04 would reach that one module, not the car
+            raise GuardRefusal(
+                "clear_header_set",
+                f"This session still addresses module {self.header}, so a clear would not go to the engine ECU.",
+                "Run clear in a fresh session (`autodiag clear` opens its own).",
+            )
         self.cmd("ATH0")  # readings parse without headers
         ecu = bool(hexbytes(self.cmd(SESSION_START_REQUEST, wait=SESSION_START_WAIT)))
         volts = parse_volts(self.cmd("ATRV"))

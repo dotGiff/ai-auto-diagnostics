@@ -473,6 +473,7 @@ def link_blocked(cmd: str, profile: MakeProfile | None) -> str | None:
 # ------------------------------------------------------------------------------------------- clearing codes
 CLEAR_REQUEST = "04"
 RUNNING_V = 13.0  # at the OBD port: this or more means the engine (alternator) is running; clear refuses
+SAVED_SCAN_NAME = re.compile(r"scan_[^/]*\.(md|json)")  # what `autodiag scan` writes (scan_data.scan_files)
 VOLTS_RANGE = (0.0, 20.0)  # a 12 V car's port reads inside this; outside it the reading is wrong, so clear refuses
 
 
@@ -527,8 +528,8 @@ def clear_permit(
 
 def clear_precheck(confirmed: bool, saved_scan: Path | None, scan_dir: Path) -> Path:
     """The clear checks that need nothing from the car: the owner's yes and a saved scan of this car (a file under
-    `scan_dir`, after resolving links and `..`). Returns the resolved scan path, or raises a GuardRefusal.
-    `Elm.clear_codes` runs this before it sends anything."""
+    `scan_dir`, after resolving links and `..`, named scan_*.md or scan_*.json). Returns the resolved scan path, or
+    raises a GuardRefusal. `Elm.clear_codes` runs this before it sends anything."""
     if not confirmed:
         raise GuardRefusal(
             "clear_not_confirmed",
@@ -537,7 +538,12 @@ def clear_precheck(confirmed: bool, saved_scan: Path | None, scan_dir: Path) -> 
             "Only with the owner's explicit approval, key on, engine off: rerun with --yes.",
         )
     scan = Path(saved_scan).resolve() if saved_scan is not None else None
-    if scan is None or not scan.is_file() or not scan.is_relative_to(Path(scan_dir).resolve()):
+    if (
+        scan is None
+        or not scan.is_file()
+        or not scan.is_relative_to(Path(scan_dir).resolve())
+        or not SAVED_SCAN_NAME.fullmatch(scan.name)
+    ):
         raise GuardRefusal(
             "clear_no_saved_scan",
             "No saved scan for this car, so clearing would erase codes nobody has recorded.",
