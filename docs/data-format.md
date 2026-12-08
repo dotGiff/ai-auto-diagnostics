@@ -76,6 +76,24 @@ Precedence, first found wins: the command's flag, the `AUTODIAG_*` env var, `con
 Every key is optional. Keys autodiag does not know are ignored, so a config written for a newer build still loads.
 A key of the wrong type (`enabled = "yes"`) is an error that names the file and the key.
 
+## Moving from car-diag
+
+`autodiag migrate <old-checkout>` moves a car-diag checkout into the data home, setting the data home up first if
+it is missing. It only reads the old checkout.
+
+- Every file under `<old-checkout>/vehicles/<car>/` is copied to the same place under `vehicles/<car>/`, empty
+  folders included. A file already in the data home is never replaced: if its content differs, the data home's copy
+  stays and migrate names it. Nothing is deleted. Links, special files and stray files at the top of `vehicles/`
+  are skipped, counted and named in a note. migrate refuses a data home that reaches into the old checkout, by its
+  location or through a link.
+- `voice` in `.car-diag.json` becomes `enabled` under `[voice]` in `config.toml`. migrate writes `config.toml` only
+  when it is missing or still exactly what `autodiag init` wrote; otherwise it says what line to add. `sync` and any
+  other key are dropped with a note.
+- It prints the file count per car in the old checkout and in the data home, and fails if any old file is missing
+  from the data home or a folder could not be read. Run it again after fixing the cause; it copies only what is missing.
+- For each `CAR_DIAG_*` env var that is set it prints the `AUTODIAG_*` name to use instead, or that there is none.
+  It never prints their values.
+
 ## Personal data
 
 The data home is the owner's and never enters the code repository. Anything autodiag prints shows only the last 6

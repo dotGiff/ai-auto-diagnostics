@@ -50,6 +50,20 @@ Arguments:
 
 Result keys: `command`, `format`, `files`, `home`, `data_format`, `already_set_up`, `env_line`, `plugin_install`.
 
+## `autodiag migrate`
+
+Copy cars and settings from an old car-diag checkout into the data home. Safe to run again.
+
+```
+autodiag migrate <old_checkout> [--json]
+```
+
+Arguments:
+
+- `old_checkout` (positional, required): the car-diag checkout folder, the one that holds vehicles/.
+
+Result keys: `command`, `format`, `files`, `home`, `old_checkout`, `counts`, `changed`, `voice`, `env_vars`, `notes`.
+
 ## `autodiag triage`
 
 Sort a scan's trouble codes into families, safety first, with the first test for each.

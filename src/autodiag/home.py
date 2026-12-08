@@ -59,6 +59,11 @@ def listings_dir(home: Path) -> Path:
     return home / LISTINGS_DIR
 
 
+def old_vehicles_dir(old_checkout: Path) -> Path:
+    """The cars folder of an old car-diag checkout. Same layout as the data home's, so `migrate` is a copy."""
+    return old_checkout / VEHICLES_DIR
+
+
 def code_checkout_marker(path: Path) -> Path | None:
     """The `pyproject.toml` that shows `path` is, or is inside, a code checkout; None if it is not.
 
@@ -120,6 +125,10 @@ def require_home(write: bool = False) -> Path:
     return home
 
 
+def is_vehicle_name(name: str) -> bool:
+    return bool(_VEHICLE_NAME.match(name))
+
+
 def check_vehicle_name(name: str) -> str:
     """`name` if it is a valid vehicle folder name; a `UsageError` otherwise."""
     if not _VEHICLE_NAME.match(name):
@@ -161,6 +170,17 @@ def list_vehicles(home: Path) -> list[str]:
     if not root.is_dir():
         return []
     return sorted(p.name for p in root.iterdir() if p.is_dir() and _VEHICLE_NAME.match(p.name))
+
+
+def replace_text(path: Path, text: str) -> None:
+    """Replace the file at `path` with `text` in one step, so a crash leaves the old or the new file, never half."""
+    tmp = path.with_name(f".{path.name}.autodiag-tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def stamp(when: dt.datetime | None = None) -> str:

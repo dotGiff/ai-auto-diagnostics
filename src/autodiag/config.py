@@ -121,8 +121,12 @@ def get(key: str, flag: Any = None, home: Path | None = None) -> Any:
     return setting.default
 
 
-def template() -> str:
-    """The commented `config.toml` that `autodiag init` writes: every setting, all at their defaults."""
+def template(values: dict[str, Any] | None = None) -> str:
+    """The commented `config.toml` that `autodiag init` writes: every setting, all at their defaults.
+
+    A setting in `values` is written as a live line with that value instead of a comment (`autodiag migrate`).
+    """
+    values = values or {}
     lines = [
         "# autodiag settings. Uncomment a line to change it.",
         "# Precedence: command flag, then the AUTODIAG_* env var, then this file, then the default.",
@@ -134,7 +138,10 @@ def template() -> str:
             lines += ["", f"[{section_name}]"]
             section = section_name
         example = {"defaults.vehicle": '"2014-honda-accord"'}.get(setting.key) or _toml_value(setting.default)
-        lines.append(f"# {name} = {example}   # {setting.help}; env {setting.env}")
+        if setting.key in values:
+            lines.append(f"{name} = {_toml_value(values[setting.key])}   # {setting.help}; env {setting.env}")
+        else:
+            lines.append(f"# {name} = {example}   # {setting.help}; env {setting.env}")
     return "\n".join(lines) + "\n"
 
 
