@@ -73,6 +73,11 @@ class Result:
     text: str | None = None
     files: Sequence[str] = ()
 
+    def __post_init__(self) -> None:
+        clash = sorted(set(BASE_KEYS) & set(self.data))
+        if clash:
+            raise ValueError(f"Result.data must not set the base keys {clash}; `render_json` adds them")
+
 
 @dataclass(frozen=True)
 class Command:
@@ -91,6 +96,25 @@ class Command:
     add_arguments: Callable[[argparse.ArgumentParser], None] | None = None
     description: str | None = None
 
+    def __post_init__(self) -> None:
+        clash = sorted(set(BASE_KEYS) & set(self.result_keys))
+        if clash:
+            raise ValueError(f"command {self.name!r} lists the base keys {clash} in result_keys")
+
+
+def add_json_flag(parser: argparse.ArgumentParser, default: Any) -> None:
+    parser.add_argument("--json", action="store_true", default=default, help="print the result as JSON")
+
+
+def add_command_arguments(command: Command, parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """Add `command`'s own arguments and `--json` to `parser`. Used by the CLI and by the catalog."""
+    if command.add_arguments is not None:
+        command.add_arguments(parser)
+    # SUPPRESS keeps a subcommand from resetting a top-level `--json` to False.
+    add_json_flag(parser, argparse.SUPPRESS)
+    parser.set_defaults(_command=command)
+    return parser
+
 
 def render_json(command: str, result: Result) -> str:
     payload: dict[str, Any] = {"command": command, "format": JSON_FORMAT}
@@ -104,9 +128,8 @@ def render_text(result: Result) -> str:
         body = result.text.rstrip("\n")
     else:
         body = "\n".join(f"{key}: {_plain(value)}" for key, value in result.data.items())
-    if result.files:
-        body += "\n" + "\n".join(f"wrote {path}" for path in result.files)
-    return body
+    parts = [body, *(f"wrote {path}" for path in result.files)]
+    return "\n".join(part for part in parts if part)
 
 
 def render_error_json(err: UserError) -> str:
@@ -114,7 +137,12 @@ def render_error_json(err: UserError) -> str:
 
 
 def render_error_text(err: UserError) -> str:
-    return f"autodiag: {err.cause}\nfix: {err.fix}"
+    # Each part stays on one line, so the text form is always exactly two lines.
+    return f"autodiag: {_one_line(err.cause)}\nfix: {_one_line(err.fix)}"
+
+
+def _one_line(text: str) -> str:
+    return " ".join(text.split())
 
 
 def _plain(value: Any) -> str:

@@ -35,9 +35,12 @@ def _arg_line(arg: dict[str, Any]) -> str:
     extra = ""
     if arg["choices"]:
         extra += f" Choices: {', '.join(f'`{c}`' for c in arg['choices'])}."
-    if arg["default"] not in (None, False):
+    # Identity checks: `0 in (None, False)` is True, and a default of 0 is worth showing.
+    if arg["default"] is not None and arg["default"] is not False:
         extra += f" Default: `{arg['default']}`."
-    return f"- `{arg['name']}` ({kind}, {need}): {arg['help'].rstrip('.')}.{extra}"
+    head = f"- `{arg['name']}` ({kind}, {need})"
+    help_text = arg["help"].rstrip(".")
+    return f"{head}: {help_text}.{extra}" if help_text else f"{head}.{extra}"
 
 
 def render_commands_md(commands: list[dict[str, Any]]) -> str:
@@ -54,6 +57,8 @@ def render_commands_md(commands: list[dict[str, Any]]) -> str:
         "  file the command wrote), plus the command's own result keys below.",
         "- A user error prints `{error, cause, fix}`: `error` is a short stable code, `cause` says what happened,",
         "  `fix` says what to do. With `--json` it goes to stdout; in text form it goes to stderr as two lines.",
+        "- `autodiag --json` with no command is a user error (`no_command`); `autodiag` alone prints help.",
+        "- `--help` and `--version` always print text, even with `--json`.",
         "",
         "| Exit code | Meaning |",
         "| --- | --- |",
@@ -110,6 +115,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m autodiag.docs_gen", description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="fail if a generated file is out of date")
     args = parser.parse_args(argv)
+    if not (REPO_ROOT / "pyproject.toml").exists():
+        print(f"docs_gen: no pyproject.toml in {REPO_ROOT}; this is not a source checkout", file=sys.stderr)
+        print("fix: run it from a git clone of ai-auto-diagnostics with `pip install -e .`", file=sys.stderr)
+        return 2
     if args.check:
         out_of_date = stale()
         for path in out_of_date:

@@ -10,6 +10,8 @@ Every command takes `--help` and `--json`. Text is the default output; `--json` 
   file the command wrote), plus the command's own result keys below.
 - A user error prints `{error, cause, fix}`: `error` is a short stable code, `cause` says what happened,
   `fix` says what to do. With `--json` it goes to stdout; in text form it goes to stderr as two lines.
+- `autodiag --json` with no command is a user error (`no_command`); `autodiag` alone prints help.
+- `--help` and `--version` always print text, even with `--json`.
 
 | Exit code | Meaning |
 | --- | --- |

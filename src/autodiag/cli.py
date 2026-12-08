@@ -16,8 +16,11 @@ from autodiag import __version__
 from autodiag.contract import (
     Command,
     ExitCode,
+    Result,
     UsageError,
     UserError,
+    add_command_arguments,
+    add_json_flag,
     render_error_json,
     render_error_text,
     render_json,
@@ -27,34 +30,47 @@ from autodiag.registry import all_commands
 
 
 class _Parser(argparse.ArgumentParser):
-    """argparse that raises a `UsageError` instead of printing usage and exiting."""
+    """argparse that raises a `UsageError` instead of printing usage and exiting.
+
+    Abbreviated options (`--js` for `--json`) are refused, so the output mode is never a guess.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("allow_abbrev", False)
+        super().__init__(*args, **kwargs)
 
     def error(self, message: str) -> NoReturn:
-        raise UsageError("bad_usage", f"{self.prog}: {message}", f"Run `{self.prog} --help` to see the arguments.")
-
-
-def _add_json_flag(parser: argparse.ArgumentParser, default: Any) -> None:
-    parser.add_argument("--json", action="store_true", default=default, help="print the result as JSON")
-
-
-def add_command_arguments(command: Command, parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
-    if command.add_arguments is not None:
-        command.add_arguments(parser)
-    # SUPPRESS keeps a subcommand from resetting a top-level `--json` to False.
-    _add_json_flag(parser, argparse.SUPPRESS)
-    parser.set_defaults(_command=command)
-    return parser
+        raise UsageError("bad_usage", message, f"Run `{self.prog} --help` to see the arguments.")
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="autodiag", description="Read-only OBD-II car diagnostics.")
     parser.add_argument("--version", action="version", version=f"autodiag {__version__}")
-    _add_json_flag(parser, False)
+    add_json_flag(parser, False)
     sub = parser.add_subparsers(title="commands", metavar="<command>")
     for command in all_commands().values():
-        child = sub.add_parser(command.name, help=command.summary, description=command.description or command.summary)
+        # argparse %-formats help strings, so a literal `%` in a summary must be doubled.
+        help_text = command.summary.replace("%", "%%")
+        child = sub.add_parser(command.name, help=help_text, description=command.description or command.summary)
         add_command_arguments(command, child)
     return parser
+
+
+def _json_requested(args: Sequence[str]) -> bool:
+    """Whether `--json` is on the command line. Used only when parsing fails before argparse can say."""
+    for arg in args:
+        if arg == "--":
+            return False
+        if arg == "--json":
+            return True
+    return False
+
+
+def _run(command: Command, ns: argparse.Namespace) -> Result:
+    try:
+        return command.run(ns)
+    except SystemExit as exc:
+        raise RuntimeError(f"command {command.name!r} called sys.exit({exc.code!r}) instead of returning") from exc
 
 
 def _emit_error(err: UserError, as_json: bool) -> int:
@@ -67,19 +83,24 @@ def _emit_error(err: UserError, as_json: bool) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    as_json = "--json" in args
-    parser = build_parser()
+    as_json = _json_requested(args)
     try:
+        parser = build_parser()
         ns, extras = parser.parse_known_args(args)
+        as_json = ns.json
         command: Command | None = getattr(ns, "_command", None)
         if extras:
             # Name the subcommand in the error, not the top-level parser that collected the leftovers.
             prog = f"autodiag {command.name}" if command else "autodiag"
             _Parser(prog=prog).error(f"unrecognized arguments: {' '.join(extras)}")
         if command is None:
+            if as_json:
+                raise UsageError(
+                    "no_command", "No command given.", "Run `autodiag commands --json` to list the commands."
+                )
             parser.print_help()
             return int(ExitCode.OK)
-        result = command.run(ns)
+        result = _run(command, ns)
     except UserError as err:
         return _emit_error(err, as_json)
     except Exception as exc:

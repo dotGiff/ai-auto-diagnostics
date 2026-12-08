@@ -23,6 +23,11 @@ def all_commands() -> dict[str, Command]:
         command = getattr(module, "COMMAND", None)
         if not isinstance(command, Command):
             raise RuntimeError(f"autodiag.commands.{info.name} has no COMMAND = Command(...)")
+        expected = command.name.replace("-", "_")
+        if expected != info.name:
+            raise RuntimeError(
+                f"the command {command.name!r} must live in autodiag.commands.{expected}, not {info.name}"
+            )
         if command.name in found:
             raise RuntimeError(f"two modules register the command {command.name!r}")
         found[command.name] = command

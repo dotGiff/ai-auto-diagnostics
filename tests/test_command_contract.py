@@ -4,12 +4,14 @@ A new command gets these for free once its module defines `COMMAND` with `exampl
 """
 
 import json
+import pkgutil
 
 import pytest
 
+from autodiag import commands as commands_pkg
 from autodiag.catalog import describe_all
 from autodiag.cli import main
-from autodiag.contract import BASE_KEYS, ExitCode
+from autodiag.contract import BASE_KEYS, Command, ExitCode
 from autodiag.registry import all_commands
 
 COMMANDS = list(all_commands().values())
@@ -21,8 +23,26 @@ def _listed_names(capsys) -> list[str]:
     return [c["name"] for c in json.loads(capsys.readouterr().out)["commands"]]
 
 
-def test_every_registered_command_is_listed(capsys):
-    assert _listed_names(capsys) == IDS
+def _error_argv(command: Command) -> tuple[str, ...]:
+    assert command.error_argv is not None, f"{command.name} must set error_argv for the contract tests"
+    return command.error_argv
+
+
+def test_every_command_module_is_listed(capsys):
+    # Counted from the files on disk, not from the registry, so a module the registry skips shows up here.
+    on_disk = sorted(
+        m.name.replace("_", "-") for m in pkgutil.iter_modules(commands_pkg.__path__) if not m.name.startswith("_")
+    )
+    assert _listed_names(capsys) == on_disk
+
+
+@pytest.mark.parametrize("command", COMMANDS, ids=IDS)
+def test_top_level_help_shows_summary_verbatim(command, capsys, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "500")  # keep argparse from wrapping the summary
+    with pytest.raises(SystemExit) as exc:
+        main(["--help"])
+    assert exc.value.code == 0
+    assert command.summary in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("command", COMMANDS, ids=IDS)
@@ -41,6 +61,7 @@ def test_json_parses_and_has_listed_keys(command, capsys):
     payload = json.loads(capsys.readouterr().out)
     listed = next(d for d in describe_all() if d["name"] == command.name)["result_keys"]
     assert set(listed) <= set(payload)
+    assert set(command.result_keys) <= set(payload)
     assert payload["command"] == command.name
     assert isinstance(payload["files"], list)
 
@@ -62,8 +83,7 @@ def test_text_output_is_not_json(command, capsys):
 
 @pytest.mark.parametrize("command", COMMANDS, ids=IDS)
 def test_forced_user_error_json(command, capsys):
-    assert command.error_argv is not None, f"{command.name} must set error_argv for the contract tests"
-    code = main([command.name, *command.error_argv, "--json"])
+    code = main([command.name, *_error_argv(command), "--json"])
     assert code == command.error_exit
     payload = json.loads(capsys.readouterr().out)
     assert set(payload) == {"error", "cause", "fix"}
@@ -72,7 +92,7 @@ def test_forced_user_error_json(command, capsys):
 
 @pytest.mark.parametrize("command", COMMANDS, ids=IDS)
 def test_forced_user_error_text(command, capsys):
-    code = main([command.name, *command.error_argv])
+    code = main([command.name, *_error_argv(command)])
     assert code == command.error_exit
     captured = capsys.readouterr()
     assert captured.out == ""
