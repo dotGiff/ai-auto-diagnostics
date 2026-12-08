@@ -58,6 +58,20 @@ OLD_TRIAGE = [
 # Row 1's codes, each with the safety stop it points at.
 OLD_SAFETY_STOPS = {"P030x": "flashing_mil", "P0217": "overheating", "P0562/P0563, P0620-P0625": "charging"}
 
+# Changes to the old tables on purpose (PM, 2026-12-08), erring toward safety.
+# Every misfire code is the safety row, not only the literal P030x: cylinders 10 to 12 and startup misfire carry the
+# same risk.
+WIDENED_SAFETY = "P0300-P0312, P0316"
+# Codes that appear only in the old skill's routing text (its hand-off lines to the charging and cooling skills),
+# not in its tables. Each takes its family's existing triage row. P0117/P0118 already have a family (P0110-P0119).
+ROUTING_FAMILIES = [("P0626, P2503, P2504", "System voltage, generator"), ("P0480", "Cooling fan control circuit")]
+ROUTING_TRIAGE = [(1, "Safety and damage", "P0626, P2503, P2504"), (7, "Cooling", "P0117, P0118, P0480")]
+ROUTING_SAFETY_STOPS = {"P0626, P2503, P2504": "charging"}
+
+FAMILIES = OLD_FAMILIES + ROUTING_FAMILIES
+TRIAGE = [(1, "Safety and damage", WIDENED_SAFETY), *OLD_TRIAGE, *ROUTING_TRIAGE]
+SAFETY_STOPS = {WIDENED_SAFETY: "flashing_mil", **OLD_SAFETY_STOPS, **ROUTING_SAFETY_STOPS}
+
 
 def expand(text: str) -> list[str]:
     """Every code a list like `P0171 / P0174, P0300-P0312, P030x` names, in decimal as written."""
@@ -79,23 +93,24 @@ def first_match(table, code):
     return next(row for row in table if code in expand(row[-1] if len(row) == 3 else row[0]))
 
 
-FAMILY_CODES = sorted({c for codes, _ in OLD_FAMILIES for c in expand(codes)})
-TRIAGE_CODES = sorted({c for *_, codes in OLD_TRIAGE for c in expand(codes)})
-SAFETY_CODES = {c for codes in OLD_SAFETY_STOPS for c in expand(codes)}
+FAMILY_CODES = sorted({c for codes, _ in FAMILIES for c in expand(codes)})
+TRIAGE_CODES = sorted({c for *_, codes in TRIAGE for c in expand(codes)})
+SAFETY_CODES = {c for codes in SAFETY_STOPS for c in expand(codes)}
 
 
 def test_table_sizes():
-    assert len(triage.tables().families) == len(OLD_FAMILIES) == 23
+    assert len(OLD_FAMILIES) == 23
+    assert len(triage.tables().families) == 24  # plus cooling_fan for P0480
     assert len({r.fields["rank"] for r in triage.tables().triage}) == len(OLD_TRIAGE) == 11
     assert len(triage.tables().safety_stops) == 6
-    assert len(FAMILY_CODES) == 384
-    assert len(TRIAGE_CODES) == 1221  # 1,000 of them are U0xxx
+    assert len(FAMILY_CODES) == 388
+    assert len(TRIAGE_CODES) == 1227  # 1,000 of them are U0xxx
 
 
 @pytest.mark.parametrize("code", FAMILY_CODES)
 def test_every_family_code_maps_to_the_same_family_and_safety(code):
     entry = triage.lookup(code)
-    _, meaning = first_match(OLD_FAMILIES, code)
+    _, meaning = first_match(FAMILIES, code)
     assert entry["family"]["meaning"] == meaning
     assert entry["safety"] is (code in SAFETY_CODES)
     assert entry["note"] is None
@@ -104,11 +119,11 @@ def test_every_family_code_maps_to_the_same_family_and_safety(code):
 @pytest.mark.parametrize("code", TRIAGE_CODES)
 def test_every_triage_code_maps_to_the_same_row_and_safety(code):
     entry = triage.lookup(code)
-    rank, name, _ = first_match(OLD_TRIAGE, code)
+    rank, name, _ = first_match(TRIAGE, code)
     assert entry["triage"]["rank"] == rank
     assert entry["triage"]["name"].startswith(name)
     assert entry["safety"] is (rank == 1)
-    stop = next((s for codes, s in OLD_SAFETY_STOPS.items() if code in expand(codes)), None)
+    stop = next((s for codes, s in SAFETY_STOPS.items() if code in expand(codes)), None)
     assert entry["safety_stop"] == stop
 
 
@@ -117,8 +132,12 @@ def test_every_triage_code_maps_to_the_same_row_and_safety(code):
     [
         ("P0016", "crank_cam", 6),  # also in the VVT range: the first family row wins
         ("P0135", "o2_sensor", 3),  # heater circuit: sensor circuit before O2 performance
-        ("P0301", "misfire_cylinder", 1),  # P030x is the safety row before the misfire row
-        ("P0310", "misfire_cylinder", 5),
+        ("P0301", "misfire_cylinder", 1),  # every misfire code is the safety row before the misfire row
+        ("P0310", "misfire_cylinder", 1),
+        ("P0316", "misfire_startup", 1),
+        ("P0117", "temp_sensor", 7),  # routing text: cooling
+        ("P0480", "cooling_fan", 7),
+        ("P2503", "charging", 1),
         ("P0560", "charging", None),  # charging family, but row 1 lists only P0562/P0563
         ("P0217", None, 1),  # safety row, no family row
     ],

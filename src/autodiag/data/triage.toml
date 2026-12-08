@@ -6,6 +6,12 @@
 # Code patterns: one code (P0171), a range (P0300-P0312, both ends included), or `x` for any one digit (P030x, U0xxx).
 # Codes and ranges compare as hex, so a range also covers codes with A to F in them.
 # A code takes the first family and the first triage row that match, top to bottom.
+#
+# Changed from the old tables on purpose (PM, 2026-12-08), erring toward safety:
+# - Every misfire code (P0300-P0312, P0316) is the safety row. The old row said P030x; cylinders 10 to 12 and startup
+#   misfire carry the same risk.
+# - Codes that appeared only in the old skill's routing text are mapped: P0626, P2503, P2504 to charging (safety row),
+#   P0117, P0118, P0480 to cooling (rank 7). P0480 gets its own family row, cooling_fan.
 
 # Signs to check before any test. OBD can't see most of them: ask the owner.
 [[safety_stops]]
@@ -48,7 +54,7 @@ action = "The converter may be glowing or clogged. Avoid long idling and hard dr
 rank = 1
 id = "safety_misfire"
 name = "Safety and damage: misfire"
-codes = ["P030x"]
+codes = ["P0300-P0312", "P0316"]
 safety_stop = "flashing_mil"
 first_move = "Misfire path (rank 5) at idle only"
 
@@ -64,7 +70,7 @@ first_move = "Cooling: no driving, test A when cold, then the cooling skill"
 rank = 1
 id = "safety_charging"
 name = "Safety and damage: charging"
-codes = ["P0562", "P0563", "P0620-P0625"]
+codes = ["P0562", "P0563", "P0620-P0626", "P2503", "P2504"]
 safety_stop = "charging"
 first_move = "Charging: the charging skill"
 
@@ -89,6 +95,7 @@ name = "Fuel trim, lean/rich"
 codes = ["P0171", "P0174", "P0172", "P0175", "P2195-P2198", "P0101"]
 first_move = "Test B; lean codes or high idle trims: the lean-vacuum skill"
 
+# Every code here now matches the safety row first; the row stays for its first move, which rank 1 points to.
 [[triage]]
 rank = 5
 id = "misfire"
@@ -107,7 +114,7 @@ first_move = "Oil level and condition, then the Mode 06 VVT/EGR rows. Cam/crank 
 rank = 7
 id = "cooling"
 name = "Cooling"
-codes = ["P0128", "P0125", "P0116"]
+codes = ["P0128", "P0125", "P0116", "P0117", "P0118", "P0480"]
 first_move = "Test A (warm-up curve), then the cooling skill"
 
 [[triage]]
@@ -274,10 +281,17 @@ first_test = "B"
 
 [[families]]
 id = "charging"
-codes = ["P0560-P0563", "P0620-P0625"]
+codes = ["P0560-P0563", "P0620-P0626", "P2503", "P2504"]
 meaning = "System voltage, generator"
 causes = "battery, alternator, belt, grounds"
 first_test = "the charging skill"
+
+[[families]]
+id = "cooling_fan"
+codes = ["P0480"]
+meaning = "Cooling fan control circuit"
+causes = "the cooling skill"
+first_test = "the cooling skill"
 
 [[families]]
 id = "pcm"
