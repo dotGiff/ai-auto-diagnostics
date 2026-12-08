@@ -15,6 +15,7 @@ like. It never goes inside a code checkout, and `autodiag init` refuses a folder
 ```
 <data home>/
   .autodiag-format     the data format version, one number: 1
+  .adapter.lock        held while a command uses the OBD adapter, so only one process owns the port
   config.toml          settings (below)
   AGENTS.md            notes for any agent working here; written once by init, then the owner's
   CLAUDE.md            one line pointing to AGENTS.md

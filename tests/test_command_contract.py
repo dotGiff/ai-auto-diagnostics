@@ -13,6 +13,7 @@ from autodiag.catalog import describe_all
 from autodiag.cli import main
 from autodiag.contract import BASE_KEYS, Command, ExitCode
 from autodiag.registry import all_commands
+from fake_adapter import install as install_fake_adapter
 
 COMMANDS = list(all_commands().values())
 IDS = [c.name for c in COMMANDS]
@@ -24,6 +25,12 @@ NO_HOME_OK = {"init", "migrate", "commands"}
 @pytest.fixture(autouse=True)
 def _initialized_home(data_home):
     """Run every contract test against an initialized temp data home."""
+
+
+@pytest.fixture(autouse=True)
+def _fake_adapter(monkeypatch):
+    """Commands that use the adapter talk to a fake ELM327 (tests/fake_adapter.py); no real port is opened."""
+    install_fake_adapter(monkeypatch)
 
 
 def _listed_names(capsys) -> list[str]:
@@ -126,8 +133,6 @@ def test_only_known_commands_skip_the_data_home():
     assert {c.name for c in COMMANDS if not c.needs_home} <= NO_HOME_OK
 
 
-# Skipped (empty) until slice 3 adds the first command that needs a data home; tests/test_home.py covers the CLI
-# gate with a fake command meanwhile.
 @pytest.mark.parametrize("command", NEEDS_HOME, ids=[c.name for c in NEEDS_HOME])
 def test_missing_data_home_says_run_init(command, capsys, tmp_path, monkeypatch):
     monkeypatch.setenv("AUTODIAG_HOME", str(tmp_path / "missing"))

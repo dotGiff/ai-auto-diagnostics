@@ -1,0 +1,515 @@
+"""The read-only guard: every allow-list between autodiag and the car, in one module.
+
+Ported from the old repo's `obd_tool.py` (the `raw` allow-list) and `make_profile.py` (the make-profile core),
+unchanged in what they allow. The session (`adapter/session.py`) is the only code that writes to the serial port,
+and it checks one of these before every write:
+
+- `blocked(cmd)`: generic OBD-II. Read-only modes (READ_MODES: 01, 02, 03, 05, 06, 07, 09, 0A) and informational
+  adapter commands (ADAPTER_CMDS). Everything else is refused: 04, 22, UDS, ATCAF0, STPX, ATSH...
+- `link_blocked(cmd)`: what a module link may write (LINK_CMDS): ATH0/1, ATSH and ATCRA with a 3-digit ID, the bus
+  switches, ATTP to re-arm the receive filter, and a request. A request also needs `module_blocked` first.
+- `module_blocked(profile, bus, request_id, request)`: a make profile's enhanced reads. The request ID must be in
+  the profile's module table on that bus, the service one the profile enables, a 22 read exactly one DID the
+  profile names for that module.
+- `validate(profile)`: a make profile can name modules, identifiers and read services from ENABLEABLE. It can never
+  enable a CORE_BLOCKED service or add a mode: a profile that tries is refused when it loads (ProfileError).
+- `clear_permit(...)`: clearing codes (mode 04) is the one write to the car. The session sends it only with a
+  ClearPermit, which this module gives only after the owner said yes (`--yes`), a scan was saved, the ECU answered,
+  and RPM and battery voltage show key on, engine off.
+
+Nothing in a make profile, a config file or an argument can widen these lists.
+"""
+
+from __future__ import annotations
+
+import re
+import string
+from dataclasses import dataclass
+from pathlib import Path
+from types import MappingProxyType
+
+from autodiag.contract import GuardRefusal
+
+# ------------------------------------------------------------------------------------------- generic OBD-II
+# OBD requests: hex only, first byte a read-only service (SAE J1979): 01 current data, 02 freeze frame,
+# 03 stored codes, 05 O2 sensor tests (non-CAN), 06 on-board test results, 07 pending codes, 09 vehicle info,
+# 0A permanent codes. An odd digit count is allowed (the ELM's trailing "expected replies" digit).
+# Mode 22 / UDS / KWP services are refused here even when they only read: only a make profile's named reads
+# (module_blocked) reach them.
+READ_MODES = frozenset({"01", "02", "03", "05", "06", "07", "09", "0A"})
+# Adapter commands that only report, or set how replies are shown / which read is sent. Not here, on purpose:
+# ATCAF0 (formatting off: the next "data" goes out as a raw CAN frame, e.g. 01 04 = clear codes), STPX/STPXR
+# (send any message), ATWM/ATSD/ATPP/ATFC/ATCEA (keep-alive message, EEPROM, flow control, raw addressing),
+# ATMA/STM (bus monitors), ATBRD/STSBR (baud: can lose the port), ATSH (a header turns a "read" into a frame
+# to any CAN ID: ATSH 3B3 then 01 11 22 ...; generic reads never need it), and every command not named.
+ADAPTER_CMDS = (
+    r"ATZ", r"ATWS", r"ATD", r"ATI", r"AT@1", r"ATDPN?", r"ATRV", r"ATCS", r"ATIGN", r"ATKW",
+    r"ATPPS", r"ATBD", r"ATE[01]", r"ATL[01]", r"ATS[01]", r"ATH[01]", r"ATCAF1", r"ATAT[0-2]",
+    r"ATST[0-9A-F]{2}", r"ATSPA?[0-9A-C]", r"ATTPA?[1-9A-C]",
+    r"STI", r"STDI", r"STSN", r"STMFR", r"STDICPO",
+)  # fmt: skip
+ADAPTER_RE = re.compile("|".join(ADAPTER_CMDS))
+
+# ISO 14229 (UDS) / ISO 14230 (KWP) / SAE J1979 services that write, clear, actuate or unlock.
+CORE_BLOCKED = MappingProxyType({
+    "04": "clear DTCs (use the clear command)", "08": "on-board actuator test",
+    "10": "diagnostic session control", "11": "ECU reset", "14": "clear diagnostic info",
+    "27": "security access (seed/key)", "28": "communication control", "2C": "define data ID",
+    "2E": "write data by ID", "2F": "I/O control (actuator)", "30": "I/O control (KWP actuator)",
+    "31": "routine control", "34": "request download", "35": "request upload", "36": "transfer data",
+    "37": "transfer exit", "3B": "write data (KWP)", "3D": "write memory by address",
+    "85": "DTC setting control",
+})  # fmt: skip
+# Why generic OBD-II refuses a mode: the core blocklist, plus Mode 22 (a read, but only through a make profile).
+KNOWN_WRITES = MappingProxyType(
+    {**CORE_BLOCKED, "22": "manufacturer data (Mode 22: only a make profile's named reads)"}
+)
+
+
+def normalize(cmd: str) -> str:
+    """The command as it will be sent: all whitespace removed, upper case (so an embedded CR can't smuggle a
+    second command through)."""
+    return "".join(str(cmd or "").split()).upper()
+
+
+def blocked(cmd: str) -> str | None:
+    """Reason string if generic OBD-II must refuse this command, else None. Allow-list: read-only OBD services
+    (READ_MODES) and the adapter commands in ADAPTER_CMDS; everything else is refused."""
+    c = normalize(cmd)
+    if c.startswith(("AT", "ST")):
+        return None if ADAPTER_RE.fullmatch(c) else "adapter command not on the read-only list"
+    if len(c) < 2 or any(ch not in "0123456789ABCDEF" for ch in c):
+        return "not a hex OBD request"
+    if c[:2] in READ_MODES:
+        return None
+    return f"mode {c[:2]} = " + KNOWN_WRITES.get(c[:2], "not a read-only OBD mode")
+
+
+# ------------------------------------------------------------------------------------------- make profiles
+# Read-only services a profile may enable, with the exact request length (hex digits) each must have. Read-only
+# mappings, so nothing can widen them at run time.
+ENABLEABLE = MappingProxyType(
+    {
+        "22": 6,  # read data by identifier: 22 + one 2-byte DID
+        "1901": 6,  # number of DTCs by status mask: 19 01 <mask>
+        "1902": 6,  # DTCs by status mask: 19 02 <mask>
+        "3E00": 4,  # tester present, no sub-function bits
+    }
+)
+BUS_CMDS = ("STP 33", "STP 53", "STPR")  # OBDLink FRPM 8.6: HS-CAN ISO 15765 11/500, MS-CAN ISO 15765 11/125, query
+# How to get back to each default bus, by its ATDPN protocol: (STN command, STPR reply that proves it).
+# A non-default bus must leave with exactly this command and confirm with exactly ("STPR", reply).
+DEFAULT_BUS_RETURN = {"6": ("STP 33", "33")}  # ISO 15765-4 CAN 11/500 on HS-CAN (OBDLink FRPM 8.6)
+DEFAULT_HEADER = "7DF"  # SAE J1979 functional request ID, CAN 11-bit: what every other tool sends to
+# Module IDs a profile may use (CAN 11-bit diagnostic range). Requests: 700-7F7 minus the functional broadcast and
+# the J1979 response IDs (OBD_RESPONSE_IDS); responses: 700-7FF minus the broadcast, never equal to a request.
+# Anything else (e.g. 3B3, a normal network message) could be a frame some module acts on, so no profile can name it.
+REQUEST_ID_RANGE = (0x700, 0x7F7)
+RESPONSE_ID_RANGE = (0x700, 0x7FF)
+OBD_RESPONSE_IDS = range(0x7E8, 0x7F0)
+# ISO 15765-4 (CAN 11-bit): the engine ECU answers on the first J1979 response ID and is asked on that minus 8.
+# The enhanced logger may address only this module on the default bus (validate() refuses other log DIDs).
+ENGINE_REQUEST_ID = format(OBD_RESPONSE_IDS[0] - 8, "X")
+LOG_COLUMN = re.compile(r"[a-z][a-z0-9]*(?:_[A-Za-z0-9]+)*")  # log CSV style: rpm, coolant_C, o2_b1s2_V
+# CAN protocols a link can re-select after a read with ATTP (re-arms the receive filter): 6/7 ISO 15765-4 500k
+# 11/29-bit, 8/9 250k.
+REARM_PROTOCOLS = "6789"
+DTC_MASK_REQUIRED = 0x0D  # ISO 14229-1 status bits 0 (testFailed), 2 (pending), 3 (confirmed): what reports show
+
+# Everything a module link may write, as sent (one space where the adapter expects it). A request passes
+# module_blocked() first.
+LINK_CMDS = re.compile(
+    r"ATH[01]|ATSH [0-9A-F]{3}|ATCRA( [0-9A-F]{3})?|ATTP [6-9]|STP 33|STP 53|STPR|[0-9A-F]{2}( [0-9A-F]+)?"
+)
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+class ProfileError(ValueError):
+    """A make profile that would widen the core rules, or is malformed. Never loaded."""
+
+
+class Refused(GuardRefusal):
+    """The guard refused a write; nothing was sent."""
+
+    def __init__(self, cause: str, fix: str = "Send only what the guard allows (see `autodiag raw --help`).") -> None:
+        super().__init__("refused", cause, fix)
+
+
+@dataclass(frozen=True)
+class Bus:
+    """name: e.g. "HS-CAN". protocol: ATDPN number this bus reads as (6 = ISO 15765-4 CAN 11/500).
+    default: the bus OBD-II itself uses (no switch). enter/leave: adapter commands to switch to it and back
+    (BUS_CMDS only; each must answer OK); confirm: (command, expected reply line) sent after `leave` to prove
+    the adapter is back, e.g. ("STPR", "33"). enter_confirm: (command, expected reply) sent after `enter` to
+    prove the switch took, e.g. ("STPR", "53")."""
+
+    name: str
+    protocol: str
+    default: bool = False
+    enter: tuple = ()
+    leave: tuple = ()
+    confirm: tuple = ()
+    enter_confirm: tuple = ()
+
+
+@dataclass(frozen=True)
+class Module:
+    """One module: request_id / response_id (CAN 11-bit, 3 hex, inside REQUEST_ID_RANGE / RESPONSE_ID_RANGE),
+    bus name, confidence (checked / seen / reported / unknown), source. presence_did: an identifier any present
+    module answers (discovery). Names are unique in a profile: a module on two buses needs two entries."""
+
+    name: str
+    request_id: str
+    response_id: str
+    bus: str
+    confidence: str
+    source: str
+    presence_did: str | None = None
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class Did:
+    """One identifier: raw bytes big-endian (two's complement when signed); value = raw * mul / div + add.
+    source: the label shown until it answers on this car. column: short name for a log column."""
+
+    did: str
+    name: str
+    module: str
+    nbytes: int
+    unit: str
+    confidence: str
+    source: str
+    mul: float = 1
+    div: float = 1
+    add: float = 0
+    signed: bool = False
+    column: str = ""
+
+    def decode(self, data):
+        """Value from the data bytes after the echoed DID, or None when the length is wrong."""
+        if len(data) != self.nbytes:
+            return None
+        raw = int.from_bytes(bytes(data), "big", signed=self.signed)
+        v = raw * self.mul / self.div + self.add
+        return int(v) if float(v).is_integer() and self.mul == self.div == 1 and not self.add else v
+
+
+@dataclass(frozen=True)
+class MakeProfile:
+    make: str
+    names: tuple  # make names as written in profile.md (case-insensitive)
+    wmis: tuple  # VIN world manufacturer identifiers (first 3 characters)
+    buses: tuple
+    modules: tuple
+    dids: tuple
+    services: tuple  # keys of ENABLEABLE this make uses, e.g. ("22", "1901", "1902", "3E00")
+    attribution: str = ""  # where the tables come from, with licence
+    # Module trouble codes (UDS 19 02 <mask>). dtc_mask: the status mask this make's own tools send (2 hex digits;
+    # "" = no module code read). dtc_form: how this make's tools print a code, from {code} (letter + 4) and {ft}
+    # (failure type, 2 hex). dtc_source: where both came from.
+    dtc_mask: str = ""
+    dtc_form: str = "{code}:{ft}"
+    dtc_source: str = ""
+    log_dids: tuple = ()  # DIDs the enhanced logger adds as log columns (each needs a column), in column order
+
+    def bus(self, name):
+        return next((b for b in self.buses if b.name == name), None)
+
+    def default_bus(self):
+        return next(b for b in self.buses if b.default)
+
+    def bus_order(self):
+        """Buses in the order reads visit them: the default first (no switch), then each extra bus once."""
+        return [self.default_bus()] + [b for b in self.buses if not b.default]
+
+    def modules_in_bus_order(self, modules=None):
+        """Modules grouped by bus in bus_order(), profile order within a bus: one switch per extra bus."""
+        mods = list(self.modules if modules is None else modules)
+        return [m for b in self.bus_order() for m in mods if m.bus == b.name]
+
+    def module(self, name):
+        return next((m for m in self.modules if m.name == name), None)
+
+    def module_at(self, bus, request_id):
+        rid = norm(request_id)
+        return next((m for m in self.modules if m.bus == bus and m.request_id == rid), None)
+
+    def did(self, did, module=None):
+        d = norm(did)
+        return next((x for x in self.dids if x.did == d and (module is None or x.module == module)), None)
+
+    def dids_for(self, module):
+        return [d for d in self.dids if d.module == module]
+
+
+def norm(s) -> str:
+    """As sent: whitespace removed (so an embedded CR can't smuggle a second command), upper case."""
+    return "".join(str(s or "").split()).upper()
+
+
+def _hex(s, n=None) -> bool:
+    return bool(s) and re.fullmatch(r"[0-9A-F]+", s) is not None and (n is None or len(s) == n)
+
+
+def _dtc_form_ok(form) -> bool:
+    """Exactly one {code} and one {ft}, plain fields only; literal text safe in a markdown table cell."""
+    try:
+        parts = list(string.Formatter().parse(form)) if isinstance(form, str) else None
+    except ValueError:
+        return False
+    if not parts:
+        return False
+    fields = []
+    for text, name, spec, conv in parts:
+        if re.search(r"[|`{}\x00-\x1f\x7f]", text):
+            return False
+        if name is None:
+            continue
+        if name not in ("code", "ft") or spec or conv:
+            return False
+        fields.append(name)
+    return sorted(fields) == ["code", "ft"]
+
+
+def validate(p: MakeProfile) -> MakeProfile:
+    """Raise ProfileError if the profile would widen the core rules or is malformed; else return it."""
+
+    def bad(msg):
+        raise ProfileError(f"{getattr(p, 'make', '?')} profile: {msg}")
+
+    for s in p.services:
+        s = norm(s)
+        if s[:2] in CORE_BLOCKED:
+            bad(f"service {s[:2]} = {CORE_BLOCKED[s[:2]]} is blocked in core; a make profile can't enable it")
+        if s not in ENABLEABLE:
+            bad(f"service {s} is not one core allows a profile to enable ({', '.join(ENABLEABLE)})")
+    if sum(1 for b in p.buses if b.default) != 1:
+        bad("needs exactly one default bus")
+    elif p.default_bus().protocol not in REARM_PROTOCOLS or len(p.default_bus().protocol) != 1:
+        bad(
+            f"default bus {p.default_bus().name}: protocol {p.default_bus().protocol!r} isn't a CAN protocol the "
+            f"link can re-select after a read (ATTP {'/'.join(REARM_PROTOCOLS)})"
+        )
+    for b in p.buses:
+        cmds = (
+            list(b.enter)
+            + list(b.leave)
+            + ([b.confirm[0]] if b.confirm else [])
+            + ([b.enter_confirm[0]] if b.enter_confirm else [])
+        )
+        for c in cmds:
+            if c not in BUS_CMDS:
+                bad(
+                    f"bus {b.name}: adapter command {c!r} is not exactly one of the core bus-switch commands "
+                    f"({', '.join(BUS_CMDS)})"
+                )
+        if b.confirm and (len(b.confirm) != 2 or not re.fullmatch(r"[0-9A-Z]{1,8}", str(b.confirm[1]))):
+            bad(f"bus {b.name}: confirm must be (command, expected reply) with a plain expected reply")
+        if b.enter_confirm and (
+            len(b.enter_confirm) != 2
+            or b.enter_confirm[0] != "STPR"
+            or not re.fullmatch(r"[0-9A-Z]{1,8}", str(b.enter_confirm[1]))
+            or (b.confirm and b.enter_confirm[1] == b.confirm[1])
+        ):
+            bad(f"bus {b.name}: enter_confirm must be ('STPR', <this bus's preset>), different from the default's")
+        if b.default and b.enter_confirm:
+            bad(f"default bus {b.name} can't have switch commands")
+        if b.default and (b.enter or b.leave):
+            bad(f"default bus {b.name} can't have switch commands")
+        if not b.default and not (b.enter and b.leave):
+            bad(f"bus {b.name} needs enter and leave commands")
+        if not b.default:
+            ret = DEFAULT_BUS_RETURN.get(p.default_bus().protocol)
+            if ret is None:
+                bad(
+                    f"bus {b.name}: core doesn't know how to return to default protocol "
+                    f"{p.default_bus().protocol}, so no bus switch is allowed"
+                )
+            if tuple(b.leave) != (ret[0],):
+                bad(f"bus {b.name}: leave must be exactly {ret[0]!r} (back to the default bus)")
+            if tuple(b.confirm) != ("STPR", ret[1]):
+                bad(f"bus {b.name}: confirm must be ('STPR', {ret[1]!r}) to prove the adapter is back")
+    seen, names = set(), set()
+    responses = {m.response_id for m in p.modules}
+    for m in p.modules:
+        if m.name in names:
+            bad(f"module name {m.name} used twice (a module on two buses needs two names, e.g. {m.name}-HS)")
+        names.add(m.name)
+        if not (_hex(m.request_id, 3) and _hex(m.response_id, 3)):
+            bad(f"module {m.name}: request/response IDs must be CAN 11-bit (3 upper-case hex digits)")
+        q, r = int(m.request_id, 16), int(m.response_id, 16)
+        if m.request_id == DEFAULT_HEADER or m.response_id == DEFAULT_HEADER:
+            bad(f"module {m.name}: {DEFAULT_HEADER} is the functional broadcast ID, not a module")
+        if not REQUEST_ID_RANGE[0] <= q <= REQUEST_ID_RANGE[1] or q in OBD_RESPONSE_IDS:
+            bad(
+                f"module {m.name}: request ID {m.request_id} is outside core's diagnostic request range "
+                f"({REQUEST_ID_RANGE[0]:X}-{REQUEST_ID_RANGE[1]:X}, not the OBD response IDs "
+                f"{OBD_RESPONSE_IDS[0]:X}-{OBD_RESPONSE_IDS[-1]:X})"
+            )
+        if not RESPONSE_ID_RANGE[0] <= r <= RESPONSE_ID_RANGE[1]:
+            bad(
+                f"module {m.name}: response ID {m.response_id} is outside core's diagnostic range "
+                f"({RESPONSE_ID_RANGE[0]:X}-{RESPONSE_ID_RANGE[1]:X})"
+            )
+        if q == r:
+            bad(f"module {m.name}: request and response ID are the same")
+        if r != q + 8:
+            bad(
+                f"module {m.name}: response ID must be request ID + 8 ({q + 8:03X}): the adapter sends ISO-TP "
+                "flow control to response - 8, which must be this module's request ID"
+            )
+        if m.request_id in responses:
+            bad(f"module {m.name}: request ID {m.request_id} is another module's response ID")
+        if not p.bus(m.bus):
+            bad(f"module {m.name}: unknown bus {m.bus}")
+        if (m.bus, m.request_id) in seen:
+            bad(f"module {m.name}: request ID {m.request_id} used twice on {m.bus}")
+        seen.add((m.bus, m.request_id))
+        if m.presence_did and not _hex(m.presence_did, 4):
+            bad(f"module {m.name}: presence DID must be 4 hex digits")
+    if p.dtc_mask:
+        if not _hex(norm(p.dtc_mask), 2) or norm(p.dtc_mask) != p.dtc_mask:
+            bad("dtc_mask must be one status-mask byte (2 upper-case hex digits)")
+        if int(p.dtc_mask, 16) & DTC_MASK_REQUIRED != DTC_MASK_REQUIRED:
+            # a narrower mask (00, 04, 08...) gets "59 02 <avail>" with no records back: a false "no codes"
+            bad(
+                f"dtc_mask {p.dtc_mask} must include bits 0, 2 and 3 (failing now, pending, confirmed): "
+                f"mask & {DTC_MASK_REQUIRED:02X} == {DTC_MASK_REQUIRED:02X}"
+            )
+        if "1902" not in map(norm, p.services):
+            bad("dtc_mask needs service 1902 (DTCs by status mask) in services")
+    if not _dtc_form_ok(p.dtc_form):
+        bad(
+            "dtc_form must be literal text plus exactly one {code} and one {ft} (no attribute, index, conversion "
+            "or format spec; no | ` { } or control characters in the text)"
+        )
+    for d in p.dids:
+        if not _hex(d.did, 4):
+            bad(f"DID {d.did}: must be 4 hex digits")
+        if not p.module(d.module):
+            bad(f"DID {d.did}: unknown module {d.module}")
+        if not 1 <= d.nbytes <= 8 or not d.div:
+            bad(f"DID {d.did}: bad size or divisor")
+    cols = set()
+    for x in p.log_dids:
+        d = p.did(x)
+        if d is None:
+            bad(f"log DID {x}: not in the DID table")
+        if not LOG_COLUMN.fullmatch(d.column or ""):
+            bad(f"log DID {x}: needs a log column name (lowercase, unit suffix, e.g. coolant_C), not {d.column!r}")
+        if d.column in cols:
+            bad(f"log DID {x}: column {d.column} used twice")
+        cols.add(d.column)
+        if not is_engine_module(p, d.module):
+            bad(
+                f"log DID {x}: module {d.module} isn't the engine module ({ENGINE_REQUEST_ID} on the default bus); "
+                "the logger addresses nothing else"
+            )
+    return p
+
+
+def is_engine_module(p: MakeProfile, name: str) -> bool:
+    """The module the logger may address: the engine ECU (ENGINE_REQUEST_ID) on the profile's default bus."""
+    m = p.module(name)
+    return bool(m) and m.bus == p.default_bus().name and m.request_id == ENGINE_REQUEST_ID
+
+
+def module_blocked(profile: MakeProfile | None, bus: str, request_id: str, request: str) -> str | None:
+    """None if this request may go to (bus, request_id); else the reason it is refused. Allow-list."""
+    c = norm(request)
+    if profile is None:
+        return "no make profile for this car: generic OBD-II only, no enhanced reads"
+    if c.startswith(("AT", "ST")):
+        return "adapter command typed as a request: the module command composes its own adapter commands"
+    if not _hex(c) or len(c) % 2:
+        return "not a hex request (whole bytes)"
+    sid = c[:2]
+    if sid in CORE_BLOCKED:
+        return f"service {sid} = {CORE_BLOCKED[sid]}: blocked in core, no make profile can allow it"
+    if not profile.bus(bus):
+        return f"bus {bus} is not in the {profile.make} profile"
+    mod = profile.module_at(bus, request_id)
+    if not mod:
+        return f"request ID {norm(request_id) or '(none)'} on {bus} is not in the {profile.make} module table"
+    key = next((k for k in map(norm, profile.services) if c.startswith(k)), None)
+    if key is None:
+        return f"service {sid} is not a read the {profile.make} profile names"
+    if len(c) != ENABLEABLE[key]:
+        if key == "22" and len(c) > 6:
+            return "one DID per request (this asks for more than one)"
+        return f"service {key} request must be {ENABLEABLE[key] // 2} bytes"
+    if key == "22":
+        did = c[2:]
+        if not profile.did(did, mod.name) and did != (mod.presence_did or ""):
+            return f"DID {did} is not in the {profile.make} profile for the {mod.name}"
+    return None
+
+
+def link_blocked(cmd: str) -> str | None:
+    """None if a module link may write `cmd` exactly as given; else the reason. A control character (CR, LF,
+    NUL...) would split or corrupt the command, so it is refused before anything is written."""
+    if _CONTROL.search(cmd):
+        return f"adapter command {cmd!r} contains a control character"
+    if not LINK_CMDS.fullmatch(cmd):
+        return f"adapter command {cmd!r} is not one the module link sends (LINK_CMDS allow-list)"
+    return None
+
+
+# ------------------------------------------------------------------------------------------- clearing codes
+CLEAR_REQUEST = "04"
+RUNNING_V = 13.0  # at the OBD port: this or more means the engine (alternator) is running; clear refuses
+
+_PERMIT_KEY = object()
+
+
+@dataclass(frozen=True)
+class ClearPermit:
+    """Proof that every clear-codes check passed. Only `clear_permit` makes a valid one."""
+
+    rpm: float
+    volts: float
+    saved_scan: str
+    _key: object = None
+
+    def valid(self) -> bool:
+        return self._key is _PERMIT_KEY
+
+
+def clear_permit(
+    confirmed: bool, saved_scan: Path | None, ecu_answered: bool, rpm: float | None, volts: float | None
+) -> ClearPermit:
+    """A ClearPermit, or a GuardRefusal naming the check that failed. Checks, in order: the owner's yes
+    (`--yes`), a scan saved first, the ECU answered 0100 (key on), RPM and voltage readable, engine off
+    (RPM 0 and voltage under RUNNING_V)."""
+    if not confirmed:
+        raise GuardRefusal(
+            "clear_not_confirmed",
+            "Clearing erases stored and pending codes, freeze frame and readiness monitors (a buyer or inspector "
+            "will see 'monitors incomplete').",
+            "Only with the owner's explicit approval, key on, engine off: rerun with --yes.",
+        )
+    if saved_scan is None or not Path(saved_scan).is_file():
+        raise GuardRefusal(
+            "clear_no_saved_scan",
+            "No saved scan for this car, so clearing would erase codes nobody has recorded.",
+            "Run a scan first and keep its file, then clear.",
+        )
+    if not ecu_answered:
+        raise GuardRefusal(
+            "clear_no_ecu", "The ECU did not answer 0100.", "Turn the ignition to ON (engine off), then retry."
+        )
+    if rpm is None or volts is None:
+        raise GuardRefusal(
+            "clear_unconfirmed_engine_off",
+            "Couldn't read RPM or voltage, so can't confirm the engine is off.",
+            "Check the adapter is seated, key on and engine off, then retry.",
+        )
+    if rpm != 0 or volts >= RUNNING_V:
+        raise GuardRefusal(
+            "clear_engine_running",
+            f"The engine appears to be running (RPM {rpm:g}, battery {volts:g} V; running is RPM > 0 or "
+            f"voltage >= {RUNNING_V:g} V).",
+            "Turn the engine off, leave the key on, and retry.",
+        )
+    return ClearPermit(rpm=rpm, volts=volts, saved_scan=str(saved_scan), _key=_PERMIT_KEY)
