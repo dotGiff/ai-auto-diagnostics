@@ -10,6 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import pytest
+
 from autodiag import scan_data as sd
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -155,3 +157,12 @@ class Loader(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 sd.convert([t], force=True)  # never rewrites a live JSON
             self.assertIn("written by obd_tool", out.getvalue())
+
+
+def test_save_new_never_replaces_a_file(tmp_path):
+    md = tmp_path / "scan_2026-01-01_0900.md"
+    js = md.with_suffix(".json")
+    js.write_text("keep", encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        sd.save({"a": 1}, md, new=True)
+    assert js.read_text(encoding="utf-8") == "keep"

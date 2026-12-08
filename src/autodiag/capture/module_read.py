@@ -215,7 +215,8 @@ def write_report(vehicle_dir, profile, kind, stamp, results, before, link, inter
     with f:
         f.write("\n".join(lines) + "\n")
     js = md.with_suffix(".json")
-    js.write_text(json.dumps(rec, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    with js.open("x", encoding="utf-8") as jf:  # the .md's twin; never replaces a stray file of that name
+        jf.write(json.dumps(rec, indent=1, ensure_ascii=False) + "\n")
     return md, js
 
 

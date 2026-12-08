@@ -862,10 +862,12 @@ def json_path(path):
     return Path(path).with_suffix(".json")
 
 
-def save(rec, path):
-    """Write rec as JSON to `path` (a .json path, or the .md it belongs next to)."""
+def save(rec, path, new=False):
+    """Write rec as JSON to `path` (a .json path, or the .md it belongs next to). new=True: never replace a file
+    (raises FileExistsError), for a live scan's twin."""
     p = json_path(path)
-    p.write_text(dumps(rec), encoding="utf-8")
+    with p.open("x" if new else "w", encoding="utf-8") as f:
+        f.write(dumps(rec))
     return p
 
 

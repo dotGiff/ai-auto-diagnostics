@@ -334,6 +334,6 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None):
     f, path = home.open_new(out_dir / f"scan_{stamp}.md")
     with f:
         f.write("\n".join(report) + "\n")
-    jpath = sd.save(sd.finish(rec), path)
+    jpath = sd.save(sd.finish(rec), path, new=True)
     print(f"\nSaved {path}\nSaved {jpath}")
     return path, jpath
