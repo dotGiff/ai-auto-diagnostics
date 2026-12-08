@@ -178,6 +178,23 @@ Arguments:
 
 Result keys: `command`, `format`, `files`, `action`, `make`, `chosen_by`, `adapter_restored`, `details`.
 
+## `autodiag photo`
+
+Convert a photo or screenshot to a small JPEG with no metadata (no GPS), into the vehicle's photos/.
+
+```
+autodiag photo <image> [--out <PATH>] [--max <max>] [--vehicle <NAME>] [--json]
+```
+
+Arguments:
+
+- `image` (positional, required): the photo or screenshot to convert.
+- `--out` (option, optional): write exactly this JPEG (refuses to overwrite).
+- `--max` (option, optional): longest side in pixels (default 1400). Default: `1400`.
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+
+Result keys: `command`, `format`, `files`, `photo`, `converter`.
+
 ## `autodiag ports`
 
 List serial ports and which look like an OBD adapter. Never opens a port.

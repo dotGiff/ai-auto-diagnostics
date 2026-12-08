@@ -24,6 +24,8 @@ classifiers = [
 # python-OBD decodes readiness, freeze frame and Mode 06 for `autodiag scan` and `autodiag live`. GPL-2.0, so
 # it is an optional extra, never a hard dependency.
 obd = ["obd>=0.7.3"]
+# Pillow (and pillow-heif for iPhone HEIC) for `autodiag photo` off macOS; macOS uses the built-in `sips`.
+photo = ["pillow>=10", "pillow-heif>=0.16"]
 dev = ["pytest>=8", "ruff>=0.6", "obd>=0.7.3"]
 
 [project.scripts]

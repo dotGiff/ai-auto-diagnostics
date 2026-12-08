@@ -5,10 +5,12 @@ A new command gets these for free once its module defines `COMMAND` with `exampl
 
 import json
 import pkgutil
+from pathlib import Path
 
 import pytest
 
 from autodiag import commands as commands_pkg
+from autodiag.capture import photo
 from autodiag.catalog import describe_all
 from autodiag.cli import main
 from autodiag.contract import BASE_KEYS, Command, ExitCode
@@ -28,11 +30,14 @@ def _initialized_home(data_home, old_checkout, monkeypatch):
     """Run every contract test against an initialized temp data home, from a folder that holds a sample old
     car-diag checkout named `car-diag` (for `migrate`'s example), and one vehicle `demo-car` (a Ford, nothing
     saved yet) for the capture commands' examples."""
+    (old_checkout.parent / "photo.jpg").write_bytes((FIXTURES / "photo" / "towel.jpg").read_bytes())
     demo = data_home / "vehicles" / "demo-car"
     demo.mkdir(parents=True)
     (demo / "profile.md").write_text("# Demo car\n\n- Make: Ford\n", encoding="utf-8")
     monkeypatch.chdir(old_checkout.parent)
 
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 # The default fake car, plus what `leak-hunt` needs: PIDs 08 (STFT bank 2), 34 and 38 (wideband lambda) and one
 # 6-PID reply for its request.
@@ -48,6 +53,13 @@ CONTRACT_REPLIES = {
 def _fake_adapter(monkeypatch):
     """Commands that use the adapter talk to a fake ELM327 (tests/fake_adapter.py); no real port is opened."""
     install_fake_adapter(monkeypatch, CONTRACT_REPLIES, can_headers=True)
+    monkeypatch.setattr(photo, "CONVERTERS", (_copy_converter,))  # no image tools needed
+
+
+def _copy_converter(src, dst, mx):
+    """Stands in for sips / Pillow / ImageMagick: copies the JPEG as is."""
+    dst.write_bytes(src.read_bytes())
+    return True
 
 
 def _listed_names(capsys) -> list[str]:
