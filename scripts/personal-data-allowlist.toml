@@ -1,0 +1,8 @@
+# Allow-list for scripts/check_personal_data.py.
+# Only fake values go here. A real VIN or a real person's email never does.
+
+# Fake VINs (valid check digit) written by scripts/sanitize_fixtures.py in slice 4.
+vins = []
+
+# Extra email patterns (fnmatch, case-insensitive). GitHub noreply, noreply@ and example.* are built in.
+emails = []

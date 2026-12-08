@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""Personal-data check: fail on a full VIN, a personal email address or a lat/long pair.
+
+Runs on the working tree by default (tracked files plus untracked files that are not ignored).
+`--history` scans every blob in every commit instead; run it before the first public push.
+
+Findings are printed masked (VIN: last 6 only) so the CI log never repeats the data.
+A regex check is not proof: a person still reads the first public diff.
+
+Stdlib only, so CI can run it before installing anything.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import os
+import re
+import subprocess
+import sys
+import tomllib
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+ALLOWLIST_PATH = "scripts/personal-data-allowlist.toml"
+
+# Always allowed, on top of the allow-list file.
+DEFAULT_EMAIL_ALLOW = (
+    "*@users.noreply.github.com",
+    "noreply@*",
+    "no-reply@*",
+    "*@example.com",
+    "*@example.org",
+    "*@example.net",
+)
+
+SKIP_DIRS = {".git", ".venv", "venv", "__pycache__", ".pytest_cache", ".ruff_cache", "build", "dist", "node_modules"}
+
+# VIN alphabet: digits and letters except I, O, Q. 17 characters, not part of a longer token.
+VIN_RE = re.compile(r"(?<![A-Za-z0-9])([A-HJ-NPR-Za-hj-npr-z0-9]{17})(?![A-Za-z0-9])")
+EMAIL_RE = re.compile(r"(?<![\w.+-])([\w.+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
+# Two comma-separated decimals with 5+ places each (about 1 m precision).
+LATLONG_PAIR_RE = re.compile(r"(?<![\d.])(-?\d{1,2}\.\d{5,})\s*,\s*(-?\d{1,3}\.\d{5,})(?![\d.])")
+# A lat, lng, lon, latitude or longitude key followed by a decimal with 3+ places.
+LATLONG_KEY_RE = re.compile(r"""(?i)["']?\b(lat|lng|lon|latitude|longitude)\b["']?\s*[:=]\s*["']?-?\d{1,3}\.\d{3,}""")
+
+
+@dataclass(frozen=True)
+class Finding:
+    where: str
+    line: int
+    kind: str
+    shown: str
+
+    def __str__(self) -> str:
+        return f"{self.where}:{self.line}: {self.kind}: {self.shown}"
+
+
+@dataclass(frozen=True)
+class Allowlist:
+    vins: frozenset[str]
+    emails: tuple[str, ...]
+
+    @classmethod
+    def load(cls, path: Path | None) -> Allowlist:
+        vins: set[str] = set()
+        emails = list(DEFAULT_EMAIL_ALLOW)
+        if path is not None and path.is_file():
+            data = tomllib.loads(path.read_text(encoding="utf-8"))
+            vins.update(v.upper() for v in data.get("vins", []))
+            emails.extend(data.get("emails", []))
+        return cls(frozenset(vins), tuple(emails))
+
+    def vin_ok(self, vin: str) -> bool:
+        return vin.upper() in self.vins
+
+    def email_ok(self, email: str) -> bool:
+        low = email.lower()
+        return any(fnmatch.fnmatch(low, pat.lower()) for pat in self.emails)
+
+
+def _looks_like_vin(token: str) -> bool:
+    has_digit = any(c.isdigit() for c in token)
+    has_alpha = any(c.isalpha() for c in token)
+    if not (has_digit and has_alpha):
+        return False
+    # Masked examples keep only the last 6: XXXXXXXXXXX123456.
+    return token[:11].upper() != "X" * 11
+
+
+def mask_vin(vin: str) -> str:
+    return "*" * 11 + vin[-6:]
+
+
+def mask_email(email: str) -> str:
+    local, _, domain = email.partition("@")
+    return f"{local[:1]}***@{domain}"
+
+
+def scan_text(text: str, where: str, allow: Allowlist) -> list[Finding]:
+    findings: list[Finding] = []
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        for m in VIN_RE.finditer(line):
+            token = m.group(1)
+            if _looks_like_vin(token) and not allow.vin_ok(token):
+                findings.append(Finding(where, lineno, "full VIN", mask_vin(token)))
+        for m in EMAIL_RE.finditer(line):
+            email = m.group(1)
+            if not allow.email_ok(email):
+                findings.append(Finding(where, lineno, "email address", mask_email(email)))
+        for m in LATLONG_PAIR_RE.finditer(line):
+            lat, lon = float(m.group(1)), float(m.group(2))
+            if abs(lat) <= 90 and abs(lon) <= 180 and (lat, lon) != (0.0, 0.0):
+                findings.append(Finding(where, lineno, "lat/long pair", f"{lat:.1f}, {lon:.1f} (rounded)"))
+        if LATLONG_KEY_RE.search(line):
+            findings.append(Finding(where, lineno, "labelled coordinate", "lat/long value"))
+    return findings
+
+
+def _decode(data: bytes) -> str | None:
+    if b"\0" in data[:8192]:
+        return None  # binary
+    return data.decode("utf-8", errors="replace")
+
+
+def _is_git_repo(root: Path) -> bool:
+    return (root / ".git").exists()
+
+
+def _git(root: Path, *args: str, stdin: bytes | None = None) -> bytes:
+    return subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True, check=True).stdout
+
+
+def working_tree_files(root: Path) -> Iterator[Path]:
+    if _is_git_repo(root):
+        out = _git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+        for rel in sorted(set(filter(None, out.decode().split("\0")))):
+            path = root / rel
+            if path.is_file():
+                yield path
+        return
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        for name in sorted(filenames):
+            yield Path(dirpath) / name
+
+
+def history_blobs(root: Path) -> Iterator[tuple[str, bytes]]:
+    """Every blob reachable from any ref, once each, with one path it was seen at."""
+    out = _git(root, "rev-list", "--objects", "--all").decode()
+    paths: dict[str, str] = {}
+    for line in out.splitlines():
+        sha, _, path = line.partition(" ")
+        if path and sha not in paths:
+            paths[sha] = path
+    if not paths:
+        return
+    checks = _git(root, "cat-file", "--batch-check", stdin="\n".join(paths).encode() + b"\n").decode()
+    blobs = [ln.split()[0] for ln in checks.splitlines() if ln.split()[1:2] == ["blob"]]
+    if not blobs:
+        return
+    raw = _git(root, "cat-file", "--batch", stdin="\n".join(blobs).encode() + b"\n")
+    pos = 0
+    while pos < len(raw):
+        header_end = raw.index(b"\n", pos)
+        sha, _type, size = raw[pos:header_end].decode().split()
+        start = header_end + 1
+        end = start + int(size)
+        yield f"{paths[sha]}@{sha[:10]}", raw[start:end]
+        pos = end + 1
+
+
+def run(root: Path, history: bool, allow: Allowlist) -> tuple[int, list[Finding]]:
+    findings: list[Finding] = []
+    count = 0
+    sources: Iterable[tuple[str, bytes]]
+    if history:
+        sources = history_blobs(root)
+    else:
+        sources = ((str(p.relative_to(root)), p.read_bytes()) for p in working_tree_files(root))
+    for where, data in sources:
+        text = _decode(data)
+        if text is None:
+            continue
+        count += 1
+        findings.extend(scan_text(text, where, allow))
+    return count, findings
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--root", type=Path, default=Path.cwd(), help="repo or folder to scan (default: cwd)")
+    parser.add_argument("--history", action="store_true", help="scan every blob in git history")
+    parser.add_argument("--allowlist", type=Path, help=f"allow-list TOML (default: <root>/{ALLOWLIST_PATH})")
+    args = parser.parse_args(argv)
+
+    root = args.root.resolve()
+    allow = Allowlist.load(args.allowlist or root / ALLOWLIST_PATH)
+    count, findings = run(root, args.history, allow)
+    scope = "history blobs" if args.history else "files"
+    for f in findings:
+        print(f)
+    if findings:
+        print(f"personal-data check: FAIL, {len(findings)} finding(s) in {count} {scope}.")
+        print(
+            "Fix: remove the value, mask a VIN to its last 6 characters, or add a fake VIN "
+            f"or a non-personal email pattern to {ALLOWLIST_PATH}."
+        )
+        return 1
+    print(f"personal-data check: OK, {count} {scope} scanned.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
