@@ -38,6 +38,8 @@ def _run(ns: argparse.Namespace) -> Result:
         raise UsageError("out_exists", f"{dst} already exists; not overwriting it.", "Pick another --out.") from ex
     except photo.NoConverter as ex:
         raise DataError("no_image_converter", str(ex), photo.NO_CONVERTER) from ex
+    except ValueError as ex:  # the converter's output isn't a JPEG; nothing was kept
+        raise DataError("bad_image", f"Converting {src.name} gave no usable JPEG ({ex}).", photo.NO_CONVERTER) from ex
     return Result(data={"photo": str(path), "converter": how}, text=f"Converted with {how}.", files=[str(path)])
 
 

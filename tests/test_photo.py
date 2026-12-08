@@ -154,3 +154,38 @@ def test_command_without_a_converter_names_the_extra(car, monkeypatch, capsys):
     assert main(["photo", str(PHOTOS / "towel.jpg"), "--vehicle", "demo-car"]) == 4
     assert "[photo]" in capsys.readouterr().err
     assert not (car / "photos").exists() or not any((car / "photos").iterdir())
+
+
+def test_converter_errors_try_the_next_and_leave_no_file(tmp_path, monkeypatch):
+    def broken(src, dst, mx):
+        raise OSError("cannot identify image file")
+
+    monkeypatch.setattr(photo, "CONVERTERS", (broken, planting_converter))
+    path, how = photo.convert(PHOTOS / "towel.jpg", tmp_path / "out.jpg")
+    assert how == "planting_converter"
+    monkeypatch.setattr(photo, "CONVERTERS", (broken,))
+    with pytest.raises(photo.NoConverter):
+        photo.convert(PHOTOS / "towel.jpg", tmp_path / "again.jpg")
+    assert not (tmp_path / "again.jpg").exists()
+
+
+def test_unstrippable_output_is_removed(tmp_path, monkeypatch):
+    def not_a_jpeg(src, dst, mx):
+        dst.write_bytes(b"\x89PNG GPSSECRET")
+        return True
+
+    monkeypatch.setattr(photo, "CONVERTERS", (not_a_jpeg,))
+    with pytest.raises(ValueError):
+        photo.convert(PHOTOS / "towel.jpg", tmp_path / "out.jpg")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_ctrl_c_mid_convert_leaves_no_file(tmp_path, monkeypatch):
+    def interrupted(src, dst, mx):
+        dst.write_bytes(gps_jpeg("towel.jpg"))
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(photo, "CONVERTERS", (interrupted,))
+    with pytest.raises(KeyboardInterrupt):
+        photo.convert(PHOTOS / "towel.jpg", tmp_path / "out.jpg")
+    assert list(tmp_path.iterdir()) == []

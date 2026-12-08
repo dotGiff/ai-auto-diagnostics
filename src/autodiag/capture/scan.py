@@ -195,9 +195,15 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None):
     at = ["connect"]  # the python-obd section being read; None once all of them were read
 
     def obd_sections():  # python-obd: returns early when it can't connect; the scan is saved either way
+        c = obd_bridge.connect(e, timeout=5)
+        try:
+            obd_read(c)
+        finally:  # also on an error or Ctrl-C: python-obd's own port must not stay open
+            c.close()
+
+    def obd_read(c):
         import obd
 
-        c = obd_bridge.connect(e, timeout=5)
         if not c.is_connected():
             say(
                 f"python-obd could not connect ({c.status()}); raw results above still valid. Readiness, freeze "
@@ -292,7 +298,6 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None):
                 )
                 if mid in EVAP_MIDS:
                     evap.append((mid, idx, test, st))
-        c.close()
         if evap:  # no "val=" here, so scorecard.py's Mode 06 parser skips these lines
             say("\n## EVAP tests (Mode 06) — leak tests want vacuum at or past the limit; 249 Pa ≈ 1 inH2O")
             for line in evap_lines(rec, evap):

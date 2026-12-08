@@ -178,9 +178,18 @@ def convert(src, dst, mx=1400, exact=False):
     else:
         f, dst = home.open_new(dst)  # reserve a free name
         f.close()
-    for fn in CONVERTERS:
-        if fn(src, dst, mx):
-            strip_file(dst)  # sips and ImageMagick copy the EXIF block (GPS included) into the JPEG
-            return dst, fn.__name__.removeprefix("with_")
+    try:
+        for fn in CONVERTERS:
+            try:
+                done = fn(src, dst, mx)
+            except (OSError, ValueError) as ex:  # e.g. Pillow can't identify the file: try the next one
+                print(f"{fn.__name__.removeprefix('with_')} failed: {ex}", file=sys.stderr)
+                continue
+            if done:
+                strip_file(dst)  # sips and ImageMagick copy the EXIF block (GPS included) into the JPEG
+                return dst, fn.__name__.removeprefix("with_")
+    except BaseException:  # never leave a half-written or unstripped JPEG behind (Ctrl-C, odd output)
+        dst.unlink(missing_ok=True)
+        raise
     dst.unlink(missing_ok=True)
     raise NoConverter(f"Can't convert {src.name} here.")

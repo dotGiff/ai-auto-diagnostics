@@ -287,8 +287,7 @@ def wait_for_car(limit, open_once):
                     print(f"Adapter ready; waiting for key ON ({' '.join(r)[:40] or 'no reply'})...", flush=True)
                     said = True
                 if time.time() > end:
-                    e.close()
-                    sys.exit(f"The car never answered within {limit:.0f}s: is the key on?")
+                    sys.exit(f"The car never answered within {limit:.0f}s: is the key on?")  # closed below
                 time.sleep(2)
         except (OSError, SerialException):  # unplugged while waiting: start over
             try:
@@ -299,6 +298,9 @@ def wait_for_car(limit, open_once):
                 sys.exit(f"The adapter went away and didn't come back within {limit:.0f}s.")
             print("Adapter disconnected; waiting for it again...", flush=True)
             time.sleep(1)
+        except BaseException:  # Ctrl-C, a refusal, give-up: free the port and the lock before leaving
+            e.close()
+            raise
 
 
 def log_path(vehicle_dir, test, out=None):

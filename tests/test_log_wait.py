@@ -171,3 +171,19 @@ def test_log_out_is_exact_and_refuses_to_overwrite(tmp_path):
     with pytest.raises(SystemExit, match="not overwriting"):
         obd_log.log_path(tmp_path, "test_drive", str(out))
     assert out.read_text() == "keep\n"
+
+
+def test_wait_for_car_ctrl_c_closes_the_port():
+    clock = FakeClock()
+
+    class Car(FakeElm):
+        def cmd(self, c, wait=5.0):
+            if c == "0100":
+                raise KeyboardInterrupt
+            return ["OK"]
+
+    car = Car()
+    with mock.patch.object(obd_log, "time", clock), contextlib.redirect_stdout(io.StringIO()):
+        with pytest.raises(KeyboardInterrupt):
+            obd_log.wait_for_car(300, lambda left: car)
+    assert car.closed
