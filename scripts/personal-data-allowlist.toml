@@ -5,4 +5,6 @@
 vins = []
 
 # Extra email patterns (fnmatch, case-insensitive). Built in: *@users.noreply.github.com, noreply@github.com, example.* and git@*.
-emails = []
+emails = [
+  "noreply@anthropic.com",  # Co-Authored-By trailer on commits
+]
