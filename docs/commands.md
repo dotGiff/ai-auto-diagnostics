@@ -49,3 +49,18 @@ Arguments:
 - `path` (positional, optional): folder to use (default: $AUTODIAG_HOME, else ~/autodiag).
 
 Result keys: `command`, `format`, `files`, `home`, `data_format`, `already_set_up`, `env_line`, `plugin_install`.
+
+## `autodiag triage`
+
+Sort a scan's trouble codes into families, safety first, with the first test for each.
+
+```
+autodiag triage [<scan>] [--codes <codes>] [--json]
+```
+
+Arguments:
+
+- `scan` (positional, optional): scan_*.json file to triage (the .md beside it works too).
+- `--codes` (option, optional): triage these codes instead of a scan, like P0171,P0300.
+
+Result keys: `command`, `format`, `files`, `scan`, `mil`, `codes`, `unread`, `safety`, `safety_stops`, `no_codes`.

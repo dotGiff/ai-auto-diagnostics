@@ -11,3 +11,11 @@ depends_on: 2
 ## Done when
 Every code in the old reference table maps to the same family and safety level; skill calls the command instead of
 the table.
+
+## Notes
+- Source tables: the old check-engine skill's reference file ("Safety stops", "Families") and the skill's "Triage:
+  which family to work first" rows. Now `src/autodiag/data/triage.toml`.
+- Old skill check-engine: calls the command instead of the table. When slice 9 ports it, its family table, safety
+  stops and triage rows go; it runs `autodiag triage <scan>` and keeps the tests, symptoms and escalation text.
+- Scan input: slice 4 isn't built, so `commands/triage.py` holds the smallest reader it needs (`codes`,
+  `dtc_undecoded`, `mil`). Swap it for the shared scan loader when that lands.

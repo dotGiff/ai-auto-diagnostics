@@ -1,0 +1,306 @@
+# DTC families, triage order and safety stops for `autodiag triage`.
+#
+# Moved from the old check-engine skill: its reference file's "Safety stops" and "Families" tables, and the "Triage:
+# which family to work first" rows of the skill itself. Wording kept; skill names are written without a slash.
+#
+# Code patterns: one code (P0171), a range (P0300-P0312, both ends included), or `x` for any one digit (P030x, U0xxx).
+# Codes and ranges compare as hex, so a range also covers codes with A to F in them.
+# A code takes the first family and the first triage row that match, top to bottom.
+
+# Signs to check before any test. OBD can't see most of them: ask the owner.
+[[safety_stops]]
+id = "flashing_mil"
+sign = "Flashing MIL"
+action = "Active misfire. Unburned fuel overheats the catalytic converter. No driving except gently to a safe spot. Idle-only tests"
+
+[[safety_stops]]
+id = "overheating"
+sign = "Temperature gauge high, steam, sweet smell, coolant on the ground"
+action = "Engine off. Never open a hot radiator or reservoir cap. Test A only once it's cold, with coolant topped up"
+
+[[safety_stops]]
+id = "oil_pressure"
+sign = "Oil-pressure light, or a knock that rises with RPM"
+action = "Engine off. Check the oil level. Don't restart until it's understood (OBD can't see oil pressure on most cars)"
+
+[[safety_stops]]
+id = "charging"
+sign = "Battery light, dimming lights, under 12.8 V running"
+action = "Short trips only. The car will die when the battery runs flat. Go to the charging skill"
+
+[[safety_stops]]
+id = "raw_fuel"
+sign = "Strong raw-fuel smell or dripping fuel"
+action = "Don't run it. Tow it or fix the leak first"
+
+[[safety_stops]]
+id = "rotten_egg"
+sign = "Rotten-egg smell plus power loss"
+action = "The converter may be glowing or clogged. Avoid long idling and hard driving"
+
+# Which family to work first. Lower rank first; fix root causes before symptoms. Rank 1 is the safety row: its
+# codes are the safety level, and `safety_stop` names the stop to check. Rank 12 (no codes, symptom only) has no
+# codes; the command says it when a scan has none.
+[[triage]]
+rank = 1
+id = "safety_misfire"
+name = "Safety and damage: misfire"
+codes = ["P030x"]
+safety_stop = "flashing_mil"
+first_move = "Misfire path (rank 5) at idle only"
+
+[[triage]]
+rank = 1
+id = "safety_overheating"
+name = "Safety and damage: overheating"
+codes = ["P0217"]
+safety_stop = "overheating"
+first_move = "Cooling: no driving, test A when cold, then the cooling skill"
+
+[[triage]]
+rank = 1
+id = "safety_charging"
+name = "Safety and damage: charging"
+codes = ["P0562", "P0563", "P0620-P0625"]
+safety_stop = "charging"
+first_move = "Charging: the charging skill"
+
+[[triage]]
+rank = 2
+id = "network"
+name = "Network: lost communication with a module"
+codes = ["U0xxx"]
+first_move = "Check battery and charging voltage first, then the OEM software"
+
+[[triage]]
+rank = 3
+id = "sensor_circuit"
+name = "Sensor circuit"
+codes = ["P0135", "P0141", "P0335", "P0340"]
+first_move = "It's electrical, not mechanical. Raw-read that sensor's PID for an impossible value, then check the connector and wiring. A bad sensor spoils every test after it"
+
+[[triage]]
+rank = 4
+id = "fuel_trim"
+name = "Fuel trim, lean/rich"
+codes = ["P0171", "P0174", "P0172", "P0175", "P2195-P2198", "P0101"]
+first_move = "Test B; lean codes or high idle trims: the lean-vacuum skill"
+
+[[triage]]
+rank = 5
+id = "misfire"
+name = "Misfire"
+codes = ["P0300-P0312", "P0316"]
+first_move = "Hand off to the misfire skill (Mode 06 per-cylinder counts, guided swap). Spread across cylinders: go to rank 4"
+
+[[triage]]
+rank = 6
+id = "vvt_egr"
+name = "VVT/timing, EGR"
+codes = ["P0010-P0025", "P0016-P0019", "P0400-P0409"]
+first_move = "Oil level and condition, then the Mode 06 VVT/EGR rows. Cam/crank correlation on a high-mileage chain engine goes to a shop"
+
+[[triage]]
+rank = 7
+id = "cooling"
+name = "Cooling"
+codes = ["P0128", "P0125", "P0116"]
+first_move = "Test A (warm-up curve), then the cooling skill"
+
+[[triage]]
+rank = 8
+id = "o2_performance"
+name = "O2 sensor performance"
+codes = ["P0130-P0167"]
+first_move = "Test C, but only after ranks 4 and 5 are clean"
+
+[[triage]]
+rank = 9
+id = "catalyst"
+name = "Catalyst"
+codes = ["P0420", "P0430"]
+first_move = "Last. Hand off to the catalyst skill: Mode 06 0x21/0x22 trend, test C crossings, and its gate (no converter until misfires and lean running are fixed)"
+
+[[triage]]
+rank = 10
+id = "evap"
+name = "Evap"
+codes = ["P0440-P0457"]
+first_move = "Hand off to the evap-leak skill. It's independent of the rest and can run alongside"
+
+[[triage]]
+rank = 11
+id = "transmission"
+name = "Transmission"
+codes = ["P07xx"]
+first_move = "Check the engine side first (voltage, P0500 speed sensor, throttle position), then OEM software for transmission data, then a shop"
+
+# What a code means and the first test. Usual causes are most common first.
+[[families]]
+id = "lean"
+codes = ["P0171", "P0174"]
+meaning = "System lean, bank 1 / 2"
+causes = "vacuum leak, MAF dirty or under-reading, weak fuel pump or filter, exhaust leak before the O2 sensor"
+first_test = "B, then the lean-vacuum skill"
+
+[[families]]
+id = "rich"
+codes = ["P0172", "P0175"]
+meaning = "System rich, bank 1 / 2"
+causes = "purge stuck open, leaking injector, high fuel pressure, coolant sensor reading cold, MAF over-reading"
+first_test = "B with purge columns"
+
+[[families]]
+id = "o2_stuck"
+codes = ["P2195-P2198"]
+meaning = "Upstream O2 stuck lean / rich"
+causes = "the same as lean/rich, so believe it only once trims make sense; then the sensor"
+first_test = "B, then λ vs trims"
+
+[[families]]
+id = "maf"
+codes = ["P0100-P0104"]
+meaning = "MAF circuit / range"
+causes = "dirty element, air leak after the MAF, connector"
+first_test = "RAW maf_gps + MAF check"
+
+[[families]]
+id = "map"
+codes = ["P0105-P0109"]
+meaning = "MAP circuit / range"
+causes = "loose or cracked sensor, vacuum port, connector"
+first_test = "RAW 0x0B vs 0x33 key on (they should match)"
+
+[[families]]
+id = "temp_sensor"
+codes = ["P0110-P0119", "P0125", "P0128"]
+meaning = "IAT / coolant sensor, slow warm-up"
+causes = "thermostat stuck open (P0128), sensor, connector"
+first_test = "A, then the cooling skill"
+
+[[families]]
+id = "throttle"
+codes = ["P0120-P0124", "P2135"]
+meaning = "Throttle position"
+causes = "sensor, connector; often an electronic throttle body"
+first_test = "RAW 0x11 key on, pedal slowly from 0 to 100"
+
+[[families]]
+id = "o2_sensor"
+codes = ["P0130-P0167"]
+meaning = "O2 sensor circuit, heater, slow response"
+causes = "heater circuit = fuse, wiring or sensor; slow response = an aged sensor or exhaust leak"
+first_test = "A (heater), C (response)"
+
+[[families]]
+id = "misfire_random"
+codes = ["P0300"]
+meaning = "Random or multiple misfire"
+causes = "lean, low fuel pressure, vacuum leak, worn plugs"
+first_test = "M6, then B"
+
+[[families]]
+id = "misfire_cylinder"
+codes = ["P0301-P0312"]
+meaning = "Misfire on cylinder N"
+causes = "coil, plug, injector, compression (in that order)"
+first_test = "M6 + swap test (the misfire skill)"
+
+[[families]]
+id = "misfire_startup"
+codes = ["P0316"]
+meaning = "Misfire on startup"
+causes = "cold-start fueling, leaking injector, plugs"
+first_test = "A"
+
+[[families]]
+id = "injector_coil_circuit"
+codes = ["P0201-P0212", "P0351-P0362"]
+meaning = "Injector / coil circuit"
+causes = "connector, wiring, driver; electrical, not mixture"
+first_test = "sensor circuit (triage rank 3)"
+
+[[families]]
+id = "crank_cam"
+codes = ["P0335", "P0340", "P0016-P0019"]
+meaning = "Crank/cam sensor, correlation"
+causes = "sensor or connector; correlation codes = stretched chain or jumped timing"
+first_test = "oil check, M6 VVT rows, then a shop"
+
+[[families]]
+id = "vvt"
+codes = ["P0010-P0025"]
+meaning = "VVT actuator / solenoid"
+causes = "low or dirty oil, solenoid, screen"
+first_test = "oil check, OEM data"
+
+[[families]]
+id = "egr"
+codes = ["P0400-P0409"]
+meaning = "EGR flow / circuit"
+causes = "carbon-clogged passages, valve, sensor"
+first_test = "RAW 0x2C/0x2D, M6 EGR rows"
+
+[[families]]
+id = "catalyst"
+codes = ["P0420", "P0430"]
+meaning = "Catalyst efficiency, bank 1 / 2"
+causes = "only after lean and misfire are clean: the converter, or an exhaust leak at the downstream sensor"
+first_test = "C + M6 0x21/0x22 (the catalyst skill)"
+
+[[families]]
+id = "evap"
+codes = ["P0440-P0457"]
+meaning = "Evap"
+causes = "the evap-leak skill"
+first_test = "the evap-leak skill"
+
+[[families]]
+id = "speed_sensor"
+codes = ["P0500-P0503"]
+meaning = "Vehicle speed sensor"
+causes = "sensor, tone ring, ABS module (on newer cars)"
+first_test = "C (speed column)"
+
+[[families]]
+id = "idle_control"
+codes = ["P0505-P0507"]
+meaning = "Idle control"
+causes = "dirty throttle body, vacuum leak, idle relearn needed"
+first_test = "B"
+
+[[families]]
+id = "charging"
+codes = ["P0560-P0563", "P0620-P0625"]
+meaning = "System voltage, generator"
+causes = "battery, alternator, belt, grounds"
+first_test = "the charging skill"
+
+[[families]]
+id = "pcm"
+codes = ["P0600-P0606"]
+meaning = "PCM internal"
+causes = "voltage and grounds first; reflash or replace = dealer or shop"
+first_test = "escalate"
+
+[[families]]
+id = "transmission"
+codes = ["P0700-P0799"]
+meaning = "Transmission"
+causes = "voltage, speed sensor, fluid level and condition; then OEM data"
+first_test = "escalate"
+
+[[families]]
+id = "network"
+codes = ["U0100-U0199"]
+meaning = "Lost comms with a module"
+causes = "low voltage, a module asleep or dead, a CAN wiring fault"
+first_test = "voltage, then OEM software"
+
+# For a code no family lists.
+[unlisted]
+note = "Not in the family table. For manufacturer codes (P1xxx, P3xxx) and codes not listed, look up the meaning for this make in a service-info source, not a forum guess, and map it to the nearest family."
+
+# For a scan with no codes (triage rank 12).
+[no_codes]
+note = "No codes, symptom only: check pending codes (Mode 07) and near-limit Mode 06 rows, then the symptom paths."
