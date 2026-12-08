@@ -19,6 +19,7 @@ command prints `{error, cause, fix}` (stdout with `--json`, stderr otherwise) an
 
 - `autodiag commands [<name>]`: List every command with its arguments and result keys. Result keys: command, format, files, commands.
 - `autodiag init [<path>]`: Create the data home (~/autodiag, or AUTODIAG_HOME). Safe to run again. Result keys: command, format, files, home, data_format, already_set_up, env_line, plugin_install.
+- `autodiag triage [<scan>] [--codes <codes>]`: Sort a scan's trouble codes into families, safety first, with the first test for each. Result keys: command, format, files, scan, mil, codes, unread, safety, safety_stops, no_codes.
 
 ## Docs
 

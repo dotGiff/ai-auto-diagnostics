@@ -48,6 +48,17 @@ Files autodiag writes for a capture or report are timestamped: `<kind>_<YYYY-MM-
 example `scan_2026-12-08_0930.md`. autodiag never replaces a file. If the name is taken it adds `_2`, `_3` and so on:
 `scan_2026-12-08_0930_2.md`.
 
+## Scan files
+
+`scans/scan_<stamp>.json`, written by `autodiag scan` (slice 4 documents every key). Scan schema 1. `autodiag triage`
+reads only these keys and ignores the rest:
+
+- `schema`: whole number; triage refuses a newer one.
+- `codes`: `{"stored": [...], "pending": [...], "permanent": [...]}`, trouble codes like `P0171`.
+- `dtc_undecoded`: optional list of OBD modes (`"03"` stored, `"07"` pending, `"0A"` permanent) whose codes could
+  not be read. Those code lists are unknown, not empty.
+- `mil`: `true`, `false` or `null`, whether the check engine light was on.
+
 ## config.toml
 
 ```toml
