@@ -35,4 +35,5 @@ COMMAND = Command(
     add_arguments=_add_arguments,
     example_argv=(),
     error_argv=("no-such-command",),
+    needs_home=False,
 )

@@ -16,6 +16,14 @@ from autodiag.registry import all_commands
 
 COMMANDS = list(all_commands().values())
 IDS = [c.name for c in COMMANDS]
+NEEDS_HOME = [c for c in COMMANDS if c.needs_home]
+# The only commands that run without a data home (ARCHITECTURE, failure handling). `commands` reads no data.
+NO_HOME_OK = {"init", "migrate", "commands"}
+
+
+@pytest.fixture(autouse=True)
+def _initialized_home(data_home):
+    """Run every contract test against an initialized temp data home."""
 
 
 def _listed_names(capsys) -> list[str]:
@@ -112,3 +120,18 @@ def test_base_keys_listed_for_every_command():
     for described in describe_all():
         assert described["result_keys"][: len(BASE_KEYS)] == list(BASE_KEYS)
         assert described["error_keys"] == ["error", "cause", "fix"]
+
+
+def test_only_known_commands_skip_the_data_home():
+    assert {c.name for c in COMMANDS if not c.needs_home} <= NO_HOME_OK
+
+
+# Skipped (empty) until slice 3 adds the first command that needs a data home; tests/test_home.py covers the CLI
+# gate with a fake command meanwhile.
+@pytest.mark.parametrize("command", NEEDS_HOME, ids=[c.name for c in NEEDS_HOME])
+def test_missing_data_home_says_run_init(command, capsys, tmp_path, monkeypatch):
+    monkeypatch.setenv("AUTODIAG_HOME", str(tmp_path / "missing"))
+    assert main([command.name, *command.example_argv, "--json"]) == ExitCode.DATA
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["error"] == "no_data_home"
+    assert "autodiag init" in payload["fix"]

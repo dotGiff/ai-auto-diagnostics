@@ -1,0 +1,190 @@
+"""The data home: the only module that knows where user data lives.
+
+The data home is `~/autodiag/`, or `AUTODIAG_HOME` when set. Every other module asks this one for paths; nothing
+else in `src/` names the folders inside it (a test checks). `docs/data-format.md` documents the layout.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import os
+import re
+from pathlib import Path
+from typing import IO, Any
+
+from autodiag.contract import DataError, UsageError
+
+ENV_HOME = "AUTODIAG_HOME"
+DEFAULT_HOME = "~/autodiag"
+
+# The data format version this build reads and writes. Bump it with a `migrate` step and a test.
+FORMAT_VERSION = 1
+FORMAT_FILE = ".autodiag-format"
+CONFIG_FILE = "config.toml"
+AGENTS_FILE = "AGENTS.md"
+CLAUDE_FILE = "CLAUDE.md"
+
+VEHICLES_DIR = "vehicles"
+LISTINGS_DIR = "listings"
+
+# A vehicle folder name: lowercase words joined by hyphens, like `2014-honda-accord`.
+_VEHICLE_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+_INIT_FIX = "Run `autodiag init` to create the data home, or set AUTODIAG_HOME to an existing one."
+
+
+def home_dir() -> Path:
+    """Where the data home is, whether or not it exists. An empty `AUTODIAG_HOME` counts as unset."""
+    return as_home(os.environ.get(ENV_HOME, "").strip() or DEFAULT_HOME)
+
+
+def as_home(raw: str | Path) -> Path:
+    """`raw` as an absolute data home path, with `~` expanded."""
+    return Path(raw).expanduser().absolute()
+
+
+def format_path(home: Path) -> Path:
+    return home / FORMAT_FILE
+
+
+def config_path(home: Path) -> Path:
+    return home / CONFIG_FILE
+
+
+def vehicles_dir(home: Path) -> Path:
+    return home / VEHICLES_DIR
+
+
+def listings_dir(home: Path) -> Path:
+    return home / LISTINGS_DIR
+
+
+def code_checkout_marker(path: Path) -> Path | None:
+    """The `pyproject.toml` that shows `path` is, or is inside, a code checkout; None if it is not.
+
+    Checks `path` and every folder above it, so a data home can't land inside a repo (autodiag's own included) and
+    get committed with the code.
+    """
+    resolved = path.resolve()
+    for folder in (resolved, *resolved.parents):
+        marker = folder / "pyproject.toml"
+        if marker.exists():
+            return marker
+    return None
+
+
+def read_format(home: Path) -> int | None:
+    """The data format version written in the home, or None if the home has no format file."""
+    path = format_path(home)
+    try:
+        raw = path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise DataError(
+            "unreadable_format",
+            f"Could not read {path}: {exc.strerror or exc}.",
+            "Check the file's permissions, or rerun `autodiag init`.",
+        ) from exc
+    if not raw.isdigit():
+        raise DataError(
+            "bad_format",
+            f"{path} should hold a format version number, but holds {raw[:40]!r}.",
+            f"Put {FORMAT_VERSION} in it (the version this autodiag writes), or delete it and run `autodiag init`.",
+        )
+    return int(raw)
+
+
+def check_format(home: Path, version: int, write: bool) -> None:
+    """Refuse to write a data home in a format newer than this build knows. Reading an older one is fine."""
+    if write and version > FORMAT_VERSION:
+        raise DataError(
+            "format_too_new",
+            f"The data home {home} uses data format {version}; this autodiag knows up to {FORMAT_VERSION}.",
+            "Upgrade autodiag (`pip install -U ai-auto-diagnostics`) before writing to this data home.",
+        )
+
+
+def require_home(write: bool = False) -> Path:
+    """The data home, or a `DataError` telling the user to run `autodiag init`.
+
+    `write=True` also refuses a data home in a newer format than this build knows.
+    """
+    home = home_dir()
+    if not home.is_dir():
+        raise DataError("no_data_home", f"There is no data home at {home}.", _INIT_FIX)
+    version = read_format(home)
+    if version is None:
+        raise DataError("no_data_home", f"{home} has no {FORMAT_FILE}, so it is not an autodiag data home.", _INIT_FIX)
+    check_format(home, version, write)
+    return home
+
+
+def check_vehicle_name(name: str) -> str:
+    """`name` if it is a valid vehicle folder name; a `UsageError` otherwise."""
+    if not _VEHICLE_NAME.match(name):
+        raise UsageError(
+            "bad_vehicle_name",
+            f"{name!r} is not a vehicle name. Names are lowercase letters, digits and hyphens, like 2014-honda-accord.",
+            "Pass the vehicle's folder name. Run `autodiag init` if there is no data home yet.",
+        )
+    return name
+
+
+def vehicle_dir(home: Path, name: str) -> Path:
+    """The folder for vehicle `name`, whether or not it exists."""
+    return vehicles_dir(home) / check_vehicle_name(name)
+
+
+def resolve_vehicle(home: Path, name: str | None) -> Path:
+    """The existing folder for vehicle `name`. `None` means no vehicle was given on the command line or in config."""
+    if not name:
+        raise UsageError(
+            "no_vehicle",
+            "No vehicle given, and config.toml sets no default vehicle.",
+            'Pass a vehicle name, or set `vehicle = "<name>"` under [defaults] in config.toml.',
+        )
+    path = vehicle_dir(home, name)
+    if not path.is_dir():
+        known = list_vehicles(home)
+        listed = ", ".join(known) if known else "none yet"
+        raise DataError(
+            "no_vehicle",
+            f"There is no vehicle named {name!r} in {vehicles_dir(home)} (vehicles: {listed}).",
+            "Check the name, or create the vehicle folder first.",
+        )
+    return path
+
+
+def list_vehicles(home: Path) -> list[str]:
+    root = vehicles_dir(home)
+    if not root.is_dir():
+        return []
+    return sorted(p.name for p in root.iterdir() if p.is_dir() and _VEHICLE_NAME.match(p.name))
+
+
+def stamp(when: dt.datetime | None = None) -> str:
+    """The time part of a file name: `YYYY-MM-DD_HHMM`, local time."""
+    return (when or dt.datetime.now()).strftime("%Y-%m-%d_%H%M")
+
+
+def open_new(path: Path, **kwargs: Any) -> tuple[IO[str], Path]:
+    """Open a new text file for writing, never replacing one.
+
+    If `path` is taken, tries `<stem>_2<suffix>`, `<stem>_3<suffix>` and so on. Exclusive create, so two processes
+    never get the same name. Returns the open file and the path it got.
+    """
+    kwargs.setdefault("encoding", "utf-8")
+    n = 1
+    while True:
+        candidate = path if n == 1 else path.with_name(f"{path.stem}_{n}{path.suffix}")
+        try:
+            return open(candidate, "x", **kwargs), candidate
+        except FileExistsError:
+            n += 1
+
+
+def new_file(directory: Path, prefix: str, suffix: str, when: dt.datetime | None = None) -> tuple[IO[str], Path]:
+    """Open a new timestamped file `<prefix>_<YYYY-MM-DD_HHMM><suffix>` in `directory`, never replacing one."""
+    directory.mkdir(parents=True, exist_ok=True)
+    return open_new(directory / f"{prefix}_{stamp(when)}{suffix}")

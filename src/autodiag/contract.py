@@ -15,7 +15,7 @@ from enum import IntEnum
 from typing import Any
 
 # Versions the `--json` envelope only. Bump when a key changes meaning or goes away; adding a key is not a bump.
-# Separate from the data format version (`.autodiag-format`); slice 2 decides whether to tie the two together.
+# Separate from the data format version (`.autodiag-format`); whether to tie the two together is still open.
 JSON_FORMAT = 1
 
 # Keys every successful `--json` result carries, on top of the command's own `result_keys`.
@@ -85,6 +85,8 @@ class Command:
     """One `autodiag` subcommand. Each lives in its own module under `autodiag.commands` as `COMMAND = Command(...)`.
 
     `example_argv` must succeed in the contract tests; `error_argv` must raise a `UserError` with `error_exit`.
+    `needs_home`: the CLI checks the data home exists before `run`, and tells the user to run `autodiag init` if
+    not. Only `init`, `migrate` and `commands` (which reads no data) set it False.
     """
 
     name: str
@@ -96,6 +98,7 @@ class Command:
     error_exit: ExitCode = ExitCode.USAGE
     add_arguments: Callable[[argparse.ArgumentParser], None] | None = None
     description: str | None = None
+    needs_home: bool = True
 
     def __post_init__(self) -> None:
         clash = sorted(set(BASE_KEYS) & set(self.result_keys))

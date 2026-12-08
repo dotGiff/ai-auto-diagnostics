@@ -19,7 +19,7 @@ def write(root: Path, rel: str, text: str) -> None:
 @pytest.fixture
 def tree(tmp_path: Path) -> Path:
     write(tmp_path, "skills/scan/SKILL.md", "---\nname: scan\n---\nRun `autodiag scan`. See AGENTS.md.\n")
-    write(tmp_path, "templates/AGENTS.md", "# Data home\nGround rules.\n")
+    write(tmp_path, "src/autodiag/templates/AGENTS.md", "# Data home\nGround rules.\n")
     return tmp_path
 
 
@@ -39,7 +39,7 @@ def test_planted_claude_md_in_skill_fails(tree, capsys):
 
 
 def test_planted_claude_md_in_agents_template_fails(tree):
-    write(tree, "templates/AGENTS.md", f"# Data home\nAlso read {CLAUDE_MD.lower()}.\n")
+    write(tree, "src/autodiag/templates/AGENTS.md", f"# Data home\nAlso read {CLAUDE_MD.lower()}.\n")
     assert chw.main(["--root", str(tree)]) == 1
 
 
@@ -57,7 +57,9 @@ def test_other_harness_words_fail(tree, text):
     assert chw.main(["--root", str(tree)]) == 1
 
 
-@pytest.mark.parametrize("rel", ["templates/" + CLAUDE_MD, ".claude-plugin/plugin.json", "README.md", "src/x.py"])
+@pytest.mark.parametrize(
+    "rel", ["src/autodiag/templates/" + CLAUDE_MD, ".claude-plugin/plugin.json", "README.md", "src/x.py"]
+)
 def test_exempt_and_uncovered_paths_pass(tree, rel):
     write(tree, rel, f"See {CLAUDE_MD} and ~/" + ".claude/.\n")
     assert chw.main(["--root", str(tree)]) == 0

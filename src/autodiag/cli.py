@@ -12,7 +12,7 @@ import sys
 from collections.abc import Sequence
 from typing import Any, NoReturn
 
-from autodiag import __version__
+from autodiag import __version__, home
 from autodiag.contract import (
     Command,
     ExitCode,
@@ -67,6 +67,8 @@ def _json_requested(args: Sequence[str]) -> bool:
 
 
 def _run(command: Command, ns: argparse.Namespace) -> Result:
+    if command.needs_home:
+        home.require_home()
     try:
         result = command.run(ns)
     except SystemExit as exc:

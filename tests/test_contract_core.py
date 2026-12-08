@@ -77,6 +77,7 @@ def _ok(ns: argparse.Namespace) -> Result:
 
 
 def _fake(monkeypatch, run=_ok, **fields):
+    fields.setdefault("needs_home", False)
     command = Command(name="fake", summary="Fake.", run=run, result_keys=(), **fields)
     monkeypatch.setattr(cli, "all_commands", lambda: {"fake": command})
     return command

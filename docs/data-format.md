@@ -1,0 +1,71 @@
+# Data format
+
+Data format version: **1**.
+
+This is the contract for every file autodiag reads and writes in the data home. A file not listed here is the
+owner's: autodiag leaves it alone. Later slices add each file's columns and keys here as the code that writes it
+lands.
+
+## The data home
+
+`~/autodiag/`, or the folder in `AUTODIAG_HOME`. `autodiag init` creates it. Every other command needs it and
+says to run `autodiag init` when it is missing. The data home is a plain folder: sync or back it up however you
+like. It never goes inside a code checkout, and `autodiag init` refuses a folder that holds a `pyproject.toml`.
+
+```
+<data home>/
+  .autodiag-format     the data format version, one number: 1
+  config.toml          settings (below)
+  AGENTS.md            notes for any agent working here; written once by init, then the owner's
+  CLAUDE.md            one line pointing to AGENTS.md
+  vehicles/
+    <year-make-model>/ one folder per car, like 2014-honda-accord
+      profile.md
+      scans/  logs/  reports/  docs/  photos/
+      repair-log.csv  maintenance.json  parts.json  fixes.json  scorecard.json  history.csv
+      reports/car-file.md
+  listings/            cars being considered for purchase
+```
+
+`autodiag init` writes `.autodiag-format`, `config.toml`, `AGENTS.md` and `CLAUDE.md` and creates `vehicles/` and
+`listings/`. It never overwrites a file, so running it again changes nothing and fills in only what is missing.
+
+## Versioning
+
+- `.autodiag-format` holds one whole number. For now it is separate from the `format` key in `--json` output,
+  which versions the JSON envelope; whether to tie the two is an open design question.
+- autodiag reads a data home of its own version or older. It refuses to write to a newer one and says to upgrade.
+- A change to this contract bumps the version and ships with an `autodiag migrate` step and a test.
+
+## Vehicle names
+
+A vehicle folder name is lowercase letters, digits and hyphens, starting and ending with a letter or digit:
+`2014-honda-accord`. Commands take the name, not a path.
+
+## File names
+
+Files autodiag writes for a capture or report are timestamped: `<kind>_<YYYY-MM-DD_HHMM><ext>` in local time, for
+example `scan_2026-12-08_0930.md`. autodiag never replaces a file. If the name is taken it adds `_2`, `_3` and so on:
+`scan_2026-12-08_0930_2.md`.
+
+## config.toml
+
+```toml
+[defaults]
+vehicle = "2014-honda-accord"  # used when a command gets no vehicle; env AUTODIAG_VEHICLE
+
+[voice]
+enabled = true                 # speak cues out loud; env AUTODIAG_VOICE (1/0, on/off, true/false, yes/no)
+
+[adapter]
+port = "auto"                  # serial port, or auto to search; env AUTODIAG_PORT
+```
+
+Precedence, first found wins: the command's flag, the `AUTODIAG_*` env var, `config.toml`, the built-in default.
+Every key is optional. Keys autodiag does not know are ignored, so a config written for a newer build still loads.
+A key of the wrong type (`enabled = "yes"`) is an error that names the file and the key.
+
+## Personal data
+
+The data home is the owner's and never enters the code repository. Anything autodiag prints shows only the last 6
+characters of a VIN.
