@@ -14,5 +14,8 @@ depends_on: 4
   licence and that titles follow SAE J2012. Small script to rebuild the bundled file from a pinned OBDex release.
 - License reason: python-OBD is GPL-2.0; this project is MIT (owner, 2026-12-08).
 
+- Clear and scan: take the ECU roster from who answered 0100 and treat 03/07 as unknown unless every ECU on it
+  answered (today one answering ECU is enough; qa 2026-12-08).
+
 ## Done when
 `scan` output matches the golden fixtures with python-OBD uninstalled, and nothing in the repo imports `obd`.
