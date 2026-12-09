@@ -26,13 +26,13 @@ DTC bytes: the first two are the usual letter + 4 digits (bits 7-6 of byte 1: 00
 is the failure type (Ford prints `B1A89:13`). Status byte (ISO 14229-1 DTCStatusMask, explained at
 https://dbcutility.com/blog/uds-dtc-0x19-status-byte/): bit 0 testFailed (failing now), bit 1 failed this
 operation cycle, bit 2 pending, bit 3 confirmed (stored), bit 7 warning indicator (lamp) requested. Descriptions:
-SAE generic codes only (P0/P2/P34-P39/B0/B3/C0/C3/U0/U3, from python-OBD's table); manufacturer codes say
+SAE generic codes only (P0/P2/P34-P39/B0/B3/C0/C3/U0/U3, autodiag.code_titles); manufacturer codes say
 "description not looked up". Never clears: service 14 stays blocked in core.
 """
 
 import re
 
-from autodiag import makes
+from autodiag import code_titles, makes
 from autodiag import scan_data as sd
 from autodiag.adapter import guard
 from autodiag.adapter import link as ml
@@ -60,22 +60,9 @@ def status_flags(st):
     return {name: bool(st >> bit & 1) for bit, name in STATUS_BITS}
 
 
-def _generic(code):
-    letter, d = code[0], code[1]
-    if letter == "P":
-        return d in "02" or code[1:3] in ("34", "35", "36", "37", "38", "39")
-    return d in "03"
-
-
 def describe(code):
-    """SAE description for a generic code (python-OBD's table), else NOT_LOOKED_UP. Never a guess."""
-    if not _generic(code):
-        return NOT_LOOKED_UP
-    try:
-        from obd.codes import DTC
-    except ImportError:
-        return NOT_LOOKED_UP
-    return DTC.get(code) or NOT_LOOKED_UP
+    """SAE title for a generic code (autodiag.code_titles, OBDex), else NOT_LOOKED_UP. Never a guess."""
+    return code_titles.title(code) or NOT_LOOKED_UP
 
 
 def decode_records(data, form="{code}:{ft}"):
