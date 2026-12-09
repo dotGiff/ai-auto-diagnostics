@@ -864,9 +864,11 @@ def from_markdown(text, name=None):
             lines = None
             if mm:
                 try:
-                    lines = list(ast.literal_eval(mm.group(2)))
+                    lines = ast.literal_eval(mm.group(2))
                 except (ValueError, SyntaxError):
                     pass
+                if not isinstance(lines, list) or not all(isinstance(x, str) for x in lines):
+                    lines = None  # only a list of reply lines is a reply
             if lines is None:  # a line that doesn't parse: kept as text, never dropped
                 rec.setdefault("raw_unparsed", []).append(s)
             else:

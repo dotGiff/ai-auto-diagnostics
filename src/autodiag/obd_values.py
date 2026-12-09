@@ -6,7 +6,7 @@ the scan record). Everything here is worked out from those lines alone, so a sav
 without the car, when a decoder is added or fixed:
 
     supported(raw)  {"01": {ECU: ["01", "03", ...]}, "06": {...}, "09": {...}}: what each ECU says it supports
-    values(raw)     [row], one per ECU per request it answered (modes 01, 06 and 09)
+    values(raw)     [row], one per ECU per request it answered (modes 01, 06 and 09), plus one for any refusal
     flags(rec)      [flag], plain hints for a car buyer (monitor run counts low for the car's age)
 
 A row: {"request": "010C", "mode": "01", "id": "0C", "ecu": "PCM", "name": "Engine speed", "raw": ["41 0C 0A 8A"]
@@ -782,7 +782,8 @@ def values(raw):
         mode, pid = m.group(1), int(m.group(2), 16)
         for hdr, msgs in sorted(ecu_messages(lines).items()):
             mine = [p for p in msgs if len(p) >= 2 and p[0] == MODES[mode] and p[1] == pid]
-            other = [p for p in msgs if p and p not in mine]
+            pending = [0x7F, int(mode, 16), 0x78]  # "response pending": the real answer follows
+            other = [p for p in msgs if p and p not in mine and not (mine and p[:3] == pending)]
             if mine:
                 name = name_of(mode, pid, ecu_name(hdr) in layout_1d)
                 try:
@@ -837,6 +838,7 @@ SHOPPING = [
     ("Monitor run counts", "09", ["08", "0B"]),  # spark or compression layout
 ]
 NOT_SUPPORTED = "not supported"
+NOT_READ = "not read (the scan stopped before every value was read)"
 RAW_HEADING = "## Raw replies (every OBD request, headers on)"
 NOT_DECODED_NOTE = "raw only (not decoded yet; the bytes are saved, so a later version can decode this scan)"
 
@@ -926,12 +928,20 @@ def derive(rec):
 def _fmt(v, units):
     if v is None:
         return "n/a"
-    if isinstance(v, float) and v.is_integer() and units in ("count", "second", "minute"):
+    if isinstance(v, float) and v.is_integer() and units in (None, "count", "second", "minute"):
         v = int(v)
     return f"{v}{' ' + units if units else ''}"
 
 
+def _refusal(msg):
+    b = msg.split()
+    return len(b) >= 3 and b[0] == "7F"
+
+
 def _text(row):
+    if not row["decoded"] and row["raw"] and all(_refusal(m) for m in row["raw"]):
+        codes = ", ".join(sorted({m.split()[2] for m in row["raw"]}))
+        return f"refused (negative reply 7F, code {codes}): {' | '.join(row['raw'])}"
     if not row["decoded"]:
         return f"{NOT_DECODED_NOTE}: {' | '.join(row['raw'])}"
     if row.get("parts"):
@@ -944,9 +954,11 @@ def markdown(rec):
     replies back and decodes them again, so the .md alone rebuilds all of this)."""
     out = ["", "## Every supported value"]
     sup = rec.get("supported") or {}
+    stopped = "all_values" in (rec.get("not_read") or [])  # what wasn't read is unknown, never "none"
+    none = NOT_READ if stopped else "none"
     for mode, label in (("01", "Mode 01 PIDs"), ("06", "Mode 06 MIDs"), ("09", "Mode 09 info types")):
         per = sup.get(mode) or {}
-        out.append(f"Supported {label}: " + ("; ".join(f"{e}: {' '.join(ids)}" for e, ids in per.items()) or "none"))
+        out.append(f"Supported {label}: " + ("; ".join(f"{e}: {' '.join(ids)}" for e, ids in per.items()) or none))
     for mode in ("01", "09", "06"):
         rows = [r for r in rec.get("values") or [] if r["mode"] == mode and int(r["id"], 16) % 0x20]
         if rows:
@@ -959,13 +971,15 @@ def markdown(rec):
         where = " / ".join(f"{mode} {i}" for i in ids)
         if rows:
             txt = "; ".join(f"{r['ecu']}: {_text(r)}" for r in rows)
+        elif stopped:
+            txt = NOT_READ
         elif any(is_supported(rec, mode, i) for i in ids):
             txt = "supported, but no answer"
         else:
             txt = NOT_SUPPORTED
         out.append(f"  {label} ({where}): {txt}")
     fl = rec.get("flags") or []
-    out += [f"Flag: {f['text']}" for f in fl] or ["Flags: none"]
+    out += [f"Flag: {f['text']}" for f in fl] or [f"Flags: {'not checked, ' + NOT_READ if stopped else 'none'}"]
     out += ["", RAW_HEADING]
     out += [f"  {req}: {lines}" for req, lines in (rec.get("raw_replies") or {}).items()]
     return out

@@ -93,7 +93,7 @@ schema 1. Top-level keys (the full description, nested keys included, is the doc
 | `raw_replies` | every OBD request the scan sent (modes 01, 02, 06, 09, headers on) and its reply lines as received; absent on scans from before 0.1 slice 4c |
 | `raw_unparsed` | optional, converted records only: lines under the .md's raw replies heading that don't parse, kept as text |
 | `supported` | with `raw_replies`: the Mode 01 PIDs, Mode 06 MIDs and Mode 09 info types each ECU lists as supported |
-| `values` | with `raw_replies`: one row per ECU per Mode 01 / 06 / 09 reply, raw bytes plus the decoded value (`decoded: false` and the raw kept when there is no decoder yet) |
+| `values` | with `raw_replies`: one row per ECU per Mode 01 / 06 / 09 request it answered, raw bytes plus the decoded value (`decoded: false` and the raw kept when there is no decoder yet), plus an "Other reply (not decoded)" row for a refusal (7F) or any unexpected message |
 | `flags` | with `raw_replies`: plain hints for a buyer, such as `iupr_low` (monitor run counts low for the car's age); never a verdict |
 | `module_codes` | optional, `scan --modules` only: other modules' codes by UDS 19 02 |
 | `taken_by` | optional: `"clear"` on the scan `autodiag clear` saves before it clears; absent for `autodiag scan` |

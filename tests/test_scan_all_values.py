@@ -134,6 +134,7 @@ def test_undecodable_replies_are_kept_raw_never_dropped(shop):
     refused = row(rec, "011C", "TCM")
     assert refused["name"] == "Other reply (not decoded)" and refused["raw"] == ["7F 01 12"]
     assert "DF  PID DF: raw only (not decoded yet" in md and "41 DF 0E" in md
+    assert "TCM    01 1C  Other reply (not decoded): refused (negative reply 7F, code 12): 7F 01 12" in md
     tid86 = row(rec, "0601")["parts"]["TID 86"]["value"]  # a Mode 06 record with an unknown unit/scaling ID
     assert tid86 == "raw only: 01 86 50 00 01 00 00 00 02"
 
@@ -253,6 +254,38 @@ def test_on_off_mode06_test_survives_the_markdown_round_trip(tmp_path):
     conv = sd.from_markdown(md)
     assert conv["mode06"] == [{k: v for k, v in r.items() if k not in ("uas", "signed")} for r in rec["mode06"]]
     assert [(r["tid"], r["value"]) for r in conv["mode06"] if r["mid"] == 0x3A] == [(0x80, 1.0), (0x81, -130.5)]
+
+
+def test_a_stop_before_the_shopping_values_says_not_read_never_none(tmp_path):
+    class CtrlC(FakeCar):
+        def write(self, data):
+            if data.decode().strip() == "0114":  # the first PID read only for the every-value pass
+                raise KeyboardInterrupt
+            return super().write(data)
+
+    fake = CtrlC(SHOP_CAR)
+    with pytest.raises(KeyboardInterrupt), contextlib.redirect_stdout(io.StringIO()):
+        scan_mod.scan(session.Elm(fake, fake.port, 38400), tmp_path, stamp=STAMP)
+    md = (tmp_path / "scans" / f"scan_{STAMP}.md").read_text(encoding="utf-8")
+    assert f"  Odometer (01 A6): {ov.NOT_READ}\n" in md
+    assert f"  ECU name (09 0A): {ov.NOT_READ}\n" in md
+    assert f"Supported Mode 09 info types: {ov.NOT_READ}\n" in md
+    assert f"Flags: not checked, {ov.NOT_READ}\n" in md
+    assert "Flags: none" not in md and ov.NOT_SUPPORTED not in md.split("## Car shopping")[1].split("##")[0]
+
+
+def test_a_response_pending_frame_is_not_a_second_answer():
+    raw = {"0114": ["7E8 03 7F 01 78", "7E8 04 41 14 5A 80"]}
+    assert [r["name"] for r in ov.values(raw)] == ["Oxygen sensor B1S1 voltage"]
+    raw = {"0114": ["7E8 03 7F 01 78"]}  # pending and then nothing: still kept
+    assert [(r["name"], r["raw"]) for r in ov.values(raw)] == [("Other reply (not decoded)", ["7F 01 78"])]
+
+
+@pytest.mark.parametrize("bad", ["[1, 2]", "[['a']]", "[b'x']", "[None]", "('7E8 03 41 00',)"])
+def test_raw_reply_lines_that_are_not_text_are_kept_unparsed(bad):
+    md = f"# Scan 2026-11-28_1127\n\n{ov.RAW_HEADING}\n  0100: ['7E8 06 41 00 BE 3F A8 13']\n  0111: {bad}\n"
+    rec = sd.from_markdown(md)
+    assert list(rec["raw_replies"]) == ["0100"] and rec["raw_unparsed"] == [f"0111: {bad}"]
 
 
 def test_unparsed_raw_reply_lines_are_kept():
