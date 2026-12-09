@@ -254,7 +254,7 @@ Arguments:
 - `--wait` (option, optional): key off: keep asking for up to S seconds. Default: `0.0`.
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
-Result keys: `command`, `format`, `files`, `replies`, `stopped`, `skipped`.
+Result keys: `command`, `format`, `files`, `replies`.
 
 ## `autodiag scan`
 
