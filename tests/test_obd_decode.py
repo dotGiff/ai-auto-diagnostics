@@ -5,6 +5,9 @@ Deliberate differences, each named where it is checked:
 - Freeze-frame code titles come from OBDex (autodiag.code_titles), not python-OBD's table.
 - Mode 02 requests carry the frame number (020C00, as SAE J1979 has it); python-OBD sent 020C.
 - Mode 06 asks only the MIDs a supported-MID reply names, not the support MIDs (0600, 0620 ...) a second time.
+- Since ticket 4c the scan also reads every other supported Mode 01 PID and Mode 09 info type and saves every reply:
+  the .md gains sections after "Raw DTC replies" and the .json gains raw_replies, supported, values and flags. The
+  goldens are compared up to those additions (OURS_ONLY); tests/test_scan_all_values.py covers them.
 """
 
 from __future__ import annotations
@@ -34,7 +37,7 @@ def hexes(s):
 
 def qty(v):
     """A decoded value as the golden file stores it: (printed text, scan .json value, units)."""
-    q = sd._qty(v)
+    q = sd.qty(v)
     return str(v), q["value"], q["units"]
 
 
@@ -142,16 +145,24 @@ def with_our_titles(text):
     return re.sub(r"\('([PCBU][0-9A-F]{4})', '[^']*'\)", sub, text)
 
 
+OURS_ONLY = ("raw_replies", "supported", "values", "flags")  # .json keys added by ticket 4c (see the docstring)
+
+
 @pytest.mark.parametrize("name", sorted(SCENARIOS))
 def test_scan_matches_the_golden_markdown(name, tmp_path):
     _, md, _ = run_scan(name, tmp_path)
-    assert md == with_our_titles((GOLD / f"scan_{name}.md").read_text(encoding="utf-8"))
+    gold = with_our_titles((GOLD / f"scan_{name}.md").read_text(encoding="utf-8"))
+    assert md[: len(gold)] == gold
+    assert md[len(gold) :].startswith("\n## Every supported value\n")  # only 4c's sections follow
 
 
 @pytest.mark.parametrize("name", sorted(SCENARIOS))
 def test_scan_matches_the_golden_json(name, tmp_path):
     _, _, rec = run_scan(name, tmp_path)
-    assert rec == json.loads((GOLD / f"scan_{name}.json").read_text(encoding="utf-8"))
+    assert set(OURS_ONLY) <= set(rec)
+    assert {k: v for k, v in rec.items() if k not in OURS_ONLY} == json.loads(
+        (GOLD / f"scan_{name}.json").read_text(encoding="utf-8")
+    )
 
 
 def test_scan_sends_only_guarded_reads_and_mode02_with_frame(tmp_path):

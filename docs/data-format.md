@@ -89,9 +89,18 @@ schema 1. Top-level keys (the full description, nested keys included, is the doc
 | `mode06` | on-board test results, one row per test |
 | `raw_dtc` | the Mode 03, 07 and 0A reply lines as received |
 | `dtc_undecoded` | optional: modes whose codes couldn't be read or that no ECU answered (03/07; unknown, not empty) |
-| `not_read` | optional: sections that couldn't be read this scan (their empty values are unknown) |
+| `not_read` | optional: sections that couldn't be read this scan (their empty values are unknown); `all_values` is the full read of every supported value |
+| `raw_replies` | every OBD request the scan sent (modes 01, 02, 06, 09, headers on) and its reply lines as received; absent on scans from before 0.1 slice 4c |
+| `raw_unparsed` | optional, converted records only: lines under the .md's raw replies heading that don't parse, kept as text |
+| `supported` | with `raw_replies`: the Mode 01 PIDs, Mode 06 MIDs and Mode 09 info types each ECU lists as supported |
+| `values` | with `raw_replies`: one row per ECU per Mode 01 / 06 / 09 request it answered, raw bytes plus the decoded value (`decoded: false` and the raw kept when there is no decoder yet), plus an "Other reply (not decoded)" row for a refusal (7F) or any unexpected message |
+| `flags` | with `raw_replies`: plain hints for a buyer, such as `iupr_low` (monitor run counts low for the car's age); never a verdict |
 | `module_codes` | optional, `scan --modules` only: other modules' codes by UDS 19 02 |
 | `taken_by` | optional: `"clear"` on the scan `autodiag clear` saves before it clears; absent for `autodiag scan` |
+
+The `.md` keeps the same raw replies under "Raw replies", so the `.json` can be rebuilt from it, and a saved scan
+can be decoded again, without the car, when a later version adds a decoder. Adding these keys did not change scan
+schema 1 or the data format version: they are new, optional keys, and readers ignore keys they don't know.
 
 `autodiag triage` reads only these keys and ignores the rest:
 

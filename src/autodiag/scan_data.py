@@ -57,12 +57,30 @@ Schema (SCHEMA = 1). Bump it on any change a reader must know about; add fields 
                 empty reply, only a refusal), since an ECU with no codes still answers 43 00 / 47 00 (optional;
                 absent = none). Their code lists are unknown, not empty: never read them as "no codes". Mode 0A
                 nobody answered is not listed: it means not supported (cars before about 2010)
-  not_read      ["readiness" | "pids" | "freeze_frame" | "mode06"]  (optional; absent or [] = all read; load_scan
-                defaults it to []). Sections obd_tool couldn't read this scan (the read stopped, python-OBD
-                didn't connect in older scans, or the adapter wasn't restored after --modules): from the failing
-                section on, in this order. readiness covers readiness/mil/dtc_count, pids covers
-                pids/since_clear/mil_on. Their empty values are unknown, never "the car doesn't report it" or
-                "no results".
+  not_read      ["readiness" | "pids" | "freeze_frame" | "mode06" | "all_values"]  (optional; absent or [] = all
+                read; load_scan defaults it to []). Sections obd_tool couldn't read this scan (the read stopped,
+                python-OBD didn't connect in older scans, or the adapter wasn't restored after --modules): from the
+                failing section on, in this order. readiness covers readiness/mil/dtc_count, pids covers
+                pids/since_clear/mil_on, all_values the rest of the supported Mode 01 PIDs and Mode 09 info types
+                (values holds what was read before the stop). Their empty values are unknown, never "the car
+                doesn't report it" or "no results". Scans from before all_values never list it.
+  raw_replies   {request: [line]} (optional; absent on scans from before it was saved): every OBD request the scan
+                sent with headers on (modes 01, 02, 06 and 09, e.g. "010C", "020C00", "0601", "090A"), in the
+                order sent, and the reply lines as received. The trouble-code reads stay in raw_dtc. Everything below
+                is decoded from these lines (autodiag.obd_values), so an older scan can be decoded again later.
+  raw_unparsed  [line] (optional; converted records only): lines under the .md's raw replies heading that don't
+                parse as "<request>: [reply lines]", kept as text so nothing read is dropped
+  supported     {"01" | "06" | "09": {ECU: [id hex]}}  (with raw_replies) the PIDs, MIDs and info types each ECU
+                lists as supported, e.g. {"01": {"PCM": ["01", "03", "04", ...]}}. A mode no ECU answered is absent
+  values        [row]  (with raw_replies) one per ECU per mode 01 / 06 / 09 request it answered, in request order:
+                  request "010C", mode "01", id "0C", ecu, name, raw [message hex] (the ECU's messages, mode
+                  byte first), decoded bool, value float | str | null, units str | null, parts {field: {"value",
+                  "units"}} (only when the value has several fields: readiness monitors, IUPR counters, O2 sensor
+                  voltage and trim...; value/units are then the first field's; also a lone field that isn't the PID's
+                  first, e.g. only "idle" of 01 7F's run times). decoded false = no decoder yet, a
+                  refusal (name "Other reply (not decoded)") or a short message: value null, the raw kept
+  flags         [{"flag": "iupr_low", "ecu", "text"}]  (with raw_replies) plain hints for a buyer from
+                obd_values.flags, never a verdict
   taken_by      "clear" (optional; absent = taken by `autodiag scan`): the command that took the scan. `autodiag clear`
                 saves one right before it clears codes, so what it erased stays on record.
   module_codes  (optional; only on `obd_tool scan --modules`, absent otherwise; capture/module_codes.py). Other modules'
@@ -94,7 +112,8 @@ import sys
 from pathlib import Path
 
 SCHEMA = 1
-OBD_SECTIONS = ["readiness", "pids", "freeze_frame", "mode06"]  # decoded sections of a scan, in read order
+OBD_SECTIONS = ["readiness", "pids", "freeze_frame", "mode06", "all_values"]  # decoded sections, in read order
+LEGACY_SECTIONS = OBD_SECTIONS[:4]  # the sections a scan had before every supported value was read (all_values)
 KM_PER_MI = 1.609344
 
 # ----------------------------------------------------------------------------- tables (SAE J1979, python-OBD names)
@@ -586,7 +605,7 @@ def set_status(rec, status):
         rec["readiness"][k] = "complete" if done else "incomplete"
 
 
-def _qty(value):
+def qty(value):
     """Decoded value -> {"value", "units"}: a j1979.Value -> float + unit text, else str (None stays)."""
     if value is None:
         return {"value": None, "units": None}
@@ -598,7 +617,7 @@ def _qty(value):
 
 
 def set_pid(rec, name, value):
-    rec["pids"][name] = _qty(value)
+    rec["pids"][name] = qty(value)
 
 
 def set_freeze(rec, dtc=None, name=None, value=None):
@@ -606,7 +625,7 @@ def set_freeze(rec, dtc=None, name=None, value=None):
         m = re.search(r"\b[PCBU][0-9A-F]{4}\b", str(dtc[0] if isinstance(dtc, (tuple, list)) and dtc else dtc))
         rec["freeze_frame"]["dtc"] = m.group(0) if m else None
     else:
-        rec["freeze_frame"]["pids"][name] = _qty(value)
+        rec["freeze_frame"]["pids"][name] = qty(value)
 
 
 def mode06_uas(data):
@@ -679,6 +698,9 @@ def finish(rec):
         "minutes": minutes("TIME_SINCE_DTC_CLEARED"),
     }
     rec["mil_on"] = {"distance_km": km("DISTANCE_W_MIL"), "minutes": minutes("RUN_TIME_MIL")}
+    from autodiag import obd_values  # it imports this module
+
+    obd_values.derive(rec)
     if rec["readiness"]:
         if rec["ignition"] not in IGNITION_MONITORS:
             names = set(rec["readiness"])
@@ -696,6 +718,7 @@ M6_RE = re.compile(
     r"(?:\s+\[MID (?P<mid>[0-9A-F]{2}) TID (?P<tid>[0-9A-F]{2})\])?"
     r"(?P<flag>\s+(?:<-- FAIL|\(not run\)))?\s*$"
 )
+ONOFF = {"True": 1.0, "False": 0.0}  # how a Mode 06 on/off test's value and limits print in the .md
 DTC_LINE = re.compile(r"(Stored \(confirmed\)|Pending|Permanent)\s+(.*)$")
 DTC_LABEL_MODE = {"Stored (confirmed)": "03", "Pending": "07", "Permanent": "0A"}
 UNDECODED = "couldn't decode"  # obd_tool prints this instead of "none" when dtc_undecoded
@@ -752,8 +775,12 @@ def from_markdown(text, name=None):
         s = line.strip()
         if line.startswith("## "):
             low = s.lower()
+            if low.startswith("## raw replies"):
+                rec.setdefault("raw_replies", {})
             section = (
-                "status"
+                "replies"
+                if low.startswith("## raw replies")
+                else "status"
                 if "readiness" in low
                 else "freeze"
                 if "freeze" in low
@@ -812,6 +839,10 @@ def from_markdown(text, name=None):
             mm = M6_RE.match("val=" + rest)
             if not mm:
                 continue
+            try:  # an on/off test prints True / False; the live record keeps it as 1.0 / 0.0
+                v, lo, hi = (ONOFF[t] if t in ONOFF else float(t) for t in mm.group("v", "lo", "hi"))
+            except ValueError:  # any other value that isn't a number: not a row
+                continue
             mid_name, tid_desc = prefix[2:40].strip(), prefix[41:].strip()
             mid = int(mm.group("mid"), 16) if mm.group("mid") else _mid_from_name(mid_name)
             tid = int(mm.group("tid"), 16) if mm.group("tid") else _tid_from_desc(tid_desc)
@@ -822,11 +853,26 @@ def from_markdown(text, name=None):
                 mid_name,
                 tid,
                 tid_name,
-                float(mm.group("v")),
-                float(mm.group("lo")),
-                float(mm.group("hi")),
+                v,
+                lo,
+                hi,
                 units=mm.group("vu").strip() or None,
             )
+        elif section == "replies":
+            mm = re.match(r"([0-9A-F]{2,8}):\s*(\[.*\])\s*$", s)
+            rec.setdefault("raw_replies", {})
+            lines = None
+            if mm:
+                try:
+                    lines = ast.literal_eval(mm.group(2))
+                except (ValueError, SyntaxError):
+                    pass
+                if not isinstance(lines, list) or not all(isinstance(x, str) for x in lines):
+                    lines = None  # only a list of reply lines is a reply
+            if lines is None:  # a line that doesn't parse: kept as text, never dropped
+                rec.setdefault("raw_unparsed", []).append(s)
+            else:
+                rec["raw_replies"][mm.group(1)] = lines
         elif section == "raw":
             mm = re.match(r"(03|07|0A):\s*(\[.*\])\s*$", s)
             if mm:
@@ -864,7 +910,7 @@ def md_not_read(text):
     if m:
         got = [x.strip() for x in m.group(1).split(",")]
         return [x for x in OBD_SECTIONS if x in got] or list(OBD_SECTIONS)
-    return list(OBD_SECTIONS) if any(x in text for x in NOT_READ_LEGACY) else []
+    return list(LEGACY_SECTIONS) if any(x in text for x in NOT_READ_LEGACY) else []
 
 
 # ----------------------------------------------------------------------------- files
@@ -882,11 +928,15 @@ def save(rec, path, new=False):
 
 
 def dumps(rec):
-    """JSON text: indented, one line per Mode 06 row so diffs and eyeballing stay easy."""
-    body = dict(rec, mode06="\0mode06")
-    rows = rec.get("mode06") or []
-    m6 = "[\n  " + ",\n  ".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n ]" if rows else "[]"
-    return json.dumps(body, indent=1, ensure_ascii=False).replace('"\\u0000mode06"', m6) + "\n"
+    """JSON text: indented, one line per Mode 06 row and per value row so diffs and eyeballing stay easy."""
+    keys = [k for k in ("mode06", "values") if k in rec]
+    body = dict(rec, **{k: f"\0{k}" for k in keys})
+    text = json.dumps(body, indent=1, ensure_ascii=False)
+    for k in keys:
+        rows = rec.get(k) or []
+        lst = "[\n  " + ",\n  ".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n ]" if rows else "[]"
+        text = text.replace(f'"\\u0000{k}"', lst)
+    return text + "\n"
 
 
 def load_scan(path):
