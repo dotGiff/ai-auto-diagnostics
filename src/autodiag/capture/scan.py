@@ -336,9 +336,9 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
     say("\n## Raw DTC replies")
     for m, ln in raw.items():
         say(f"  {m}: {ln}")
-    f, path = home.open_new(out_dir / f"scan_{stamp}.md")
-    with f:
-        f.write("\n".join(report) + "\n")
-    jpath = sd.save(sd.finish(rec), path, new=True)
+    # both twins or neither: a lone .md or .json of an earlier scan moves both to the next free name
+    path, jpath = home.write_new_twins(
+        out_dir / f"scan_{stamp}.md", {".md": "\n".join(report) + "\n", ".json": sd.dumps(sd.finish(rec))}
+    )
     print(f"\nSaved {path}\nSaved {jpath}")
     return path, jpath

@@ -139,19 +139,20 @@ def test_run_never_overwrites_a_scan(tmp_path, no_sleep, no_obd, monkeypatch):
 @pytest.mark.parametrize("how", ["unwritable", "ecu_silent"])
 def test_run_scan_not_saved_means_no_04(tmp_path, no_sleep, no_obd, monkeypatch, how):
     if how == "unwritable":
-
-        def refuse(path, **kw):
-            raise PermissionError(f"[Errno 13] Permission denied: '{path.name}'")
-
-        monkeypatch.setattr(home, "open_new", refuse)
+        (tmp_path / "scans").mkdir()
+        (tmp_path / "scans").chmod(0o500)  # read-only folder: the scan can't be saved
     else:
         monkeypatch.setattr(scan_mod, "scan", lambda e, vdir, **kw: None)
     s = FakeSerial(CAR_OFF, can_headers=True)
-    with pytest.raises(GuardRefusal) as cm:
-        clear.run(Elm(s, "fake", 38400), True, tmp_path)
+    try:
+        with pytest.raises(GuardRefusal) as cm:
+            clear.run(Elm(s, "fake", 38400), True, tmp_path)
+    finally:
+        if how == "unwritable":
+            (tmp_path / "scans").chmod(0o700)
     assert cm.value.error == "clear_scan_not_saved"
     assert "04" not in s.written
-    assert not list((tmp_path / "scans").glob("scan_*.json"))
+    assert not list((tmp_path / "scans").glob("scan_*"))
 
 
 # ----------------------------------------------------------------------------- the command

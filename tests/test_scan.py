@@ -458,6 +458,20 @@ def test_scan_never_overwrites(tmp_path):
     assert first != second and first.is_file() and second.is_file()
 
 
+@pytest.mark.parametrize("stray", [".md", ".json"])
+def test_scan_skips_a_name_held_by_a_lone_twin(tmp_path, stray):
+    """A leftover scan_<stamp>.json without its .md (or the other way round) neither blocks the save halfway nor
+    gets replaced: the new scan takes the next free pair of names."""
+    scans = tmp_path / "scans"
+    scans.mkdir()
+    lone = scans / f"scan_2026-12-02_0900{stray}"
+    lone.write_text("leftover\n", encoding="utf-8")
+    md, js = run_fake_scan(tmp_path, stamp="2026-12-02_0900")
+    assert (md.name, js.name) == ("scan_2026-12-02_0900_2.md", "scan_2026-12-02_0900_2.json")
+    assert lone.read_text(encoding="utf-8") == "leftover\n"
+    assert sorted(p.name for p in scans.iterdir()) == sorted([lone.name, md.name, js.name])
+
+
 def test_python_obd_port_is_guarded():
     """python-OBD gets `autodiag://<port>`: pyserial builds the guarded class, and a write it refuses sends nothing."""
     import serial

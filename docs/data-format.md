@@ -47,7 +47,8 @@ A vehicle folder name is lowercase letters, digits and hyphens, starting and end
 
 Files autodiag writes for a capture or report are timestamped: `<kind>_<YYYY-MM-DD_HHMM><ext>` in local time, for
 example `scan_2026-12-08_0930.md`. autodiag never replaces a file. If the name is taken it adds `_2`, `_3` and so on:
-`scan_2026-12-08_0930_2.md`.
+`scan_2026-12-08_0930_2.md`. A scan's `.md` and `.json` twins always share a name: if either is taken, both move on,
+and a save that fails leaves neither behind.
 
 Logs keep car-diag's names, date first, so logs moved by `autodiag migrate` sort with new ones and the analysis
 commands find both.
