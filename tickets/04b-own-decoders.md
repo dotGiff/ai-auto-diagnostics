@@ -1,7 +1,7 @@
 id: 4b
 title: Own OBD decoders (drop python-OBD)
 release: 0.1
-status: built
+status: done (qa passed 2026-12-08)
 depends_on: 4
 
 ## Scope
