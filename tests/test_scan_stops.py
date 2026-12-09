@@ -156,9 +156,35 @@ def test_a_stop_before_the_ecu_answered_saves_an_all_unread_scan(tmp_path):
 
 @pytest.mark.parametrize("at", [0, 1, 2], ids=["ATRV", "0100", "ATDP"])
 def test_a_stop_before_mode_09_names_the_battery_and_protocol(tmp_path, at):
-    _, _, md, raised = run(SHOP_CAR, tmp_path, at, lambda: OSError("device gone"))
+    _, rec, md, raised = run(SHOP_CAR, tmp_path, at, lambda: OSError("device gone"))
     assert "couldn't read: the read stopped (device gone) while reading the battery voltage and protocol." in md
-    assert raised.reading == "the battery voltage and protocol" and raised.section == "mode09"
+    assert raised.reading == "the battery voltage and protocol" and rec["not_read"] == sd.SCAN_SECTIONS
+
+
+def test_a_stop_at_the_last_command_says_everything_was_read(tmp_path):
+    full_fake, full, _, _ = run(SHOP_CAR, tmp_path / "full")
+    _, rec, md, raised = run(SHOP_CAR, tmp_path, full_fake.calls - 1, lambda: OSError("device gone"))  # the last ATH0
+    assert "not_read" not in rec and raised.not_read == []
+    assert "couldn't read: the read stopped (device gone) at its last adapter command, after every section was " in md
+    assert "Everything was read and is saved." in md and "the rest was not read" not in md
+    assert sd.NOT_READ not in md
+
+
+@pytest.mark.parametrize(
+    "req, label, rest",
+    [
+        ("ATH1", "Readiness monitors", False),  # decoded_sections' first command: no readiness line said yet
+        ("0102", "Freeze frame", False),  # only the freeze frame heading said
+        ("020C00", "Freeze frame", True),  # its DTC line said
+    ],
+)
+def test_the_rest_only_when_part_of_the_section_was_said(tmp_path, req, label, rest):
+    full_fake, *_ = run(SHOP_CAR, tmp_path / "full")
+    w = full_fake.written
+    n = w.index("ATH1", w.index("0A")) if req == "ATH1" else w.index(req)  # ATH1: readiness's, not Mode 09's
+    _, rec, md, _ = run(SHOP_CAR, tmp_path, n)
+    assert f"  {label} (the rest): {sd.NOT_READ}" in md if rest else f"  {label}: {sd.NOT_READ}" in md
+    assert (f"  {label} (the rest)" in md) == rest
 
 
 def test_an_error_with_no_message_is_named_by_its_type(tmp_path):
@@ -182,6 +208,7 @@ def test_ctrl_c_during_the_module_read_stops_the_scan(tmp_path, monkeypatch):
     assert rec["not_read"] == sd.OBD_SECTIONS and rec["codes"]["stored"]
     assert "0101" not in fake.written  # nothing after the module read
     assert "couldn't read: stopped (Ctrl-C) while reading the module codes (--modules)." in md
+    assert f"  Readiness monitors: {sd.NOT_READ}" in md and "(the rest)" not in md
 
 
 class GoneFrom(StopsAt):
@@ -292,6 +319,35 @@ def test_an_adapter_error_exits_3_after_saving(data_home, monkeypatch, capsys, a
         pass
 
 
+@pytest.mark.parametrize("kind", ["bug", "refused"])
+def test_a_stop_that_is_not_the_adapter_names_the_saved_scan(data_home, monkeypatch, capsys, kind):
+    import fake_adapter
+    from autodiag.adapter import guard
+    from autodiag.cli import main
+    from autodiag.contract import ExitCode
+
+    car = data_home / "vehicles" / "demo-car"
+    car.mkdir()
+    fake_adapter.install(monkeypatch, CAR_OFF, can_headers=True)
+    real_cmd = session.Elm.cmd
+
+    def broken(self, c, wait=5.0):
+        if c == "0101":
+            raise ValueError("decode bug") if kind == "bug" else guard.Refused("not on the list")
+        return real_cmd(self, c, wait)
+
+    monkeypatch.setattr(session.Elm, "cmd", broken)
+    code = main(["scan", "--vehicle", "demo-car", "--json"])
+    out = json.loads(capsys.readouterr().out)
+    (md,) = (car / "scans").glob("scan_*.md")
+    if kind == "bug":
+        assert code == ExitCode.INTERNAL and out["error"] == "internal"
+        assert out["cause"].startswith("Unexpected ValueError: decode bug. What was read is saved: ")
+    else:
+        assert code == ExitCode.GUARD and out["error"] == "refused" and out["cause"].startswith("not on the list ")
+    assert md.name in out["cause"] and "Not read: readiness, pids, freeze_frame, mode06, all_values." in out["cause"]
+
+
 def test_an_adapter_error_with_no_message_says_its_type(data_home, monkeypatch, capsys):
     import fake_adapter
     from autodiag.cli import main
@@ -339,7 +395,20 @@ def test_clear_refuses_when_its_scan_stopped(tmp_path, no_sleep, at):
     assert cm.value.error == "clear_scan_stopped" and cm.value.exit_code == 5 and "(device gone)" in cm.value.cause
     assert "04" not in s.written
     (js,) = (tmp_path / "scans").glob("scan_*.json")
-    assert js.stem in cm.value.fix and json.loads(js.read_text(encoding="utf-8"))["not_read"]
+    nr = json.loads(js.read_text(encoding="utf-8"))["not_read"]
+    assert js.stem in cm.value.fix and nr and f"({', '.join(nr)} not read)" in cm.value.cause
+
+
+def test_clear_refuses_a_stop_after_everything_was_read_without_claiming_unread_data(tmp_path, no_sleep, monkeypatch):
+    def stopped_last(e, vdir, taken_by=None):
+        raise scan_mod.ScanStopped(OSError("device gone"), (tmp_path / "scan_x.md", tmp_path / "scan_x.json"), [], "x")
+
+    monkeypatch.setattr(scan_mod, "scan", stopped_last)
+    s = clear_car("never", KeyboardInterrupt)
+    with pytest.raises(GuardRefusal) as cm, contextlib.redirect_stdout(io.StringIO()):
+        clear.run(session.Elm(s, "fake", 38400), True, tmp_path)
+    assert cm.value.error == "clear_scan_stopped" and "04" not in s.written
+    assert "after it read everything" in cm.value.cause and "not read" not in cm.value.cause
 
 
 def test_clear_names_an_error_with_no_message_by_its_type(tmp_path, no_sleep):

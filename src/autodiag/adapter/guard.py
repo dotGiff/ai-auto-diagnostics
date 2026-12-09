@@ -565,13 +565,20 @@ def clear_codes_known(undecoded: list[str] | None, unanswered: list[str] | None,
     )
 
 
-def clear_scan_stopped(why: str, scan: str) -> GuardRefusal:
+def clear_scan_stopped(why: str, scan: str, not_read: list[str]) -> GuardRefusal:
     """The refusal when the scan clear saves before 04 stopped at any request, before or after its trouble codes:
-    nothing was cleared. The partial scan is saved."""
+    nothing was cleared. The partial scan is saved. not_read: its sections not read ([]: a stop after every section
+    was read, at the last adapter command)."""
+    if not_read:
+        what = (
+            f"before it read everything ({', '.join(not_read)} not read), so there is no full record of what a clear "
+            "would erase (codes, freeze frame, readiness, Mode 06)"
+        )
+    else:
+        what = "after it read everything, at its last adapter command, so the adapter may not answer the clear either"
     return GuardRefusal(
         "clear_scan_stopped",
-        f"The scan taken before clearing stopped ({why}) before it read everything, so there is no full record of "
-        "what a clear would erase (codes, freeze frame, readiness, Mode 06). Nothing was cleared.",
+        f"The scan taken before clearing stopped ({why}) {what}. Nothing was cleared.",
         f"What it read is saved ({scan}). Check the adapter is seated, key on and engine off, then retry.",
     )
 

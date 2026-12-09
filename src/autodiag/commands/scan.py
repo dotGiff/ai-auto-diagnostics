@@ -11,7 +11,7 @@ from autodiag.adapter import add_port_argument, port_setting
 from autodiag.adapter.session import open_adapter
 from autodiag.capture import scan as scan_mod
 from autodiag.commands._common import ADAPTER_FIX, add_vehicle_argument, live_output, text_of, vehicle_dir
-from autodiag.contract import AdapterError, Command, ExitCode, Result
+from autodiag.contract import AdapterError, Command, ExitCode, Result, UserError
 
 
 def _add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -36,13 +36,25 @@ def _run(ns: argparse.Namespace) -> Result:
         stopped = st
     if stopped is not None:  # raised here, outside the except, so the cause and the stop don't chain to each other
         md, js = stopped.paths
-        if not isinstance(stopped.cause, OSError):  # not the adapter: a UserError as it is, else a bug reported as one
-            stopped.cause.add_note(f"What was read is saved: {md} and {js}.")
-            raise stopped.cause
+        cause = stopped.cause
+        unread = f" Not read: {', '.join(stopped.not_read)}." if stopped.not_read else ""
+        saved_text = f"What was read is saved: {md} and {js}.{unread}"
+        if isinstance(cause, UserError):  # the error as it is, saying where the partial scan is
+            err = type(cause).__new__(type(cause))  # a copy: subclasses (guard.Refused) take other arguments
+            err.__dict__.update(vars(cause), cause=f"{cause.cause} {saved_text}")
+            err.args = (err.cause,)
+            raise err from cause
+        if not isinstance(cause, OSError):  # not the adapter: a bug, reported as one with the partial scan named
+            raise UserError(
+                "internal",
+                f"Unexpected {type(cause).__name__}: {scan_mod.error_text(cause)}. {saved_text}",
+                "This is a bug. Rerun with AUTODIAG_DEBUG=1 for the full traceback and file an issue.",
+                exit_code=ExitCode.INTERNAL,
+            ) from cause
         raise AdapterError(
             "scan_stopped",
             f"The adapter stopped answering while the scan read {stopped.reading} "
-            f"({scan_mod.error_text(stopped.cause)}). What was read is saved: {md} and {js}.",
+            f"({scan_mod.error_text(cause)}). {saved_text}",
             ADAPTER_FIX,
         )
     if saved is None:

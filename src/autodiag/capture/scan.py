@@ -212,7 +212,7 @@ SECTION_TEXT = {  # what a stop message calls what was being read: a scan_data.S
     "mode06": "Mode 06",
     "all_values": "every supported value",
     "modules": "the module codes (--modules)",
-    None: "the last adapter command",
+    None: "its last adapter command, after every section was read",
 }
 HEADINGS = {
     "readiness": "\n## Readiness monitors & live snapshot",
@@ -241,14 +241,13 @@ def error_text(ex):
 
 class ScanStopped(Exception):
     """A scan an error stopped part-way (the adapter went away, mostly). Raised after what was read is saved.
-    cause: the error; section: the scan_data.SCAN_SECTIONS section it stopped in (None: everything was read);
-    paths: (markdown path, json path) of the partial scan; not_read: the record's not_read; reading: what was being
-    read when it stopped, as the stop message says it (SECTION_TEXT)."""
+    cause: the error; paths: (markdown path, json path) of the partial scan; not_read: the record's not_read ([]:
+    every section was read before the stop); reading: what was being read when it stopped, as the stop message says
+    it (SECTION_TEXT)."""
 
-    def __init__(self, cause, section, paths, not_read, reading):
+    def __init__(self, cause, paths, not_read, reading):
         super().__init__(f"the scan stopped ({error_text(cause)}) while reading {reading}")
-        self.cause, self.section, self.paths, self.not_read = cause, section, paths, list(not_read)
-        self.reading = reading
+        self.cause, self.paths, self.not_read, self.reading = cause, paths, list(not_read), reading
 
 
 def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
@@ -269,18 +268,21 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
     rec = sd.new_scan(stamp)  # the .json twin: filled from the same values the markdown prints
     shown = set()  # what the scan has said so far: HEAD_LINES keys, code modes, "modules", "h:<heading>"
     at = ["mode09"]  # the section being read (scan_data.SCAN_SECTIONS); None once every one was read
-    step = ["start"]  # a step outside the sections being read (SECTION_TEXT): what a stop message names over at[0]
+    step = "start"  # a step outside the sections being read (SECTION_TEXT): what a stop message names over at[0]
+    said = set()  # the sections (at[0]) a line was said in: a stop there leaves "the rest" of it unread
     raw, mres, stop = {}, None, None
     rd = Recorder(e)  # every OBD request from Mode 09 on goes through it (headers on): saved as raw_replies
 
     def say(s=""):
         print(s)
         report.append(s)
+        said.add(at[0])
 
-    def heading(h):
+    def heading(h):  # a heading alone doesn't count as a line said in its section
         if "h:" + h not in shown:
             shown.add("h:" + h)
-            say(HEADINGS[h])
+            print(HEADINGS[h])
+            report.append(HEADINGS[h])
 
     say(f"# Scan {stamp}")
     if taken_by:
@@ -381,7 +383,7 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
         rec["protocol"] = " ".join(e.cmd("ATDP"))
         say(f"Protocol: {rec['protocol']}")
         shown.add("protocol")
-        step[0] = None
+        step = None
 
         # Mode 09 with headers on, so every protocol's frames can be told apart; each value is kept as it comes in
         print("Reading Mode 09 (VIN, calibration ID, CVN)...")
@@ -417,7 +419,7 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
         at[0] = "readiness"
         e.cmd("ATH0")
         if modules:  # #80: UDS 19 02 from every module on the default bus, through the make profile's guard
-            step[0] = "modules"
+            step = "modules"
             try:
                 mres = module_codes.for_scan(e, vehicle_dir, vin=rec["vin"], all_=all_)
             except Exception as ex:  # noqa: BLE001  (a profile or adapter problem must not lose the engine scan)
@@ -432,7 +434,7 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
                 raise KeyboardInterrupt
             if mres.get("adapter_error"):  # the adapter went away during the module read: the scan stops too
                 raise mres["adapter_error"]
-            step[0] = None
+            step = None
 
         # our own J1979 decoders (autodiag.j1979): readiness, live values, freeze frame, Mode 06
         heading("readiness")
@@ -446,17 +448,22 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
     except (KeyboardInterrupt, Exception) as ex:  # noqa: BLE001  (any stop: save what was read, then raise it)
         stop = ex
 
+    reading = SECTION_TEXT[step or at[0]]
+    partly = at[0] in said  # a line of the section it stopped in was said before the stop
     if stop is not None:
         why = "stopped (Ctrl-C)" if isinstance(stop, KeyboardInterrupt) else f"the read stopped ({error_text(stop)})"
         codes_read = all(m in shown for m, _ in DTC_READS)
-        say(
-            f"couldn't read: {why} while reading {SECTION_TEXT[step[0] or at[0]]}. What was read is saved"
-            + (
-                "; the rest was not read in this scan, and the codes above still stand."
-                if codes_read
-                else "; the rest was not read in this scan."
+        if step is None and at[0] is None:  # every section was read: nothing is missing
+            say(f"couldn't read: {why} at {reading}. Everything was read and is saved.")
+        else:
+            say(
+                f"couldn't read: {why} while reading {reading}. What was read is saved"
+                + (
+                    "; the rest was not read in this scan, and the codes above still stand."
+                    if codes_read
+                    else "; the rest was not read in this scan."
+                )
             )
-        )
         for key, label in HEAD_LINES:
             if key not in shown:
                 say(f"{label}: {sd.NOT_READ}")
@@ -475,7 +482,7 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
             for sec, (h, label) in NOT_READ_LABELS.items():
                 if sec in rec["not_read"]:
                     heading(h)
-                    say(f"  {label}{' (the rest)' if sec == at[0] else ''}: {sd.NOT_READ}")
+                    say(f"  {label}{' (the rest)' if sec == at[0] and partly else ''}: {sd.NOT_READ}")
         say(sd.NOT_READ_LINE + ", ".join(rec["not_read"]) + ".")  # so the .md alone keeps it (from_markdown)
 
     say("\n## Raw DTC replies")
@@ -497,7 +504,5 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
     if isinstance(stop, KeyboardInterrupt):
         raise stop
     if stop is not None:
-        raise ScanStopped(
-            stop, at[0], (path, jpath), rec.get("not_read") or [], SECTION_TEXT[step[0] or at[0]]
-        ) from stop
+        raise ScanStopped(stop, (path, jpath), rec.get("not_read") or [], reading) from stop
     return path, jpath

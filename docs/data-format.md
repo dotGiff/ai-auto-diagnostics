@@ -89,7 +89,7 @@ schema 1. Top-level keys (the full description, nested keys included, is the doc
 | `mode06` | on-board test results, one row per test |
 | `raw_dtc` | the Mode 03, 07 and 0A reply lines as received |
 | `dtc_undecoded` | optional: modes whose codes couldn't be read, that no ECU answered (03/07), or that a stopped scan didn't read (03/07/0A); unknown, not empty |
-| `not_read` | optional: sections that couldn't be read this scan, from the one a stop (Ctrl-C, the adapter going away) happened in: `mode09` (VIN, calibration ID, CVN), `codes`, `readiness`, `pids`, `freeze_frame`, `mode06`, `all_values` (the full read of every supported value). What was read before the stop is kept; empty values in these sections are unknown, never none |
+| `not_read` | optional: sections that couldn't be read this scan, from the one the read stopped in (Ctrl-C or the adapter going away; the adapter not confirmed restored after `--modules`; python-OBD not connecting, in older scans), in this order: `mode09` (VIN, calibration ID, CVN), `codes`, `readiness`, `pids`, `freeze_frame`, `mode06`, `all_values` (the full read of every supported value). What was read before the stop is kept; empty values in these sections are unknown, never none |
 | `raw_replies` | every OBD request the scan sent (modes 01, 02, 06, 09, headers on) and its reply lines as received; absent on scans from before 0.1 slice 4c |
 | `raw_unparsed` | optional, converted records only: lines under the .md's raw replies heading that don't parse, kept as text |
 | `supported` | with `raw_replies`: the Mode 01 PIDs, Mode 06 MIDs and Mode 09 info types each ECU lists as supported |
