@@ -88,7 +88,7 @@ schema 1. Top-level keys (the full description, nested keys included, is the doc
 | `pids`, `freeze_frame` | key-on PID snapshot and the freeze frame, `{name: {"value", "units"}}` |
 | `mode06` | on-board test results, one row per test |
 | `raw_dtc` | the Mode 03, 07 and 0A reply lines as received |
-| `dtc_undecoded` | optional: modes whose codes couldn't be read or that no ECU answered (03/07; unknown, not empty) |
+| `dtc_undecoded` | optional: modes whose codes couldn't be read, that no ECU answered (03/07), or that a stopped scan didn't read (03/07/0A); unknown, not empty |
 | `not_read` | optional: sections that couldn't be read this scan, from the one a stop (Ctrl-C, the adapter going away) happened in: `mode09` (VIN, calibration ID, CVN), `codes`, `readiness`, `pids`, `freeze_frame`, `mode06`, `all_values` (the full read of every supported value). What was read before the stop is kept; empty values in these sections are unknown, never none |
 | `raw_replies` | every OBD request the scan sent (modes 01, 02, 06, 09, headers on) and its reply lines as received; absent on scans from before 0.1 slice 4c |
 | `raw_unparsed` | optional, converted records only: lines under the .md's raw replies heading that don't parse, kept as text |
@@ -108,9 +108,11 @@ schema 1 or the data format version: they are new, optional keys, and readers ig
 - `codes`: `{"stored": [...], "pending": [...], "permanent": [...]}`, trouble codes like `P0171`.
 - `dtc_undecoded`: optional list of OBD modes (`"03"` stored, `"07"` pending, `"0A"` permanent) whose codes could
   not be read, or (stored and pending only) that not every ECU answered: the ECUs that answered 0100 are the roster,
-  and each must answer with a code list. Those code lists are unknown or partial, not empty. The .md says "couldn't
-  decode", "no ECU answered (codes unknown)" or "no answer from TCM (codes unknown)" on that line, never "none". A permanent (0A)
-  read nobody answered is not listed: the .md says permanent codes are not supported (cars before about 2010).
+  and each must answer with a code list, or that a scan which stopped part-way (Ctrl-C, the adapter going away)
+  didn't read (0A included). Those code lists are unknown or partial, not empty. The .md says "couldn't decode",
+  "no ECU answered (codes unknown)", "no answer from TCM (codes unknown)" or "not read (the scan stopped before it was
+  read)" on that line, never "none". A permanent (0A) read nobody answered is not listed: the .md says permanent
+  codes are not supported (cars before about 2010).
 - `mil`: `true`, `false` or `null`, whether the check engine light was on.
 
 ## config.toml

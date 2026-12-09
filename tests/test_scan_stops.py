@@ -139,7 +139,7 @@ def test_a_stop_at_every_request_saves_what_was_read(name, stop, tmp_path):
 
 
 def test_the_stop_message_names_the_section(tmp_path):
-    _, rec, md, _ = run(SHOP_CAR, tmp_path, 7)  # ATRV, 0100, ATDP, ATH1, 0902, 0904, 0906, ATH0: the codes' ATH0
+    _, rec, md, _ = run(SHOP_CAR, tmp_path, 7)  # ATRV, 0100, ATDP, ATH1, 0902, 0904, 0906, 0100: the codes' roster
     assert rec["not_read"] == sd.SCAN_SECTIONS[1:] and rec["vin"] and rec["calibration"]["cvn"]
     assert "couldn't read: stopped (Ctrl-C) while reading the trouble codes. What was read is saved" in md
     assert "the codes above still stand" not in md
@@ -149,8 +149,22 @@ def test_the_stop_message_names_the_section(tmp_path):
 def test_a_stop_before_the_ecu_answered_saves_an_all_unread_scan(tmp_path):
     _, rec, md, _ = run(SHOP_CAR, tmp_path, 0)  # ATRV
     assert rec["not_read"] == sd.SCAN_SECTIONS and rec["battery_v"] is None and rec["protocol"] is None
+    assert "couldn't read: stopped (Ctrl-C) while reading the battery voltage and protocol." in md
     for label in ("Battery", "Protocol", "VIN", "Calibration ID", "CVN"):
         assert f"\n{label}: {sd.NOT_READ}\n" in md
+
+
+@pytest.mark.parametrize("at", [0, 1, 2], ids=["ATRV", "0100", "ATDP"])
+def test_a_stop_before_mode_09_names_the_battery_and_protocol(tmp_path, at):
+    _, _, md, raised = run(SHOP_CAR, tmp_path, at, lambda: OSError("device gone"))
+    assert "couldn't read: the read stopped (device gone) while reading the battery voltage and protocol." in md
+    assert raised.reading == "the battery voltage and protocol" and raised.section == "mode09"
+
+
+def test_an_error_with_no_message_is_named_by_its_type(tmp_path):
+    _, _, md, raised = run(SHOP_CAR, tmp_path, 4, OSError)  # 0902, OSError()
+    assert "the read stopped (OSError) while reading the VIN" in md and "()" not in md.split("couldn't read")[1][:40]
+    assert "(OSError)" in str(raised)
 
 
 def test_ctrl_c_during_the_module_read_stops_the_scan(tmp_path, monkeypatch):
@@ -164,8 +178,55 @@ def test_ctrl_c_during_the_module_read_stops_the_scan(tmp_path, monkeypatch):
     with pytest.raises(KeyboardInterrupt), contextlib.redirect_stdout(io.StringIO()):
         scan_mod.scan(session.Elm(fake, fake.port, 38400), tmp_path, modules=True, stamp=STAMP)
     rec = json.loads((tmp_path / "scans" / f"scan_{STAMP}.json").read_text(encoding="utf-8"))
+    md = (tmp_path / "scans" / f"scan_{STAMP}.md").read_text(encoding="utf-8")
     assert rec["not_read"] == sd.OBD_SECTIONS and rec["codes"]["stored"]
     assert "0101" not in fake.written  # nothing after the module read
+    assert "couldn't read: stopped (Ctrl-C) while reading the module codes (--modules)." in md
+
+
+class GoneFrom(StopsAt):
+    """The car, with every command from the n-th on failing (the adapter unplugged for good)."""
+
+    def write(self, data):
+        self.calls += 1
+        if self.calls - 1 >= self.n:
+            raise self.stop()
+        return super(StopsAt, self).write(data)
+
+
+@pytest.mark.parametrize("cls", [StopsAt, GoneFrom], ids=["one_shot", "persistent"])
+def test_an_adapter_error_during_the_module_read_stops_the_scan(tmp_path, cls):
+    (tmp_path / "profile.md").write_text("- Make: Ford\n")
+    full = StopsAt(SHOP_CAR, -1, KeyboardInterrupt)
+    with contextlib.redirect_stdout(io.StringIO()):
+        scan_mod.scan(session.Elm(full, full.port, 38400), tmp_path / "full", modules=True, stamp=STAMP)
+    fake = cls(SHOP_CAR, full.written.index("ATDPN"), lambda: OSError("device gone"))  # the module read's first write
+    with pytest.raises(scan_mod.ScanStopped) as cm, contextlib.redirect_stdout(io.StringIO()):
+        scan_mod.scan(session.Elm(fake, fake.port, 38400), tmp_path, modules=True, stamp=STAMP)
+    md = (tmp_path / "scans" / f"scan_{STAMP}.md").read_text(encoding="utf-8")
+    rec = json.loads((tmp_path / "scans" / f"scan_{STAMP}.json").read_text(encoding="utf-8"))
+    assert isinstance(cm.value.cause, OSError) and cm.value.paths[0].name == f"scan_{STAMP}.md"
+    assert rec["not_read"] == cm.value.not_read == sd.OBD_SECTIONS and rec["codes"]["stored"]
+    assert rec["module_codes"]["read"] and rec["module_codes"]["error"] == "device gone"
+    assert "adapter_error" not in rec["module_codes"]
+    assert "while reading the module codes (--modules)." in md and cm.value.reading == "the module codes (--modules)"
+    assert "0101" not in fake.written  # nothing after the module read
+
+
+def test_an_adapter_error_the_module_read_raises_stops_the_scan(tmp_path, monkeypatch):
+    from autodiag.capture import module_codes
+
+    def gone(*a, **kw):
+        raise OSError("device gone")
+
+    monkeypatch.setattr(module_codes, "for_scan", gone)
+    fake = FakeCar(SHOP_CAR)
+    with pytest.raises(scan_mod.ScanStopped) as cm, contextlib.redirect_stdout(io.StringIO()):
+        scan_mod.scan(session.Elm(fake, fake.port, 38400), tmp_path, modules=True, stamp=STAMP)
+    rec = json.loads((tmp_path / "scans" / f"scan_{STAMP}.json").read_text(encoding="utf-8"))
+    assert rec["not_read"] == sd.OBD_SECTIONS and rec["module_codes"]["reason"] == "stopped: device gone"
+    assert isinstance(cm.value.cause, OSError) and cm.value.reading == "the module codes (--modules)"
+    assert "0101" not in fake.written
 
 
 def test_a_stop_before_the_module_read_says_its_codes_were_not_read(tmp_path):
@@ -231,6 +292,25 @@ def test_an_adapter_error_exits_3_after_saving(data_home, monkeypatch, capsys, a
         pass
 
 
+def test_an_adapter_error_with_no_message_says_its_type(data_home, monkeypatch, capsys):
+    import fake_adapter
+    from autodiag.cli import main
+
+    (data_home / "vehicles" / "demo-car").mkdir()
+    fake_adapter.install(monkeypatch, CAR_OFF, can_headers=True)
+    real_cmd = session.Elm.cmd
+
+    def gone(self, c, wait=5.0):
+        if c == "03":
+            raise OSError
+        return real_cmd(self, c, wait)
+
+    monkeypatch.setattr(session.Elm, "cmd", gone)
+    assert main(["scan", "--vehicle", "demo-car", "--json"]) == 3
+    out = json.loads(capsys.readouterr().out)
+    assert "while the scan read the trouble codes (OSError)." in out["cause"]
+
+
 # --------------------------------------------------------------------------------------------- clear's own scan
 @pytest.fixture
 def no_sleep(monkeypatch):
@@ -250,15 +330,23 @@ def clear_car(at, stop):
     return Stops(CAR_OFF, can_headers=True)
 
 
-@pytest.mark.parametrize("at", ["0902", "0906", "03", "07", "0A"])
-def test_clear_refuses_when_its_scan_stopped_before_the_codes(tmp_path, no_sleep, at):
+@pytest.mark.parametrize("at", ["0902", "0906", "03", "07", "0A", "0101", "0105", "020C00"])
+def test_clear_refuses_when_its_scan_stopped(tmp_path, no_sleep, at):
+    """Before or after the codes: a stopped scan never saved the freeze frame, readiness or Mode 06 a clear erases."""
     s = clear_car(at, lambda: OSError("device gone"))
     with pytest.raises(GuardRefusal) as cm, contextlib.redirect_stdout(io.StringIO()):
         clear.run(session.Elm(s, "fake", 38400), True, tmp_path)
-    assert cm.value.error == "clear_scan_stopped" and cm.value.exit_code == 5
+    assert cm.value.error == "clear_scan_stopped" and cm.value.exit_code == 5 and "(device gone)" in cm.value.cause
     assert "04" not in s.written
     (js,) = (tmp_path / "scans").glob("scan_*.json")
-    assert js.stem in cm.value.fix and "codes" in json.loads(js.read_text(encoding="utf-8"))["not_read"]
+    assert js.stem in cm.value.fix and json.loads(js.read_text(encoding="utf-8"))["not_read"]
+
+
+def test_clear_names_an_error_with_no_message_by_its_type(tmp_path, no_sleep):
+    s = clear_car("0101", OSError)
+    with pytest.raises(GuardRefusal) as cm, contextlib.redirect_stdout(io.StringIO()):
+        clear.run(session.Elm(s, "fake", 38400), True, tmp_path)
+    assert "stopped (OSError)" in cm.value.cause and "04" not in s.written
 
 
 @pytest.mark.parametrize("at", ["0902", "07", "0105"])
@@ -271,7 +359,7 @@ def test_ctrl_c_during_clears_scan_never_clears(tmp_path, no_sleep, at):
 
 
 # ------------------------------------------------------------------------------------------------ model year
-LIGHT = "1FTFW1EF" + "2EF123456"  # a light truck WMI: position 7 (F) is a letter, so 2014 not 1984
+LIGHT = "1FTFW1EF" + "2EF123456"  # a light truck WMI: position 7 (E) is a letter, so 2014 not 1984
 HEAVY = "1XKAD49X" + "5EJ123456"  # Kenworth (heavy truck): position 7 (9) says nothing, E is 1984 or 2014
 BIKE = "1HD1KB41" + "7EB123456"  # Harley-Davidson
 SMALL = "1Z9AB12C" + "3EX123456"  # position 3 is 9: a small maker, the VIN alone doesn't say what it is
@@ -285,3 +373,22 @@ def test_position_7_rule_only_for_cars_and_light_trucks():
         assert ov.model_year(vin, 2026) == 2014  # the existing rule: the latest E not after next year
         assert ov.model_year(vin, 1990) == 1984  # ...so position 7 can't push it to 2014 on an old scan
     assert ov.model_year("1XKAD4A" + "95EJ123456", 1990) == 1984  # a letter at 7 doesn't move a heavy truck either
+
+
+def test_model_year_reads_a_lowercase_vin_as_uppercase():
+    assert ov.model_year(LIGHT.lower(), 2026) == 2014
+    assert ov.model_year(BIKE.lower(), 1990) == 1984  # the WMI is matched upper-cased too
+    assert not ov.light_vehicle(BIKE.lower())
+
+
+@pytest.mark.parametrize("vin", ["", None, "1F"])
+def test_light_vehicle_is_false_without_a_wmi(vin):
+    assert ov.light_vehicle(vin) is False
+
+
+def test_no_flags_when_the_vin_was_not_read():
+    """A stop before Mode 09: the car's age is unknown, so a low run count is not flagged (not "one year old")."""
+    low = {"mode": "09", "id": "08", "ecu": "ECM", "parts": {"ignition_cycles": {"value": 5.0}}}
+    rec = {"taken_at": "2026-01-01T00:00:00", "vin": None, "values": [low]}
+    assert [f["flag"] for f in ov.flags(rec)] == ["iupr_low"]  # the same row on a scan that read Mode 09
+    assert ov.flags(dict(rec, not_read=["mode09", "codes"])) == []

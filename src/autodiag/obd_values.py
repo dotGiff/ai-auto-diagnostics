@@ -879,8 +879,10 @@ NOT_LIGHT_VEHICLE_WMIS = frozenset(
 def light_vehicle(vin):
     """Whether VIN position 7 picks the model-year cycle for this North American VIN: True for cars and light trucks
     (any WMI not listed in NOT_LIGHT_VEHICLE_WMIS), False for a known motorcycle, heavy truck or bus maker, or a small
-    maker (position 3 is 9: the WMI goes on in positions 12 to 14, so the VIN alone doesn't say what it is)."""
-    return vin[2] != "9" and vin[:3].upper() not in NOT_LIGHT_VEHICLE_WMIS
+    maker (position 3 is 9: the WMI goes on in positions 12 to 14, so the VIN alone doesn't say what it is), or a VIN
+    too short to have a WMI."""
+    wmi = (vin or "")[:3].upper()
+    return len(wmi) == 3 and wmi[2] != "9" and wmi not in NOT_LIGHT_VEHICLE_WMIS
 
 
 def model_year(vin, taken_year):
@@ -889,7 +891,8 @@ def model_year(vin, taken_year):
     565.15). Otherwise (other markets, motorcycles, heavy trucks, buses, small makers, or position 7 masked) it is the
     latest year with that code not after the year the scan was taken plus one. None when the VIN is missing, masked
     at position 10 or the code isn't a year code."""
-    if not vin or len(vin) != 17 or vin[9] not in VIN_YEARS:
+    vin = (vin or "").upper()
+    if len(vin) != 17 or vin[9] not in VIN_YEARS:
         return None
     y = 1980 + VIN_YEARS.index(vin[9])
     rule = vin[0] in NORTH_AMERICA and light_vehicle(vin)

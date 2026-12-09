@@ -7,7 +7,8 @@ sane voltage reading); it saves a new scan of the car (stored, pending and perma
 <vehicle>/scans/scan_<stamp>.md + .json, marked taken by clear, never replacing a file; it checks engine off again
 and sends 04 only if that scan was saved, an ECU answered the stored and pending code reads, and every code reply
 could be read (otherwise it refuses with `clear_codes_unknown` and keeps the scan; Mode 0A may be unsupported, and
-readiness, freeze frame and Mode 06 may be missing).
+readiness, freeze frame and Mode 06 may be missing). A scan that stopped part-way (the adapter went away), before or
+after the codes, refuses with `clear_scan_stopped` and keeps what it read; Ctrl-C stops it without clearing.
 Afterwards it reads stored, pending and permanent codes and the check-engine light. No earlier scan is needed."""
 
 from __future__ import annotations

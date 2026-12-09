@@ -540,8 +540,9 @@ def clear_codes_known(undecoded: list[str] | None, unanswered: list[str] | None,
     """The scan clear saved is its record of what the clear erases, so its stored, pending and permanent codes must
     have been read. `undecoded`: the scan's `dtc_undecoded` modes (a reply no codes could be read from).
     `unanswered`: modes no ECU answered with a code list (NO DATA, an empty reply, no frame, only a refusal); only
-    MUST_ANSWER counts. Raises a GuardRefusal naming them, else None. Readiness, PIDs, freeze frame and Mode 06 not
-    read don't count: the scan says so itself."""
+    MUST_ANSWER counts. Raises a GuardRefusal naming them, else None. Readiness, PIDs, freeze frame and Mode 06 a
+    scan that finished couldn't read don't count: the scan says so itself. A scan that stopped part-way never gets
+    here: it refuses with clear_scan_stopped."""
     unread = [m for m in CODE_MODES if m in (undecoded or [])]
     silent = [m for m in MUST_ANSWER if m in (unanswered or []) and m not in unread]
     if not (unread or silent):
@@ -565,12 +566,12 @@ def clear_codes_known(undecoded: list[str] | None, unanswered: list[str] | None,
 
 
 def clear_scan_stopped(why: str, scan: str) -> GuardRefusal:
-    """The refusal when the scan clear saves before 04 stopped before its trouble codes were read: nothing was
-    cleared. The partial scan is saved."""
+    """The refusal when the scan clear saves before 04 stopped at any request, before or after its trouble codes:
+    nothing was cleared. The partial scan is saved."""
     return GuardRefusal(
         "clear_scan_stopped",
-        f"The scan taken before clearing stopped ({why}) before it read every trouble code, so there is no record "
-        "of what a clear would erase. Nothing was cleared.",
+        f"The scan taken before clearing stopped ({why}) before it read everything, so there is no full record of "
+        "what a clear would erase (codes, freeze frame, readiness, Mode 06). Nothing was cleared.",
         f"What it read is saved ({scan}). Check the adapter is seated, key on and engine off, then retry.",
     )
 

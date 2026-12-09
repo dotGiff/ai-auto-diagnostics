@@ -54,9 +54,10 @@ Schema (SCHEMA = 1). Bump it on any change a reader must know about; add fields 
   raw_dtc       {"03": [line], "07": [...], "0A": [...]}  ATH1 reply lines as received
   dtc_undecoded ["03" | "07" | "0A"]  modes whose code list is unknown: the reply carried data that no ECU's
                 codes could be read from, or (03 / 07 only) an ECU that answered 0100 sent no code list (NO DATA, an
-                empty reply, only a refusal), since an ECU with no codes still answers 43 00 / 47 00 (optional;
-                absent = none). Their code lists are unknown, not empty: never read them as "no codes". Mode 0A
-                nobody answered is not listed: it means not supported (cars before about 2010)
+                empty reply, only a refusal), since an ECU with no codes still answers 43 00 / 47 00, or (any of
+                the three) a scan that stopped part-way didn't read it (optional; absent = none). Their code lists
+                are unknown, not empty: never read them as "no codes". Mode 0A nobody answered is not listed: it
+                means not supported (cars before about 2010)
   not_read      ["mode09" | "codes" | "readiness" | "pids" | "freeze_frame" | "mode06" | "all_values"]
                 (optional; absent or [] = all read; load_scan defaults it to []). Sections obd_tool couldn't read this
                 scan (the read stopped: Ctrl-C or the adapter went away, python-OBD didn't connect in older scans, or

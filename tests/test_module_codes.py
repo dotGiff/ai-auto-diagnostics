@@ -407,6 +407,8 @@ class ScanWithModules(unittest.TestCase):
             try:
                 md, _ = ts.run_fake_scan(t, elm=car, modules=modules)
             except ts.scan_mod.ScanStopped as st:  # stop_at: saved with what was read, then raised
+                if stop_at is None:
+                    raise
                 md = st.paths[0]
             return md.read_text(encoding="utf-8"), json.loads(md.with_suffix(".json").read_text()), car
 
