@@ -1,0 +1,110 @@
+{
+ "schema": 1,
+ "source": "obd_tool",
+ "file": "scan_2026-12-08_1200",
+ "taken_at": "2026-12-08T12:00",
+ "battery_v": 13.9,
+ "protocol": "AUTO, ISO 9141-2",
+ "vin": "1FTFW1EF2EF123456",
+ "vin_last6": "123456",
+ "calibration": {
+  "calid": {},
+  "cvn": {}
+ },
+ "ecus": {
+  "PCM": {
+   "header": "486B10",
+   "stored": [
+    "P0133"
+   ],
+   "pending": [],
+   "permanent": []
+  }
+ },
+ "codes": {
+  "stored": [
+   "P0133"
+  ],
+  "pending": [],
+  "permanent": []
+ },
+ "mil": true,
+ "dtc_count": 1,
+ "ignition": "spark",
+ "readiness": {
+  "MISFIRE_MONITORING": "complete",
+  "FUEL_SYSTEM_MONITORING": "complete",
+  "COMPONENT_MONITORING": "complete",
+  "CATALYST_MONITORING": "incomplete",
+  "EVAPORATIVE_SYSTEM_MONITORING": "complete",
+  "OXYGEN_SENSOR_MONITORING": "incomplete",
+  "OXYGEN_SENSOR_HEATER_MONITORING": "complete",
+  "HEATED_CATALYST_MONITORING": "not_supported",
+  "SECONDARY_AIR_SYSTEM_MONITORING": "not_supported",
+  "EGR_VVT_SYSTEM_MONITORING": "not_supported"
+ },
+ "since_clear": {
+  "distance_km": null,
+  "warmups": null,
+  "minutes": null
+ },
+ "mil_on": {
+  "distance_km": 256.0,
+  "minutes": null
+ },
+ "pids": {
+  "DISTANCE_W_MIL": {
+   "value": 256.0,
+   "units": "kilometer"
+  },
+  "COOLANT_TEMP": {
+   "value": 0.0,
+   "units": "degree_Celsius"
+  },
+  "RPM": {
+   "value": 750.0,
+   "units": "revolutions_per_minute"
+  },
+  "SHORT_FUEL_TRIM_1": {
+   "value": 0.78125,
+   "units": "percent"
+  },
+  "LONG_FUEL_TRIM_1": {
+   "value": -1.5625,
+   "units": "percent"
+  },
+  "INTAKE_PRESSURE": {
+   "value": 100.0,
+   "units": "kilopascal"
+  },
+  "FUEL_STATUS": {
+   "value": "('Open loop due to system failure', '')",
+   "units": null
+  }
+ },
+ "freeze_frame": {
+  "dtc": "P0133",
+  "pids": {
+   "RPM": {
+    "value": 750.0,
+    "units": "revolutions_per_minute"
+   },
+   "COOLANT_TEMP": {
+    "value": 0.0,
+    "units": "degree_Celsius"
+   }
+  }
+ },
+ "mode06": [],
+ "raw_dtc": {
+  "03": [
+   "48 6B 10 43 01 33 00 00 00 00 3A"
+  ],
+  "07": [
+   "48 6B 10 47 00 00 00 00 00 00 0A"
+  ],
+  "0A": [
+   "NO DATA"
+  ]
+ }
+}
