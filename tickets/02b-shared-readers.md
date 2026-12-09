@@ -1,7 +1,7 @@
 id: 2b
 title: Shared readers (breaks the 5/6 cycle)
 release: 0.1
-status: todo
+status: built (2026-12-08)
 depends_on: 2, 4
 
 ## Scope (architect 2026-12-08: move only, no logic change)

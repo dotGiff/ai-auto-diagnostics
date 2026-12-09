@@ -211,3 +211,40 @@ def test_cli_runs_a_command_once_home_exists(monkeypatch, capsys, data_home):
 
 def test_commands_works_without_a_data_home(capsys):
     assert cli.main(["commands", "--json"]) == 0
+
+
+# resolve_dir: the old scorecard's vehicle lookup (path or name), moved here unchanged.
+def test_resolve_dir_name_is_under_the_cars_folder(temp_home):
+    assert home.resolve_dir("2014-honda-accord") == home.vehicles_dir(temp_home) / "2014-honda-accord"
+
+
+def test_resolve_dir_cars_folder_prefix_means_the_same_folder(temp_home):
+    prefixed = f"{home.VEHICLES_DIR}/2014-honda-accord"
+    assert home.resolve_dir(prefixed) == home.resolve_dir("2014-honda-accord")
+
+
+def test_resolve_dir_keeps_subfolders(temp_home):
+    got = home.resolve_dir("prospects/2026-12-05-2014-honda-civic")
+    assert got == home.vehicles_dir(temp_home) / "prospects" / "2026-12-05-2014-honda-civic"
+
+
+def test_resolve_dir_uses_the_given_home(tmp_path):
+    assert home.resolve_dir("demo-car", tmp_path) == tmp_path / home.VEHICLES_DIR / "demo-car"
+
+
+def test_resolve_dir_absolute_path_as_is(tmp_path):
+    missing = tmp_path / "not-there"
+    assert home.resolve_dir(missing) == missing
+    assert home.resolve_dir(str(missing)) == missing
+
+
+def test_resolve_dir_existing_relative_path_is_resolved(tmp_path, monkeypatch):
+    (tmp_path / "car").mkdir()
+    monkeypatch.chdir(tmp_path)
+    assert home.resolve_dir("car") == (tmp_path / "car").resolve()
+
+
+def test_resolve_dir_expands_tilde(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "car").mkdir()
+    assert home.resolve_dir("~/car") == (tmp_path / "car").resolve()
