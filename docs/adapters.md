@@ -13,8 +13,8 @@ from the adapter: no vendor app, no driver beyond the OS's USB serial driver.
 | Bluetooth Classic adapters | Untested. One paired as a serial port may work with `--port`. |
 | Bluetooth LE and Wi-Fi adapters | Not supported. They don't show up as a serial port, so autodiag can't open them. |
 
-Port detection ranks USB serial ports by chip: FTDI first, then CH340/CH341, CP210x and Prolific PL2303, plus any
-port whose name or description says OBDLink, STN, ELM327, ScanTool or OBD. When it opens a port it tries 115200,
+Port detection ranks USB serial ports: a port whose name or description says OBDLink, STN, ELM327, ScanTool or OBD
+comes first, then FTDI chips, then CH340/CH341, CP210x and Prolific PL2303 (these three tie). When it opens a port it tries 115200,
 38400, 9600, 230400, 500000 and 57600 baud until the adapter answers `ATI` with ELM or STN in the reply.
 
 ## macOS
@@ -55,6 +55,7 @@ as given, with no search.
 | `port_unavailable` | The port exists but won't open: permission denied (Linux: `dialout`), or another program holds it. |
 | `port_busy` | Another autodiag process holds the adapter. One process owns the port at a time (see `SAFETY.md`). |
 | `no_answer` | The port opened but nothing answered `ATI` at any baud rate. Check the adapter's plug is in the car's OBD port, or unplug and replug it. |
+| `no_reply` | From `raw`: the adapter answered but the car sent nothing back for that request. Check the key is on and retry. |
 | `key_off` | From `raw`: the adapter answered but no ECU did (`UNABLE TO CONNECT`). Turn the ignition to ON. |
 
 All of these exit with code 3.
