@@ -17,7 +17,7 @@ from autodiag.capture import scan as scan_mod
 from autodiag.cli import main
 from autodiag.contract import GuardRefusal
 from fake_adapter import REPLIES, FakeSerial, install
-from test_scan import FakeOBD, can29, j1850
+from test_scan import FakeOBD, can29, j1850, needs_obd
 
 CAR_OFF = {
     **REPLIES,
@@ -168,6 +168,7 @@ def opened(monkeypatch):
     return install(monkeypatch, CAR_OFF, can_headers=True)
 
 
+@needs_obd
 def test_command_saves_a_scan_and_clears_without_an_earlier_scan(car, opened, no_sleep, monkeypatch, capsys):
     monkeypatch.setattr("obd.OBD", FakeOBD)  # python-OBD reads readiness and freeze frame, then gives the port back
     assert main(["clear", "--yes", "--vehicle", "demo-car", "--json"]) == 0
@@ -180,6 +181,16 @@ def test_command_saves_a_scan_and_clears_without_an_earlier_scan(car, opened, no
     assert len(opened) == 2  # python-OBD closed the session's port; clear reopened it (lock still held) for 04
     assert "04" not in opened[0].written and "04" in opened[-1].written
     assert all(s.closed for s in opened)
+
+
+def test_command_codes_only_without_python_obd(car, opened, no_sleep, no_obd, capsys):
+    """No [obd] extra: clear still saves the codes scan (readiness and freeze frame listed as not read) and clears
+    on the session's own port, never reopened."""
+    assert main(["clear", "--yes", "--vehicle", "demo-car", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    rec = json.loads((car / "scans" / out["saved_scan"].rsplit("/", 1)[-1]).with_suffix(".json").read_text("utf-8"))
+    assert rec["taken_by"] == "clear" and "freeze_frame" in rec["not_read"]
+    assert len(opened) == 1 and "04" in opened[0].written and opened[0].closed
 
 
 def test_command_refuses_without_yes_before_opening_the_port(car, opened, capsys):

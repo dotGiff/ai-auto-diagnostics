@@ -10,6 +10,7 @@ ReviewLeakHunt (test_log.py, test_leak_hunt.py).
 
 import contextlib
 import importlib
+import importlib.util
 import io
 import json
 import tempfile
@@ -24,8 +25,10 @@ from autodiag.capture import scan as scan_mod
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "scan_data"
 SYNTH = "scan_2026-12-02_0900"  # synthetic: two ECUs, multi-frame, newest format
-
-pytest.importorskip("obd", reason="python-OBD (the [obd] extra) is installed with [dev]")
+# python-OBD is the optional [obd] extra ([dev] installs it). Without it a scan still reads and saves the codes, so
+# only the tests of what python-OBD adds (readiness, PIDs, freeze frame, Mode 06) are skipped.
+HAS_OBD = importlib.util.find_spec("obd") is not None
+needs_obd = pytest.mark.skipif(not HAS_OBD, reason="needs python-OBD (the [obd] extra)")
 
 
 VIN = "1D4GP00R5" + "5B123456"  # the ELM327 datasheet example, split so the VIN check skips it
@@ -194,7 +197,8 @@ class FakeOBD:
 
 def run_fake_scan(out_dir, elm=None, obd_cls=None, **kw):
     """The old obd_tool.scan() run: now capture.scan.scan(e, vehicle_dir) with the vehicle folder `out_dir`."""
-    with mock.patch("obd.OBD", obd_cls or FakeOBD), contextlib.redirect_stdout(io.StringIO()):
+    fake = mock.patch("obd.OBD", obd_cls or FakeOBD) if HAS_OBD else contextlib.nullcontext()
+    with fake, contextlib.redirect_stdout(io.StringIO()):
         md, js = scan_mod.scan(elm or FakeElm(), Path(out_dir), **kw)
     return md, js
 
@@ -202,6 +206,7 @@ def run_fake_scan(out_dir, elm=None, obd_cls=None, **kw):
 class LiveScanPath(unittest.TestCase):
     """scan() against a fake adapter: the .json holds exactly what the .md shows."""
 
+    @needs_obd
     def test_json_matches_its_markdown(self):
         with tempfile.TemporaryDirectory() as t:
             md, js = run_fake_scan(t)
@@ -219,6 +224,7 @@ class LiveScanPath(unittest.TestCase):
             self.assertEqual(live["since_clear"], {"distance_km": 312.0, "warmups": 14, "minutes": 420.0})
             self.assertEqual(live["freeze_frame"]["pids"]["RPM"], {"value": 1800.0, "units": "revolutions_per_minute"})
 
+    @needs_obd
     def test_markdown_unchanged_for_readers(self):
         """The .md the fake scan writes is byte-for-byte the frozen fixture (minus the stamp)."""
         with tempfile.TemporaryDirectory() as t:
@@ -474,6 +480,7 @@ def test_python_obd_port_is_guarded():
     assert sent == [b"ATZ\r", b"010C\r"]
 
 
+@needs_obd
 def test_python_obd_connect_keeps_the_lock_and_closes_the_session_port():
     from autodiag.adapter import obd_bridge
 
@@ -491,6 +498,7 @@ def test_python_obd_connect_keeps_the_lock_and_closes_the_session_port():
     assert OBD.call_args.kwargs["baudrate"] == 38400
 
 
+@needs_obd
 def test_autodiag_scan_saves_and_reports(data_home, capsys, monkeypatch):
     from autodiag.cli import main
     from fake_adapter import install
@@ -503,6 +511,20 @@ def test_autodiag_scan_saves_and_reports(data_home, capsys, monkeypatch):
     payload = json.loads(capsys.readouterr().out)
     assert payload["scan"]["vin_last6"] == "123456"
     assert [Path(f).parent for f in payload["files"]] == [car / "scans"] * 2
+
+
+def test_autodiag_scan_codes_only_without_python_obd(data_home, capsys, monkeypatch):
+    """No [obd] extra: the scan still reads and saves the codes; what python-OBD reads is listed as not read."""
+    from autodiag.cli import main
+    from fake_adapter import install
+
+    car = data_home / "vehicles" / "demo-car"
+    car.mkdir()
+    install(monkeypatch, replies={**ELM, "ATI": ["ELM327 v1.4b"]})
+    monkeypatch.setattr(scan_mod.obd_bridge, "available", lambda: False)
+    assert main(["scan", "--vehicle", "demo-car", "--json"]) == 0
+    rec = json.loads(capsys.readouterr().out)["scan"]
+    assert rec["codes"]["stored"] and rec["not_read"] == list(sd.OBD_SECTIONS)
 
 
 def test_autodiag_scan_key_off_saves_nothing(data_home, capsys, monkeypatch):
