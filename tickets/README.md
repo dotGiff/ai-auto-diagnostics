@@ -8,7 +8,9 @@ development plan.
 ```mermaid
 flowchart LR
   T1[1] --> T1b[1b] --> T2[2]
-  T2 --> T3[3] --> T4[4]
+  T2 --> T3[3] --> T4[4] --> T4b[4b] --> T4c[4c]
+  T4c --> T6
+  T4c --> T13[13 after 0.1]
   T2 --> T5[5]
   T2 --> T8[8]
   T2 --> T9b[9b]
@@ -35,8 +37,10 @@ flowchart LR
 | 2 | 1b |
 | 3 | 2 |
 | 4 | 3 |
+| 4b | 4 |
+| 4c | 4b |
 | 5 | 2 |
-| 6 | 4, 5 |
+| 6 | 4, 4c, 5 |
 | 7 | 5, 6 |
 | 8 | 2 |
 | 9b | 2 |
@@ -46,3 +50,4 @@ flowchart LR
 | 12 | 2 |
 
 Open: ticket 5's notes list imports from slices 4 and 6 in the old analysis code. Settle that before slice 5 starts.
+| 13 (after 0.1) | 4c |

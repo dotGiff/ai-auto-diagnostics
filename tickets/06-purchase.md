@@ -2,7 +2,7 @@ id: 6
 title: purchase/
 release: 0.1
 status: todo
-depends_on: 4, 5
+depends_on: 4, 4c, 5
 
 ## Scope
 - `purchase/`: scorecard, previsit, inspection, compare, handoff, offer sheet, nhtsa, brief.
