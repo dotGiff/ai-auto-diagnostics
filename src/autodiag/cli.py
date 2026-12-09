@@ -88,6 +88,15 @@ def _emit_error(err: UserError, as_json: bool) -> int:
     return int(err.exit_code)
 
 
+def _from_a_bug(err: UserError) -> bool:
+    """Whether a user error was raised from a bug: the first exception of its cause chain is neither a UserError
+    nor an adapter error (OSError). A partial scan that stopped on a bug is reported this way."""
+    root: BaseException = err
+    while root.__cause__ is not None:
+        root = root.__cause__
+    return root is not err and not isinstance(root, (UserError, OSError))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     as_json = _json_requested(args)
@@ -111,6 +120,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         # Render inside the try so data that cannot be rendered is an internal error, not a traceback.
         output = render_json(command.name, result) if as_json else render_text(result)
     except UserError as err:
+        if os.environ.get("AUTODIAG_DEBUG") and _from_a_bug(err):
+            raise  # the bug's traceback, as the fix text promises
         return _emit_error(err, as_json)
     except KeyboardInterrupt:
         # Ctrl-C: the command's `with` blocks have already closed the port and released the adapter lock.

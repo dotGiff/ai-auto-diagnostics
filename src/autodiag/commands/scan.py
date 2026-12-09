@@ -41,7 +41,8 @@ def _run(ns: argparse.Namespace) -> Result:
         saved_text = f"What was read is saved: {md} and {js}.{unread}"
         if isinstance(cause, UserError):  # the error as it is, saying where the partial scan is
             err = type(cause).__new__(type(cause))  # a copy: subclasses (guard.Refused) take other arguments
-            err.__dict__.update(vars(cause), cause=f"{cause.cause} {saved_text}")
+            sep = " " if cause.cause.endswith((".", "!", "?")) else ". "
+            err.__dict__.update(vars(cause), cause=f"{cause.cause}{sep}{saved_text}")
             err.args = (err.cause,)
             raise err from cause
         if not isinstance(cause, OSError):  # not the adapter: a bug, reported as one with the partial scan named

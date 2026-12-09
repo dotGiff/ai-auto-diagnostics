@@ -337,6 +337,7 @@ def test_a_stop_that_is_not_the_adapter_names_the_saved_scan(data_home, monkeypa
         return real_cmd(self, c, wait)
 
     monkeypatch.setattr(session.Elm, "cmd", broken)
+    monkeypatch.delenv("AUTODIAG_DEBUG", raising=False)
     code = main(["scan", "--vehicle", "demo-car", "--json"])
     out = json.loads(capsys.readouterr().out)
     (md,) = (car / "scans").glob("scan_*.md")
@@ -344,8 +345,59 @@ def test_a_stop_that_is_not_the_adapter_names_the_saved_scan(data_home, monkeypa
         assert code == ExitCode.INTERNAL and out["error"] == "internal"
         assert out["cause"].startswith("Unexpected ValueError: decode bug. What was read is saved: ")
     else:
-        assert code == ExitCode.GUARD and out["error"] == "refused" and out["cause"].startswith("not on the list ")
+        assert code == ExitCode.GUARD and out["error"] == "refused"
+        assert out["cause"].startswith("not on the list. What was read is saved: ")
     assert md.name in out["cause"] and "Not read: readiness, pids, freeze_frame, mode06, all_values." in out["cause"]
+
+
+@pytest.mark.parametrize("command", ["scan", "clear"])
+def test_debug_shows_the_traceback_of_a_bug_that_stopped_a_scan(data_home, monkeypatch, command):
+    """AUTODIAG_DEBUG=1, as the fix text says: the bug is raised with its traceback, after the scan was saved."""
+    import fake_adapter
+    from autodiag.cli import main
+
+    car = data_home / "vehicles" / "demo-car"
+    car.mkdir()
+    fake_adapter.install(monkeypatch, CAR_OFF, can_headers=True)
+    monkeypatch.setattr(clear.time, "sleep", lambda s: None)
+    real_cmd = session.Elm.cmd
+
+    def broken(self, c, wait=5.0):
+        if c == "0101":
+            raise ValueError("decode bug")
+        return real_cmd(self, c, wait)
+
+    monkeypatch.setattr(session.Elm, "cmd", broken)
+    monkeypatch.setenv("AUTODIAG_DEBUG", "1")
+    argv = [command, "--vehicle", "demo-car"] + (["--yes"] if command == "clear" else [])
+    with pytest.raises(Exception) as cm, contextlib.redirect_stdout(io.StringIO()):
+        main(argv)
+    root = cm.value
+    while root.__cause__ is not None:
+        root = root.__cause__
+    assert isinstance(root, ValueError) and str(root) == "decode bug"
+    assert len(list((car / "scans").glob("scan_*.json"))) == 1
+
+
+@pytest.mark.parametrize("kind", ["adapter", "refused"])
+def test_debug_leaves_adapter_errors_and_refusals_as_they_are(data_home, monkeypatch, capsys, kind):
+    import fake_adapter
+    from autodiag.adapter import guard
+    from autodiag.cli import main
+
+    (data_home / "vehicles" / "demo-car").mkdir()
+    fake_adapter.install(monkeypatch, CAR_OFF, can_headers=True)
+    real_cmd = session.Elm.cmd
+
+    def broken(self, c, wait=5.0):
+        if c == "0101":
+            raise OSError("device gone") if kind == "adapter" else guard.Refused("no")
+        return real_cmd(self, c, wait)
+
+    monkeypatch.setattr(session.Elm, "cmd", broken)
+    monkeypatch.setenv("AUTODIAG_DEBUG", "1")
+    assert main(["scan", "--vehicle", "demo-car", "--json"]) in (3, 5)
+    assert json.loads(capsys.readouterr().out)["error"] in ("scan_stopped", "refused")
 
 
 def test_an_adapter_error_with_no_message_says_its_type(data_home, monkeypatch, capsys):
