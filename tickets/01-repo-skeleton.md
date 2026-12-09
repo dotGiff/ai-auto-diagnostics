@@ -21,5 +21,11 @@ depends_on: none
 CI green on an empty package; the checks fail on a planted VIN and a planted `CLAUDE.md` mention.
 
 ## Notes
-- Known gaps in `check_personal_data.py`, left on purpose: emails written as "name at domain dot com", and
-  anything inside files with NUL bytes (treated as binary and skipped).
+- Known gaps in `check_personal_data.py`, left on purpose (slice 1h closed spelled-out emails, binary files,
+  EXIF GPS and hyphen-joined split VINs):
+  - A plain " at " with a literal dot is caught only for big mail providers (gmail, icloud and the like), not
+    for any domain: prose such as "the docs at docs.python.org" reads the same.
+  - Values split across lines, and spelled-out emails with a TLD outside the mail list in the script.
+  - Compressed content is not opened: zip, docx, xlsx, gz, PDF streams. Neither are GPS tags outside a TIFF
+    block (video location atoms, maker notes).
+  - In binary files an email must end in a mail TLD, to keep random bytes quiet.

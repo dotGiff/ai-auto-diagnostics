@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Personal-data check: fail on a full VIN, a personal email address or a lat/long pair.
+"""Personal-data check: fail on a full VIN, a personal email address, a lat/long pair or an EXIF GPS position.
 
 Runs on the working tree by default (tracked files plus untracked files that are not ignored).
 `--history` scans every blob in every commit instead; run it before the first public push.
+
+Binary files are scanned too: their printable runs (ASCII and UTF-16) as text, and any TIFF block (the EXIF in
+a JPEG, PNG, HEIC or TIFF) for a GPS position.
 
 Findings are printed masked (VIN: last 6 only) so the CI log never repeats the data.
 A regex check is not proof: a person still reads the first public diff.
@@ -17,6 +20,7 @@ import fnmatch
 import itertools
 import os
 import re
+import struct
 import subprocess
 import sys
 import tomllib
@@ -55,9 +59,38 @@ _COORD = r"(-?\d{1,3}\.(\d{4,8}))(?!\d)"
 LATLONG_PAIR_RE = re.compile(r"(?<![\d.-])(?=" + _COORD + r"(\s*[,;]\s*|\s+)" + _COORD + r"(?!\.))")
 _HAND_WRITTEN_SEP_RE = re.compile(r"\s*[,;]\s+")
 # A lat, lng, lon, latitude or longitude key (also gps_lat, lat_deg) followed by a decimal with 3+ places.
+# XMP writes GPSLatitude as degrees, a comma and decimal minutes plus N, S, E or W, as an attribute or element.
 LATLONG_KEY_RE = re.compile(
-    r"""(?i)(?<![a-z])(lat|lng|lon|latitude|longitude)(?![a-z])\w*["']?\s*[:=]\s*["']?-?\d{1,3}\.\d{3,}"""
+    r"""(?i)(?<![a-z])(?:gps)?(lat|lng|lon|latitude|longitude)(?![a-z])\w*["']?\s*[:=>]\s*["']?"""
+    r"""-?\d{1,3}(?:\.\d{3,}|,\d{1,2}(?:\.\d+)?[NSEW])"""
 )
+# Emails spelled out to dodge scrapers: the words "at" and "dot", or [at], (at), {at}, <at> and the same for dot.
+# Prose says "at" and "dot" all the time, so a plain " at " needs a spelled-out dot or a personal mail provider,
+# the last label must be a mail TLD, and the first domain word cannot be an article ("look at the dot com era").
+_AT_BRACKETED = r"\s*[\[({<]\s*at\s*[\])}>]\s*"
+_DOT_SPELLED = r"(?:\s*[\[({<]\s*dot\s*[\])}>]\s*|\s+dot\s+)"
+_DOT_ANY = r"(?:" + _DOT_SPELLED + r"|\s*\.\s*)"
+SPELLED_EMAIL_RE = re.compile(
+    r"(?i)(?<![\w.+-])(?P<local>[\w+-]+(?:\.[\w+-]+)*)(?P<at>" + _AT_BRACKETED + r"|\s+at\s+)"
+    r"(?P<domain>[a-z0-9-]+(?:" + _DOT_ANY + r"[a-z0-9-]+)+)(?![\w-])"
+)
+_DOT_SPELLED_RE = re.compile(r"(?i)" + _DOT_SPELLED)
+_DOT_ANY_RE = re.compile(r"(?i)" + _DOT_ANY)
+MAIL_TLDS = set(
+    "com net org edu gov mil io co us uk ca au nz ie de fr nl be ch at es it se no dk fi jp in br mx me info biz "
+    "app dev ai xyz email name".split()
+)
+# A plain " at " with a literal dot is caught only for these providers, the way people write a personal address.
+MAIL_PROVIDERS = set(
+    "gmail googlemail yahoo ymail hotmail outlook icloud aol protonmail proton gmx zoho fastmail comcast "
+    "verizon sbcglobal yandex msn".split()
+)
+NOT_A_DOMAIN = set("the a an this that these those my your our their his her its one some any each every no".split())
+# Printable runs in a binary file, read as text. 6+ characters keeps random bytes quiet.
+ASCII_RUN_RE = re.compile(rb"[\x20-\x7e\t]{6,}")
+UTF16_RUN_RE = re.compile(rb"(?:[\x20-\x7e]\x00){6,}")
+TIFF_MARKS = (b"II*\0", b"MM\0*")
+MAX_TIFF_BLOCKS = 64  # per file: a photo has one or two, the rest is chance in compressed data
 # A VIN split into 2 or 3 pieces by single spaces or hyphens (5+6+6 with spaces, 9+8 with a hyphen).
 # Each piece is 3+ characters and holds a digit or is all capitals; ISO 3779 puts digits in the last 4 places;
 # 3+ letters and no "." at either end keep SVG path data ("500M330 500L415 473") out.
@@ -148,8 +181,6 @@ def split_vins(line: str) -> Iterator[str]:
     pieces = list(_VIN_PIECE_RE.finditer(line))
     for i in range(len(pieces)):
         start = pieces[i].start()
-        if start >= 2 and line[start - 1] == "-" and line[start - 2].isalnum():
-            continue  # middle of a longer hyphenated token
         for n in (2, 3):
             window = pieces[i : i + n]
             if len(window) < n:
@@ -158,8 +189,6 @@ def split_vins(line: str) -> Iterator[str]:
             if any(sep not in (" ", "-") for sep in seps):
                 break
             end = window[-1].end()
-            if line[end : end + 1] == "-" and line[end + 1 : end + 2].isalnum():
-                continue  # continues as a longer hyphenated token
             if line[start - 1 : start] == "." or line[end : end + 1] == ".":
                 continue  # part of a decimal number, as in SVG path data
             token = "".join(m.group() for m in window)
@@ -174,7 +203,28 @@ def split_vins(line: str) -> Iterator[str]:
                 yield token
 
 
-def scan_text(text: str, where: str, allow: Allowlist) -> list[Finding]:
+def spelled_emails(line: str, allow: Allowlist) -> Iterator[str]:
+    """Emails written with "at" and "dot" in words, returned in the usual form."""
+    for m in SPELLED_EMAIL_RE.finditer(line):
+        labels = [x.lower() for x in _DOT_ANY_RE.split(m.group("domain"))]
+        if labels[-1] not in MAIL_TLDS or labels[0] in NOT_A_DOMAIN:
+            continue
+        if not all(any(c.isalpha() for c in x) for x in labels):
+            continue
+        bracketed = m.group("at").strip().lower() != "at"
+        spelled_dot = _DOT_SPELLED_RE.search(m.group("domain")) is not None
+        provider = len(labels) == 2 and labels[0] in MAIL_PROVIDERS
+        if not (bracketed or spelled_dot or provider):
+            continue
+        email = f"{m.group('local')}@{'.'.join(labels)}"
+        if not allow.email_ok(email):
+            yield email
+
+
+def scan_text(text: str, where: str, allow: Allowlist, binary: bool = False) -> list[Finding]:
+    """`binary`: the text is printable runs pulled from a binary file, where random bytes make an email-shaped
+    run about once per 30 MB. There an email must end in a mail TLD written in one case: none in 300 MB of noise.
+    """
     findings: list[Finding] = []
     for lineno, line in enumerate(text.splitlines(), start=1):
         for m in VIN_RE.finditer(line):
@@ -186,8 +236,13 @@ def scan_text(text: str, where: str, allow: Allowlist) -> list[Finding]:
                 findings.append(Finding(where, lineno, "full VIN (split)", mask_vin(token)))
         for m in EMAIL_RE.finditer(line):
             email = m.group(1)
+            tld = email.rsplit(".", 1)[-1]
+            if binary and (tld.lower() not in MAIL_TLDS or not (tld.islower() or tld.isupper())):
+                continue
             if not allow.email_ok(email):
                 findings.append(Finding(where, lineno, "email address", mask_email(email)))
+        for email in spelled_emails(line, allow):
+            findings.append(Finding(where, lineno, "email address (spelled out)", mask_email(email)))
         for m in LATLONG_PAIR_RE.finditer(line):
             a, places_a, sep, b, places_b = m.groups()
             if min(len(places_a), len(places_b)) == 4 and not _HAND_WRITTEN_SEP_RE.fullmatch(sep):
@@ -205,7 +260,7 @@ def _decode(data: bytes) -> str | None:
     head = data[:8192]
     if head.startswith((b"\xff\xfe", b"\xfe\xff")):
         return data.decode("utf-16", errors="replace")
-    if b"\0" in head:
+    if b"\0" in data:  # anywhere: a NUL after the first 8 KB still makes UTF-8 decoding split tokens
         # UTF-16 without a BOM: every other byte is NUL in ASCII text.
         if head[1::2].count(0) > len(head) // 4:
             return data.decode("utf-16-le", errors="replace")
@@ -213,6 +268,73 @@ def _decode(data: bytes) -> str | None:
             return data.decode("utf-16-be", errors="replace")
         return None  # binary
     return data.decode("utf-8", errors="replace")
+
+
+def binary_text(data: bytes) -> str:
+    """The printable runs of a binary file, one per line: ASCII first, then UTF-16LE."""
+    runs = [m.group().decode("ascii") for m in ASCII_RUN_RE.finditer(data)]
+    runs += [m.group().decode("utf-16-le") for m in UTF16_RUN_RE.finditer(data)]
+    return "\n".join(runs)
+
+
+def _tiff_has_gps(data: bytes, base: int) -> bool:
+    """True if the TIFF block at `base` has a GPS IFD with a non-zero latitude or longitude."""
+    order = "<" if data[base : base + 2] == b"II" else ">"
+
+    def u16(at: int) -> int:
+        return struct.unpack_from(order + "H", data, base + at)[0]
+
+    def u32(at: int) -> int:
+        return struct.unpack_from(order + "I", data, base + at)[0]
+
+    def entries(ifd: int) -> Iterator[tuple[int, int, int, int]]:
+        """(tag, type, count, offset of the value field) for each entry, offsets relative to the block."""
+        count = u16(ifd)
+        if count > 1000:
+            return
+        for i in range(count):
+            at = ifd + 2 + 12 * i
+            yield u16(at), u16(at + 2), u32(at + 4), at + 8
+
+    try:
+        gps_ifd = next((u32(field) for tag, _t, _c, field in entries(u32(4)) if tag == 0x8825), None)
+        if gps_ifd is None:
+            return False
+        for tag, typ, count, field in entries(gps_ifd):
+            if tag in (0x0002, 0x0004) and typ in (5, 10) and 0 < count <= 8:  # (S)RATIONAL lat, long
+                values = u32(field)
+                nums = [u32(values + 8 * i) for i in range(count)]
+                if any(nums):
+                    return True
+    except (struct.error, IndexError):
+        return False
+    return False
+
+
+def exif_gps(data: bytes) -> bool:
+    """A GPS position in any TIFF block: EXIF in JPEG, PNG eXIf, HEIC and WebP, or a bare TIFF file."""
+    for mark in TIFF_MARKS:
+        start = 0
+        for _ in range(MAX_TIFF_BLOCKS):
+            at = data.find(mark, start)
+            if at < 0:
+                break
+            if _tiff_has_gps(data, at):
+                return True
+            start = at + 1
+    return False
+
+
+def scan_blob(data: bytes, where: str, allow: Allowlist) -> list[Finding]:
+    findings: list[Finding] = []
+    if exif_gps(data):
+        findings.append(Finding(where, 1, "EXIF GPS position", "values hidden"))
+    text = _decode(data)
+    if text is None:
+        findings.extend(scan_text(binary_text(data), f"{where} (binary)", allow, binary=True))
+    else:
+        findings.extend(scan_text(text, where, allow))
+    return findings
 
 
 def _is_git_repo(root: Path) -> bool:
@@ -292,11 +414,8 @@ def run(root: Path, history: bool, allow: Allowlist) -> tuple[int, list[Finding]
         names = ("file paths", "\n".join(rels).encode())
         sources = itertools.chain([names], zip(rels, (p.read_bytes() for p in files), strict=True))
     for where, data in sources:
-        text = _decode(data)
-        if text is None:
-            continue
         count += 1
-        findings.extend(scan_text(text, where, allow))
+        findings.extend(scan_blob(data, where, allow))
     return count, findings
 
 
