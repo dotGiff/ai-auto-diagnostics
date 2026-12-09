@@ -630,7 +630,7 @@ class TestClearCodes:
 
     def test_a_refusal_from_the_save_step_stands_and_sends_no_04(self):
         def save(e):
-            guard.clear_codes_known(["07"], "scan_2026-12-08_0930.md")
+            guard.clear_codes_known(["07"], [], "scan_2026-12-08_0930.md")
 
         s, _, clear = self.run(CAR_OFF, save=save)
         with pytest.raises(GuardRefusal) as cm:
@@ -642,12 +642,22 @@ class TestClearCodes:
 @pytest.mark.parametrize("undecoded", [["03"], ["07"], ["0A"], ["03", "0A"]])
 def test_clear_codes_known_refuses_unread_codes(undecoded):
     with pytest.raises(GuardRefusal) as cm:
-        guard.clear_codes_known(undecoded, "scan_2026-12-08_0930.md")
+        guard.clear_codes_known(undecoded, [], "scan_2026-12-08_0930.md")
     assert cm.value.error == "clear_codes_unknown" and cm.value.exit_code == ExitCode.GUARD
     assert all(f"mode {m}" in cm.value.cause for m in undecoded)
     assert "scan_2026-12-08_0930.md" in cm.value.fix
 
 
-@pytest.mark.parametrize("undecoded", [None, []])
-def test_clear_codes_known_passes_when_codes_were_read(undecoded):
-    assert guard.clear_codes_known(undecoded, "scan_2026-12-08_0930.md") is None
+@pytest.mark.parametrize("unanswered", [["03"], ["07"], ["03", "07", "0A"]])
+def test_clear_codes_known_refuses_stored_or_pending_nobody_answered(unanswered):
+    with pytest.raises(GuardRefusal) as cm:
+        guard.clear_codes_known([], unanswered, "scan_2026-12-08_0930.md")
+    assert cm.value.error == "clear_codes_unknown"
+    assert all(f"mode {m}" in cm.value.cause for m in unanswered if m != "0A")
+    assert "mode 0A" not in cm.value.cause
+
+
+@pytest.mark.parametrize("undecoded, unanswered", [(None, None), ([], []), ([], ["0A"])])
+def test_clear_codes_known_passes_when_codes_were_read(undecoded, unanswered):
+    """Permanent codes nobody answered (Mode 0A not supported before about 2010) don't stop a clear."""
+    assert guard.clear_codes_known(undecoded, unanswered, "scan_2026-12-08_0930.md") is None

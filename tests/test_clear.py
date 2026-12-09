@@ -7,6 +7,7 @@ in test_guard.py (TestClearPermit, TestClearCodes).
 """
 
 import json
+import re
 
 import pytest
 
@@ -171,6 +172,55 @@ def test_run_refuses_when_the_scan_could_not_decode_codes(tmp_path, no_sleep, no
     js = next(p for p in (tmp_path / "scans").glob("scan_*.json"))
     assert json.loads(js.read_text(encoding="utf-8"))["dtc_undecoded"] == [mode]
     assert js.stem in cm.value.fix  # says where the scan is
+
+
+NO_ANSWER_REPLIES = {
+    "no_data": ["NO DATA"],
+    "empty": [],
+    "searching_only": ["SEARCHING..."],
+    "negative_only": ["7E8 03 7F {mode} 12"],  # an ECU frame, but a refusal, not a code list
+}
+
+
+@pytest.mark.parametrize("mode", ["03", "07"])
+@pytest.mark.parametrize("reply", list(NO_ANSWER_REPLIES))
+def test_run_refuses_when_no_ecu_answered_stored_or_pending(tmp_path, no_sleep, no_obd, mode, reply):
+    """Every ECU with no codes still answers 43 00 / 47 00, so NO DATA, nothing or no code frame is no record."""
+    lines = [ln.format(mode=mode) for ln in NO_ANSWER_REPLIES[reply]]
+    s = FakeSerial({**CAR_OFF, mode: lines}, can_headers=True)
+    with pytest.raises(GuardRefusal) as cm:
+        clear.run(Elm(s, "fake", 38400), True, tmp_path)
+    assert cm.value.error == "clear_codes_unknown" and cm.value.exit_code == 5
+    assert f"mode {mode}" in cm.value.cause
+    assert "04" not in s.written
+    assert len(saved_scans(tmp_path)) == 2  # the scan is kept
+
+
+@pytest.mark.parametrize(
+    "replies",
+    [
+        {"03": [can29(0x10, [0x02, 0x43, 0x00])], "07": [can29(0x10, [0x02, 0x47, 0x00])]},  # CAN 29-bit, none
+        {"03": [j1850(0x10, [0x43, 0, 0, 0, 0, 0, 0])], "07": [j1850(0x10, [0x47, 0, 0, 0, 0, 0, 0])]},  # J1850
+    ],
+    ids=["can29", "j1850"],
+)
+def test_run_clears_when_ecus_answer_none_on_other_protocols(tmp_path, no_sleep, no_obd, replies):
+    s = FakeSerial({**CAR_OFF, **replies, "0A": ["NO DATA"]})
+    clear.run(Elm(s, "fake", 38400), True, tmp_path)
+    assert "04" in s.written
+
+
+@pytest.mark.parametrize("reply", [["NO DATA"], []])
+def test_run_permanent_no_data_still_clears_and_scan_says_not_supported(tmp_path, no_sleep, no_obd, reply):
+    """Cars before about 2010 don't support Mode 0A: no answer there doesn't stop a clear."""
+    s = FakeSerial({**CAR_OFF, "0A": reply}, can_headers=True)
+    out = clear.run(Elm(s, "fake", 38400), True, tmp_path)
+    assert "04" in s.written
+    md = out["saved_scan"]
+    text = open(md, encoding="utf-8").read()
+    assert re.search(r"^Permanent\s+permanent codes not supported", text, re.M)
+    rec = sd.load_scan(md)
+    assert rec["codes"]["permanent"] == [] and "dtc_undecoded" not in rec
 
 
 def test_run_missing_python_obd_sections_still_clear(tmp_path, no_sleep, no_obd):

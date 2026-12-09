@@ -49,7 +49,10 @@ def run(e, confirmed, vehicle_dir):
     def save(s):
         saved = scan_mod.scan(s, vehicle_dir, taken_by="clear")
         if saved:  # saved either way (a capture); cleared only when its codes were read
-            guard.clear_codes_known(sd.load_scan(saved[1]).get("dtc_undecoded"), str(saved[0]))
+            rec = sd.load_scan(saved[1])
+            raw = rec.get("raw_dtc") or {}
+            unanswered = [m for m in guard.CODE_MODES if not decode_dtcs(raw.get(m) or [])]
+            guard.clear_codes_known(rec.get("dtc_undecoded"), unanswered, str(saved[0]))
         return saved
 
     permit, (md, _js), lines = e.clear_codes(confirmed, save)
@@ -68,7 +71,7 @@ def run(e, confirmed, vehicle_dir):
         reply = e.cmd(mode, wait=5)
         per_ecu = decode_dtcs(reply)
         left[name] = sorted({c for codes in per_ecu.values() for c in codes})
-        print(f"  {name.capitalize():20s} {dtc_text(reply, per_ecu)}")
+        print(f"  {name.capitalize():20s} {dtc_text(reply, per_ecu, mode)}")
     ms = mil_status(e.cmd("0101", wait=5))
     print(
         f"  MIL (check engine light): {'n/a' if ms is None else ('ON' if ms[0] else 'off')}"
