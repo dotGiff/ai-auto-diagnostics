@@ -10,8 +10,8 @@ import json
 from autodiag.adapter import add_port_argument, port_setting
 from autodiag.adapter.session import open_adapter
 from autodiag.capture import scan as scan_mod
-from autodiag.commands._common import add_vehicle_argument, live_output, text_of, vehicle_dir
-from autodiag.contract import AdapterError, Command, ExitCode, Result
+from autodiag.commands._common import ADAPTER_FIX, add_vehicle_argument, live_output, text_of, vehicle_dir
+from autodiag.contract import AdapterError, Command, ExitCode, Result, UserError
 
 
 def _add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -28,8 +28,21 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
 def _run(ns: argparse.Namespace) -> Result:
     vdir = vehicle_dir(ns, write=True)
     setting, lock_path = port_setting(ns)
-    with live_output() as tee, open_adapter(setting, lock_path) as e:
-        saved = scan_mod.scan(e, vdir, modules=ns.modules, all_=ns.all)
+    try:
+        with live_output() as tee, open_adapter(setting, lock_path) as e:
+            saved = scan_mod.scan(e, vdir, modules=ns.modules, all_=ns.all)
+    except scan_mod.ScanStopped as st:  # saved with what it read (Ctrl-C is raised as it is: exit 130)
+        if isinstance(st.cause, UserError):
+            raise st.cause from st
+        if not isinstance(st.cause, OSError):  # not the adapter: a bug, reported as one
+            raise st.cause from st
+        md, js = st.paths
+        raise AdapterError(
+            "scan_stopped",
+            f"The adapter stopped answering while the scan read {scan_mod.SECTION_TEXT[st.section]} ({st.cause}). "
+            f"What was read is saved: {md} and {js}.",
+            ADAPTER_FIX,
+        ) from st
     if saved is None:
         raise AdapterError(
             "no_ecu",

@@ -404,7 +404,10 @@ class ScanWithModules(unittest.TestCase):
         car = ScanCar(answers or {"760": {REQ: frames("768", DET)}, **READINESS}, **car_kw)
         with tempfile.TemporaryDirectory() as t:
             (Path(t) / "profile.md").write_text(profile_md)
-            md, _ = ts.run_fake_scan(t, elm=car, modules=modules)
+            try:
+                md, _ = ts.run_fake_scan(t, elm=car, modules=modules)
+            except ts.scan_mod.ScanStopped as st:  # stop_at: saved with what was read, then raised
+                md = st.paths[0]
             return md.read_text(encoding="utf-8"), json.loads(md.with_suffix(".json").read_text()), car
 
     def test_module_section_and_json(self):

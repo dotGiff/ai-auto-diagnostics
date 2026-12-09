@@ -564,6 +564,17 @@ def clear_codes_known(undecoded: list[str] | None, unanswered: list[str] | None,
     )
 
 
+def clear_scan_stopped(why: str, scan: str) -> GuardRefusal:
+    """The refusal when the scan clear saves before 04 stopped before its trouble codes were read: nothing was
+    cleared. The partial scan is saved."""
+    return GuardRefusal(
+        "clear_scan_stopped",
+        f"The scan taken before clearing stopped ({why}) before it read every trouble code, so there is no record "
+        "of what a clear would erase. Nothing was cleared.",
+        f"What it read is saved ({scan}). Check the adapter is seated, key on and engine off, then retry.",
+    )
+
+
 def clear_scan_not_saved(why: str) -> GuardRefusal:
     """The refusal when the scan clear saves before 04 failed: nothing was cleared."""
     return GuardRefusal(

@@ -39,7 +39,7 @@ from autodiag.j1979 import (
     trim,
     u16,
 )
-from autodiag.scan_data import MID_NAMES, ecu_messages, ecu_name, header_kind, m6_status, qty
+from autodiag.scan_data import MID_NAMES, NOT_READ, ecu_messages, ecu_name, header_kind, m6_status, qty
 
 MODES = {"01": 0x41, "06": 0x46, "09": 0x49}  # the modes `values` decodes, and their positive reply byte
 
@@ -838,7 +838,6 @@ SHOPPING = [
     ("Monitor run counts", "09", ["08", "0B"]),  # spark or compression layout
 ]
 NOT_SUPPORTED = "not supported"
-NOT_READ = "not read (the scan stopped before every value was read)"
 RAW_HEADING = "## Raw replies (every OBD request, headers on)"
 NOT_DECODED_NOTE = "raw only (not decoded yet; the bytes are saved, so a later version can decode this scan)"
 
@@ -853,19 +852,50 @@ def is_supported(rec, mode, id_):
 
 VIN_YEARS = "ABCDEFGHJKLMNPRSTVWXY123456789"  # VIN position 10, model years 1980 (A) to 2009 (9), then again from 2010
 NORTH_AMERICA = "12345"  # VIN position 1 for cars built for North America (US, Canada, Mexico)
+# North American WMIs (VIN positions 1 to 3) of makers that build only vehicles the position 7 rule doesn't cover
+# (49 CFR 565.15: passenger cars, MPVs and trucks of 10,000 lb GVWR or less; not motorcycles, heavy trucks,
+# buses or trailers). Only WMIs known to carry no car or light truck: anything else keeps the rule.
+NOT_LIGHT_VEHICLE_WMIS = frozenset(
+    {
+        "1HD",  # Harley-Davidson motorcycles
+        "5HD",  # Harley-Davidson motorcycles
+        "56K",  # Indian motorcycles
+        "5VP",  # Victory motorcycles
+        "1FU",  # Freightliner heavy trucks
+        "1FV",  # Freightliner heavy trucks
+        "4UZ",  # Freightliner custom chassis (motorhomes, buses)
+        "1XK",  # Kenworth heavy trucks
+        "1XP",  # Peterbilt heavy trucks
+        "1M1",  # Mack heavy trucks
+        "1M2",  # Mack heavy trucks
+        "4V4",  # Volvo heavy trucks
+        "1HT",  # International heavy trucks
+        "3HS",  # International heavy trucks
+        "1BA",  # Blue Bird buses
+    }
+)
+
+
+def light_vehicle(vin):
+    """Whether VIN position 7 picks the model-year cycle for this North American VIN: True for cars and light trucks
+    (any WMI not listed in NOT_LIGHT_VEHICLE_WMIS), False for a known motorcycle, heavy truck or bus maker, or a small
+    maker (position 3 is 9: the WMI goes on in positions 12 to 14, so the VIN alone doesn't say what it is)."""
+    return vin[2] != "9" and vin[:3].upper() not in NOT_LIGHT_VEHICLE_WMIS
 
 
 def model_year(vin, taken_year):
-    """Model year from VIN position 10. On a North American VIN (position 1 is 1 to 5), position 7 picks the 30-year
-    cycle: a digit means 1980 to 2009, a letter 2010 or later. Otherwise (other markets, or position 7 masked) it is
-    the latest year with that code not after the year the scan was taken plus one. None when the VIN is missing,
-    masked at position 10 or the code isn't a year code."""
+    """Model year from VIN position 10. On a North American car or light truck VIN (position 1 is 1 to 5, see
+    light_vehicle), position 7 picks the 30-year cycle: a digit means 1980 to 2009, a letter 2010 or later (49 CFR
+    565.15). Otherwise (other markets, motorcycles, heavy trucks, buses, small makers, or position 7 masked) it is the
+    latest year with that code not after the year the scan was taken plus one. None when the VIN is missing, masked
+    at position 10 or the code isn't a year code."""
     if not vin or len(vin) != 17 or vin[9] not in VIN_YEARS:
         return None
     y = 1980 + VIN_YEARS.index(vin[9])
-    if vin[0] in NORTH_AMERICA and vin[6].isdigit():
+    rule = vin[0] in NORTH_AMERICA and light_vehicle(vin)
+    if rule and vin[6].isdigit():
         return y
-    if vin[0] in NORTH_AMERICA and vin[6].isalpha():
+    if rule and vin[6].isalpha():
         y += 30
     while y + 30 <= (taken_year or 0) + 1:
         y += 30
@@ -885,6 +915,8 @@ def flags(rec):
     computer, or on cars that keep them in keep-alive memory a power loss (CARB 13 CCR 1968.2). Clearing codes does
     not reset them. It is a hint to ask about, never a verdict."""
     out = []
+    if "mode09" in ((rec or {}).get("not_read") or []):  # the VIN wasn't read: the car's age is unknown, not absent
+        return out
     year = int(rec["taken_at"][:4]) if re.match(r"\d{4}", (rec or {}).get("taken_at") or "") else None
     my = model_year(rec.get("vin"), year) if year else None
     if my and my >= year:

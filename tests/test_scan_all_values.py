@@ -196,8 +196,9 @@ def test_a_stop_while_reading_every_value_keeps_what_was_read(tmp_path):
             return super().write(data)
 
     fake = Stops(SHOP_CAR)
-    with contextlib.redirect_stdout(io.StringIO()):
-        md, js = scan_mod.scan(session.Elm(fake, fake.port, 38400), tmp_path, stamp=STAMP)
+    with pytest.raises(scan_mod.ScanStopped) as stopped, contextlib.redirect_stdout(io.StringIO()):
+        scan_mod.scan(session.Elm(fake, fake.port, 38400), tmp_path, stamp=STAMP)
+    md, js = stopped.value.paths
     rec = json.loads(js.read_text(encoding="utf-8"))
     assert rec["not_read"] == ["all_values"]
     assert row(rec, "01A6")["value"] == 123456.7 and "0908" not in rec["raw_replies"]

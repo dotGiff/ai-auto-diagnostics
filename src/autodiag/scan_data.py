@@ -57,13 +57,17 @@ Schema (SCHEMA = 1). Bump it on any change a reader must know about; add fields 
                 empty reply, only a refusal), since an ECU with no codes still answers 43 00 / 47 00 (optional;
                 absent = none). Their code lists are unknown, not empty: never read them as "no codes". Mode 0A
                 nobody answered is not listed: it means not supported (cars before about 2010)
-  not_read      ["readiness" | "pids" | "freeze_frame" | "mode06" | "all_values"]  (optional; absent or [] = all
-                read; load_scan defaults it to []). Sections obd_tool couldn't read this scan (the read stopped,
-                python-OBD didn't connect in older scans, or the adapter wasn't restored after --modules): from the
-                failing section on, in this order. readiness covers readiness/mil/dtc_count, pids covers
-                pids/since_clear/mil_on, all_values the rest of the supported Mode 01 PIDs and Mode 09 info types
-                (values holds what was read before the stop). Their empty values are unknown, never "the car
-                doesn't report it" or "no results". Scans from before all_values never list it.
+  not_read      ["mode09" | "codes" | "readiness" | "pids" | "freeze_frame" | "mode06" | "all_values"]
+                (optional; absent or [] = all read; load_scan defaults it to []). Sections obd_tool couldn't read this
+                scan (the read stopped: Ctrl-C or the adapter went away, python-OBD didn't connect in older scans, or
+                the adapter wasn't restored after --modules): from the failing section on, in this order. mode09
+                covers vin/calibration, codes the stored, pending and permanent reads (a code mode the stop left
+                unread is also in dtc_undecoded), readiness covers readiness/mil/dtc_count, pids covers
+                pids/since_clear/mil_on, all_values the rest of the supported Mode 01 PIDs and Mode 09 info types.
+                What was read before the stop is kept (values, raw_replies, the codes read). Their empty values are
+                unknown, never "none" or "the car doesn't report it", and flags are not computed from them. A
+                battery_v or protocol the stop left unread is null. Scans from before all_values never list it;
+                scans from before slice 4d never list mode09 or codes.
   raw_replies   {request: [line]} (optional; absent on scans from before it was saved): every OBD request the scan
                 sent with headers on (modes 01, 02, 06 and 09, e.g. "010C", "020C00", "0601", "090A"), in the
                 order sent, and the reply lines as received. The trouble-code reads stay in raw_dtc. Everything below
@@ -113,6 +117,7 @@ from pathlib import Path
 
 SCHEMA = 1
 OBD_SECTIONS = ["readiness", "pids", "freeze_frame", "mode06", "all_values"]  # decoded sections, in read order
+SCAN_SECTIONS = ["mode09", "codes", *OBD_SECTIONS]  # every section a stop can leave unread, in read order
 LEGACY_SECTIONS = OBD_SECTIONS[:4]  # the sections a scan had before every supported value was read (all_values)
 KM_PER_MI = 1.609344
 
@@ -724,6 +729,8 @@ DTC_LABEL_MODE = {"Stored (confirmed)": "03", "Pending": "07", "Permanent": "0A"
 UNDECODED = "couldn't decode"  # obd_tool prints this instead of "none" when dtc_undecoded
 UNANSWERED = "no ECU answered (codes unknown)"  # ...and this when no ECU answered 03 / 07 (also dtc_undecoded)
 NO_ANSWER_FROM = "no answer from"  # ...and "no answer from TCM (codes unknown)" when an ECU that answered 0100 didn't
+NOT_READ = "not read (the scan stopped before it was read)"  # any value or section a stopped scan left unread
+NOT_READ_MARK = "not read ("  # how every not-read line starts: never "none", never "not supported"
 
 
 def _value_units(text):
@@ -797,9 +804,9 @@ def from_markdown(text, name=None):
             if s.startswith("Battery:"):
                 set_battery(rec, s[8:])
             elif s.startswith("Protocol:"):
-                rec["protocol"] = s[9:].strip() or None
+                rec["protocol"] = None if s[9:].strip().startswith(NOT_READ_MARK) else (s[9:].strip() or None)
             elif s.startswith("VIN:"):
-                set_vin(rec, s[4:])
+                set_vin(rec, None if s[4:].strip().startswith(NOT_READ_MARK) else s[4:])
             elif s.startswith("Calibration ID:"):
                 rec["calibration"]["calid"] = {k: v for k, v in _per_ecu(s[15:]).items() if v}
             elif s.startswith("CVN:"):
@@ -811,7 +818,7 @@ def from_markdown(text, name=None):
                         rec,
                         DTC_LABEL_MODE[dm.group(1)],
                         _per_ecu(dm.group(2)),
-                        undecoded=any(x in dm.group(2) for x in (UNDECODED, UNANSWERED, NO_ANSWER_FROM)),
+                        undecoded=any(x in dm.group(2) for x in (UNDECODED, UNANSWERED, NO_ANSWER_FROM, NOT_READ_MARK)),
                     )
         elif section == "status":
             mm = re.match(r"MIL \(check engine light\):\s*(ON|off)\s+DTC count:\s*(\d+)", s, re.I)
@@ -881,16 +888,18 @@ def from_markdown(text, name=None):
                 except (ValueError, SyntaxError):
                     pass
     nr = md_not_read(text)
-    if nr:  # a section the scan says it couldn't read carries nothing, as in obd_tool's own record
+    if nr:  # a section the scan says it couldn't read carries nothing, as in obd_tool's own record ...
         rec["not_read"] = nr
         blank = new_scan(stamp)
+        # ... except what a scan that names them read before it stopped: obd_tool kept that part of its section
+        gone = nr[1:] if re.search(r"^" + re.escape(NOT_READ_LINE), text, re.M) else nr
         for sec, keys in (
             ("readiness", ("readiness", "mil", "dtc_count")),
             ("pids", ("pids", "since_clear", "mil_on")),
             ("freeze_frame", ("freeze_frame",)),
             ("mode06", ("mode06",)),
         ):
-            if sec in nr:
+            if sec in gone:
                 rec.update({k: blank[k] for k in keys})
     return finish(rec)
 
@@ -909,7 +918,7 @@ def md_not_read(text):
     m = re.search(r"^" + re.escape(NOT_READ_LINE) + r"(.+?)\.?\s*$", text, re.M)
     if m:
         got = [x.strip() for x in m.group(1).split(",")]
-        return [x for x in OBD_SECTIONS if x in got] or list(OBD_SECTIONS)
+        return [x for x in SCAN_SECTIONS if x in got] or list(OBD_SECTIONS)
     return list(LEGACY_SECTIONS) if any(x in text for x in NOT_READ_LEGACY) else []
 
 
@@ -956,7 +965,7 @@ def load_scan(path):
 def not_read(rec):
     """Set of scan sections that couldn't be read (see `not_read` in the schema)."""
     nr = (rec or {}).get("not_read") or []
-    return {x for x in nr if x in OBD_SECTIONS} if isinstance(nr, list) else set(OBD_SECTIONS)
+    return {x for x in nr if x in SCAN_SECTIONS} if isinstance(nr, list) else set(OBD_SECTIONS)
 
 
 def scan_files(vehicle_dir):
