@@ -432,7 +432,7 @@ class ScanWithModules(unittest.TestCase):
         for name, kw in cases.items():
             with self.subTest(name):
                 md, rec, car = self.run_scan(**kw)
-                self.assertEqual(rec["not_read"], ["readiness", "pids", "freeze_frame", "mode06"])
+                self.assertEqual(rec["not_read"], ["readiness", "pids", "freeze_frame", "mode06", "all_values"])
                 self.assertIn("Stored (confirmed)   PCM: P0430, P0457; TCM: P0700, P0731, P0741", md)
                 self.assertEqual(rec["codes"]["stored"], ["P0430", "P0457", "P0700", "P0731", "P0741"])
                 section = md.split("## Readiness monitors & live snapshot", 1)[1].split("## Raw DTC", 1)[0]
@@ -447,7 +447,7 @@ class ScanWithModules(unittest.TestCase):
 
     def test_not_read_mid_crash_and_full_read(self):
         md, rec, _ = self.run_scan(True, stop_at="0600")
-        self.assertEqual(rec["not_read"], ["mode06"])
+        self.assertEqual(rec["not_read"], ["mode06", "all_values"])
         self.assertTrue(rec["readiness"])  # read before the crash
         self.assertIn("couldn't read: the read stopped (boom)", md)
         for modules in (True, False):
@@ -479,7 +479,7 @@ class NotReadReaders(unittest.TestCase):
         """#80 review 4: with the .json gone, load_scan recovers not_read from the .md."""
         from autodiag import scan_data as sd
 
-        cases = [("0120", list(sd.OBD_SECTIONS)), ("0600", ["mode06"]), (None, None)]
+        cases = [("0120", list(sd.OBD_SECTIONS)), ("0600", ["mode06", "all_values"]), (None, None)]
         for stop_at, want in cases:
             with self.subTest(stop_at=stop_at), tempfile.TemporaryDirectory() as t:
                 d = Path(t)
@@ -501,7 +501,8 @@ class NotReadReaders(unittest.TestCase):
             "python-obd could not connect (Not Connected); raw results above still valid. Readiness, freeze "
             "frame and Mode 06: couldn't read.\n"
         )
-        self.assertEqual(sd.from_markdown(md)["not_read"], list(sd.OBD_SECTIONS))
+        # an .md from before all_values was read: its four sections, never all_values
+        self.assertEqual(sd.from_markdown(md)["not_read"], list(sd.LEGACY_SECTIONS))
 
     def test_load_scan_defaults_not_read(self):
         from autodiag import scan_data as sd

@@ -1,4 +1,5 @@
-"""`autodiag scan`: ignition ON, read codes, readiness, freeze frame and Mode 6; save scans/scan_<stamp>.md + .json.
+"""`autodiag scan`: ignition ON, read codes, readiness, freeze frame, Mode 6 and every supported value; save
+scans/scan_<stamp>.md + .json.
 See autodiag.capture.scan."""
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ def _run(ns: argparse.Namespace) -> Result:
 
 COMMAND = Command(
     name="scan",
-    summary="Ignition ON: read codes, readiness, freeze frame and Mode 6; save a scan (.md + .json).",
+    summary="Ignition ON: read codes, readiness, freeze frame, Mode 6 and every supported value; save a scan.",
     run=_run,
     result_keys=("scan",),
     add_arguments=_add_arguments,

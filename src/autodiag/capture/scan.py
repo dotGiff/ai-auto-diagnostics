@@ -4,7 +4,12 @@
 Reads, all through the guard: battery voltage, 0100, protocol, VIN / calibration ID / CVN (mode 09), stored,
 pending and permanent codes (03 / 07 / 0A), and with `modules` every make-profile module's codes (UDS 19 02,
 capture.module_codes). Then, decoded by autodiag.j1979: readiness monitors, a live snapshot, freeze frame and
-Mode 06 (on-board test results, CAN cars). Sections not read are listed as not read (unknown), never as none.
+Mode 06 (on-board test results, CAN cars). Then every other Mode 01 PID and Mode 09 info type the car lists as
+supported (odometer, engine run time, fuel type, OBD standard, ECU names, monitor run counts...). Every OBD reply is
+saved raw with the scan and decoded by autodiag.obd_values where a decoder exists; the rest show as raw only, never
+dropped. A value the car doesn't support says "not supported". Low monitor run counts for the car's age get a plain
+flag (a hint that codes or memory were cleared recently, not a verdict). Progress prints per section, since a full
+read takes longer on a real car. Sections not read are listed as not read (unknown), never as none.
 
 The ECUs that answer 0100 (headers on) are the roster: a stored or pending code read counts as read only when
 every ECU on it answered with a code list. Values come from the engine ECU's answer.
@@ -12,7 +17,7 @@ every ECU on it answered with a code list. Values come from the engine ECU's ans
 
 from __future__ import annotations
 
-from autodiag import code_titles, home, j1979
+from autodiag import code_titles, home, j1979, obd_values
 from autodiag import scan_data as sd
 from autodiag.adapter.session import hexbytes
 from autodiag.capture import module_codes
@@ -67,14 +72,29 @@ def format_per_ecu(per_ecu):
     return "; ".join(parts) or "n/a"
 
 
-def read_mode09(e):
+class Recorder:
+    """Sends OBD requests through the open session (so through the guard) with headers on, and keeps every request
+    and its reply lines, in order, for the scan record's raw_replies. A request already sent this scan is answered
+    from what was kept, so reading every supported value never asks the car twice."""
+
+    def __init__(self, e):
+        self.e, self.replies = e, {}
+
+    def cmd(self, c, wait=5):
+        if c not in self.replies:
+            self.replies[c] = list(self.e.cmd(c, wait=wait))
+        return list(self.replies[c])
+
+
+def read_mode09(e, rd=None):
     """VIN (0902), calibration ID (0904) and CVN (0906), read with headers on so every protocol's frames can be
-    told apart: (vin or None, {hdr: [str]}, {hdr: [str]})."""
+    told apart: (vin or None, {hdr: [str]}, {hdr: [str]}). rd: a Recorder to send them through."""
+    rd = rd or e
     e.cmd("ATH1")
     try:
-        vin = vin_text(e.cmd("0902", wait=5))
-        cal = {h: [t for t in calid_text(r) if t] for h, r in mode09_records(e.cmd("0904", wait=5), 0x04, 16).items()}
-        cvn = {h: cvn_text(r) for h, r in mode09_records(e.cmd("0906", wait=5), 0x06, 4).items()}
+        vin = vin_text(rd.cmd("0902", wait=5))
+        cal = {h: [t for t in calid_text(r) if t] for h, r in mode09_records(rd.cmd("0904", wait=5), 0x04, 16).items()}
+        cvn = {h: cvn_text(r) for h, r in mode09_records(rd.cmd("0906", wait=5), 0x06, 4).items()}
     finally:
         e.cmd("ATH0")
     return vin, cal, cvn
@@ -129,16 +149,18 @@ def roster_of(lines0100):
 
 
 def supported(e, mode, first):
-    """PIDs (mode "01") or MIDs (mode "06") any ECU lists as supported, following the 00 / 20 / 40 ... chain while
-    the last one in each block is set. first: the reply lines to <mode>00 if already read (headers on)."""
+    """PIDs (mode "01"), MIDs (mode "06") or info types (mode "09") any ECU lists as supported, following the
+    00 / 20 / 40 ... chain while the last one in each block is set. first: the reply lines to <mode>00 if already
+    read (headers on). A non-CAN Mode 09 bitmap carries a message number before its 4 bytes."""
     out, base = set(), 0
     while base <= 0xE0:
         lines = first if base == 0 and first is not None else e.cmd(f"{mode}{base:02X}", wait=5)
         got = set()
-        for ms in ecu_messages(lines).values():
+        for hdr, ms in ecu_messages(lines).items():
+            skip = 1 if mode == "09" and header_kind(hdr) == "noncan" else 0
             for p in ms:
                 if p[:2] == [int(mode, 16) + 0x40, base]:
-                    got |= j1979.supported_bits(base, p[2:6])
+                    got |= j1979.supported_bits(base, p[2 + skip : 6 + skip])
         out |= got
         if base + 0x20 not in got:
             break
@@ -177,6 +199,20 @@ def m6_status(test):
     return sd.m6_status(_mag(test.value), _mag(test.min), _mag(test.max))
 
 
+def read_all(rd, sup01):
+    """Every supported Mode 01 PID (sup01: the supported set already read) and every supported Mode 09 info type,
+    through the recorder: requests already sent this scan are not sent again. Prints progress per mode; a real car
+    takes a few seconds per dozen requests."""
+    pids = sorted(p for p in sup01 if p % 0x20)
+    print(f"Reading every supported value: Mode 01 ({len(pids)} PIDs)...")
+    for pid in pids:
+        rd.cmd(f"01{pid:02X}", wait=5)
+    its = sorted(i for i in supported(rd, "09", None) if i % 0x20)
+    print(f"Reading every supported value: Mode 09 ({len(its)} info types)...")
+    for it in its:
+        rd.cmd(f"09{it:02X}", wait=5)
+
+
 def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
     """Scan through the open session `e` -> (markdown path, json path), or None when the ECU didn't answer 0100.
     modules: also read every make-profile module's trouble codes (#80), after the engine codes. taken_by: the
@@ -205,7 +241,9 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
         return None
     rec["protocol"] = " ".join(e.cmd("ATDP"))
     say(f"Protocol: {rec['protocol']}")
-    vin, cal, cvn = read_mode09(e)
+    rd = Recorder(e)  # every OBD request from here on goes through it (headers on): saved as raw_replies
+    print("Reading Mode 09 (VIN, calibration ID, CVN)...")
+    vin, cal, cvn = read_mode09(e, rd)
     sd.set_vin(rec, vin[-17:] if vin else None)
     say(f"VIN: {vin[-17:] if vin else 'n/a'}")
     sd.set_calibration(rec, cal, cvn)
@@ -214,7 +252,7 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
 
     raw = {}
     e.cmd("ATH1")
-    lines0100 = e.cmd("0100", wait=5)  # headers on: who answers is the roster for the code reads
+    lines0100 = rd.cmd("0100", wait=5)  # headers on: who answers is the roster for the code reads
     roster = roster_of(lines0100)
     for mode, name in [("03", "Stored (confirmed)"), ("07", "Pending"), ("0A", "Permanent")]:
         lines = e.cmd(mode, wait=5)
@@ -245,11 +283,12 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
 
     def decoded_sections():
         e.cmd("ATH1")
-        sup = supported(e, "01", lines0100) if lines0100 else set()
+        print("Reading readiness and live values...")
+        sup = supported(rd, "01", lines0100) if lines0100 else set()
         eng = j1979.engine_ecu(lines0100)
 
         def ask(mode, pid):
-            lines = e.cmd(f"{mode}{pid:02X}" + ("00" if mode == "02" else ""), wait=5)
+            lines = rd.cmd(f"{mode}{pid:02X}" + ("00" if mode == "02" else ""), wait=5)
             return j1979.answer(lines, eng, int(mode, 16) + 0x40, pid)
 
         if 0x01 in sup:
@@ -270,6 +309,7 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
                 say(f"  {desc:32s} {value}")
 
         at[0] = "freeze_frame"
+        print("Reading the freeze frame...")
         say("\n## Freeze frame (mode 02)")
         d = ask("01", 0x02)
         ff = None if d is None else j1979.freeze_dtc(d, code_titles.title)
@@ -288,9 +328,10 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
         at[0] = "mode06"
         say("\n## Mode 6 (on-board test results) — FAIL = value outside limits, (not run) = all zeros")
         evap = []
-        mids = supported(e, "06", None) if j1979.is_can(lines0100) else set()  # Mode 06 as a service: CAN only
+        mids = supported(rd, "06", None) if j1979.is_can(lines0100) else set()  # Mode 06 as a service: CAN only
+        print(f"Reading Mode 06 ({len([m for m in mids if m % 0x20])} supported tests)...")
         for mid in sorted(m for m in mids if m % 0x20):
-            lines = e.cmd(f"06{mid:02X}", wait=5)
+            lines = rd.cmd(f"06{mid:02X}", wait=5)
             d = j1979.answer(lines, eng, 0x46, mid)
             if d is None:
                 d = j1979.answer(lines, None, 0x46, mid)
@@ -316,6 +357,8 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
             say("\n## EVAP tests (Mode 06) — leak tests want vacuum at or past the limit; 249 Pa ≈ 1 inH2O")
             for line in evap_lines(rec, evap):
                 say(line)
+        at[0] = "all_values"
+        read_all(rd, sup)
         at[0] = None
         e.cmd("ATH0")
 
@@ -341,6 +384,14 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
     say("\n## Raw DTC replies")
     for m, ln in raw.items():
         say(f"  {m}: {ln}")
+    rec["raw_replies"] = rd.replies  # what was read, even when a read stopped: never dropped
+    obd_values.derive(rec)
+    lines = obd_values.markdown(rec)
+    cut = lines.index(obd_values.RAW_HEADING)
+    for line in lines[:cut]:
+        say(line)
+    report.extend(lines[cut:])  # saved, not printed: one line per request
+    print("(Raw replies to every request are in the saved scan.)")
     # both twins or neither: a lone .md or .json of an earlier scan moves both to the next free name
     path, jpath = home.write_new_twins(
         out_dir / f"scan_{stamp}.md", {".md": "\n".join(report) + "\n", ".json": sd.dumps(sd.finish(rec))}

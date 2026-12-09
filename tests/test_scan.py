@@ -154,7 +154,13 @@ class Stops(FakeCar):
 
 @pytest.mark.parametrize(
     "at, not_read",
-    [("0101", sd.OBD_SECTIONS), ("0105", sd.OBD_SECTIONS[1:]), ("020C00", sd.OBD_SECTIONS[2:]), ("0601", ["mode06"])],
+    [
+        ("0101", sd.OBD_SECTIONS),
+        ("0105", sd.OBD_SECTIONS[1:]),
+        ("020C00", sd.OBD_SECTIONS[2:]),
+        ("0601", ["mode06", "all_values"]),
+        ("011C", ["all_values"]),
+    ],
 )
 def test_a_read_that_stops_lists_the_rest_as_not_read(tmp_path, at, not_read):
     fake = Stops(SCENARIOS["can11_spark"], at)

@@ -643,7 +643,7 @@ class ScanReport(unittest.TestCase):
         self.assertFalse(rec["module_codes"]["adapter_restored"])
         self.assertIn("STPR: expected 33, got 53", " ".join(rec["module_codes"]["restore_problems"]))
         self.assertIn("Unplug and replug the adapter", text)
-        self.assertEqual(rec["not_read"], ["readiness", "pids", "freeze_frame", "mode06"])
+        self.assertEqual(rec["not_read"], ["readiness", "pids", "freeze_frame", "mode06", "all_values"])
         self.assertEqual(rec["codes"]["stored"], ["P0430", "P0457", "P0700", "P0731", "P0741"])  # engine scan kept
 
 
