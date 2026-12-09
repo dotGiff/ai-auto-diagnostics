@@ -169,7 +169,7 @@ def test_progress_is_printed_per_section(shop):
         "Reading Mode 09 (VIN, calibration ID, CVN)...",
         "Reading readiness and live values...",
         "Reading the freeze frame...",
-        "Reading Mode 06 (8 supported tests)...",
+        "Reading Mode 06 (8 supported monitors)...",
         f"Reading every supported value: Mode 01 ({len([p for p in SHOP_PIDS if p % 0x20])} PIDs)...",
         "Reading every supported value: Mode 09 (7 info types)...",
     ):
@@ -427,6 +427,16 @@ def test_non_can_mode09_bitmap_and_iupr():
 )
 def test_model_year(vin, year, want):
     assert ov.model_year(vin, year) == want
+
+
+def test_model_year_position_7_picks_the_cycle():
+    old = "1ABCDE2" + "X1" + "V" + "X123456"  # position 7 a digit: V is 1997, not 2027
+    assert ov.model_year(old, 2026) == 1997
+    assert ov.model_year("1ABCDE*" + "X1" + "V" + "X123456", 2026) == 2027  # masked: falls back to the scan year
+    text = ov.flags(iupr_rec(old, 3))[0]["text"]
+    assert "3 ignition cycles on a 1997 model year car (about 29 years old)" in text
+    assert "The counters were reset recently: codes cleared, battery disconnected or the computer reflashed." in text
+    assert text.endswith("A hint, not a verdict: ask why.")
 
 
 def test_model_year_unknown():

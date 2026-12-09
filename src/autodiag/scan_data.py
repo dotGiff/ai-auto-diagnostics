@@ -79,8 +79,7 @@ Schema (SCHEMA = 1). Bump it on any change a reader must know about; add fields 
                   voltage and trim...; value/units are then the first field's; also a lone field that isn't the PID's
                   first, e.g. only "idle" of 01 7F's run times). decoded false = no decoder yet, a
                   refusal (name "Other reply (not decoded)") or a short message: value null, the raw kept
-  flags         [{"flag": "iupr_low", "ecu", "text"}]  (with raw_replies) plain hints for a buyer
-                (obd_values.flags): never a verdict
+  flags         [{"flag": "iupr_low", "ecu", "text"}]  (with raw_replies) plain hints for a buyer (obd_values.flags): never a verdict
   taken_by      "clear" (optional; absent = taken by `autodiag scan`): the command that took the scan. `autodiag clear`
                 saves one right before it clears codes, so what it erased stays on record.
   module_codes  (optional; only on `obd_tool scan --modules`, absent otherwise; capture/module_codes.py). Other modules'

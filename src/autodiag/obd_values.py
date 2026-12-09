@@ -9,12 +9,11 @@ without the car, when a decoder is added or fixed:
     values(raw)     [row], one per ECU per request it answered (modes 01, 06 and 09)
     flags(rec)      [flag], plain hints for a car buyer (monitor run counts low for the car's age)
 
-A row: {"request": "010C", "mode": "01", "id": "0C", "ecu": "PCM", "name": "Engine speed",
-"raw": ["41 0C 0A 8A"] (the ECU's messages, as hex), "decoded": bool, "value": float | str | None,
-"units": str | None, and "parts": {name: {"value", "units"}} when the value has more than one field, or one
-field that isn't the PID's first}. A reply
-nothing here can decode yet (a PID with no decoder, a refusal, a short message) is still a row: decoded false,
-value null, its raw bytes kept.
+A row: {"request": "010C", "mode": "01", "id": "0C", "ecu": "PCM", "name": "Engine speed", "raw": ["41 0C 0A 8A"]
+(the ECU's messages, as hex), "decoded": bool, "value": float | str | None, "units": str | None, and "parts":
+{name: {"value", "units"}} when the value has more than one field, or one field that isn't the PID's first}. A
+reply nothing here can decode yet (a PID with no decoder, a refusal, a short message) is still a row: decoded
+false, value null, its raw bytes kept.
 
 Formulas are written from SAE J1979 (Mode 01 PIDs, Mode 09 info types, the IUPR layouts). PIDs the scan and the
 logger already decode take their formula from autodiag.j1979. PIDs whose layout is not written down here yet stay
@@ -851,14 +850,21 @@ def is_supported(rec, mode, id_):
 
 
 VIN_YEARS = "ABCDEFGHJKLMNPRSTVWXY123456789"  # VIN position 10, model years 1980 (A) to 2009 (9), then again from 2010
+NORTH_AMERICA = "12345"  # VIN position 1 for cars built for North America (US, Canada, Mexico)
 
 
 def model_year(vin, taken_year):
-    """Model year from VIN position 10: the latest year with that code not after the year the scan was taken plus
-    one. None when the VIN is missing, masked or the code isn't a year code."""
+    """Model year from VIN position 10. On a North American VIN (position 1 is 1 to 5), position 7 picks the 30-year
+    cycle: a digit means 1980 to 2009, a letter 2010 or later. Otherwise (other markets, or position 7 masked) it is
+    the latest year with that code not after the year the scan was taken plus one. None when the VIN is missing,
+    masked at position 10 or the code isn't a year code."""
     if not vin or len(vin) != 17 or vin[9] not in VIN_YEARS:
         return None
     y = 1980 + VIN_YEARS.index(vin[9])
+    if vin[0] in NORTH_AMERICA and vin[6].isdigit():
+        return y
+    if vin[0] in NORTH_AMERICA and vin[6].isalpha():
+        y += 30
     while y + 30 <= (taken_year or 0) + 1:
         y += 30
     return y
@@ -873,9 +879,8 @@ def flags(rec):
     iupr_low: an ECU's ignition cycle counter (Mode 09 IUPR, 08 or 0B) is under IUPR_LOW_PER_YEAR for each year of
     the car's age (model year from the VIN; checked as one year old when the VIN gives no year). A car whose model
     year is the scan's year or later is never flagged: it is too new for any count to be low. The counters climb
-    every time the car is started, and go back to zero when the ECU's memory is cleared (battery off, a reflash,
-    some code clears). A low count on an older car means that happened recently: codes or memory recently cleared.
-    It is a hint to ask about, never a verdict."""
+    every time the car is started. A low count on an older car means the counters were reset recently: codes
+    cleared, battery disconnected or the computer reflashed. It is a hint to ask about, never a verdict."""
     out = []
     year = int(rec["taken_at"][:4]) if re.match(r"\d{4}", (rec or {}).get("taken_at") or "") else None
     my = model_year(rec.get("vin"), year) if year else None
@@ -898,7 +903,8 @@ def flags(rec):
                 "ecu": r["ecu"],
                 "text": (
                     f"{r['ecu']} monitor run counts are low for the car's age: {int(ign)} ignition cycles on {car}. "
-                    "Codes or memory were likely cleared recently. A hint, not a verdict: ask why."
+                    "The counters were reset recently: codes cleared, battery disconnected or the computer reflashed. "
+                    "A hint, not a verdict: ask why."
                 ),
             }
         )

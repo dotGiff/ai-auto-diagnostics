@@ -8,7 +8,7 @@ Mode 06 (on-board test results, CAN cars). Then every other Mode 01 PID and Mode
 supported (odometer, engine run time, fuel type, OBD standard, ECU names, monitor run counts...). Every OBD reply is
 saved raw with the scan and decoded by autodiag.obd_values where a decoder exists; the rest show as raw only, never
 dropped. A value the car doesn't support says "not supported". Low monitor run counts for the car's age get a plain
-flag (a hint that codes or memory were cleared recently, not a verdict). Progress prints per section, since a full
+flag (a hint that the counters were reset recently, not a verdict). Progress prints per section, since a full
 read takes longer on a real car. Sections not read are listed as not read (unknown), never as none. Ctrl-C while
 every value is being read saves the scan with what was read (all_values not read), then stops.
 
@@ -331,8 +331,9 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
         say("\n## Mode 6 (on-board test results) — FAIL = value outside limits, (not run) = all zeros")
         evap = []
         mids = supported(rd, "06", None) if j1979.is_can(lines0100) else set()  # Mode 06 as a service: CAN only
-        print(f"Reading Mode 06 ({len([m for m in mids if m % 0x20])} supported tests)...")
-        for mid in sorted(m for m in mids if m % 0x20):
+        todo = sorted(m for m in mids if m % 0x20)
+        print(f"Reading Mode 06 ({len(todo)} supported monitors)...")
+        for mid in todo:
             lines = rd.cmd(f"06{mid:02X}", wait=5)
             d = j1979.answer(lines, eng, 0x46, mid)
             if d is None:
