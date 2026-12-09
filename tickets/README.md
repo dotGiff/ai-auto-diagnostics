@@ -14,6 +14,7 @@ flowchart LR
   T2 --> T2b[2b]
   T4 --> T2b
   T2b --> T5[5]
+  T4 --> T5
   T2 --> T8[8]
   T2 --> T9b[9b]
   T2 --> T12[12]

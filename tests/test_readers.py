@@ -1,8 +1,9 @@
 """autodiag.readers: the shared scan parser and log helpers, moved unchanged from the old repo's tools/scorecard.py.
 
 The old repo tested these through the scorecard and analysis tools (test_obd_tool, test_compare, test_clear_check,
-test_evap_check). The parts of those tests that check the helpers themselves are ported here; the rest moves with
-analysis (ticket 5) and purchase (ticket 6). Data is synthetic, apart from the bundled example scans (VIN masked).
+test_evap_check, test_previsit). The parts of those tests that check the helpers themselves are ported here; the rest
+moves with analysis (ticket 5) and purchase (ticket 6). Data is synthetic, apart from the bundled example scans (VIN
+masked).
 """
 
 import ast
