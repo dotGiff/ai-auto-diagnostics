@@ -88,7 +88,7 @@ schema 1. Top-level keys (the full description, nested keys included, is the doc
 | `pids`, `freeze_frame` | key-on PID snapshot and the freeze frame, `{name: {"value", "units"}}` |
 | `mode06` | on-board test results, one row per test |
 | `raw_dtc` | the Mode 03, 07 and 0A reply lines as received |
-| `dtc_undecoded` | optional: modes whose codes couldn't be read (unknown, not empty) |
+| `dtc_undecoded` | optional: modes whose codes couldn't be read or that no ECU answered (03/07; unknown, not empty) |
 | `not_read` | optional: sections that couldn't be read this scan (their empty values are unknown) |
 | `module_codes` | optional, `scan --modules` only: other modules' codes by UDS 19 02 |
 | `taken_by` | optional: `"clear"` on the scan `autodiag clear` saves before it clears; absent for `autodiag scan` |
@@ -98,7 +98,9 @@ schema 1. Top-level keys (the full description, nested keys included, is the doc
 - `schema`: whole number; triage refuses a newer one.
 - `codes`: `{"stored": [...], "pending": [...], "permanent": [...]}`, trouble codes like `P0171`.
 - `dtc_undecoded`: optional list of OBD modes (`"03"` stored, `"07"` pending, `"0A"` permanent) whose codes could
-  not be read. Those code lists are unknown, not empty.
+  not be read, or (stored and pending only) that no ECU answered at all. Those code lists are unknown, not empty.
+  The .md says "couldn't decode" or "no ECU answered (codes unknown)" on that line, never "none". A permanent (0A)
+  read nobody answered is not listed: the .md says permanent codes are not supported (cars before about 2010).
 - `mil`: `true`, `false` or `null`, whether the check engine light was on.
 
 ## config.toml

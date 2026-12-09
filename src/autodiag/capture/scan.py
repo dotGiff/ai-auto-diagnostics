@@ -81,12 +81,14 @@ def read_mode09(e):
     return vin, cal, cvn
 
 
+UNANSWERED_MODES = ("03", "07")  # no answer here = codes unknown (dtc_undecoded); 0A = not supported
 NOT_SUPPORTED_0A = "permanent codes not supported (no ECU answered Mode 0A; cars before about 2010 don't have it)"
 
 
 def dtc_text(lines, per_ecu, mode=None):
-    """One scan line's worth for a mode 03/07/0A reply: 'PCM: P0420; TCM: none', 'none', or couldn't decode. Mode
-    0A that no ECU answered (NO DATA, nothing) reads as not supported; its code list stays empty."""
+    """One scan line's worth for a mode 03/07/0A reply: 'PCM: P0420; TCM: none', 'none', or couldn't decode. A
+    03 / 07 that no ECU answered with a code list reads as sd.UNANSWERED (codes unknown), Mode 0A as not supported;
+    their code lists stay empty."""
     txt = "; ".join(f"{ecu_name(h)}: {', '.join(c) or 'none'}" for h, c in sorted(per_ecu.items()))
     if dtc_undecoded(lines, per_ecu):  # error / truncated / unknown reply: never "none", never a full list
         if txt:
@@ -94,6 +96,8 @@ def dtc_text(lines, per_ecu, mode=None):
         return f"{sd.UNDECODED} (reply under Raw DTC replies; codes unknown, NOT none)"
     if not txt and mode == "0A":
         return NOT_SUPPORTED_0A
+    if not txt and mode in UNANSWERED_MODES:  # an ECU with no codes still answers 43 00 / 47 00: never "none"
+        return sd.UNANSWERED
     return txt or "none"
 
 
@@ -187,7 +191,8 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
         lines = e.cmd(mode, wait=5)
         raw[mode] = lines
         per_ecu = decode_dtcs(lines)
-        sd.set_dtcs(rec, mode, per_ecu, lines, undecoded=dtc_undecoded(lines, per_ecu))
+        unknown = dtc_undecoded(lines, per_ecu) or (mode in UNANSWERED_MODES and not per_ecu)
+        sd.set_dtcs(rec, mode, per_ecu, lines, undecoded=unknown)
         say(f"{name:20s} {dtc_text(lines, per_ecu, mode)}")
     e.cmd("ATH0")
     mres = None

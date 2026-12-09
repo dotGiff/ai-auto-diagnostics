@@ -52,8 +52,11 @@ Schema (SCHEMA = 1). Bump it on any change a reader must know about; add fields 
                   unsigned 0x39 (percent, offset -327.68) can still read negative. Absent on rows converted
                   from markdown: the .md never recorded them
   raw_dtc       {"03": [line], "07": [...], "0A": [...]}  ATH1 reply lines as received
-  dtc_undecoded ["03" | "07" | "0A"]  modes whose reply carried data that no ECU's codes could be read from
-                (optional; absent = none). Their code lists are unknown, not empty: never read them as "no codes"
+  dtc_undecoded ["03" | "07" | "0A"]  modes whose code list is unknown: the reply carried data that no ECU's
+                codes could be read from, or (03 / 07 only) no ECU answered with a code list at all (NO DATA, an
+                empty reply, only a refusal), since an ECU with no codes still answers 43 00 / 47 00 (optional;
+                absent = none). Their code lists are unknown, not empty: never read them as "no codes". Mode 0A
+                nobody answered is not listed: it means not supported (cars before about 2010)
   not_read      ["readiness" | "pids" | "freeze_frame" | "mode06"]  (optional; absent or [] = all read; load_scan
                 defaults it to []). Sections obd_tool couldn't read this scan (python-OBD didn't connect or stopped,
                 or the adapter wasn't restored after --modules): from the failing section on, in this order.
@@ -696,6 +699,7 @@ M6_RE = re.compile(
 DTC_LINE = re.compile(r"(Stored \(confirmed\)|Pending|Permanent)\s+(.*)$")
 DTC_LABEL_MODE = {"Stored (confirmed)": "03", "Pending": "07", "Permanent": "0A"}
 UNDECODED = "couldn't decode"  # obd_tool prints this instead of "none" when dtc_undecoded
+UNANSWERED = "no ECU answered (codes unknown)"  # ...and this when no ECU answered 03 / 07 (also dtc_undecoded)
 
 
 def _value_units(text):
@@ -776,7 +780,10 @@ def from_markdown(text, name=None):
                 dm = DTC_LINE.match(s)
                 if dm:
                     set_dtcs(
-                        rec, DTC_LABEL_MODE[dm.group(1)], _per_ecu(dm.group(2)), undecoded=UNDECODED in dm.group(2)
+                        rec,
+                        DTC_LABEL_MODE[dm.group(1)],
+                        _per_ecu(dm.group(2)),
+                        undecoded=UNDECODED in dm.group(2) or UNANSWERED in dm.group(2),
                     )
         elif section == "status":
             mm = re.match(r"MIL \(check engine light\):\s*(ON|off)\s+DTC count:\s*(\d+)", s, re.I)

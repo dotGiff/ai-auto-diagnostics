@@ -551,3 +551,52 @@ def test_autodiag_scan_key_off_saves_nothing(data_home, capsys, monkeypatch):
     assert main(["scan", "--vehicle", "demo-car"]) == 3
     assert "did not answer 0100" in capsys.readouterr().err
     assert not list((car / "scans").glob("scan_*"))
+
+
+# ----------------------------------------------------------------------------- no ECU answered 03 / 07
+class Unanswered(FakeElm):
+    """The ELM fake with some code reads that no ECU answers."""
+
+    def __init__(self, **replies):
+        self.replies = {**ELM, **replies}
+
+    def cmd(self, c, wait=5.0):
+        return list(self.replies.get(c, []))
+
+
+@pytest.mark.parametrize("mode, label", [("03", "Stored (confirmed)"), ("07", "Pending")])
+@pytest.mark.parametrize("reply", [["NO DATA"], [], ["SEARCHING..."], ["7E8 03 7F {mode} 12"]])
+def test_no_ecu_answered_stored_or_pending_is_unknown_never_none(tmp_path, mode, label, reply):
+    """A buyer reads "none" as a clean car: a code read nobody answered is unknown, in the .md and the .json."""
+    with mock.patch.object(scan_mod.obd_bridge, "available", return_value=False):
+        md, js = run_fake_scan(tmp_path, elm=Unanswered(**{mode: [r.format(mode=mode) for r in reply]}))
+    text = md.read_text(encoding="utf-8")
+    line = next(ln for ln in text.splitlines() if ln.startswith(label))
+    assert sd.UNANSWERED in line and "none" not in line
+    rec = json.loads(js.read_text(encoding="utf-8"))
+    assert mode in rec["dtc_undecoded"] and rec["codes"][sd.DTC_MODES[mode]] == []
+    assert sd.DTC_MODES[mode] in sd.unreadable(rec)
+    back = sd.from_markdown(text, md.name)  # the .md alone keeps it
+    assert back["dtc_undecoded"] == rec["dtc_undecoded"]
+
+
+def test_permanent_nobody_answered_is_not_supported_not_unknown(tmp_path):
+    with mock.patch.object(scan_mod.obd_bridge, "available", return_value=False):
+        md, js = run_fake_scan(tmp_path, elm=Unanswered(**{"0A": ["NO DATA"]}))
+    rec = json.loads(js.read_text(encoding="utf-8"))
+    assert "0A" not in (rec.get("dtc_undecoded") or [])
+    assert scan_mod.NOT_SUPPORTED_0A in md.read_text(encoding="utf-8")
+    assert sd.UNANSWERED not in scan_mod.NOT_SUPPORTED_0A  # the parser must not read it as unknown
+    assert "0A" not in (sd.from_markdown(md.read_text(encoding="utf-8"), md.name).get("dtc_undecoded") or [])
+
+
+def test_triage_and_cue_read_an_unanswered_mode_as_unknown(tmp_path, data_home, capsys):
+    from autodiag import cue
+    from autodiag.cli import main
+
+    with mock.patch.object(scan_mod.obd_bridge, "available", return_value=False):
+        _, js = run_fake_scan(tmp_path, elm=Unanswered(**{"03": ["NO DATA"]}))
+    assert main(["triage", str(js), "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert "stored" in out["unread"] and out["no_codes"] is None
+    assert "Stored codes unreadable." in cue.stats_text(tmp_path)
