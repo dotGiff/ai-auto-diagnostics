@@ -10,3 +10,7 @@ src/autodiag/data/code_titles.tsv
   Licence: CC0-1.0 (public domain dedication), per OBDex's LICENSE-DATA.
   The code titles follow SAE J2012 / ISO 15031-6.
   Rebuild with scripts/build_code_titles.py.
+
+OBD-II decoding (src/autodiag/j1979.py)
+  Formulas, scaling tables, fuel-system status wording and readiness monitor names follow SAE J1979 / ISO 15031-5.
+  No code is taken from other OBD libraries.
