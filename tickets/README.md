@@ -48,6 +48,6 @@ flowchart LR
 | 10 | 7, 9 |
 | 11 | 10 |
 | 12 | 2 |
+| 13 (after 0.1) | 4c |
 
 Open: ticket 5's notes list imports from slices 4 and 6 in the old analysis code. Settle that before slice 5 starts.
-| 13 (after 0.1) | 4c |
