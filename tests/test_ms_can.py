@@ -340,11 +340,10 @@ class Review1(unittest.TestCase):
         self.assertIn("MS-CAN not available on this adapter or firmware", text)
         self.assertIn("Adapter restored: yes", text)
 
-    @unittest.skipUnless(tmc.HAVE_OBD, "needs the repo venv (python-OBD, pyserial)")
-    def test_clone_scan_still_runs_python_obd(self):
+    def test_clone_scan_still_runs_the_decoded_read(self):
         text, rec, car = tmc.ScanWithModules.run_scan(None, True, st_unknown=True)
         self.assertTrue(rec["module_codes"]["adapter_restored"])
-        self.assertNotIn("not_read", rec)  # python-OBD ran
+        self.assertNotIn("not_read", rec)  # the decoded read ran
         self.assertIn("## Readiness", text)
         self.assertIn("MS-CAN not available on this adapter or firmware", text)
         self.assertNotIn("Unplug and replug", text)
@@ -442,7 +441,6 @@ class Review2(unittest.TestCase):
         self.assertEqual(res["silent_buses"], [])
         self.assertNotEqual(res["bus_status"]["MS-CAN"], "read")
 
-    @unittest.skipUnless(tmc.HAVE_OBD, "needs the repo venv (python-OBD, pyserial)")
     def test_silent_ms_can_in_the_scan(self):
         text, rec, car = tmc.ScanWithModules.run_scan(None, True, answers={"760": {REQ: frames("768", DET)}})
         self.assertEqual(rec["module_codes"]["bus_status"]["MS-CAN"], mc.SILENT_BUS)
@@ -618,7 +616,6 @@ class NotDuringDriveLogging(unittest.TestCase):
 
 
 # ----------------------------------------------------------------------------------------------- scan report
-@unittest.skipUnless(tmc.HAVE_OBD, "needs the repo venv (python-OBD, pyserial)")
 class ScanReport(unittest.TestCase):
     def test_ms_can_codes_in_the_scan(self):
         text, rec, car = tmc.ScanWithModules.run_scan(
@@ -638,9 +635,9 @@ class ScanReport(unittest.TestCase):
         self.assertEqual(mcj["modules"]["SJB"]["stored"], ["U2100:00", "U2101:00", "B1A89:13"])
         self.assertTrue(mcj["adapter_restored"])
         self.assertEqual(car.bus, "33")
-        self.assertNotIn("not_read", rec)  # back on HS-CAN: python-OBD ran
+        self.assertNotIn("not_read", rec)  # back on HS-CAN: the decoded read ran
 
-    def test_switch_back_unconfirmed_skips_python_obd(self):
+    def test_switch_back_unconfirmed_skips_the_decoded_read(self):
         with mock.patch.object(Car, "cmd", autospec=True, side_effect=_stuck_on_ms):
             text, rec, car = tmc.ScanWithModules.run_scan(None, True)
         self.assertFalse(rec["module_codes"]["adapter_restored"])

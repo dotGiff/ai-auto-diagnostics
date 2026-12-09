@@ -1,5 +1,5 @@
 """`autodiag live [seconds]`: print coolant, RPM and total fuel trims (both banks) once a second, for `seconds` or
-until Ctrl-C. Nothing is saved; use `autodiag log` for a CSV. Raw Mode 01 through the guarded session (no python-OBD).
+until Ctrl-C. Nothing is saved; use `autodiag log` for a CSV. Raw Mode 01 through the guarded session.
 Ported from the old repo's `obd_log --watch`. See autodiag.capture.log.watch."""
 
 from __future__ import annotations

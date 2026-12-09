@@ -25,14 +25,6 @@ FORD = ford.PROFILE
 DET = [0x59, 0x02, 0xCA, 0xE1, 0x00, 0x00, 0x0A, 0xE1, 0x01, 0x00, 0x0A, 0x9A, 0x89, 0x13, 0x0A]
 REQ = "19 028F"  # as ModuleLink sends it: service byte, space, the rest (the adapter ignores spaces)
 
-try:
-    import obd  # noqa: F401
-    import serial  # noqa: F401
-
-    HAVE_OBD = True
-except ImportError:
-    HAVE_OBD = False
-
 
 def inventory(d, states):
     """module_inventory.json with these module states (present / no_answer)."""
@@ -97,8 +89,7 @@ class Decode(unittest.TestCase):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 mc.decode_records(data)
 
-    @unittest.skipUnless(HAVE_OBD, "generic descriptions come from python-OBD (the [obd] extra)")
-    def test_generic_codes_get_descriptions(self):
+    def test_generic_codes_get_descriptions(self):  # autodiag.code_titles (OBDex)
         self.assertIn("Anti-Lock Brake", mc.describe("U0121"))
         self.assertIn("Lean", mc.describe("P0171"))
 
@@ -367,29 +358,6 @@ class Report(unittest.TestCase):
 
 
 # ----------------------------------------------------------------------------------------------- scan
-def _fake_obd_classes():
-    import test_scan as ts
-
-    class NoConnect(ts.FakeOBD):
-        def is_connected(self):
-            return False
-
-        def status(self):
-            return "Not Connected"
-
-    class MidCrash(ts.FakeOBD):
-        def query(self, cmd, force=False):
-            if cmd.command[:2] == b"06":
-                raise RuntimeError("boom")
-            return super().query(cmd, force)
-
-    return NoConnect, MidCrash
-
-
-if HAVE_OBD:
-    NoConnect, MidCrash = _fake_obd_classes()
-
-
 def without_section(md):
     out, skip = [], False
     for line in md.splitlines(keepends=True):
@@ -406,11 +374,14 @@ def norm(text):
     return re.sub(r"\d{4}-\d{2}-\d{2}[_T]\d{2}:?\d{2}", "STAMP", text)
 
 
-@unittest.skipUnless(HAVE_OBD, "needs the repo venv (python-OBD, pyserial)")
+READINESS = {"7DF": {"0101": ["7E8 06 41 01 83 07 65 04"]}}  # what the functional 0101 gets back
+
+
 class ScanWithModules(unittest.TestCase):
     """`autodiag scan --modules`: the module section sits after the engine codes; engine output is unchanged."""
 
-    def run_scan(self, modules, profile_md="- Make: Ford\n", answers=None, stuck=False, obd_cls=None, **car_kw):
+    def run_scan(self, modules, profile_md="- Make: Ford\n", answers=None, stuck=False, stop_at=None, **car_kw):
+        """stop_at: the scan's decoded read stops (the adapter raises) at this command."""
         import test_scan as ts
 
         class ScanCar(Car):
@@ -423,15 +394,17 @@ class ScanWithModules(unittest.TestCase):
                 if stuck and c == "ATSH 7DF":
                     self.sent.append(c)
                     return ["?"]
+                if c == stop_at:
+                    raise RuntimeError("boom")
                 if c in ts.ELM and c != "0100":
                     self.sent.append(c)
                     return list(ts.ELM[c])
                 return super().cmd(c, wait)
 
-        car = ScanCar(answers or {"760": {REQ: frames("768", DET)}}, **car_kw)
+        car = ScanCar(answers or {"760": {REQ: frames("768", DET)}, **READINESS}, **car_kw)
         with tempfile.TemporaryDirectory() as t:
             (Path(t) / "profile.md").write_text(profile_md)
-            md, _ = ts.run_fake_scan(t, elm=car, obd_cls=obd_cls, modules=modules)
+            md, _ = ts.run_fake_scan(t, elm=car, modules=modules)
             return md.read_text(encoding="utf-8"), json.loads(md.with_suffix(".json").read_text()), car
 
     def test_module_section_and_json(self):
@@ -450,25 +423,11 @@ class ScanWithModules(unittest.TestCase):
         self.assertNotIn("module_codes", prec)
         self.assertEqual(car.sh, "7DF")
 
-    def test_engine_codes_saved_when_modules_or_python_obd_fail(self):
-        import test_scan as ts
-
-        class NoConnect(ts.FakeOBD):
-            def is_connected(self):
-                return False
-
-            def status(self):
-                return "Not Connected"
-
-        class Crash(ts.FakeOBD):
-            def __init__(self, *a, **k):
-                raise RuntimeError("port busy")
-
+    def test_engine_codes_saved_when_modules_or_the_decoded_read_fail(self):
         cases = {
-            "stuck restore": dict(modules=True, stuck=True, obd_cls=NoConnect),
-            "no connect": dict(modules=True, obd_cls=NoConnect),
-            "no connect, plain scan": dict(modules=False, obd_cls=NoConnect),
-            "python-obd crash": dict(modules=True, obd_cls=Crash),
+            "stuck restore": dict(modules=True, stuck=True),
+            "read stops at once": dict(modules=True, stop_at="0120"),
+            "read stops at once, plain scan": dict(modules=False, stop_at="0120"),
         }
         for name, kw in cases.items():
             with self.subTest(name):
@@ -487,10 +446,10 @@ class ScanWithModules(unittest.TestCase):
                     self.assertIn("unplug and replug", section)
 
     def test_not_read_mid_crash_and_full_read(self):
-        md, rec, _ = self.run_scan(True, obd_cls=MidCrash)
+        md, rec, _ = self.run_scan(True, stop_at="0600")
         self.assertEqual(rec["not_read"], ["mode06"])
         self.assertTrue(rec["readiness"])  # read before the crash
-        self.assertIn("couldn't read: python-obd stopped", md)
+        self.assertIn("couldn't read: the read stopped (boom)", md)
         for modules in (True, False):
             _, rec, _ = self.run_scan(modules)
             self.assertNotIn("not_read", rec)
@@ -503,9 +462,8 @@ class ScanWithModules(unittest.TestCase):
 
 
 # ----------------------------------------------------------------------------------------------- not_read readers
-@unittest.skipUnless(HAVE_OBD, "needs the repo venv (python-OBD, pyserial)")
 class NotReadReaders(unittest.TestCase):
-    """A scan saved after python-OBD was skipped or crashed must not downgrade decided checks (#80 review 2)."""
+    """A scan saved after the decoded read was skipped or stopped must not downgrade decided checks (#80 review 2)."""
 
     STEM = "scan_2026-12-02_0900"
 
@@ -521,11 +479,11 @@ class NotReadReaders(unittest.TestCase):
         """#80 review 4: with the .json gone, load_scan recovers not_read from the .md."""
         from autodiag import scan_data as sd
 
-        cases = [(NoConnect, list(sd.OBD_SECTIONS)), (MidCrash, ["mode06"]), (None, None)]
-        for cls, want in cases:
-            with self.subTest(obd=getattr(cls, "__name__", "full read")), tempfile.TemporaryDirectory() as t:
+        cases = [("0120", list(sd.OBD_SECTIONS)), ("0600", ["mode06"]), (None, None)]
+        for stop_at, want in cases:
+            with self.subTest(stop_at=stop_at), tempfile.TemporaryDirectory() as t:
                 d = Path(t)
-                md, rec, _ = ScanWithModules().run_scan(modules=True, obd_cls=cls)
+                md, rec, _ = ScanWithModules().run_scan(modules=True, stop_at=stop_at)
                 self.assertEqual(rec.get("not_read"), want)
                 p = d / "scans" / f"{self.STEM}.md"
                 p.parent.mkdir()
