@@ -54,7 +54,7 @@ commands find both.
 
 | File | Written by |
 | --- | --- |
-| `scans/scan_<stamp>.md` and its `.json` twin | `autodiag scan` (JSON keys below) |
+| `scans/scan_<stamp>.md` and its `.json` twin | `autodiag scan`, and `autodiag clear` before it clears (JSON keys below) |
 | `scans/enhanced_<stamp>.md` | `autodiag module read` (the make profile's Mode 22 values) |
 | `scans/<date>_cat_temp_capture.txt` | `autodiag cat-temp`: one `<request>: ['<reply line>', ...]` per line |
 | `logs/<date>_<test>.csv`, then `logs/<date>_<HHMM>_<test>.csv` if taken | `autodiag log` (`--out` writes exactly the path given) |
@@ -67,8 +67,9 @@ A log CSV has one row per sample: `t_s`, `wall`, then one column per PID the car
 
 ## Scan files
 
-`scans/scan_<stamp>.json`, written by `autodiag scan`. Scan schema 1. Top-level keys (the full description, nested
-keys included, is the docstring of `src/autodiag/scan_data.py`):
+`scans/scan_<stamp>.json`, written by `autodiag scan`, and by `autodiag clear` right before it clears codes. Scan
+schema 1. Top-level keys (the full description, nested keys included, is the docstring of
+`src/autodiag/scan_data.py`):
 
 | Key | Value |
 | --- | --- |
@@ -89,6 +90,7 @@ keys included, is the docstring of `src/autodiag/scan_data.py`):
 | `dtc_undecoded` | optional: modes whose codes couldn't be read (unknown, not empty) |
 | `not_read` | optional: sections that couldn't be read this scan (their empty values are unknown) |
 | `module_codes` | optional, `scan --modules` only: other modules' codes by UDS 19 02 |
+| `taken_by` | optional: `"clear"` on the scan `autodiag clear` saves before it clears; absent for `autodiag scan` |
 
 `autodiag triage` reads only these keys and ignores the rest:
 

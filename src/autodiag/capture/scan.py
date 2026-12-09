@@ -140,9 +140,11 @@ def m6_status(test):
     return sd.m6_status(v, lo, hi)
 
 
-def scan(e, vehicle_dir, modules=False, all_=False, stamp=None):
+def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
     """Scan through the open session `e` -> (markdown path, json path), or None when the ECU didn't answer 0100.
-    modules: also read every make-profile module's trouble codes (#80), after the engine codes."""
+    modules: also read every make-profile module's trouble codes (#80), after the engine codes. taken_by: the
+    command that took this scan when it is not `autodiag scan` (e.g. "clear"), kept as `taken_by` in the record
+    and said under the title."""
     stamp = stamp or home.stamp()
     out_dir = vehicle_dir / "scans"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -154,6 +156,9 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None):
         report.append(s)
 
     say(f"# Scan {stamp}")
+    if taken_by:
+        rec["taken_by"] = taken_by
+        say(f"Taken by `autodiag {taken_by}`" + (", before it cleared codes." if taken_by == "clear" else "."))
     batt = " ".join(e.cmd("ATRV"))
     sd.set_battery(rec, batt)
     say(f"Battery: {batt}")

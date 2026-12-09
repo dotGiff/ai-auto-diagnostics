@@ -10,6 +10,7 @@ checked, and clearing codes needs a permit and the session's own readings.
 """
 
 import dataclasses
+import inspect
 import itertools
 import json
 import re
@@ -484,29 +485,24 @@ class TestSessionWritesGoThroughTheGuard:
 
 
 class TestClearPermit:
-    def scan(self, tmp_path):
-        p = tmp_path / "scan_2026-12-08_0930.md"
-        p.write_text("scan\n", encoding="utf-8")
-        return p
-
-    def args(self, tmp_path, **kw):
-        a = dict(
-            confirmed=True, saved_scan=self.scan(tmp_path), scan_dir=tmp_path, ecu_answered=True, rpm=0.0, volts=12.4
-        )
+    def args(self, **kw):
+        a = dict(confirmed=True, ecu_answered=True, rpm=0.0, volts=12.4)
         a.update(kw)
         return a
 
-    def test_all_checks_pass(self, tmp_path):
-        permit = guard.clear_permit(**self.args(tmp_path))
+    def test_all_checks_pass(self):
+        permit = guard.clear_permit(**self.args())
         assert (permit.rpm, permit.volts) == (0.0, 12.4)
+
+    def test_no_earlier_scan_is_needed(self):
+        """Owner decision 2026-12-08: clear saves its own scan in the session, so no earlier scan is asked for."""
+        assert "saved_scan" not in inspect.signature(guard.clear_permit).parameters
+        guard.clear_precheck(True)  # nothing about scans
 
     @pytest.mark.parametrize(
         "kw, error",
         [
             (dict(confirmed=False), "clear_not_confirmed"),
-            (dict(saved_scan=None), "clear_no_saved_scan"),
-            (dict(saved_scan="missing"), "clear_no_saved_scan"),
-            (dict(saved_scan="outside"), "clear_no_saved_scan"),
             (dict(ecu_answered=False), "clear_no_ecu"),
             (dict(rpm=None), "clear_unconfirmed_engine_off"),
             (dict(volts=None), "clear_unconfirmed_engine_off"),
@@ -522,18 +518,9 @@ class TestClearPermit:
             (dict(volts=float("inf")), "clear_bad_voltage"),
         ],
     )
-    def test_refused(self, tmp_path, kw, error):
-        scans = tmp_path / "scans"
-        scans.mkdir()
-        inside = scans / "scan_2026-01-01_0900.md"
-        inside.write_text("scan\n", encoding="utf-8")
-        special = {"missing": scans / "scan_missing.md", "outside": self.scan(tmp_path)}  # outside: real, not in scans
-        if kw.get("saved_scan") in special:
-            kw = dict(saved_scan=special[kw["saved_scan"]])
-        a = dict(confirmed=True, saved_scan=inside, scan_dir=scans, ecu_answered=True, rpm=0.0, volts=12.4)
-        a.update(kw)
+    def test_refused(self, kw, error):
         with pytest.raises(GuardRefusal) as cm:
-            guard.clear_permit(**a)
+            guard.clear_permit(**self.args(**kw))
         assert cm.value.error == error
         assert cm.value.exit_code == ExitCode.GUARD
 
@@ -542,18 +529,27 @@ CAR_OFF = {"0100": ["41 00 BE 3F A8 13"], "ATRV": ["12.4V"], "010C": ["41 0C 00 
 
 
 class TestClearCodes:
-    def run(self, tmp_path, replies, confirmed=True):
-        scan = tmp_path / "scan_2026-01-01_0900.md"
-        scan.write_text("scan\n", encoding="utf-8")
-        s = FakeSerial(replies)
-        return s, lambda: Elm(s, "fake", 38400).clear_codes(confirmed, scan, tmp_path, wait=0.2)
+    """Elm.clear_codes with a recording save step: the yes, the engine-off readings, the scan saved, then 04."""
 
-    def test_sends_04_only_after_its_own_readings_pass(self, tmp_path):
-        s, clear = self.run(tmp_path, CAR_OFF)
-        permit, reply = clear()
-        assert reply == ["44"]
+    def run(self, replies, confirmed=True, save=None):
+        s = FakeSerial(replies)
+        saves = []  # what had been written to the adapter when the scan was saved
+
+        def default_save(e):
+            saves.append(list(s.written))
+            return ("scan.md", "scan.json")
+
+        e = Elm(s, "fake", 38400)
+        return s, saves, lambda: e.clear_codes(confirmed, save or default_save, wait=0.2)
+
+    def test_sends_04_only_after_its_readings_pass_and_the_scan_is_saved(self):
+        s, saves, clear = self.run(CAR_OFF)
+        permit, saved, reply = clear()
+        assert reply == ["44"] and saved == ("scan.md", "scan.json")
         assert (permit.rpm, permit.volts) == (0.0, 12.4)
-        assert s.written == ["ATH0", "0100", "ATRV", "010C", "ATH1", "04"]
+        readings = ["ATH0", "0100", "ATRV", "010C"]
+        assert saves == [readings]  # the scan is saved after the first readings, before anything clears
+        assert s.written == readings + readings + ["ATH1", "04"]  # read again right before 04
 
     @pytest.mark.parametrize(
         "change, error",
@@ -565,60 +561,69 @@ class TestClearCodes:
             ({"0100": ["UNABLE TO CONNECT"]}, "clear_no_ecu"),
         ],
     )
-    def test_refused_readings_send_nothing_that_clears(self, tmp_path, change, error):
-        s, clear = self.run(tmp_path, {**CAR_OFF, **change})
+    def test_refused_readings_save_nothing_and_send_nothing_that_clears(self, change, error):
+        s, saves, clear = self.run({**CAR_OFF, **change})
         with pytest.raises(GuardRefusal) as cm:
             clear()
         assert cm.value.error == error
+        assert saves == []
         assert "04" not in s.written and "ATH1" not in s.written
 
-    @pytest.mark.parametrize("where", ["missing", "outside", "traversal", "none"])
-    def test_saved_scan_is_checked_before_any_read(self, tmp_path, where):
-        scans = tmp_path / "scans"
-        scans.mkdir()
-        outside = tmp_path / "scan_2026-01-01_0900.md"
-        outside.write_text("scan\n", encoding="utf-8")
-        scan = {
-            "missing": scans / "scan_nope.md",
-            "outside": outside,
-            "traversal": scans / ".." / "scan_2026-01-01_0900.md",
-            "none": None,
-        }[where]
-        s = FakeSerial(CAR_OFF)
-        with pytest.raises(GuardRefusal) as cm:
-            Elm(s, "fake", 38400).clear_codes(True, scan, scans, wait=0.2)
-        assert cm.value.error == "clear_no_saved_scan"
-        assert s.written == []
+    @pytest.mark.parametrize("failure", [OSError("disk full"), FileExistsError("scan_x.json"), None])
+    def test_a_scan_that_is_not_saved_means_no_04(self, failure):
+        def save(e):
+            if failure is not None:
+                raise failure
+            return None  # the ECU stopped answering during the scan: nothing saved
 
-    def test_other_files_in_scans_are_not_a_saved_scan(self, tmp_path):
-        scans = tmp_path / "scans"
-        scans.mkdir()
-        other = scans / "2026-01-01_cat_temp_capture.txt"
-        other.write_text("013C: ['41 3C 12 5F']\n", encoding="utf-8")
-        s = FakeSerial(CAR_OFF)
+        s, _, clear = self.run(CAR_OFF, save=save)
         with pytest.raises(GuardRefusal) as cm:
-            Elm(s, "fake", 38400).clear_codes(True, other, scans, wait=0.2)
-        assert cm.value.error == "clear_no_saved_scan" and s.written == []
+            clear()
+        assert cm.value.error == "clear_scan_not_saved"
+        assert cm.value.exit_code == ExitCode.GUARD
+        assert "nothing was cleared" in cm.value.cause.lower() and cm.value.fix
+        assert "04" not in s.written
 
-    def test_refuses_while_a_module_header_is_set(self, tmp_path):
-        s, _ = self.run(tmp_path, CAR_OFF)
+    def test_ctrl_c_during_the_scan_is_not_swallowed(self):
+        def save(e):
+            raise KeyboardInterrupt
+
+        s, _, clear = self.run(CAR_OFF, save=save)
+        with pytest.raises(KeyboardInterrupt):
+            clear()
+        assert "04" not in s.written
+
+    def test_engine_started_during_the_scan_refuses(self):
+        s = FakeSerial(CAR_OFF)
+
+        def save(e):
+            s.replies["010C"] = ["41 0C 0B B8"]  # 750 rpm by the time the scan is done
+            return ("scan.md", "scan.json")
+
+        with pytest.raises(GuardRefusal) as cm:
+            Elm(s, "fake", 38400).clear_codes(True, save, wait=0.2)
+        assert cm.value.error == "clear_engine_running"
+        assert "04" not in s.written
+
+    def test_refuses_while_a_module_header_is_set(self):
+        s, saves, clear = self.run(CAR_OFF)
         e = Elm(s, "fake", 38400)
         e.header = "7E0"
         with pytest.raises(GuardRefusal) as cm:
-            e.clear_codes(True, tmp_path / "scan_2026-01-01_0900.md", tmp_path, wait=0.2)
+            e.clear_codes(True, lambda e: ("scan.md", "scan.json"), wait=0.2)
         assert cm.value.error == "clear_header_set" and s.written == []
 
     @pytest.mark.parametrize("atrv", ["-1.0V", "25.3V", "124V"])
-    def test_out_of_range_voltage_reading_refuses(self, tmp_path, atrv):
-        s, clear = self.run(tmp_path, {**CAR_OFF, "ATRV": [atrv]})
+    def test_out_of_range_voltage_reading_refuses(self, atrv):
+        s, _, clear = self.run({**CAR_OFF, "ATRV": [atrv]})
         with pytest.raises(GuardRefusal) as cm:
             clear()
         assert cm.value.error == "clear_bad_voltage"
         assert "04" not in s.written
 
-    def test_not_confirmed_never_talks_to_the_car(self, tmp_path):
-        s, clear = self.run(tmp_path, CAR_OFF, confirmed=False)
+    def test_not_confirmed_never_talks_to_the_car(self):
+        s, saves, clear = self.run(CAR_OFF, confirmed=False)
         with pytest.raises(GuardRefusal) as cm:
             clear()
         assert cm.value.error == "clear_not_confirmed"
-        assert s.written == []
+        assert s.written == [] and saves == []

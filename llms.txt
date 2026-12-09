@@ -18,7 +18,7 @@ command prints `{error, cause, fix}` (stdout with `--json`, stderr otherwise) an
 ## Commands
 
 - `autodiag cat-temp [--rounds <rounds>] [--verdict <FILE>] [--vehicle <NAME>] [--port <port>]`: Check whether the two catalyst temps are one shared PCM value (read-only capture). Result keys: command, format, files, capture, verdict, rounds, paired, singles, reason.
-- `autodiag clear [--yes] [--scan <FILE>] [--vehicle <NAME>] [--port <port>]`: Clear diagnostic codes (owner's yes, a saved scan, engine off), then read back what is left. Result keys: command, format, files, rpm, volts, saved_scan, result, left, mil_on.
+- `autodiag clear [--yes] [--vehicle <NAME>] [--port <port>]`: Clear diagnostic codes (owner's yes, engine off): save a scan first, clear, read back what is left. Result keys: command, format, files, rpm, volts, saved_scan, result, left, mil_on.
 - `autodiag commands [<name>]`: List every command with its arguments and result keys. Result keys: command, format, files, commands.
 - `autodiag cue [<text>] [--stats] [--when <GLOB>] [--active] [--until <COND>] [--timeout <S>] [--delay <S>] [--for <S>] [--then <then>] [--confirm <COND>] [--repeat <S>] [--poll <S>] [--vehicle <NAME>]`: Speak a cue for a hands-on step (and print it as a CUE line), optionally after waiting on a log. Result keys: command, format, files, cues.
 - `autodiag init [<path>]`: Create the data home (~/autodiag, or AUTODIAG_HOME). Safe to run again. Result keys: command, format, files, home, data_format, already_set_up, env_line, plugin_install.

@@ -3,13 +3,15 @@
 Ported from the old repo's `obd_tool.py` (Elm, open_adapter, the reply checks). Every write goes through the guard:
 `cmd` takes generic OBD-II (`guard.blocked`), `link_cmd` the adapter commands a module link may send for a profile
 (`guard.link_blocked`), `link_request` a make profile's named read to the module the header points at
-(`guard.module_blocked`), and `clear_codes` sends mode 04 only after it reads key on, engine off itself and
-`guard.clear_permit` passes. The session holds the port lock (`adapter/lock.py`) from open to close.
+(`guard.module_blocked`), and `clear_codes` sends mode 04 only after it reads key on, engine off itself,
+`guard.clear_permit` passes and a new scan of the car is saved. The session holds the port lock (`adapter/lock.py`)
+from open to close.
 """
 
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import serial
@@ -44,6 +46,7 @@ class Elm:
     def __init__(self, s, port: str, baud: int, lock: PortLock | None = None) -> None:
         self.s, self.port, self.baud, self.lock = s, port, baud, lock
         self.header: str | None = None  # the ATSH a module link set; None = the adapter's default
+        self.port_open = True  # False once _close_port ran (python-OBD takes the port: obd_bridge.connect)
 
     def _write(self, c: str, wait: float) -> list[str]:
         """Send one command and read its reply lines. Private: every caller checks the guard first."""
@@ -93,26 +96,66 @@ class Elm:
         return self._write(request, wait)
 
     def clear_codes(
-        self, confirmed: bool, saved_scan: Path | None, scan_dir: Path, wait: float = 15.0
-    ) -> tuple[guard.ClearPermit, list[str]]:
-        """Clear codes (mode 04): read 0100, battery voltage and RPM in this session, check them with
-        guard.clear_permit, and only then send 04 (headers on). Returns the permit (with the readings) and the 04
-        reply."""
-        guard.clear_precheck(confirmed, saved_scan, scan_dir)  # the yes and the saved scan, before any read
+        self, confirmed: bool, save_scan: Callable[[Elm], object], wait: float = 15.0
+    ) -> tuple[guard.ClearPermit, object, list[str]]:
+        """Clear codes (mode 04). In order: the owner's yes; no module header set; 0100, battery voltage and RPM
+        read in this session and checked with guard.clear_permit; `save_scan(self)` saves a new scan of the car
+        (what it returns, e.g. its paths, must be truthy); the readings again, right before 04 (the scan takes
+        time, and python-OBD may have had the port); then 04, headers on. A scan that raises or returns nothing
+        is refused (`clear_scan_not_saved`) and 04 is never sent; Ctrl-C is not caught. Returns the permit (with
+        the readings), what save_scan returned and the 04 reply."""
+        guard.clear_precheck(confirmed)  # the yes, before any read
+        self._clear_header_check()
+        self._engine_off(confirmed)  # refuse before a scan is saved
+        try:
+            saved = save_scan(self)
+        except Exception as ex:  # noqa: BLE001  (any failure to save means no 04)
+            raise guard.clear_scan_not_saved(str(ex) or type(ex).__name__) from ex
+        if not saved:
+            raise guard.clear_scan_not_saved("the ECU stopped answering during the scan")
+        if not self.port_open:
+            self.reopen()
+        self._clear_header_check()
+        permit = self._engine_off(confirmed)
+        self.cmd("ATH1")  # the 04 reply per ECU, as the old clear read it; headers stay on for the caller's check
+        return permit, saved, self._write(guard.CLEAR_REQUEST, wait)
+
+    def _clear_header_check(self) -> None:
         if self.header is not None:  # a module link set ATSH: 04 would reach that one module, not the car
             raise GuardRefusal(
                 "clear_header_set",
                 f"This session still addresses module {self.header}, so a clear would not go to the engine ECU.",
                 "Run clear in a fresh session (`autodiag clear` opens its own).",
             )
+
+    def _engine_off(self, confirmed: bool) -> guard.ClearPermit:
+        """Read key on, battery voltage and RPM now and check them (guard.clear_permit)."""
         self.cmd("ATH0")  # readings parse without headers
         ecu = bool(hexbytes(self.cmd(SESSION_START_REQUEST, wait=SESSION_START_WAIT)))
         volts = parse_volts(self.cmd("ATRV"))
         rpm_b = hexbytes(self.cmd("010C", wait=3))
         rpm = (256 * rpm_b[2] + rpm_b[3]) / 4 if len(rpm_b) >= 4 and rpm_b[:2] == [0x41, 0x0C] else None
-        permit = guard.clear_permit(confirmed, saved_scan, scan_dir, ecu, rpm, volts)
-        self.cmd("ATH1")  # the 04 reply per ECU, as the old clear read it; headers stay on for the caller's check
-        return permit, self._write(guard.CLEAR_REQUEST, wait)
+        return guard.clear_permit(confirmed, ecu, rpm, volts)
+
+    def reopen(self) -> None:
+        """Open the port again (same port and baud, port lock still held) after python-OBD closed it, and set the
+        adapter up as open_adapter does. Raises AdapterError if the port won't open or the adapter doesn't answer."""
+        try:
+            self.s = open_serial(self.port, self.baud)
+        except (OSError, serial.SerialException) as ex:
+            raise AdapterError(
+                "port_unavailable", f"Couldn't reopen {self.port} ({ex}).", "Unplug and replug the adapter, then retry."
+            ) from ex
+        self.port_open, self.header = True, None
+        time.sleep(WAKE_S)
+        if not any(_is_elm(self.cmd("ATI", wait=1.5)) for _ in range(WAKE_TRIES)):
+            raise AdapterError(
+                "no_answer",
+                f"The adapter on {self.port} didn't answer ATI after python-OBD gave the port back.",
+                "Unplug and replug the adapter, then retry.",
+            )
+        for c in INIT_CMDS:
+            self.cmd(c, wait=3)
 
     def more(self, wait: float = 1.0) -> list[str]:
         """Reply lines still arriving after cmd() returned (a module's late answer after 7F xx 78); [] if none."""
@@ -129,6 +172,7 @@ class Elm:
         return self.cmd(SESSION_START_REQUEST, wait=SESSION_START_WAIT)
 
     def _close_port(self) -> None:
+        self.port_open = False
         try:
             self.s.close()
         except Exception:  # noqa: BLE001  (the device is already gone)

@@ -59,6 +59,8 @@ Schema (SCHEMA = 1). Bump it on any change a reader must know about; add fields 
                 or the adapter wasn't restored after --modules): from the failing section on, in this order.
                 readiness covers readiness/mil/dtc_count, pids covers pids/since_clear/mil_on. Their empty values
                 are unknown, never "the car doesn't report it" or "no results".
+  taken_by      "clear" (optional; absent = taken by `autodiag scan`): the command that took the scan. `autodiag clear`
+                saves one right before it clears codes, so what it erased stays on record.
   module_codes  (optional; only on `obd_tool scan --modules`, absent otherwise; capture/module_codes.py). Other modules'
                 codes by UDS 19 02 <mask>, kept apart from `codes`/`ecus` (engine Mode 03/07/0A):
                   read bool: false = not read at all, with reason str (no make profile, profile names no code
