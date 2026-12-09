@@ -1,14 +1,18 @@
 """Clear diagnostic codes (mode 04), then read back what is left. Ported from the old repo's `obd_tool clear`.
 
-The only write this tool ever sends to a car. `Elm.clear_codes` refuses without the owner's yes and a saved scan of
-this car (before it sends anything), then reads key on, RPM 0 and battery voltage itself and sends 04 only when
-`guard.clear_permit` passes. After the clear this module reads stored, pending and permanent codes and the MIL, all
-plain mode 01/03/07/0A reads.
+The only write this tool ever sends to a car. `Elm.clear_codes` refuses without the owner's yes (before it sends
+anything), reads key on, RPM 0 and battery voltage itself, has this module save a new scan of the car (codes and
+freeze frame, `capture.scan` with taken_by "clear", never replacing a file), reads the engine-off checks again and
+sends 04 only when `guard.clear_permit` passes and the scan was saved with its stored, pending and permanent codes
+read (`guard.clear_codes_known`; readiness, freeze frame and Mode 06 may be missing). After the clear this module
+reads stored, pending and permanent codes and the MIL, all plain mode 01/03/07/0A reads.
 """
 
 import time
 
 from autodiag import scan_data as sd
+from autodiag.adapter import guard
+from autodiag.capture import scan as scan_mod
 from autodiag.capture.scan import dtc_text
 from autodiag.scan_data import decode_dtcs, ecu_messages, ecu_name
 
@@ -37,11 +41,22 @@ def mil_status(lines):
     return None
 
 
-def run(e, confirmed, saved_scan, scan_dir):
-    """Clear on an open adapter and verify. Returns a dict: permit readings, per-ECU result, what is left.
-    Raises GuardRefusal (from Elm.clear_codes) when any check fails; nothing that clears is sent then."""
-    permit, lines = e.clear_codes(confirmed, saved_scan, scan_dir)
-    print(f"Key-on check: RPM {permit.rpm:g}, battery {permit.volts:g} V; saved scan {permit.saved_scan}")
+def run(e, confirmed, vehicle_dir):
+    """Save a scan, clear on an open adapter and verify. Returns a dict: permit readings, the saved scan (.md path;
+    its .json twin sits next to it), per-ECU result, what is left. Raises GuardRefusal (from Elm.clear_codes) when
+    any check fails or the scan wasn't saved; nothing that clears is sent then."""
+
+    def save(s):
+        saved = scan_mod.scan(s, vehicle_dir, taken_by="clear")
+        if saved:  # saved either way (a capture); cleared only when its codes were read
+            rec = sd.load_scan(saved[1])
+            raw = rec.get("raw_dtc") or {}
+            unanswered = [m for m in guard.CODE_MODES if not decode_dtcs(raw.get(m) or [])]
+            guard.clear_codes_known(rec.get("dtc_undecoded"), unanswered, str(saved[0]))
+        return saved
+
+    permit, (md, _js), lines = e.clear_codes(confirmed, save)
+    print(f"\nKey-on check: RPM {permit.rpm:g}, battery {permit.volts:g} V; scan saved before clearing: {md}")
     res = parse_clear_reply(lines)
     if res and all(v == "pending" for v in res.values()):  # ECU said "busy, wait" (7F 04 78)
         # ELM/STN normally keeps listening after a 78; this catches a late 44 if it didn't.
@@ -56,7 +71,7 @@ def run(e, confirmed, saved_scan, scan_dir):
         reply = e.cmd(mode, wait=5)
         per_ecu = decode_dtcs(reply)
         left[name] = sorted({c for codes in per_ecu.values() for c in codes})
-        print(f"  {name.capitalize():20s} {dtc_text(reply, per_ecu)}")
+        print(f"  {name.capitalize():20s} {dtc_text(reply, per_ecu, mode)}")
     ms = mil_status(e.cmd("0101", wait=5))
     print(
         f"  MIL (check engine light): {'n/a' if ms is None else ('ON' if ms[0] else 'off')}"
@@ -67,7 +82,7 @@ def run(e, confirmed, saved_scan, scan_dir):
     return {
         "rpm": permit.rpm,
         "volts": permit.volts,
-        "saved_scan": permit.saved_scan,
+        "saved_scan": str(md),
         "result": {ecu_name(h): v for h, v in sorted(res.items())},
         "left": left,
         "mil_on": None if ms is None else ms[0],

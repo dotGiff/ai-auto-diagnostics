@@ -41,16 +41,15 @@ Result keys: `command`, `format`, `files`, `capture`, `verdict`, `rounds`, `pair
 
 ## `autodiag clear`
 
-Clear diagnostic codes (owner's yes, a saved scan, engine off), then read back what is left.
+Clear diagnostic codes (owner's yes, engine off): save a scan first, clear, read back what is left.
 
 ```
-autodiag clear [--yes] [--scan <FILE>] [--vehicle <NAME>] [--port <port>] [--json]
+autodiag clear [--yes] [--vehicle <NAME>] [--port <port>] [--json]
 ```
 
 Arguments:
 
 - `--yes` (option, optional): the owner approved clearing this car's codes.
-- `--scan` (option, optional): the saved scan to keep on record (default: the newest).
 - `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
@@ -254,7 +253,7 @@ Arguments:
 - `--wait` (option, optional): key off: keep asking for up to S seconds. Default: `0.0`.
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
-Result keys: `command`, `format`, `files`, `replies`, `stopped`, `skipped`.
+Result keys: `command`, `format`, `files`, `replies`.
 
 ## `autodiag scan`
 

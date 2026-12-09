@@ -10,6 +10,7 @@ ReviewLeakHunt (test_log.py, test_leak_hunt.py).
 
 import contextlib
 import importlib
+import importlib.util
 import io
 import json
 import tempfile
@@ -24,8 +25,10 @@ from autodiag.capture import scan as scan_mod
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "scan_data"
 SYNTH = "scan_2026-12-02_0900"  # synthetic: two ECUs, multi-frame, newest format
-
-pytest.importorskip("obd", reason="python-OBD (the [obd] extra) is installed with [dev]")
+# python-OBD is the optional [obd] extra ([dev] installs it). Without it a scan still reads and saves the codes, so
+# only the tests of what python-OBD adds (readiness, PIDs, freeze frame, Mode 06) are skipped.
+HAS_OBD = importlib.util.find_spec("obd") is not None
+needs_obd = pytest.mark.skipif(not HAS_OBD, reason="needs python-OBD (the [obd] extra)")
 
 
 VIN = "1D4GP00R5" + "5B123456"  # the ELM327 datasheet example, split so the VIN check skips it
@@ -194,7 +197,8 @@ class FakeOBD:
 
 def run_fake_scan(out_dir, elm=None, obd_cls=None, **kw):
     """The old obd_tool.scan() run: now capture.scan.scan(e, vehicle_dir) with the vehicle folder `out_dir`."""
-    with mock.patch("obd.OBD", obd_cls or FakeOBD), contextlib.redirect_stdout(io.StringIO()):
+    fake = mock.patch("obd.OBD", obd_cls or FakeOBD) if HAS_OBD else contextlib.nullcontext()
+    with fake, contextlib.redirect_stdout(io.StringIO()):
         md, js = scan_mod.scan(elm or FakeElm(), Path(out_dir), **kw)
     return md, js
 
@@ -202,6 +206,7 @@ def run_fake_scan(out_dir, elm=None, obd_cls=None, **kw):
 class LiveScanPath(unittest.TestCase):
     """scan() against a fake adapter: the .json holds exactly what the .md shows."""
 
+    @needs_obd
     def test_json_matches_its_markdown(self):
         with tempfile.TemporaryDirectory() as t:
             md, js = run_fake_scan(t)
@@ -219,6 +224,7 @@ class LiveScanPath(unittest.TestCase):
             self.assertEqual(live["since_clear"], {"distance_km": 312.0, "warmups": 14, "minutes": 420.0})
             self.assertEqual(live["freeze_frame"]["pids"]["RPM"], {"value": 1800.0, "units": "revolutions_per_minute"})
 
+    @needs_obd
     def test_markdown_unchanged_for_readers(self):
         """The .md the fake scan writes is byte-for-byte the frozen fixture (minus the stamp)."""
         with tempfile.TemporaryDirectory() as t:
@@ -452,6 +458,20 @@ def test_scan_never_overwrites(tmp_path):
     assert first != second and first.is_file() and second.is_file()
 
 
+@pytest.mark.parametrize("stray", [".md", ".json"])
+def test_scan_skips_a_name_held_by_a_lone_twin(tmp_path, stray):
+    """A leftover scan_<stamp>.json without its .md (or the other way round) neither blocks the save halfway nor
+    gets replaced: the new scan takes the next free pair of names."""
+    scans = tmp_path / "scans"
+    scans.mkdir()
+    lone = scans / f"scan_2026-12-02_0900{stray}"
+    lone.write_text("leftover\n", encoding="utf-8")
+    md, js = run_fake_scan(tmp_path, stamp="2026-12-02_0900")
+    assert (md.name, js.name) == ("scan_2026-12-02_0900_2.md", "scan_2026-12-02_0900_2.json")
+    assert lone.read_text(encoding="utf-8") == "leftover\n"
+    assert sorted(p.name for p in scans.iterdir()) == sorted([lone.name, md.name, js.name])
+
+
 def test_python_obd_port_is_guarded():
     """python-OBD gets `autodiag://<port>`: pyserial builds the guarded class, and a write it refuses sends nothing."""
     import serial
@@ -474,6 +494,7 @@ def test_python_obd_port_is_guarded():
     assert sent == [b"ATZ\r", b"010C\r"]
 
 
+@needs_obd
 def test_python_obd_connect_keeps_the_lock_and_closes_the_session_port():
     from autodiag.adapter import obd_bridge
 
@@ -491,6 +512,7 @@ def test_python_obd_connect_keeps_the_lock_and_closes_the_session_port():
     assert OBD.call_args.kwargs["baudrate"] == 38400
 
 
+@needs_obd
 def test_autodiag_scan_saves_and_reports(data_home, capsys, monkeypatch):
     from autodiag.cli import main
     from fake_adapter import install
@@ -505,6 +527,20 @@ def test_autodiag_scan_saves_and_reports(data_home, capsys, monkeypatch):
     assert [Path(f).parent for f in payload["files"]] == [car / "scans"] * 2
 
 
+def test_autodiag_scan_codes_only_without_python_obd(data_home, capsys, monkeypatch):
+    """No [obd] extra: the scan still reads and saves the codes; what python-OBD reads is listed as not read."""
+    from autodiag.cli import main
+    from fake_adapter import install
+
+    car = data_home / "vehicles" / "demo-car"
+    car.mkdir()
+    install(monkeypatch, replies={**ELM, "ATI": ["ELM327 v1.4b"]})
+    monkeypatch.setattr(scan_mod.obd_bridge, "available", lambda: False)
+    assert main(["scan", "--vehicle", "demo-car", "--json"]) == 0
+    rec = json.loads(capsys.readouterr().out)["scan"]
+    assert rec["codes"]["stored"] and rec["not_read"] == list(sd.OBD_SECTIONS)
+
+
 def test_autodiag_scan_key_off_saves_nothing(data_home, capsys, monkeypatch):
     from autodiag.cli import main
     from fake_adapter import install
@@ -515,3 +551,52 @@ def test_autodiag_scan_key_off_saves_nothing(data_home, capsys, monkeypatch):
     assert main(["scan", "--vehicle", "demo-car"]) == 3
     assert "did not answer 0100" in capsys.readouterr().err
     assert not list((car / "scans").glob("scan_*"))
+
+
+# ----------------------------------------------------------------------------- no ECU answered 03 / 07
+class Unanswered(FakeElm):
+    """The ELM fake with some code reads that no ECU answers."""
+
+    def __init__(self, **replies):
+        self.replies = {**ELM, **replies}
+
+    def cmd(self, c, wait=5.0):
+        return list(self.replies.get(c, []))
+
+
+@pytest.mark.parametrize("mode, label", [("03", "Stored (confirmed)"), ("07", "Pending")])
+@pytest.mark.parametrize("reply", [["NO DATA"], [], ["SEARCHING..."], ["7E8 03 7F {mode} 12"]])
+def test_no_ecu_answered_stored_or_pending_is_unknown_never_none(tmp_path, mode, label, reply):
+    """A buyer reads "none" as a clean car: a code read nobody answered is unknown, in the .md and the .json."""
+    with mock.patch.object(scan_mod.obd_bridge, "available", return_value=False):
+        md, js = run_fake_scan(tmp_path, elm=Unanswered(**{mode: [r.format(mode=mode) for r in reply]}))
+    text = md.read_text(encoding="utf-8")
+    line = next(ln for ln in text.splitlines() if ln.startswith(label))
+    assert sd.UNANSWERED in line and "none" not in line
+    rec = json.loads(js.read_text(encoding="utf-8"))
+    assert mode in rec["dtc_undecoded"] and rec["codes"][sd.DTC_MODES[mode]] == []
+    assert sd.DTC_MODES[mode] in sd.unreadable(rec)
+    back = sd.from_markdown(text, md.name)  # the .md alone keeps it
+    assert back["dtc_undecoded"] == rec["dtc_undecoded"]
+
+
+def test_permanent_nobody_answered_is_not_supported_not_unknown(tmp_path):
+    with mock.patch.object(scan_mod.obd_bridge, "available", return_value=False):
+        md, js = run_fake_scan(tmp_path, elm=Unanswered(**{"0A": ["NO DATA"]}))
+    rec = json.loads(js.read_text(encoding="utf-8"))
+    assert "0A" not in (rec.get("dtc_undecoded") or [])
+    assert scan_mod.NOT_SUPPORTED_0A in md.read_text(encoding="utf-8")
+    assert sd.UNANSWERED not in scan_mod.NOT_SUPPORTED_0A  # the parser must not read it as unknown
+    assert "0A" not in (sd.from_markdown(md.read_text(encoding="utf-8"), md.name).get("dtc_undecoded") or [])
+
+
+def test_triage_and_cue_read_an_unanswered_mode_as_unknown(tmp_path, data_home, capsys):
+    from autodiag import cue
+    from autodiag.cli import main
+
+    with mock.patch.object(scan_mod.obd_bridge, "available", return_value=False):
+        _, js = run_fake_scan(tmp_path, elm=Unanswered(**{"03": ["NO DATA"]}))
+    assert main(["triage", str(js), "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert "stored" in out["unread"] and out["no_codes"] is None
+    assert "Stored codes unreadable." in cue.stats_text(tmp_path)

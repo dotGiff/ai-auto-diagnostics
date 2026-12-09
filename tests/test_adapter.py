@@ -146,7 +146,6 @@ def test_raw_through_the_fake_adapter(data_home, monkeypatch, capsys):
         {"command": "ATRV", "reply": ["12.4V"]},
         {"command": "01 00", "reply": ["41 00 BE 3F A8 13"]},
     ]
-    assert payload["stopped"] is None
     assert opened[-1].written[-2:] == ["ATRV", "0100"]
 
 

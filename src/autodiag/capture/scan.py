@@ -81,13 +81,23 @@ def read_mode09(e):
     return vin, cal, cvn
 
 
-def dtc_text(lines, per_ecu):
-    """One scan line's worth for a mode 03/07/0A reply: 'PCM: P0420; TCM: none', 'none', or couldn't decode."""
+UNANSWERED_MODES = ("03", "07")  # no answer here = codes unknown (dtc_undecoded); 0A = not supported
+NOT_SUPPORTED_0A = "permanent codes not supported (no ECU answered Mode 0A; cars before about 2010 don't have it)"
+
+
+def dtc_text(lines, per_ecu, mode=None):
+    """One scan line's worth for a mode 03/07/0A reply: 'PCM: P0420; TCM: none', 'none', or couldn't decode. A
+    03 / 07 that no ECU answered with a code list reads as sd.UNANSWERED (codes unknown), Mode 0A as not supported;
+    their code lists stay empty."""
     txt = "; ".join(f"{ecu_name(h)}: {', '.join(c) or 'none'}" for h, c in sorted(per_ecu.items()))
     if dtc_undecoded(lines, per_ecu):  # error / truncated / unknown reply: never "none", never a full list
         if txt:
             return f"{txt}; {sd.UNDECODED} the rest (reply incomplete, more codes may be missing; see Raw DTC replies)"
         return f"{sd.UNDECODED} (reply under Raw DTC replies; codes unknown, NOT none)"
+    if not txt and mode == "0A":
+        return NOT_SUPPORTED_0A
+    if not txt and mode in UNANSWERED_MODES:  # an ECU with no codes still answers 43 00 / 47 00: never "none"
+        return sd.UNANSWERED
     return txt or "none"
 
 
@@ -140,9 +150,11 @@ def m6_status(test):
     return sd.m6_status(v, lo, hi)
 
 
-def scan(e, vehicle_dir, modules=False, all_=False, stamp=None):
+def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
     """Scan through the open session `e` -> (markdown path, json path), or None when the ECU didn't answer 0100.
-    modules: also read every make-profile module's trouble codes (#80), after the engine codes."""
+    modules: also read every make-profile module's trouble codes (#80), after the engine codes. taken_by: the
+    command that took this scan when it is not `autodiag scan` (e.g. "clear"), kept as `taken_by` in the record
+    and said under the title."""
     stamp = stamp or home.stamp()
     out_dir = vehicle_dir / "scans"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -154,6 +166,9 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None):
         report.append(s)
 
     say(f"# Scan {stamp}")
+    if taken_by:
+        rec["taken_by"] = taken_by
+        say(f"Taken by `autodiag {taken_by}`" + (", before it cleared codes." if taken_by == "clear" else "."))
     batt = " ".join(e.cmd("ATRV"))
     sd.set_battery(rec, batt)
     say(f"Battery: {batt}")
@@ -176,8 +191,9 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None):
         lines = e.cmd(mode, wait=5)
         raw[mode] = lines
         per_ecu = decode_dtcs(lines)
-        sd.set_dtcs(rec, mode, per_ecu, lines, undecoded=dtc_undecoded(lines, per_ecu))
-        say(f"{name:20s} {dtc_text(lines, per_ecu)}")
+        unknown = dtc_undecoded(lines, per_ecu) or (mode in UNANSWERED_MODES and not per_ecu)
+        sd.set_dtcs(rec, mode, per_ecu, lines, undecoded=unknown)
+        say(f"{name:20s} {dtc_text(lines, per_ecu, mode)}")
     e.cmd("ATH0")
     mres = None
     if modules:  # #80: UDS 19 02 from every module on the default bus, through the make profile's guard
@@ -331,9 +347,9 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None):
     say("\n## Raw DTC replies")
     for m, ln in raw.items():
         say(f"  {m}: {ln}")
-    f, path = home.open_new(out_dir / f"scan_{stamp}.md")
-    with f:
-        f.write("\n".join(report) + "\n")
-    jpath = sd.save(sd.finish(rec), path, new=True)
+    # both twins or neither: a lone .md or .json of an earlier scan moves both to the next free name
+    path, jpath = home.write_new_twins(
+        out_dir / f"scan_{stamp}.md", {".md": "\n".join(report) + "\n", ".json": sd.dumps(sd.finish(rec))}
+    )
     print(f"\nSaved {path}\nSaved {jpath}")
     return path, jpath

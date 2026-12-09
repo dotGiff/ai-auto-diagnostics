@@ -210,6 +210,33 @@ def open_new(path: Path, **kwargs: Any) -> tuple[IO[str], Path]:
             n += 1
 
 
+def write_new_twins(path: Path, texts: dict[str, str]) -> list[Path]:
+    """Write twin files `<stem><suffix>` (one per key of `texts`, e.g. {".md": ..., ".json": ...}), never replacing
+    one: the first `<stem>`, `<stem>_2`, `<stem>_3`... where no twin's name is taken. Each name is reserved with an
+    exclusive create before any is written, and if creating or writing any of them fails, the ones created are
+    removed, so a failed save leaves nothing half-written. Returns the paths, in the order of `texts`."""
+    n = 1
+    while True:
+        stem = path.stem if n == 1 else f"{path.stem}_{n}"
+        paths = [path.with_name(stem + suffix) for suffix in texts]
+        made: list[Path] = []
+        try:
+            for p, text in zip(paths, texts.values(), strict=True):
+                with open(p, "x", encoding="utf-8") as f:
+                    made.append(p)
+                    f.write(text)
+            return paths
+        except FileExistsError:
+            pass
+        except BaseException:
+            for p in made:
+                p.unlink(missing_ok=True)
+            raise
+        for p in made:  # a twin's name was taken: give back the names this try reserved, try the next stem
+            p.unlink(missing_ok=True)
+        n += 1
+
+
 def new_file(directory: Path, prefix: str, suffix: str, when: dt.datetime | None = None) -> tuple[IO[str], Path]:
     """Open a new timestamped file `<prefix>_<YYYY-MM-DD_HHMM><suffix>` in `directory`, never replacing one."""
     directory.mkdir(parents=True, exist_ok=True)

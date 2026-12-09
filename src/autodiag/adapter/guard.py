@@ -14,8 +14,9 @@ and it checks one of these before every write:
 - `validate(profile)`: a make profile can name modules, identifiers and read services from ENABLEABLE. It can never
   enable a CORE_BLOCKED service or add a mode: a profile that tries is refused when it loads (ProfileError).
 - `clear_permit(...)`: clearing codes (mode 04) is the one write to the car. The session sends it only after it
-  reads 0100, ATRV and 010C itself and this check passes: the owner said yes (`--yes`), a scan of the car was saved,
-  the ECU answered, and RPM and battery voltage show key on, engine off.
+  reads 0100, ATRV and 010C itself and this check passes: the owner said yes (`--yes`), the ECU answered, and RPM
+  and battery voltage show key on, engine off. In between, the session saves a new scan of the car (codes and freeze
+  frame) and sends 04 only if that scan was saved with its codes read (`Elm.clear_codes`, `clear_codes_known`).
 
 Nothing in a make profile, a config file or an argument can widen these lists.
 """
@@ -25,7 +26,6 @@ from __future__ import annotations
 import re
 import string
 from dataclasses import dataclass
-from pathlib import Path
 from types import MappingProxyType
 
 from autodiag.contract import GuardRefusal
@@ -473,7 +473,6 @@ def link_blocked(cmd: str, profile: MakeProfile | None) -> str | None:
 # ------------------------------------------------------------------------------------------- clearing codes
 CLEAR_REQUEST = "04"
 RUNNING_V = 13.0  # at the OBD port: this or more means the engine (alternator) is running; clear refuses
-SAVED_SCAN_NAME = re.compile(r"scan_[^/]*\.(md|json)")  # what `autodiag scan` writes (scan_data.scan_files)
 VOLTS_RANGE = (0.0, 20.0)  # a 12 V car's port reads inside this; outside it the reading is wrong, so clear refuses
 
 
@@ -483,22 +482,14 @@ class ClearPermit:
 
     rpm: float
     volts: float
-    saved_scan: str
 
 
-def clear_permit(
-    confirmed: bool,
-    saved_scan: Path | None,
-    scan_dir: Path,
-    ecu_answered: bool,
-    rpm: float | None,
-    volts: float | None,
-) -> ClearPermit:
-    """A ClearPermit, or a GuardRefusal naming the check that failed. Checks, in order: the owner's yes
-    (`--yes`), a scan of this car saved first (a file under `scan_dir`), the ECU answered 0100 (key on), RPM and
-    voltage readable, voltage inside VOLTS_RANGE, engine off (RPM 0 and voltage under RUNNING_V). The session takes
-    the readings itself, right before it sends 04 (`Elm.clear_codes`), and runs clear_precheck before any of them."""
-    scan = clear_precheck(confirmed, saved_scan, scan_dir)
+def clear_permit(confirmed: bool, ecu_answered: bool, rpm: float | None, volts: float | None) -> ClearPermit:
+    """A ClearPermit, or a GuardRefusal naming the check that failed. Checks, in order: the owner's yes (`--yes`),
+    the ECU answered 0100 (key on), RPM and voltage readable, voltage inside VOLTS_RANGE, engine off (RPM 0 and
+    voltage under RUNNING_V). The session takes the readings itself (`Elm.clear_codes`): once before it saves the
+    scan it keeps on record, and again right before it sends 04."""
+    clear_precheck(confirmed)
     if not ecu_answered:
         raise GuardRefusal(
             "clear_no_ecu", "The ECU did not answer 0100.", "Turn the ignition to ON (engine off), then retry."
@@ -523,13 +514,12 @@ def clear_permit(
             f"voltage >= {RUNNING_V:g} V).",
             "Turn the engine off, leave the key on, and retry.",
         )
-    return ClearPermit(rpm=rpm, volts=volts, saved_scan=str(scan))
+    return ClearPermit(rpm=rpm, volts=volts)
 
 
-def clear_precheck(confirmed: bool, saved_scan: Path | None, scan_dir: Path) -> Path:
-    """The clear checks that need nothing from the car: the owner's yes and a saved scan of this car (a file under
-    `scan_dir`, after resolving links and `..`, named scan_*.md or scan_*.json). Returns the resolved scan path, or
-    raises a GuardRefusal. `Elm.clear_codes` runs this before it sends anything."""
+def clear_precheck(confirmed: bool) -> None:
+    """The clear check that needs nothing from the car: the owner's yes. Raises a GuardRefusal without it.
+    `autodiag clear` runs this before it opens the port, `Elm.clear_codes` before it sends anything."""
     if not confirmed:
         raise GuardRefusal(
             "clear_not_confirmed",
@@ -537,16 +527,47 @@ def clear_precheck(confirmed: bool, saved_scan: Path | None, scan_dir: Path) -> 
             "will see 'monitors incomplete').",
             "Only with the owner's explicit approval, key on, engine off: rerun with --yes.",
         )
-    scan = Path(saved_scan).resolve() if saved_scan is not None else None
-    if (
-        scan is None
-        or not scan.is_file()
-        or not scan.is_relative_to(Path(scan_dir).resolve())
-        or not SAVED_SCAN_NAME.fullmatch(scan.name)
-    ):
-        raise GuardRefusal(
-            "clear_no_saved_scan",
-            "No saved scan for this car, so clearing would erase codes nobody has recorded.",
-            "Run a scan of this car first and keep its file, then clear.",
+
+
+CODE_MODES = MappingProxyType({"03": "stored", "07": "pending", "0A": "permanent"})
+# Modes some ECU must answer with a code list (43 / 47, "none" included) before a clear: every ECU with no codes still
+# answers 43 00 / 47 00 (CAN), and a car that really says NO DATA there has nothing to clear. Not 0A: cars before
+# about 2010 don't support Mode 0A, so no answer there means "not supported".
+MUST_ANSWER = ("03", "07")
+
+
+def clear_codes_known(undecoded: list[str] | None, unanswered: list[str] | None, scan: str) -> None:
+    """The scan clear saved is its record of what the clear erases, so its stored, pending and permanent codes must
+    have been read. `undecoded`: the scan's `dtc_undecoded` modes (a reply no codes could be read from).
+    `unanswered`: modes no ECU answered with a code list (NO DATA, an empty reply, no frame, only a refusal); only
+    MUST_ANSWER counts. Raises a GuardRefusal naming them, else None. Readiness, PIDs, freeze frame and Mode 06 not
+    read don't count: the scan says so itself."""
+    unread = [m for m in CODE_MODES if m in (undecoded or [])]
+    silent = [m for m in MUST_ANSWER if m in (unanswered or []) and m not in unread]
+    if not (unread or silent):
+        return
+    parts = []
+    if unread:
+        parts.append("couldn't read the " + ", ".join(f"{CODE_MODES[m]} (mode {m})" for m in unread) + " codes")
+    if silent:
+        parts.append(
+            "got no code list from any ECU for the "
+            + ", ".join(f"{CODE_MODES[m]} (mode {m})" for m in silent)
+            + " codes (NO DATA, no reply or a refusal; an ECU with no codes still answers)"
         )
-    return scan
+    raise GuardRefusal(
+        "clear_codes_unknown",
+        f"The scan taken before clearing {' and '.join(parts)}, so there is no record of what a clear would erase. "
+        "Nothing was cleared.",
+        f"The scan is saved ({scan}). Check the adapter is seated, key on and engine off, then retry; "
+        "`autodiag raw 03 07 0A` shows the replies.",
+    )
+
+
+def clear_scan_not_saved(why: str) -> GuardRefusal:
+    """The refusal when the scan clear saves before 04 failed: nothing was cleared."""
+    return GuardRefusal(
+        "clear_scan_not_saved",
+        f"Couldn't save a scan of the car before clearing ({why}), so nothing was cleared.",
+        "Check the key is on and the data folder is writable (`autodiag scan` should save), then retry.",
+    )

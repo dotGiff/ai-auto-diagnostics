@@ -133,6 +133,34 @@ def test_open_new_never_overwrites(tmp_path):
     assert target.read_text() == "old"
 
 
+@pytest.mark.parametrize("stray", ["scan.md", "scan.json"])
+def test_write_new_twins_skips_a_name_either_twin_has(tmp_path, stray):
+    """A leftover .md or .json alone still takes the name: both twins move on together, nothing is replaced."""
+    (tmp_path / stray).write_text("old")
+    paths = home.write_new_twins(tmp_path / "scan.md", {".md": "# md\n", ".json": "{}\n"})
+    assert [p.name for p in paths] == ["scan_2.md", "scan_2.json"]
+    assert (tmp_path / stray).read_text() == "old"
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([stray, "scan_2.md", "scan_2.json"])
+
+
+def test_write_new_twins_failure_leaves_nothing_half_written(tmp_path, monkeypatch):
+    real_open = open
+    opened = []
+
+    def failing_open(path, mode="r", **kw):  # the second twin's write fails (disk full)
+        f = real_open(path, mode, **kw)
+        opened.append(path)
+        if len(opened) == 2:
+            f.write = lambda s: (_ for _ in ()).throw(OSError(28, "No space left on device"))
+        return f
+
+    monkeypatch.setattr("builtins.open", failing_open)
+    with pytest.raises(OSError):
+        home.write_new_twins(tmp_path / "scan.md", {".md": "# md\n", ".json": "{}\n"})
+    monkeypatch.undo()
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_new_file_is_timestamped(tmp_path):
     when = dt.datetime(2026, 1, 2, 3, 4)
     f, path = home.new_file(tmp_path / "scans", "scan", ".md", when)
