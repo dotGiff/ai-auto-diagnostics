@@ -16,7 +16,7 @@ and it checks one of these before every write:
 - `clear_permit(...)`: clearing codes (mode 04) is the one write to the car. The session sends it only after it
   reads 0100, ATRV and 010C itself and this check passes: the owner said yes (`--yes`), the ECU answered, and RPM
   and battery voltage show key on, engine off. In between, the session saves a new scan of the car (codes and freeze
-  frame) and sends 04 only if that scan was saved (`Elm.clear_codes`).
+  frame) and sends 04 only if that scan was saved with its codes read (`Elm.clear_codes`, `clear_codes_known`).
 
 Nothing in a make profile, a config file or an argument can widen these lists.
 """
@@ -526,6 +526,25 @@ def clear_precheck(confirmed: bool) -> None:
             "Clearing erases stored and pending codes, freeze frame and readiness monitors (a buyer or inspector "
             "will see 'monitors incomplete').",
             "Only with the owner's explicit approval, key on, engine off: rerun with --yes.",
+        )
+
+
+CODE_MODES = MappingProxyType({"03": "stored", "07": "pending", "0A": "permanent"})
+
+
+def clear_codes_known(undecoded: list[str], scan: str) -> None:
+    """The scan clear saved is its record of what the clear erases, so its stored, pending and permanent codes must
+    have been read. `undecoded`: the scan's `dtc_undecoded` modes. Raises a GuardRefusal naming them, else None.
+    Readiness, PIDs, freeze frame and Mode 06 not read don't count: the scan says so itself."""
+    bad = [m for m in CODE_MODES if m in (undecoded or [])]
+    if bad:
+        what = ", ".join(f"{CODE_MODES[m]} (mode {m})" for m in bad)
+        raise GuardRefusal(
+            "clear_codes_unknown",
+            f"The scan taken before clearing couldn't read the {what} codes, so there is no record of what a clear "
+            "would erase. Nothing was cleared.",
+            f"The scan is saved ({scan}). Check the adapter is seated, key on and engine off, then retry; "
+            "`autodiag raw 03 07 0A` shows the replies.",
         )
 
 

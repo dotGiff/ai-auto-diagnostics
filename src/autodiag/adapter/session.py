@@ -102,13 +102,16 @@ class Elm:
         read in this session and checked with guard.clear_permit; `save_scan(self)` saves a new scan of the car
         (what it returns, e.g. its paths, must be truthy); the readings again, right before 04 (the scan takes
         time, and python-OBD may have had the port); then 04, headers on. A scan that raises or returns nothing
-        is refused (`clear_scan_not_saved`) and 04 is never sent; Ctrl-C is not caught. Returns the permit (with
+        is refused (`clear_scan_not_saved`; a GuardRefusal from save_scan stands as raised) and 04 is never sent;
+        Ctrl-C is not caught. Returns the permit (with
         the readings), what save_scan returned and the 04 reply."""
         guard.clear_precheck(confirmed)  # the yes, before any read
         self._clear_header_check()
         self._engine_off(confirmed)  # refuse before a scan is saved
         try:
             saved = save_scan(self)
+        except GuardRefusal:  # the save step's own refusal (e.g. codes unknown) stands as it is; no 04
+            raise
         except Exception as ex:  # noqa: BLE001  (any failure to save means no 04)
             raise guard.clear_scan_not_saved(str(ex) or type(ex).__name__) from ex
         if not saved:

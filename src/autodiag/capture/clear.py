@@ -3,13 +3,15 @@
 The only write this tool ever sends to a car. `Elm.clear_codes` refuses without the owner's yes (before it sends
 anything), reads key on, RPM 0 and battery voltage itself, has this module save a new scan of the car (codes and
 freeze frame, `capture.scan` with taken_by "clear", never replacing a file), reads the engine-off checks again and
-sends 04 only when `guard.clear_permit` passes and the scan was saved. After the clear this module reads stored,
-pending and permanent codes and the MIL, all plain mode 01/03/07/0A reads.
+sends 04 only when `guard.clear_permit` passes and the scan was saved with its stored, pending and permanent codes
+read (`guard.clear_codes_known`; readiness, freeze frame and Mode 06 may be missing). After the clear this module
+reads stored, pending and permanent codes and the MIL, all plain mode 01/03/07/0A reads.
 """
 
 import time
 
 from autodiag import scan_data as sd
+from autodiag.adapter import guard
 from autodiag.capture import scan as scan_mod
 from autodiag.capture.scan import dtc_text
 from autodiag.scan_data import decode_dtcs, ecu_messages, ecu_name
@@ -43,7 +45,14 @@ def run(e, confirmed, vehicle_dir):
     """Save a scan, clear on an open adapter and verify. Returns a dict: permit readings, the saved scan (.md path;
     its .json twin sits next to it), per-ECU result, what is left. Raises GuardRefusal (from Elm.clear_codes) when
     any check fails or the scan wasn't saved; nothing that clears is sent then."""
-    permit, (md, _js), lines = e.clear_codes(confirmed, lambda s: scan_mod.scan(s, vehicle_dir, taken_by="clear"))
+
+    def save(s):
+        saved = scan_mod.scan(s, vehicle_dir, taken_by="clear")
+        if saved:  # saved either way (a capture); cleared only when its codes were read
+            guard.clear_codes_known(sd.load_scan(saved[1]).get("dtc_undecoded"), str(saved[0]))
+        return saved
+
+    permit, (md, _js), lines = e.clear_codes(confirmed, save)
     print(f"\nKey-on check: RPM {permit.rpm:g}, battery {permit.volts:g} V; scan saved before clearing: {md}")
     res = parse_clear_reply(lines)
     if res and all(v == "pending" for v in res.values()):  # ECU said "busy, wait" (7F 04 78)

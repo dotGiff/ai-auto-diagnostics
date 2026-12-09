@@ -11,6 +11,7 @@ import json
 import pytest
 
 from autodiag import home
+from autodiag import scan_data as sd
 from autodiag.adapter.session import Elm
 from autodiag.capture import clear
 from autodiag.capture import scan as scan_mod
@@ -155,6 +156,32 @@ def test_run_scan_not_saved_means_no_04(tmp_path, no_sleep, no_obd, monkeypatch,
     assert not list((tmp_path / "scans").glob("scan_*"))
 
 
+@pytest.mark.parametrize("mode", ["03", "07", "0A"])
+def test_run_refuses_when_the_scan_could_not_decode_codes(tmp_path, no_sleep, no_obd, mode):
+    """The saved scan is the record of what a clear erases: codes it couldn't read are no record. The scan is
+    still saved (it's a capture), but nothing is cleared."""
+    s = FakeSerial({**CAR_OFF, mode: ["CAN ERROR"]}, can_headers=True)
+    with pytest.raises(GuardRefusal) as cm:
+        clear.run(Elm(s, "fake", 38400), True, tmp_path)
+    assert cm.value.error == "clear_codes_unknown"
+    assert mode in cm.value.cause and cm.value.fix
+    assert "04" not in s.written
+    saved = saved_scans(tmp_path)
+    assert len(saved) == 2  # md + json kept
+    js = next(p for p in (tmp_path / "scans").glob("scan_*.json"))
+    assert json.loads(js.read_text(encoding="utf-8"))["dtc_undecoded"] == [mode]
+    assert js.stem in cm.value.fix  # says where the scan is
+
+
+def test_run_missing_python_obd_sections_still_clear(tmp_path, no_sleep, no_obd):
+    """Readiness, PIDs, freeze frame and Mode 06 not read (no python-OBD) don't stop a clear; the codes do."""
+    s = FakeSerial(CAR_OFF, can_headers=True)
+    out = clear.run(Elm(s, "fake", 38400), True, tmp_path)
+    rec = json.loads(sd.json_path(out["saved_scan"]).read_text(encoding="utf-8"))
+    assert rec["not_read"] and "dtc_undecoded" not in rec
+    assert "04" in s.written
+
+
 # ----------------------------------------------------------------------------- the command
 @pytest.fixture
 def car(data_home):
@@ -210,6 +237,15 @@ def test_command_scan_not_saved_is_exit_5_and_releases_the_port(car, opened, no_
     assert main(["clear", "--yes", "--vehicle", "demo-car", "--json"]) == 5
     out = json.loads(capsys.readouterr().out)
     assert out["error"] == "clear_scan_not_saved" and out["fix"]
+    assert "04" not in opened[-1].written and opened[-1].closed
+
+
+def test_command_codes_unknown_is_exit_5_scan_kept_port_released(car, no_sleep, no_obd, monkeypatch, capsys):
+    opened = install(monkeypatch, {**CAR_OFF, "07": ["CAN ERROR"]}, can_headers=True)
+    assert main(["clear", "--yes", "--vehicle", "demo-car", "--json"]) == 5
+    out = json.loads(capsys.readouterr().out)
+    assert out["error"] == "clear_codes_unknown" and out["fix"]
+    assert len(list((car / "scans").glob("scan_*"))) == 2
     assert "04" not in opened[-1].written and opened[-1].closed
 
 
