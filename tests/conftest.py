@@ -18,6 +18,30 @@ def temp_home(tmp_path_factory, monkeypatch) -> Path:
     return path
 
 
+SPEECH_EXES = {"say", "spd-say", "espeak", "espeak-ng"}
+
+
+@pytest.fixture(autouse=True)
+def silent_voice(monkeypatch):
+    """No test speaks out loud. Voice stays logically on (tests of the setting still work) but there is no speech
+    engine, and any attempt to start one from any module fails the test."""
+    import subprocess
+
+    from autodiag import voice
+
+    monkeypatch.setattr(voice, "_pick_voice", lambda: False)
+    monkeypatch.setattr(voice, "_voice", None)
+    real_popen = subprocess.Popen
+
+    def guarded_popen(args, *a, **kw):
+        exe = Path(str(args[0] if isinstance(args, (list, tuple)) else str(args).split()[0])).name
+        if exe in SPEECH_EXES:
+            raise AssertionError(f"test tried to speak out loud with {exe}")
+        return real_popen(args, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "Popen", guarded_popen)
+
+
 @pytest.fixture
 def data_home(temp_home, capsys) -> Path:
     """An initialized data home. The output of `autodiag init` is discarded."""
