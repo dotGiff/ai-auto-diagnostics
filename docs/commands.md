@@ -257,7 +257,7 @@ Result keys: `command`, `format`, `files`, `replies`.
 
 ## `autodiag scan`
 
-Ignition ON: read codes, readiness, freeze frame and Mode 6; save a scan (.md + .json).
+Ignition ON: read codes, readiness, freeze frame, Mode 6 and every supported value; save a scan.
 
 ```
 autodiag scan [--modules] [--all] [--vehicle <NAME>] [--port <port>] [--json]

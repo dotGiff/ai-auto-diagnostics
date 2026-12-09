@@ -1,7 +1,7 @@
 id: 4c
 title: Car shopping extras
 release: 0.1
-status: todo
+status: built
 depends_on: 4b
 
 ## Scope (owner, 2026-12-08: "I don't want to miss any information, it can all be useful at some point")
