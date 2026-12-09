@@ -98,8 +98,9 @@ schema 1. Top-level keys (the full description, nested keys included, is the doc
 - `schema`: whole number; triage refuses a newer one.
 - `codes`: `{"stored": [...], "pending": [...], "permanent": [...]}`, trouble codes like `P0171`.
 - `dtc_undecoded`: optional list of OBD modes (`"03"` stored, `"07"` pending, `"0A"` permanent) whose codes could
-  not be read, or (stored and pending only) that no ECU answered at all. Those code lists are unknown, not empty.
-  The .md says "couldn't decode" or "no ECU answered (codes unknown)" on that line, never "none". A permanent (0A)
+  not be read, or (stored and pending only) that not every ECU answered: the ECUs that answered 0100 are the roster,
+  and each must answer with a code list. Those code lists are unknown or partial, not empty. The .md says "couldn't
+  decode", "no ECU answered (codes unknown)" or "no answer from TCM (codes unknown)" on that line, never "none". A permanent (0A)
   read nobody answered is not listed: the .md says permanent codes are not supported (cars before about 2010).
 - `mil`: `true`, `false` or `null`, whether the check engine light was on.
 

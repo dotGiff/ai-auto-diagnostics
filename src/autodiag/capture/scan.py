@@ -3,21 +3,20 @@
 
 Reads, all through the guard: battery voltage, 0100, protocol, VIN / calibration ID / CVN (mode 09), stored,
 pending and permanent codes (03 / 07 / 0A), and with `modules` every make-profile module's codes (UDS 19 02,
-capture.module_codes). Then, when the optional `[obd]` extra (python-OBD) is installed: readiness monitors, a
-live snapshot, freeze frame and Mode 06 (on-board test results), through adapter.obd_bridge. Sections not read
-are listed as not read (unknown), never as none.
+capture.module_codes). Then, decoded by autodiag.j1979: readiness monitors, a live snapshot, freeze frame and
+Mode 06 (on-board test results, CAN cars). Sections not read are listed as not read (unknown), never as none.
+
+The ECUs that answer 0100 (headers on) are the roster: a stored or pending code read counts as read only when
+every ECU on it answered with a code list. Values come from the engine ECU's answer.
 """
 
 from __future__ import annotations
 
-from autodiag import home
+from autodiag import code_titles, home, j1979
 from autodiag import scan_data as sd
-from autodiag.adapter import obd_bridge
 from autodiag.adapter.session import hexbytes
 from autodiag.capture import module_codes
 from autodiag.scan_data import decode_dtcs, dtc_undecoded, ecu_messages, ecu_name, header_kind
-
-NO_OBD = "python-OBD is not installed (`pip install 'ai-auto-diagnostics[obd]'`)"
 
 
 def mode09_records(lines, infotype, size):
@@ -85,11 +84,20 @@ UNANSWERED_MODES = ("03", "07")  # no answer here = codes unknown (dtc_undecoded
 NOT_SUPPORTED_0A = "permanent codes not supported (no ECU answered Mode 0A; cars before about 2010 don't have it)"
 
 
-def dtc_text(lines, per_ecu, mode=None):
+def missing(per_ecu, roster, mode):
+    """ECUs on the roster (who answered 0100) that sent no code list for a stored / pending read, sorted."""
+    return sorted(set(roster or ()) - set(per_ecu)) if mode in UNANSWERED_MODES else []
+
+
+def dtc_text(lines, per_ecu, mode=None, roster=None):
     """One scan line's worth for a mode 03/07/0A reply: 'PCM: P0420; TCM: none', 'none', or couldn't decode. A
     03 / 07 that no ECU answered with a code list reads as sd.UNANSWERED (codes unknown), Mode 0A as not supported;
-    their code lists stay empty."""
+    their code lists stay empty. roster: the ECUs that answered 0100; a 03 / 07 one of them didn't answer adds
+    "no answer from <ECU> (codes unknown)"."""
     txt = "; ".join(f"{ecu_name(h)}: {', '.join(c) or 'none'}" for h, c in sorted(per_ecu.items()))
+    gone = missing(per_ecu, roster, mode)
+    if per_ecu and gone:
+        txt += f"; {sd.NO_ANSWER_FROM} {', '.join(ecu_name(h) for h in gone)} (codes unknown)"
     if dtc_undecoded(lines, per_ecu):  # error / truncated / unknown reply: never "none", never a full list
         if txt:
             return f"{txt}; {sd.UNDECODED} the rest (reply incomplete, more codes may be missing; see Raw DTC replies)"
@@ -115,10 +123,33 @@ def _mag(x):
     return float(getattr(x, "magnitude", x))
 
 
+def roster_of(lines0100):
+    """ECU headers that answered 0100 (41 00) with headers on."""
+    return {h for h, ms in ecu_messages(lines0100).items() if any(p[:2] == [0x41, 0x00] for p in ms)}
+
+
+def supported(e, mode, first):
+    """PIDs (mode "01") or MIDs (mode "06") any ECU lists as supported, following the 00 / 20 / 40 ... chain while
+    the last one in each block is set. first: the reply lines to <mode>00 if already read (headers on)."""
+    out, base = set(), 0
+    while base <= 0xE0:
+        lines = first if base == 0 and first is not None else e.cmd(f"{mode}{base:02X}", wait=5)
+        got = set()
+        for ms in ecu_messages(lines).values():
+            for p in ms:
+                if p[:2] == [int(mode, 16) + 0x40, base]:
+                    got |= j1979.supported_bits(base, p[2:6])
+        out |= got
+        if base + 0x20 not in got:
+            break
+        base += 0x20
+    return out
+
+
 def evap_lines(rec, evap):
     """EVAP summary, one line per real test (scan_data.mode06_tests): a split-limit pair (same value, limits
     that meet at one boundary, e.g. one Ford's 0.090" test) is one test that passes at or below the
-    boundary, not one PASS row and one FAIL row. evap: [(mid, row index or None, python-OBD test, status)]."""
+    boundary, not one PASS row and one FAIL row. evap: [(mid, row index or None, j1979.MonitorTest, status)]."""
     tid_of = {(r["mid"], r["index"]): r.get("tid") for r in rec.get("mode06") or []}
     split = {(t["mid"], t["indexes"][0]): t for t in sd.mode06_tests(rec) if t["split"]}
     second = {(t["mid"], t["indexes"][1]) for t in split.values()}
@@ -141,13 +172,9 @@ def evap_lines(rec, evap):
 
 
 def m6_status(test):
-    """PASS / FAIL / NOT RUN for one python-OBD MonitorTest. All-zero value and limits = not run
-    (python-OBD's own `passed` calls that a pass). Compares magnitudes so a unit quirk can't hide a FAIL."""
-    try:
-        v, lo, hi = _mag(test.value), _mag(test.min), _mag(test.max)
-    except (TypeError, ValueError):
-        return "PASS" if test.passed else "FAIL"
-    return sd.m6_status(v, lo, hi)
+    """PASS / FAIL / NOT RUN for one j1979.MonitorTest. All-zero value and limits = not run. Compares magnitudes so a
+    unit quirk can't hide a FAIL."""
+    return sd.m6_status(_mag(test.value), _mag(test.min), _mag(test.max))
 
 
 def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
@@ -187,13 +214,19 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
 
     raw = {}
     e.cmd("ATH1")
+    lines0100 = e.cmd("0100", wait=5)  # headers on: who answers is the roster for the code reads
+    roster = roster_of(lines0100)
     for mode, name in [("03", "Stored (confirmed)"), ("07", "Pending"), ("0A", "Permanent")]:
         lines = e.cmd(mode, wait=5)
         raw[mode] = lines
         per_ecu = decode_dtcs(lines)
-        unknown = dtc_undecoded(lines, per_ecu) or (mode in UNANSWERED_MODES and not per_ecu)
+        unknown = (
+            dtc_undecoded(lines, per_ecu)
+            or (mode in UNANSWERED_MODES and not per_ecu)
+            or bool(missing(per_ecu, roster, mode))
+        )
         sd.set_dtcs(rec, mode, per_ecu, lines, undecoded=unknown)
-        say(f"{name:20s} {dtc_text(lines, per_ecu, mode)}")
+        say(f"{name:20s} {dtc_text(lines, per_ecu, mode, roster)}")
     e.cmd("ATH0")
     mres = None
     if modules:  # #80: UDS 19 02 from every module on the default bus, through the make profile's guard
@@ -205,111 +238,76 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
         report.append("")
         report.extend(module_codes.markdown(mres))
 
-    # python-obd for decoded PIDs, monitors, freeze frame, Mode 6
+    # our own J1979 decoders (autodiag.j1979): readiness, live values, freeze frame, Mode 06
     say("\n## Readiness monitors & live snapshot")
 
-    at = ["connect"]  # the python-obd section being read; None once all of them were read
+    at = ["readiness"]  # the section being read; None once all of them were read
 
-    def obd_sections():  # python-obd: returns early when it can't connect; the scan is saved either way
-        c = obd_bridge.connect(e, timeout=5)
-        try:
-            obd_read(c)
-        finally:  # also on an error or Ctrl-C: python-obd's own port must not stay open
-            c.close()
+    def decoded_sections():
+        e.cmd("ATH1")
+        sup = supported(e, "01", lines0100) if lines0100 else set()
+        eng = j1979.engine_ecu(lines0100)
 
-    def obd_read(c):
-        import obd
+        def ask(mode, pid):
+            lines = e.cmd(f"{mode}{pid:02X}" + ("00" if mode == "02" else ""), wait=5)
+            return j1979.answer(lines, eng, int(mode, 16) + 0x40, pid)
 
-        if not c.is_connected():
-            say(
-                f"python-obd could not connect ({c.status()}); raw results above still valid. Readiness, freeze "
-                "frame and Mode 06: couldn't read."
-            )
-            return
-        C = obd.commands
-        at[0] = "readiness"
-        st = c.query(C.STATUS)
-        if not st.is_null():
-            v = st.value
-            sd.set_status(rec, v)
-            say(f"MIL (check engine light): {'ON' if v.MIL else 'off'}   DTC count: {v.DTC_count}")
-            for k, t in vars(v).items():
-                if getattr(t, "available", False):
-                    say(f"  {k:32s} {'complete' if t.complete else 'INCOMPLETE'}")
+        if 0x01 in sup:
+            d = ask("01", 0x01)
+            if d is not None:
+                v = j1979.readiness(d)
+                sd.set_status(rec, v)
+                say(f"MIL (check engine light): {'ON' if v.mil else 'off'}   DTC count: {v.dtc_count}")
+                for k, done in v.monitors.items():
+                    say(f"  {k:32s} {'complete' if done else 'INCOMPLETE'}")
         at[0] = "pids"
-        for cmd in [
-            C.DISTANCE_SINCE_DTC_CLEAR,
-            C.WARMUPS_SINCE_DTC_CLEAR,
-            C.TIME_SINCE_DTC_CLEARED,
-            C.RUN_TIME_MIL,
-            C.DISTANCE_W_MIL,
-            C.COOLANT_TEMP,
-            C.RPM,
-            C.SHORT_FUEL_TRIM_1,
-            C.LONG_FUEL_TRIM_1,
-            C.SHORT_FUEL_TRIM_2,
-            C.LONG_FUEL_TRIM_2,
-            C.INTAKE_PRESSURE,
-            C.MAF,
-            C.FUEL_STATUS,
-            C.CONTROL_MODULE_VOLTAGE,
-        ]:
-            if c.supports(cmd):
-                r = c.query(cmd)
-                sd.set_pid(rec, cmd.name, r.value)
-                say(f"  {cmd.desc:32s} {r.value}")
+        for name, desc in sd.PID_DESC.items():
+            pid = j1979.SCAN_PIDS[name][0]
+            if pid in sup:
+                d = ask("01", pid)
+                value = None if d is None else j1979.pid_value(name, d)
+                sd.set_pid(rec, name, value)
+                say(f"  {desc:32s} {value}")
 
         at[0] = "freeze_frame"
         say("\n## Freeze frame (mode 02)")
-        ff = c.query(C.FREEZE_DTC, force=True)
-        sd.set_freeze(rec, dtc=ff.value)
-        say(f"  Freeze-frame DTC: {ff.value}")
-        for name in [
-            "RPM",
-            "SPEED",
-            "COOLANT_TEMP",
-            "ENGINE_LOAD",
-            "SHORT_FUEL_TRIM_1",
-            "LONG_FUEL_TRIM_1",
-            "SHORT_FUEL_TRIM_2",
-            "LONG_FUEL_TRIM_2",
-            "INTAKE_PRESSURE",
-            "FUEL_STATUS",
-        ]:
-            fc = getattr(C, "DTC_" + name, None)
-            if fc is not None:
-                r = c.query(fc, force=True)
-                if not r.is_null():
-                    sd.set_freeze(rec, name=name, value=r.value)
-                    say(f"  {name:20s} {r.value}")
+        d = ask("01", 0x02)
+        ff = None if d is None else j1979.freeze_dtc(d, code_titles.title)
+        sd.set_freeze(rec, dtc=ff)
+        say(f"  Freeze-frame DTC: {ff}")
+        for name in sd.FREEZE_PIDS:
+            pid = j1979.SCAN_PIDS[name][0]
+            d = ask("02", pid)
+            if d is not None and len(d) > j1979.DATA_BYTES[pid]:
+                d = d[1:]  # the frame number (00) J1979 puts before the data
+            value = None if d is None else j1979.pid_value(name, d)
+            if value is not None:
+                sd.set_freeze(rec, name=name, value=value)
+                say(f"  {name:20s} {value}")
 
         at[0] = "mode06"
         say("\n## Mode 6 (on-board test results) — FAIL = value outside limits, (not run) = all zeros")
         evap = []
-        for cmd in C[6]:
-            if cmd is None or not c.supports(cmd):
+        mids = supported(e, "06", None) if j1979.is_can(lines0100) else set()  # Mode 06 as a service: CAN only
+        for mid in sorted(m for m in mids if m % 0x20):
+            lines = e.cmd(f"06{mid:02X}", wait=5)
+            d = j1979.answer(lines, eng, 0x46, mid)
+            if d is None:
+                d = j1979.answer(lines, None, 0x46, mid)
+            if d is None:
                 continue
-            r = c.query(cmd)
-            if r.is_null():
-                continue
-            mid = int(cmd.command[2:4], 16)
-            try:  # unit/scaling ID per TID, so readers know which tests are signed
-                uas = sd.mode06_uas(r.messages[0].data) if r.messages else {}
-            except (AttributeError, IndexError, TypeError):
-                uas = {}
-            for test in r.value.tests if hasattr(r.value, "tests") else []:
-                if test.value is None:
-                    continue
+            mid_name = sd.MID_NAMES.get(mid, f"MID {mid:02X}")
+            for test in j1979.monitor_tests([mid] + d):
                 try:
                     row = sd.add_mode06(
-                        rec, mid, cmd.desc, test.tid, test.desc, test.value, test.min, test.max, uas=uas.get(test.tid)
+                        rec, mid, mid_name, test.tid, test.desc, test.value, test.min, test.max, uas=test.uas
                     )
                     st, idx = row["status"], row["index"]
-                except (TypeError, ValueError):  # value not a number: keep it in the .md only
+                except (TypeError, ValueError):  # value not a number (an on/off test): keep it in the .md only
                     st, idx = m6_status(test), None
                 flag = {"FAIL": "   <-- FAIL", "NOT RUN": "   (not run)"}.get(st, "")
                 say(
-                    f"  {cmd.desc[:38]:38s} {test.desc[:34]:34s} val={test.value} "
+                    f"  {mid_name[:38]:38s} {test.desc[:34]:34s} val={test.value} "
                     f"min={test.min} max={test.max} [MID {mid:02X} TID {test.tid:02X}]{flag}"
                 )
                 if mid in EVAP_MIDS:
@@ -319,23 +317,19 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
             for line in evap_lines(rec, evap):
                 say(line)
         at[0] = None
+        e.cmd("ATH0")
 
-    if not obd_bridge.available():
-        say(
-            f"couldn't read: {NO_OBD}. Readiness, freeze frame and Mode 06 were not read in this scan; the codes "
-            "above still stand."
-        )
-    elif mres is not None and mres.get("restored") is False:
+    if mres is not None and mres.get("restored") is False:
         say(
             "couldn't read: the adapter wasn't confirmed restored after the module read (unplug and replug it). "
             "Readiness, freeze frame and Mode 06 were not read in this scan; the codes above still stand."
         )
     else:
         try:
-            obd_sections()
+            decoded_sections()
         except Exception as ex:  # noqa: BLE001  (never lose the engine codes already read)
             say(
-                f"couldn't read: python-obd stopped ({ex or type(ex).__name__}). Sections from here on were "
+                f"couldn't read: the read stopped ({ex or type(ex).__name__}). Sections from here on were "
                 "not read in this scan; the codes above still stand."
             )
     if at[0] is not None:  # sections not read are unknown, not absent: readers must not take them as "none"

@@ -1,0 +1,16 @@
+ai-auto-diagnostics
+Copyright (c) the ai-auto-diagnostics contributors. MIT licensed: see LICENSE.
+
+This package bundles third-party data:
+
+src/autodiag/data/code_titles.tsv
+  Titles of generic OBD-II trouble codes (code and English title only).
+  Source: OBDex, https://github.com/foerbsnavi/OBDex
+  Commit: 9ba1ffa095f3140d9e21b985b322ddea3134bb60
+  Licence: CC0-1.0 (public domain dedication), per OBDex's LICENSE-DATA.
+  The code titles follow SAE J2012 / ISO 15031-6.
+  Rebuild with scripts/build_code_titles.py.
+
+OBD-II decoding (src/autodiag/j1979.py)
+  Formulas, scaling tables, fuel-system status wording and readiness monitor names follow SAE J1979 / ISO 15031-5.
+  No code is taken from other OBD libraries.

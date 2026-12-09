@@ -53,15 +53,16 @@ Schema (SCHEMA = 1). Bump it on any change a reader must know about; add fields 
                   from markdown: the .md never recorded them
   raw_dtc       {"03": [line], "07": [...], "0A": [...]}  ATH1 reply lines as received
   dtc_undecoded ["03" | "07" | "0A"]  modes whose code list is unknown: the reply carried data that no ECU's
-                codes could be read from, or (03 / 07 only) no ECU answered with a code list at all (NO DATA, an
+                codes could be read from, or (03 / 07 only) an ECU that answered 0100 sent no code list (NO DATA, an
                 empty reply, only a refusal), since an ECU with no codes still answers 43 00 / 47 00 (optional;
                 absent = none). Their code lists are unknown, not empty: never read them as "no codes". Mode 0A
                 nobody answered is not listed: it means not supported (cars before about 2010)
   not_read      ["readiness" | "pids" | "freeze_frame" | "mode06"]  (optional; absent or [] = all read; load_scan
-                defaults it to []). Sections obd_tool couldn't read this scan (python-OBD didn't connect or stopped,
-                or the adapter wasn't restored after --modules): from the failing section on, in this order.
-                readiness covers readiness/mil/dtc_count, pids covers pids/since_clear/mil_on. Their empty values
-                are unknown, never "the car doesn't report it" or "no results".
+                defaults it to []). Sections obd_tool couldn't read this scan (the read stopped, python-OBD
+                didn't connect in older scans, or the adapter wasn't restored after --modules): from the failing
+                section on, in this order. readiness covers readiness/mil/dtc_count, pids covers
+                pids/since_clear/mil_on. Their empty values are unknown, never "the car doesn't report it" or
+                "no results".
   taken_by      "clear" (optional; absent = taken by `autodiag scan`): the command that took the scan. `autodiag clear`
                 saves one right before it clears codes, so what it erased stays on record.
   module_codes  (optional; only on `obd_tool scan --modules`, absent otherwise; capture/module_codes.py). Other modules'
@@ -74,7 +75,7 @@ Schema (SCHEMA = 1). Bump it on any change a reader must know about; add fields 
                     silent}, silent_buses [bus name] (those buses; same rule as module discover), switched [extra bus
                     entered], request ("19 02 8F"), protocol
                     (ATDPN), interrupted bool, error str|null,
-                  adapter_restored bool (false = unplug and replug; the scan then skips python-OBD and says so),
+                  adapter_restored bool (false = unplug and replug; the scan then skips the decoded sections),
                   restore_problems [str], unread [module name]: every module whose codes are unknown (any result
                   but codes / no_codes), status_bits_source, dtc_source,
                   modules {module name: {request_id, response_id, bus, note, result, result_text, nrc "xx"|null,
@@ -93,10 +94,10 @@ import sys
 from pathlib import Path
 
 SCHEMA = 1
-OBD_SECTIONS = ["readiness", "pids", "freeze_frame", "mode06"]  # python-OBD sections of a scan, in read order
+OBD_SECTIONS = ["readiness", "pids", "freeze_frame", "mode06"]  # decoded sections of a scan, in read order
 KM_PER_MI = 1.609344
 
-# ----------------------------------------------------------------------------- tables (SAE J1979 / python-OBD)
+# ----------------------------------------------------------------------------- tables (SAE J1979, python-OBD names)
 ECU_NAMES = {"7E8": "PCM", "7E9": "TCM", "7EA": "ECU#3", "7EB": "ECU#4"}  # CAN 11-bit reply headers
 ECU_HEADERS = {v: k for k, v in ECU_NAMES.items()}
 # CAN 29-bit (18 DA F1 xx) and non-CAN (source byte last) name ECUs by address: 0x10 engine, 0x18 transmission
@@ -124,7 +125,7 @@ COMPRESSION_MONITORS = [
 ]
 IGNITION_MONITORS = {"spark": SPARK_MONITORS, "compression": COMPRESSION_MONITORS}
 
-# python-OBD command name -> desc (the text the markdown prints), for the PIDs obd_tool scan reads.
+# PID name (python-OBD's command names, kept so older scans read the same) -> desc (the text the markdown prints).
 PID_DESC = {
     "DISTANCE_SINCE_DTC_CLEAR": "Distance traveled since codes cleared",
     "WARMUPS_SINCE_DTC_CLEAR": "Number of warm-ups since codes cleared",
@@ -577,17 +578,16 @@ def set_dtcs(rec, mode, per_ecu, raw_lines=None, undecoded=False):
 
 
 def set_status(rec, status):
-    """status: python-OBD Status (PID 0101): MIL, DTC_count, ignition_type, one StatusTest per monitor."""
-    rec["mil"] = bool(status.MIL)
-    rec["dtc_count"] = int(status.DTC_count)
-    rec["ignition"] = getattr(status, "ignition_type", "") or None
-    for k, t in vars(status).items():
-        if getattr(t, "available", False):
-            rec["readiness"][k] = "complete" if t.complete else "incomplete"
+    """status: j1979.Readiness (PID 0101): mil, dtc_count, ignition, monitors {name: complete} (supported only)."""
+    rec["mil"] = bool(status.mil)
+    rec["dtc_count"] = int(status.dtc_count)
+    rec["ignition"] = status.ignition or None
+    for k, done in status.monitors.items():
+        rec["readiness"][k] = "complete" if done else "incomplete"
 
 
 def _qty(value):
-    """python-OBD value -> {"value", "units"}: Pint quantity -> float + unit text, else str (None stays)."""
+    """Decoded value -> {"value", "units"}: a j1979.Value -> float + unit text, else str (None stays)."""
     if value is None:
         return {"value": None, "units": None}
     if hasattr(value, "magnitude"):
@@ -602,7 +602,7 @@ def set_pid(rec, name, value):
 
 
 def set_freeze(rec, dtc=None, name=None, value=None):
-    if name is None:  # python-OBD gives ("P0700", "description"); the .md prints that tuple
+    if name is None:  # ("P0700", "title"), as j1979.freeze_dtc gives it; the .md prints that tuple
         m = re.search(r"\b[PCBU][0-9A-F]{4}\b", str(dtc[0] if isinstance(dtc, (tuple, list)) and dtc else dtc))
         rec["freeze_frame"]["dtc"] = m.group(0) if m else None
     else:
@@ -611,8 +611,8 @@ def set_freeze(rec, dtc=None, name=None, value=None):
 
 def mode06_uas(data):
     """{tid: unit/scaling ID} from one raw Mode 06 reply's data bytes (0x46, then 9-byte records
-    MID TID UAS valHi valLo minHi minLo maxHi maxLo), the way python-OBD splits it (a later record of the
-    same TID wins, as in python-OBD's Monitor)."""
+    MID TID UAS valHi valLo minHi minLo maxHi maxLo); a later record of the same TID wins, as in
+    j1979.monitor_tests."""
     d = list(data or [])[1:]
     out = {}
     for n in range(0, len(d) - len(d) % 9, 9):
@@ -700,6 +700,7 @@ DTC_LINE = re.compile(r"(Stored \(confirmed\)|Pending|Permanent)\s+(.*)$")
 DTC_LABEL_MODE = {"Stored (confirmed)": "03", "Pending": "07", "Permanent": "0A"}
 UNDECODED = "couldn't decode"  # obd_tool prints this instead of "none" when dtc_undecoded
 UNANSWERED = "no ECU answered (codes unknown)"  # ...and this when no ECU answered 03 / 07 (also dtc_undecoded)
+NO_ANSWER_FROM = "no answer from"  # ...and "no answer from TCM (codes unknown)" when an ECU that answered 0100 didn't
 
 
 def _value_units(text):
@@ -783,7 +784,7 @@ def from_markdown(text, name=None):
                         rec,
                         DTC_LABEL_MODE[dm.group(1)],
                         _per_ecu(dm.group(2)),
-                        undecoded=UNDECODED in dm.group(2) or UNANSWERED in dm.group(2),
+                        undecoded=any(x in dm.group(2) for x in (UNDECODED, UNANSWERED, NO_ANSWER_FROM)),
                     )
         elif section == "status":
             mm = re.match(r"MIL \(check engine light\):\s*(ON|off)\s+DTC count:\s*(\d+)", s, re.I)

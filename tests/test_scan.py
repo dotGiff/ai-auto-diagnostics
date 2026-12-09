@@ -9,8 +9,6 @@ ReviewLeakHunt (test_log.py, test_leak_hunt.py).
 """
 
 import contextlib
-import importlib
-import importlib.util
 import io
 import json
 import tempfile
@@ -21,15 +19,10 @@ from unittest import mock
 import pytest
 
 from autodiag import scan_data as sd
+from autodiag.adapter import session
 from autodiag.capture import scan as scan_mod
-
-FIX = Path(__file__).resolve().parent / "fixtures" / "scan_data"
-SYNTH = "scan_2026-12-02_0900"  # synthetic: two ECUs, multi-frame, newest format
-# python-OBD is the optional [obd] extra ([dev] installs it). Without it a scan still reads and saves the codes, so
-# only the tests of what python-OBD adds (readiness, PIDs, freeze frame, Mode 06) are skipped.
-HAS_OBD = importlib.util.find_spec("obd") is not None
-needs_obd = pytest.mark.skipif(not HAS_OBD, reason="needs python-OBD (the [obd] extra)")
-
+from fake_car import FakeCar
+from golden_cars import SCENARIOS
 
 VIN = "1D4GP00R5" + "5B123456"  # the ELM327 datasheet example, split so the VIN check skips it
 
@@ -84,7 +77,7 @@ def can_vin(frame_of):
 SYNTH_VIN = "1TESTVIN00X123456"  # synthetic
 ELM = {  # ELM/STN command -> reply lines, as the adapter returns them
     "ATRV": ["14.4V"],
-    "0100": ["41 00 BE 3F A8 13"],
+    "0100": ["7E8 06 41 00 BE 3F A8 13", "7E9 06 41 00 98 18 00 00"],  # FakeElm ignores ATH0/ATH1
     "ATDP": ["AUTO, ISO 15765-4 (CAN 11/500)"],
     "0902": [
         "7E8 10 14 49 02 01 " + " ".join(f"{ord(c):02X}" for c in SYNTH_VIN[:3]),  # ATH1, ISO-TP
@@ -96,18 +89,6 @@ ELM = {  # ELM/STN command -> reply lines, as the adapter returns them
     "03": ["7E8 06 43 02 04 30 04 57", "7E9 10 08 43 03 07 00 07 31", "7E9 21 07 41 00 00 00 00 00"],
     "07": ["7E8 06 47 02 04 30 04 57", "7E9 04 47 01 07 31"],
     "0A": ["7E8 10 08 4A 03 04 55 04 30", "7E8 21 04 57 00 00 00 00 00", "7E9 02 4A 00"],
-}
-# Mode 06 raw test records [MID, TID, UAS, value(2), min(2), max(2)], decoded by python-OBD's own decoder
-M06 = {
-    0x01: [[0x01, 0x01, 0x0A, 0x0E, 0x66, 0x00, 0x00, 0xFF, 0xFF], [0x01, 0x85, 0x10, 0, 22, 0, 0, 0x01, 0x2C]],
-    0x22: [[0x22, 0x83, 0x24, 0, 148, 0, 0, 0, 115]],
-    0x3A: [
-        [0x3A, 0x80, 0xFE, 0xFD, 0xF6, 0xF8, 0x36, 0x7F, 0xFF],
-        [0x3A, 0x81, 0xFE, 0, 0, 0, 0, 0, 0],
-        [0x3A, 0x82, 0xFE, 0xFD, 0xF6, 0x80, 0x00, 0xF8, 0x36],
-    ],
-    0xA2: [[0xA2, 0x0B, 0x24, 0, 0, 0, 0, 0xFF, 0xFF], [0xA2, 0x0C, 0x24, 0, 3, 0, 0, 0xFF, 0xFF]],
-    0xA3: [[0xA3, 0x0B, 0x24, 0, 0, 0, 0, 0xFF, 0xFF], [0xA3, 0x0C, 0x24, 0, 0, 0, 0, 0xFF, 0xFF]],
 }
 
 
@@ -121,117 +102,81 @@ class FakeElm:
         pass
 
 
-def fake_obd_responses():
-    import obd
-
-    R = importlib.import_module("obd.OBDResponse")
-    from obd.decoders import parse_monitor_test
-
-    Q, C = obd.Unit.Quantity, obd.commands
-    st = R.Status()
-    st.MIL, st.DTC_count, st.ignition_type = True, 5, "spark"
-    for name, done in [
-        ("MISFIRE_MONITORING", True),
-        ("FUEL_SYSTEM_MONITORING", True),
-        ("COMPONENT_MONITORING", True),
-        ("CATALYST_MONITORING", True),
-        ("EVAPORATIVE_SYSTEM_MONITORING", False),
-        ("OXYGEN_SENSOR_MONITORING", True),
-        ("OXYGEN_SENSOR_HEATER_MONITORING", True),
-        ("EGR_VVT_SYSTEM_MONITORING", True),
-    ]:
-        setattr(st, name, R.StatusTest(name, True, done))
-    resp = {
-        C.STATUS: st,
-        C.DISTANCE_SINCE_DTC_CLEAR: Q(312, "kilometer"),
-        C.WARMUPS_SINCE_DTC_CLEAR: Q(14, "count"),
-        C.TIME_SINCE_DTC_CLEARED: Q(420, "minute"),
-        C.DISTANCE_W_MIL: Q(40, "kilometer"),
-        C.COOLANT_TEMP: Q(21, "degree_Celsius"),
-        C.RPM: Q(0.0, "revolutions_per_minute"),
-        C.CONTROL_MODULE_VOLTAGE: Q(12.6, "volt"),
-        C.FUEL_STATUS: ("", ""),
-        C.FREEZE_DTC: ("P0700", "Transmission Control System Malfunction"),
-        C.DTC_RPM: Q(1800.0, "revolutions_per_minute"),
-        C.DTC_COOLANT_TEMP: Q(88, "degree_Celsius"),
-    }
-    for mid, recs in M06.items():
-        mon = R.Monitor()
-        for b in recs:
-            mon.add_test(parse_monitor_test(bytearray(b), mon))
-        resp[next(c for c in C[6] if c is not None and int(c.command[2:4], 16) == mid)] = mon
-    return resp
-
-
-class FakeMsg:
-    def __init__(self, data):
-        self.data = bytearray(data)
-
-
-class FakeResp:
-    def __init__(self, value, messages=()):
-        self.value = value
-        self.messages = list(messages)
-
-    def is_null(self):
-        return self.value is None
-
-
-class FakeOBD:
-    def __init__(self, *a, **k):
-        self.resp = fake_obd_responses()
-
-    def is_connected(self):
-        return True
-
-    def supports(self, cmd):
-        return cmd in self.resp
-
-    def query(self, cmd, force=False):
-        raw = M06.get(int(cmd.command[2:4], 16)) if cmd.command[:2] == b"06" else None
-        return FakeResp(self.resp.get(cmd), [FakeMsg([0x46] + [x for rec in raw for x in rec])] if raw else ())
-
-    def close(self):
-        pass
-
-
-def run_fake_scan(out_dir, elm=None, obd_cls=None, **kw):
+def run_fake_scan(out_dir, elm=None, **kw):
     """The old obd_tool.scan() run: now capture.scan.scan(e, vehicle_dir) with the vehicle folder `out_dir`."""
-    fake = mock.patch("obd.OBD", obd_cls or FakeOBD) if HAS_OBD else contextlib.nullcontext()
-    with fake, contextlib.redirect_stdout(io.StringIO()):
+    with contextlib.redirect_stdout(io.StringIO()):
         md, js = scan_mod.scan(elm or FakeElm(), Path(out_dir), **kw)
     return md, js
 
 
-class LiveScanPath(unittest.TestCase):
-    """scan() against a fake adapter: the .json holds exactly what the .md shows."""
+def car_scan(tmp_path, name="can11_spark", car=None):
+    """scan() on a golden car (tests/golden_cars.py) behind a byte-level fake ELM327 -> (fake, md text, record)."""
+    fake = FakeCar(car or SCENARIOS[name])
+    with contextlib.redirect_stdout(io.StringIO()):
+        md, js = scan_mod.scan(session.Elm(fake, fake.port, 38400), tmp_path)
+    return fake, md.read_text(encoding="utf-8"), json.loads(js.read_text(encoding="utf-8"))
 
-    @needs_obd
-    def test_json_matches_its_markdown(self):
-        with tempfile.TemporaryDirectory() as t:
-            md, js = run_fake_scan(t)
-            live = json.loads(js.read_text(encoding="utf-8"))
-            conv = sd.from_markdown(md.read_text(encoding="utf-8"), md.name)
-            self.assertEqual(live.pop("source"), "obd_tool")
-            conv.pop("source")
-            # unit/scaling IDs come only from the live raw reply (the .md never had them)
-            uas = [(r.pop("uas"), r.pop("signed")) for r in live["mode06"]]
-            self.assertIn((0xFE, True), uas)  # 0x3A evap: signed pascal
-            self.assertIn((0x0A, False), uas)  # 0x01: unsigned millivolt
-            self.assertTrue(all("uas" not in r for r in conv["mode06"]))
-            self.assertEqual(live, conv)
-            self.assertEqual(live["vin_last6"], "123456")
-            self.assertEqual(live["since_clear"], {"distance_km": 312.0, "warmups": 14, "minutes": 420.0})
-            self.assertEqual(live["freeze_frame"]["pids"]["RPM"], {"value": 1800.0, "units": "revolutions_per_minute"})
 
-    @needs_obd
-    def test_markdown_unchanged_for_readers(self):
-        """The .md the fake scan writes is byte-for-byte the frozen fixture (minus the stamp)."""
-        with tempfile.TemporaryDirectory() as t:
-            md, _ = run_fake_scan(t)
-            stamp = md.stem[5:]
-            got = md.read_text(encoding="utf-8").replace(stamp, "2026-12-02_0900")
-            self.assertEqual(got, (FIX / f"{SYNTH}.md").read_text(encoding="utf-8"))
+@pytest.mark.parametrize("name", sorted(SCENARIOS))
+def test_json_matches_its_markdown(name, tmp_path):
+    """The .json holds exactly what the .md shows (from_markdown reads the .md back)."""
+    _, md, live = car_scan(tmp_path, name)
+    conv = sd.from_markdown(md)
+    assert live.pop("source") == "obd_tool" and conv.pop("source") == "markdown"
+    for r in live["mode06"]:  # unit/scaling IDs come only from the live raw reply (the .md never had them)
+        r.pop("uas"), r.pop("signed")
+    for rec in (live, conv):  # the .md names ECUs; the CAN 29-bit / non-CAN header is only in the live record
+        for ecu in rec["ecus"].values():
+            ecu.pop("header")
+    assert live == conv
+
+
+def test_live_values_and_signed_mode06(tmp_path):
+    _, _, rec = car_scan(tmp_path)
+    assert rec["vin_last6"] == "123456"
+    assert rec["since_clear"] == {"distance_km": 312.0, "warmups": 14, "minutes": 420.0}
+    assert rec["freeze_frame"]["pids"]["RPM"] == {"value": 1800.0, "units": "revolutions_per_minute"}
+    assert {(r["mid"], r["uas"], r["signed"]) for r in rec["mode06"] if r["mid"] == 0x3A} == {(0x3A, 0xFE, True)}
+
+
+class Stops(FakeCar):
+    """A golden car whose adapter goes away at one command."""
+
+    def __init__(self, car, at):
+        super().__init__(car)
+        self.at = at
+
+    def write(self, data):
+        if data.decode().strip() == self.at:
+            raise OSError("device gone")
+        return super().write(data)
+
+
+@pytest.mark.parametrize(
+    "at, not_read",
+    [("0101", sd.OBD_SECTIONS), ("0105", sd.OBD_SECTIONS[1:]), ("020C00", sd.OBD_SECTIONS[2:]), ("0601", ["mode06"])],
+)
+def test_a_read_that_stops_lists_the_rest_as_not_read(tmp_path, at, not_read):
+    fake = Stops(SCENARIOS["can11_spark"], at)
+    with contextlib.redirect_stdout(io.StringIO()):
+        md, js = scan_mod.scan(session.Elm(fake, fake.port, 38400), tmp_path)
+    rec = json.loads(js.read_text(encoding="utf-8"))
+    assert rec["not_read"] == list(not_read) and rec["codes"]["stored"]  # the engine codes still stand
+    text = md.read_text(encoding="utf-8")
+    assert "couldn't read: the read stopped (device gone)" in text
+    assert sd.from_markdown(text)["not_read"] == list(not_read)
+
+
+def test_ctrl_c_is_not_swallowed(tmp_path):
+    class CtrlC(FakeCar):
+        def write(self, data):
+            if data.decode().strip() == "0105":
+                raise KeyboardInterrupt
+            return super().write(data)
+
+    fake = CtrlC(SCENARIOS["can11_spark"])
+    with pytest.raises(KeyboardInterrupt), contextlib.redirect_stdout(io.StringIO()):
+        scan_mod.scan(session.Elm(fake, fake.port, 38400), tmp_path)
 
 
 class ParseFrames(unittest.TestCase):
@@ -443,15 +388,6 @@ class ReviewErrorReplies(unittest.TestCase):
 
 
 # ----------------------------------------------------------------------------- new in slice 4
-def test_without_python_obd_the_sections_are_not_read_not_none(tmp_path):
-    with mock.patch.object(scan_mod.obd_bridge, "available", return_value=False):
-        md, js = run_fake_scan(tmp_path)
-    rec = json.loads(js.read_text(encoding="utf-8"))
-    assert rec["not_read"] == list(sd.OBD_SECTIONS)
-    assert rec["codes"]["stored"]  # the engine codes still stand
-    assert "python-OBD is not installed" in md.read_text(encoding="utf-8")
-
-
 def test_scan_never_overwrites(tmp_path):
     first, _ = run_fake_scan(tmp_path, stamp="2026-12-02_0900")
     second, _ = run_fake_scan(tmp_path, stamp="2026-12-02_0900")
@@ -472,47 +408,6 @@ def test_scan_skips_a_name_held_by_a_lone_twin(tmp_path, stray):
     assert sorted(p.name for p in scans.iterdir()) == sorted([lone.name, md.name, js.name])
 
 
-def test_python_obd_port_is_guarded():
-    """python-OBD gets `autodiag://<port>`: pyserial builds the guarded class, and a write it refuses sends nothing."""
-    import serial
-
-    from autodiag.adapter import guard, obd_bridge, protocol_autodiag
-
-    if obd_bridge.HANDLERS not in serial.protocol_handler_packages:
-        serial.protocol_handler_packages.append(obd_bridge.HANDLERS)
-    s = serial.serial_for_url("autodiag:///dev/autodiag-fake-obd", baudrate=38400, do_not_open=True)
-    assert isinstance(s, protocol_autodiag.Serial)
-    assert s.port == "/dev/autodiag-fake-obd"
-    sent = []
-    with mock.patch.object(serial.Serial, "write", lambda self, data: sent.append(bytes(data))):
-        s.write(b"ATZ\r")
-        s.write(b"01")  # a command split across writes is checked whole
-        s.write(b"0C\r")
-        for bad in (b"04\r", b"ATSH 7E0\r", b"\x7f\x7f\r", b" \r", b"0100\r14\r"):
-            with pytest.raises(guard.Refused):
-                s.write(bad)
-    assert sent == [b"ATZ\r", b"010C\r"]
-
-
-@needs_obd
-def test_python_obd_connect_keeps_the_lock_and_closes_the_session_port():
-    from autodiag.adapter import obd_bridge
-
-    class E:
-        port, baud, closed = "/dev/autodiag-fake-obd", 38400, False
-
-        def _close_port(self):
-            self.closed = True
-
-    e = E()
-    with mock.patch("obd.OBD") as OBD:
-        obd_bridge.connect(e)
-    assert e.closed
-    assert OBD.call_args.args == ("autodiag:///dev/autodiag-fake-obd",)
-    assert OBD.call_args.kwargs["baudrate"] == 38400
-
-
-@needs_obd
 def test_autodiag_scan_saves_and_reports(data_home, capsys, monkeypatch):
     from autodiag.cli import main
     from fake_adapter import install
@@ -520,25 +415,10 @@ def test_autodiag_scan_saves_and_reports(data_home, capsys, monkeypatch):
     car = data_home / "vehicles" / "demo-car"
     car.mkdir()
     install(monkeypatch, replies={**ELM, "ATI": ["ELM327 v1.4b"]})
-    monkeypatch.setattr("obd.OBD", FakeOBD)
     assert main(["scan", "--vehicle", "demo-car", "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["scan"]["vin_last6"] == "123456"
     assert [Path(f).parent for f in payload["files"]] == [car / "scans"] * 2
-
-
-def test_autodiag_scan_codes_only_without_python_obd(data_home, capsys, monkeypatch):
-    """No [obd] extra: the scan still reads and saves the codes; what python-OBD reads is listed as not read."""
-    from autodiag.cli import main
-    from fake_adapter import install
-
-    car = data_home / "vehicles" / "demo-car"
-    car.mkdir()
-    install(monkeypatch, replies={**ELM, "ATI": ["ELM327 v1.4b"]})
-    monkeypatch.setattr(scan_mod.obd_bridge, "available", lambda: False)
-    assert main(["scan", "--vehicle", "demo-car", "--json"]) == 0
-    rec = json.loads(capsys.readouterr().out)["scan"]
-    assert rec["codes"]["stored"] and rec["not_read"] == list(sd.OBD_SECTIONS)
 
 
 def test_autodiag_scan_key_off_saves_nothing(data_home, capsys, monkeypatch):
@@ -568,8 +448,7 @@ class Unanswered(FakeElm):
 @pytest.mark.parametrize("reply", [["NO DATA"], [], ["SEARCHING..."], ["7E8 03 7F {mode} 12"]])
 def test_no_ecu_answered_stored_or_pending_is_unknown_never_none(tmp_path, mode, label, reply):
     """A buyer reads "none" as a clean car: a code read nobody answered is unknown, in the .md and the .json."""
-    with mock.patch.object(scan_mod.obd_bridge, "available", return_value=False):
-        md, js = run_fake_scan(tmp_path, elm=Unanswered(**{mode: [r.format(mode=mode) for r in reply]}))
+    md, js = run_fake_scan(tmp_path, elm=Unanswered(**{mode: [r.format(mode=mode) for r in reply]}))
     text = md.read_text(encoding="utf-8")
     line = next(ln for ln in text.splitlines() if ln.startswith(label))
     assert sd.UNANSWERED in line and "none" not in line
@@ -581,8 +460,7 @@ def test_no_ecu_answered_stored_or_pending_is_unknown_never_none(tmp_path, mode,
 
 
 def test_permanent_nobody_answered_is_not_supported_not_unknown(tmp_path):
-    with mock.patch.object(scan_mod.obd_bridge, "available", return_value=False):
-        md, js = run_fake_scan(tmp_path, elm=Unanswered(**{"0A": ["NO DATA"]}))
+    md, js = run_fake_scan(tmp_path, elm=Unanswered(**{"0A": ["NO DATA"]}))
     rec = json.loads(js.read_text(encoding="utf-8"))
     assert "0A" not in (rec.get("dtc_undecoded") or [])
     assert scan_mod.NOT_SUPPORTED_0A in md.read_text(encoding="utf-8")
@@ -594,9 +472,44 @@ def test_triage_and_cue_read_an_unanswered_mode_as_unknown(tmp_path, data_home, 
     from autodiag import cue
     from autodiag.cli import main
 
-    with mock.patch.object(scan_mod.obd_bridge, "available", return_value=False):
-        _, js = run_fake_scan(tmp_path, elm=Unanswered(**{"03": ["NO DATA"]}))
+    _, js = run_fake_scan(tmp_path, elm=Unanswered(**{"03": ["NO DATA"]}))
     assert main(["triage", str(js), "--json"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert "stored" in out["unread"] and out["no_codes"] is None
     assert "Stored codes unreadable." in cue.stats_text(tmp_path)
+
+
+# ----------------------------------------------------------------------------- the ECU roster (who answered 0100)
+def tcm_silent_on(mode):
+    car = {**SCENARIOS["can11_spark"]}
+    car["replies"] = {**car["replies"], mode: {"7E8": car["replies"][mode]["7E8"]}}  # TCM answered 0100, not this
+    return car
+
+
+@pytest.mark.parametrize("mode, label", [("03", "Stored (confirmed)"), ("07", "Pending")])
+def test_an_ecu_on_the_roster_that_did_not_answer_makes_the_read_unknown(tmp_path, mode, label):
+    _, md, rec = car_scan(tmp_path, car=tcm_silent_on(mode))
+    line = next(ln for ln in md.splitlines() if ln.startswith(label))
+    assert line.endswith(f"; {sd.NO_ANSWER_FROM} TCM (codes unknown)"), line
+    assert line.startswith(f"{label:20s} PCM: ")
+    assert mode in rec["dtc_undecoded"]
+    assert sd.from_markdown(md)["dtc_undecoded"] == rec["dtc_undecoded"]
+
+
+def test_permanent_needs_no_full_roster(tmp_path):
+    _, md, rec = car_scan(tmp_path, car=tcm_silent_on("0A"))
+    assert "dtc_undecoded" not in rec
+    assert next(ln for ln in md.splitlines() if ln.startswith("Permanent")).endswith("PCM: P0420")
+
+
+def test_roster_and_engine_ecu():
+    lines = SCENARIOS["can11_spark"]["replies"]["0100"]
+    hdr = ["7E8 06 41 00 BE 3F A8 13", "7E9 06 41 00 98 18 00 01"]
+    assert scan_mod.roster_of(hdr) == {"7E8", "7E9"}
+    assert lines  # the golden car lists both ECUs too
+    from autodiag import j1979
+
+    assert j1979.engine_ecu(hdr) == "7E8"
+    # no PCM by name: the ECU that lists the most PIDs
+    assert j1979.engine_ecu(["7E9 06 41 00 98 18 00 01", "7EA 06 41 00 FF FF FF FF"]) == "7EA"
+    assert j1979.engine_ecu([]) is None

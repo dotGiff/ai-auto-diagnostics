@@ -1,0 +1,111 @@
+{
+ "schema": 1,
+ "source": "obd_tool",
+ "file": "scan_2026-12-08_1200",
+ "taken_at": "2026-12-08T12:00",
+ "battery_v": 12.5,
+ "protocol": "AUTO, ISO 15765-4 (CAN 29/500)",
+ "vin": "1FTFW1EF2EF123456",
+ "vin_last6": "123456",
+ "calibration": {
+  "calid": {},
+  "cvn": {}
+ },
+ "ecus": {
+  "PCM": {
+   "header": "18DAF110",
+   "stored": [],
+   "pending": [],
+   "permanent": []
+  },
+  "TCM": {
+   "header": "18DAF118",
+   "stored": [],
+   "pending": [],
+   "permanent": []
+  }
+ },
+ "codes": {
+  "stored": [],
+  "pending": [],
+  "permanent": []
+ },
+ "mil": false,
+ "dtc_count": 0,
+ "ignition": "spark",
+ "readiness": {
+  "MISFIRE_MONITORING": "complete",
+  "FUEL_SYSTEM_MONITORING": "complete",
+  "COMPONENT_MONITORING": "complete",
+  "CATALYST_MONITORING": "complete",
+  "OXYGEN_SENSOR_MONITORING": "complete",
+  "OXYGEN_SENSOR_HEATER_MONITORING": "complete",
+  "HEATED_CATALYST_MONITORING": "not_supported",
+  "EVAPORATIVE_SYSTEM_MONITORING": "not_supported",
+  "SECONDARY_AIR_SYSTEM_MONITORING": "not_supported",
+  "EGR_VVT_SYSTEM_MONITORING": "not_supported"
+ },
+ "since_clear": {
+  "distance_km": 4660.0,
+  "warmups": null,
+  "minutes": null
+ },
+ "mil_on": {
+  "distance_km": 0.0,
+  "minutes": null
+ },
+ "pids": {
+  "DISTANCE_SINCE_DTC_CLEAR": {
+   "value": 4660.0,
+   "units": "kilometer"
+  },
+  "DISTANCE_W_MIL": {
+   "value": 0.0,
+   "units": "kilometer"
+  },
+  "COOLANT_TEMP": {
+   "value": 83.0,
+   "units": "degree_Celsius"
+  },
+  "RPM": {
+   "value": 800.0,
+   "units": "revolutions_per_minute"
+  },
+  "MAF": {
+   "value": 5.0,
+   "units": "gps"
+  },
+  "CONTROL_MODULE_VOLTAGE": {
+   "value": 12.192,
+   "units": "volt"
+  }
+ },
+ "freeze_frame": {
+  "dtc": "U0100",
+  "pids": {
+   "RPM": {
+    "value": 800.0,
+    "units": "revolutions_per_minute"
+   }
+  }
+ },
+ "mode06": [
+  {"mid": 1, "mid_name": "O2 Sensor Monitor Bank 1 - Sensor 1", "tid": 1, "tid_name": "Rich to lean sensor threshold voltage", "index": 0, "value": 449.692, "min": 0.0, "max": 7995.2699999999995, "units": "millivolt", "status": "PASS", "uas": 10, "signed": false},
+  {"mid": 33, "mid_name": "Catalyst Monitor Bank 1", "tid": 128, "tid_name": null, "index": 0, "value": 5.0, "min": 0.0, "max": 10.0, "units": "count", "status": "PASS", "uas": 1, "signed": false},
+  {"mid": 33, "mid_name": "Catalyst Monitor Bank 1", "tid": 129, "tid_name": null, "index": 1, "value": 0.0, "min": 0.0, "max": 0.0, "units": "count", "status": "NOT RUN", "uas": 36, "signed": false}
+ ],
+ "raw_dtc": {
+  "03": [
+   "18 DA F1 10 02 43 00",
+   "18 DA F1 18 02 43 00"
+  ],
+  "07": [
+   "18 DA F1 10 02 47 00",
+   "18 DA F1 18 02 47 00"
+  ],
+  "0A": [
+   "18 DA F1 10 02 4A 00",
+   "18 DA F1 18 02 4A 00"
+  ]
+ }
+}

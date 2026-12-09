@@ -19,7 +19,7 @@ from autodiag.capture import scan as scan_mod
 from autodiag.cli import main
 from autodiag.contract import GuardRefusal
 from fake_adapter import REPLIES, FakeSerial, install
-from test_scan import FakeOBD, can29, j1850, needs_obd
+from test_scan import can29, j1850
 
 CAR_OFF = {
     **REPLIES,
@@ -30,6 +30,7 @@ CAR_OFF = {
     "07": ["47 00"],
     "0A": ["4A 01 04 20"],
     "0101": ["41 01 00 07 65 00"],
+    "0102": ["41 02 04 20"],
 }
 
 
@@ -68,12 +69,6 @@ def no_sleep(monkeypatch):
     monkeypatch.setattr(clear, "LATE_REPLY_S", 0.3)
 
 
-@pytest.fixture
-def no_obd(monkeypatch):
-    """No python-OBD: the scan before the clear reads codes on the session's own port, which stays open."""
-    monkeypatch.setattr(scan_mod.obd_bridge, "available", lambda: False)
-
-
 class ScanWatch(FakeSerial):
     """Records which scan files existed when 04 was written."""
 
@@ -91,7 +86,7 @@ def saved_scans(vdir):
     return sorted(p.name for p in (vdir / "scans").glob("scan_*"))
 
 
-def test_run_saves_a_scan_then_clears_and_reads_back(tmp_path, no_sleep, no_obd, capsys):
+def test_run_saves_a_scan_then_clears_and_reads_back(tmp_path, no_sleep, capsys):
     s = ScanWatch(CAR_OFF, tmp_path / "scans", can_headers=True)
     out = clear.run(Elm(s, "fake", 38400), True, tmp_path)  # no earlier scan of this car
     assert out["result"] == {"PCM": "ok"}
@@ -110,13 +105,13 @@ def test_run_saves_a_scan_then_clears_and_reads_back(tmp_path, no_sleep, no_obd,
     assert "Permanent codes stay" in capsys.readouterr().out
 
 
-def test_run_waits_for_a_late_44(tmp_path, no_sleep, no_obd):
+def test_run_waits_for_a_late_44(tmp_path, no_sleep):
     s = LateFake({**CAR_OFF, "04": ["7E8 03 7F 04 78"]}, can_headers=True)
     out = clear.run(Elm(s, "fake", 38400), True, tmp_path)
     assert out["result"] == {"PCM": "ok"}
 
 
-def test_run_refused_saves_nothing_and_sends_nothing_that_clears(tmp_path, no_sleep, no_obd):
+def test_run_refused_saves_nothing_and_sends_nothing_that_clears(tmp_path, no_sleep):
     s = FakeSerial({**CAR_OFF, "010C": ["41 0C 0B B8"]}, can_headers=True)  # 750 rpm
     with pytest.raises(GuardRefusal) as cm:
         clear.run(Elm(s, "fake", 38400), True, tmp_path)
@@ -125,7 +120,7 @@ def test_run_refused_saves_nothing_and_sends_nothing_that_clears(tmp_path, no_sl
     assert saved_scans(tmp_path) == []
 
 
-def test_run_never_overwrites_a_scan(tmp_path, no_sleep, no_obd, monkeypatch):
+def test_run_never_overwrites_a_scan(tmp_path, no_sleep, monkeypatch):
     scans = tmp_path / "scans"
     scans.mkdir()
     (scans / "scan_2026-12-08_0900.md").write_text("# earlier scan\n", encoding="utf-8")
@@ -139,7 +134,7 @@ def test_run_never_overwrites_a_scan(tmp_path, no_sleep, no_obd, monkeypatch):
 
 
 @pytest.mark.parametrize("how", ["unwritable", "ecu_silent"])
-def test_run_scan_not_saved_means_no_04(tmp_path, no_sleep, no_obd, monkeypatch, how):
+def test_run_scan_not_saved_means_no_04(tmp_path, no_sleep, monkeypatch, how):
     if how == "unwritable":
         (tmp_path / "scans").mkdir()
         (tmp_path / "scans").chmod(0o500)  # read-only folder: the scan can't be saved
@@ -158,7 +153,7 @@ def test_run_scan_not_saved_means_no_04(tmp_path, no_sleep, no_obd, monkeypatch,
 
 
 @pytest.mark.parametrize("mode", ["03", "07", "0A"])
-def test_run_refuses_when_the_scan_could_not_decode_codes(tmp_path, no_sleep, no_obd, mode):
+def test_run_refuses_when_the_scan_could_not_decode_codes(tmp_path, no_sleep, mode):
     """The saved scan is the record of what a clear erases: codes it couldn't read are no record. The scan is
     still saved (it's a capture), but nothing is cleared."""
     s = FakeSerial({**CAR_OFF, mode: ["CAN ERROR"]}, can_headers=True)
@@ -184,7 +179,7 @@ NO_ANSWER_REPLIES = {
 
 @pytest.mark.parametrize("mode", ["03", "07"])
 @pytest.mark.parametrize("reply", list(NO_ANSWER_REPLIES))
-def test_run_refuses_when_no_ecu_answered_stored_or_pending(tmp_path, no_sleep, no_obd, mode, reply):
+def test_run_refuses_when_no_ecu_answered_stored_or_pending(tmp_path, no_sleep, mode, reply):
     """Every ECU with no codes still answers 43 00 / 47 00, so NO DATA, nothing or no code frame is no record."""
     lines = [ln.format(mode=mode) for ln in NO_ANSWER_REPLIES[reply]]
     s = FakeSerial({**CAR_OFF, mode: lines}, can_headers=True)
@@ -204,14 +199,14 @@ def test_run_refuses_when_no_ecu_answered_stored_or_pending(tmp_path, no_sleep, 
     ],
     ids=["can29", "j1850"],
 )
-def test_run_clears_when_ecus_answer_none_on_other_protocols(tmp_path, no_sleep, no_obd, replies):
+def test_run_clears_when_ecus_answer_none_on_other_protocols(tmp_path, no_sleep, replies):
     s = FakeSerial({**CAR_OFF, **replies, "0A": ["NO DATA"]})
     clear.run(Elm(s, "fake", 38400), True, tmp_path)
     assert "04" in s.written
 
 
 @pytest.mark.parametrize("reply", [["NO DATA"], []])
-def test_run_permanent_no_data_still_clears_and_scan_says_not_supported(tmp_path, no_sleep, no_obd, reply):
+def test_run_permanent_no_data_still_clears_and_scan_says_not_supported(tmp_path, no_sleep, reply):
     """Cars before about 2010 don't support Mode 0A: no answer there doesn't stop a clear."""
     s = FakeSerial({**CAR_OFF, "0A": reply}, can_headers=True)
     out = clear.run(Elm(s, "fake", 38400), True, tmp_path)
@@ -223,13 +218,39 @@ def test_run_permanent_no_data_still_clears_and_scan_says_not_supported(tmp_path
     assert rec["codes"]["permanent"] == [] and "dtc_undecoded" not in rec
 
 
-def test_run_missing_python_obd_sections_still_clear(tmp_path, no_sleep, no_obd):
-    """Readiness, PIDs, freeze frame and Mode 06 not read (no python-OBD) don't stop a clear; the codes do."""
-    s = FakeSerial(CAR_OFF, can_headers=True)
+class StopsAt(FakeSerial):
+    def __init__(self, replies, at, **kw):
+        super().__init__(replies, **kw)
+        self.at = at
+
+    def write(self, data):
+        if data == f"{self.at}\r".encode():
+            raise OSError("device gone")
+        return super().write(data)
+
+
+def test_run_decoded_sections_not_read_still_clear(tmp_path, no_sleep):
+    """Readiness, PIDs, freeze frame and Mode 06 not read don't stop a clear; the codes do."""
+    s = StopsAt(CAR_OFF, "0105", can_headers=True)
     out = clear.run(Elm(s, "fake", 38400), True, tmp_path)
     rec = json.loads(sd.json_path(out["saved_scan"]).read_text(encoding="utf-8"))
-    assert rec["not_read"] and "dtc_undecoded" not in rec
+    assert rec["not_read"] == sd.OBD_SECTIONS[1:] and "dtc_undecoded" not in rec
     assert "04" in s.written
+
+
+@pytest.mark.parametrize("mode", ["03", "07"])
+def test_run_refuses_when_an_ecu_that_answered_0100_did_not_answer_codes(tmp_path, no_sleep, mode):
+    """The roster is who answered 0100: the TCM answered it, so a stored / pending read without it is unknown."""
+    both = ["7E8 06 41 00 BE 3F A8 13", "7E9 06 41 00 98 18 00 00"]
+    tcm = {"03": ["7E8 02 43 00", "7E9 02 43 00"], "07": ["7E8 02 47 00", "7E9 02 47 00"]}
+    del tcm[mode]  # the TCM answers every code read but this one
+    s = FakeSerial({**CAR_OFF, "0100": both, **tcm}, can_headers=True)
+    with pytest.raises(GuardRefusal) as ex:
+        clear.run(Elm(s, "fake", 38400), True, tmp_path)
+    assert ex.value.error == "clear_codes_unknown"
+    assert "04" not in s.written
+    rec = sd.load_scan(next((tmp_path / "scans").glob("scan_*.json")))
+    assert rec["dtc_undecoded"] == [mode]
 
 
 # ----------------------------------------------------------------------------- the command
@@ -246,29 +267,16 @@ def opened(monkeypatch):
     return install(monkeypatch, CAR_OFF, can_headers=True)
 
 
-@needs_obd
-def test_command_saves_a_scan_and_clears_without_an_earlier_scan(car, opened, no_sleep, monkeypatch, capsys):
-    monkeypatch.setattr("obd.OBD", FakeOBD)  # python-OBD reads readiness and freeze frame, then gives the port back
+def test_command_saves_a_scan_and_clears_without_an_earlier_scan(car, opened, no_sleep, capsys):
     assert main(["clear", "--yes", "--vehicle", "demo-car", "--json"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["result"] == {"PCM": "ok"}
     md = car / "scans" / out["saved_scan"].rsplit("/", 1)[-1]
     assert out["files"] == [str(md), str(md.with_suffix(".json"))]
     rec = json.loads(md.with_suffix(".json").read_text(encoding="utf-8"))
-    assert rec["taken_by"] == "clear" and rec["freeze_frame"]["dtc"] and "not_read" not in rec
-    assert len(opened) == 2  # python-OBD closed the session's port; clear reopened it (lock still held) for 04
-    assert "04" not in opened[0].written and "04" in opened[-1].written
+    assert rec["taken_by"] == "clear" and rec["freeze_frame"]["dtc"] == "P0420" and "not_read" not in rec
+    assert len(opened) == 1 and "04" in opened[0].written  # one port, opened once, for the scan and the 04
     assert all(s.closed for s in opened)
-
-
-def test_command_codes_only_without_python_obd(car, opened, no_sleep, no_obd, capsys):
-    """No [obd] extra: clear still saves the codes scan (readiness and freeze frame listed as not read) and clears
-    on the session's own port, never reopened."""
-    assert main(["clear", "--yes", "--vehicle", "demo-car", "--json"]) == 0
-    out = json.loads(capsys.readouterr().out)
-    rec = json.loads((car / "scans" / out["saved_scan"].rsplit("/", 1)[-1]).with_suffix(".json").read_text("utf-8"))
-    assert rec["taken_by"] == "clear" and "freeze_frame" in rec["not_read"]
-    assert len(opened) == 1 and "04" in opened[0].written and opened[0].closed
 
 
 def test_command_refuses_without_yes_before_opening_the_port(car, opened, capsys):
@@ -282,7 +290,7 @@ def test_command_has_no_scan_option(car, opened, capsys):
     assert opened == []
 
 
-def test_command_scan_not_saved_is_exit_5_and_releases_the_port(car, opened, no_sleep, no_obd, monkeypatch, capsys):
+def test_command_scan_not_saved_is_exit_5_and_releases_the_port(car, opened, no_sleep, monkeypatch, capsys):
     monkeypatch.setattr(scan_mod, "scan", lambda e, vdir, **kw: None)
     assert main(["clear", "--yes", "--vehicle", "demo-car", "--json"]) == 5
     out = json.loads(capsys.readouterr().out)
@@ -290,7 +298,7 @@ def test_command_scan_not_saved_is_exit_5_and_releases_the_port(car, opened, no_
     assert "04" not in opened[-1].written and opened[-1].closed
 
 
-def test_command_codes_unknown_is_exit_5_scan_kept_port_released(car, no_sleep, no_obd, monkeypatch, capsys):
+def test_command_codes_unknown_is_exit_5_scan_kept_port_released(car, no_sleep, monkeypatch, capsys):
     opened = install(monkeypatch, {**CAR_OFF, "07": ["CAN ERROR"]}, can_headers=True)
     assert main(["clear", "--yes", "--vehicle", "demo-car", "--json"]) == 5
     out = json.loads(capsys.readouterr().out)

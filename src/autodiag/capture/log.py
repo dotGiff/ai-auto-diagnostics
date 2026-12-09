@@ -65,6 +65,7 @@ from autodiag import home, makes
 from autodiag.adapter import guard
 from autodiag.adapter import link as ml
 from autodiag.capture import triggers as capture
+from autodiag.j1979 import PIDS, supported_bits  # the Mode 01 table: shared with `autodiag scan`
 from autodiag.scan_data import ecu_messages, header_kind, pcm_payload
 from autodiag.voice import say_cue
 
@@ -322,54 +323,6 @@ def log_path(vehicle_dir, test, out=None):
     return home.open_new(path, newline="")
 
 
-def u16(a, b):
-    return 256 * a + b
-
-
-def wr(d):  # wideband: lambda, current mA
-    return {"lambda": round(u16(d[0], d[1]) * 2 / 65536, 3), "mA": round(u16(d[2], d[3]) / 256 - 128, 2)}
-
-
-# pid: (name, nbytes, decoder -> value or dict)
-PIDS = {
-    # 0x01 monitor status: byte A bit 7 = check engine light (MIL), bits 0-6 = stored emission code count
-    0x01: ("dtc", 4, lambda d: {"mil": d[0] >> 7, "count": d[0] & 0x7F}),
-    # 0x03 fuel system status, bank 1 (byte A): 1 open loop (cold), 2 closed loop, 4 open (load/decel),
-    # 8 open (fault), 16 closed (fault). Byte B is bank 2 on some cars; bank 1 is enough to time closed loop.
-    0x03: ("fuel_sys", 2, lambda d: d[0]),
-    0x04: ("load_pct", 1, lambda d: round(d[0] * 100 / 255, 1)),
-    0x05: ("coolant_C", 1, lambda d: d[0] - 40),
-    0x06: ("stft1_pct", 1, lambda d: round((d[0] - 128) * 100 / 128, 1)),
-    0x07: ("ltft1_pct", 1, lambda d: round((d[0] - 128) * 100 / 128, 1)),
-    0x08: ("stft2_pct", 1, lambda d: round((d[0] - 128) * 100 / 128, 1)),
-    0x09: ("ltft2_pct", 1, lambda d: round((d[0] - 128) * 100 / 128, 1)),
-    0x0B: ("map_kPa", 1, lambda d: d[0]),
-    0x0C: ("rpm", 2, lambda d: u16(*d) / 4),
-    0x0D: ("speed_kph", 1, lambda d: d[0]),
-    0x0E: ("timing_deg", 1, lambda d: d[0] / 2 - 64),
-    0x0F: ("iat_C", 1, lambda d: d[0] - 40),
-    0x10: ("maf_gps", 2, lambda d: u16(*d) / 100),
-    0x11: ("throttle_pct", 1, lambda d: round(d[0] * 100 / 255, 1)),
-    0x14: ("o2_b1s1_V", 2, lambda d: d[0] / 200),  # narrowband upstream (cars without wideband 0x34/0x38)
-    0x15: ("o2_b1s2_V", 2, lambda d: d[0] / 200),
-    0x18: ("o2_b2s1_V", 2, lambda d: d[0] / 200),
-    0x19: ("o2_b2s2_V", 2, lambda d: d[0] / 200),
-    0x1F: ("run_s", 2, lambda d: u16(*d)),  # seconds since engine start (0 key-on engine off)
-    0x2E: ("purge_cmd_pct", 1, lambda d: round(d[0] * 100 / 255, 1)),
-    0x2F: ("fuel_level_pct", 1, lambda d: round(d[0] * 100 / 255, 1)),
-    0x32: ("evap_Pa", 2, lambda d: (u16(*d) - 65536 if d[0] & 0x80 else u16(*d)) / 4),
-    0x33: ("baro_kPa", 1, lambda d: d[0]),
-    0x34: ("b1s1", 4, wr),
-    0x38: ("b2s1", 4, wr),
-    0x3C: ("cat_b1_C", 2, lambda d: round(u16(*d) / 10 - 40, 1)),
-    0x3D: ("cat_b2_C", 2, lambda d: round(u16(*d) / 10 - 40, 1)),
-    0x42: ("module_V", 2, lambda d: u16(*d) / 1000),
-    0x44: ("cmd_lambda", 2, lambda d: round(u16(*d) * 2 / 65536, 3)),
-    # SAE J1979 / Wikipedia "OBD-II PIDs": 0x53 = (256A+B)/200 kPa absolute, 0 to 327.675;
-    # 0x54 = 256A+B as signed 16-bit, Pa, -32768 to 32767 (python-OBD's `- 32767` decode is wrong)
-    0x53: ("evap_abs_kPa", 2, lambda d: round(u16(*d) / 200, 3)),
-    0x54: ("evap_wide_Pa", 2, lambda d: u16(*d) - 65536 if d[0] & 0x80 else u16(*d)),
-}
 PRIORITY = [0x0C, 0x10, 0x06, 0x07, 0x08, 0x09, 0x34, 0x38, 0x14, 0x18, 0x15, 0x19, 0x05, 0x0B]
 SECONDARY = [0x03, 0x1F, 0x04, 0x0D, 0x0E, 0x0F, 0x11, 0x2E, 0x2F, 0x32, 0x33, 0x3C, 0x3D, 0x42, 0x44, 0x53, 0x54]
 
@@ -380,8 +333,7 @@ def supported(e):
     for base in (0x00, 0x20, 0x40):
         p = pcm_payload(e.cmd(f"01{base:02X}"), 0x41)
         if len(p) >= 6 and p[1] == base:
-            bits = int.from_bytes(bytes(p[2:6]), "big")
-            sup |= {base + i + 1 for i in range(32) if bits >> (31 - i) & 1}
+            sup |= supported_bits(base, p[2:6])
     return sup
 
 
