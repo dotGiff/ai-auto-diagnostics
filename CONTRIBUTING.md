@@ -1,0 +1,86 @@
+# Contributing
+
+Read `SAFETY.md` first. autodiag is read-only by design, and every change keeps it that way.
+
+## Dev setup
+
+Python 3.11 or newer, macOS or Linux.
+
+```
+git clone <this repo> && cd ai-auto-diagnostics
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -e '.[dev]'
+```
+
+Tests never open a real serial port: they use a fake adapter (`tests/fake_adapter.py`, `tests/fake_car.py`). They
+never touch your own data home either; each test gets a temporary one. To try a command by hand without your own
+cars, point `AUTODIAG_HOME` at a scratch folder and run `autodiag init` there.
+
+## Checks
+
+CI runs all of these on every push. Run them before you commit:
+
+```
+pytest                                         # full suite
+ruff check . && ruff format --check .          # lint and format
+python -m autodiag.docs_gen --check            # docs/commands.md and llms.txt match the commands
+python scripts/check_personal_data.py          # no VINs, emails or locations in the tree
+python scripts/check_harness_words.py          # skills and the AGENTS.md template name no one harness
+```
+
+`docs/commands.md` and `llms.txt` are generated from the commands. After changing a command's arguments, summary or
+description, run `python -m autodiag.docs_gen` and commit the result. Don't edit those two files by hand.
+
+## Personal data
+
+Car data is personal. The repo holds logic and config only; a user's cars live in their data home, outside it.
+
+- No real VINs. Show the last 6 characters only (`***********123456`). Test fixtures use fake VINs with a valid
+  check digit: `scripts/sanitize_fixtures.py` makes them from a captured file and adds them to
+  `scripts/personal-data-allowlist.toml`. Only fake values go on that list.
+- No locations (latitude and longitude), names or email addresses, in code, fixtures, docs or commit messages.
+  Commit with your GitHub noreply address.
+- `scripts/check_personal_data.py` fails CI on a full VIN not on the allow-list, an email outside it, or a lat/long
+  pair. `--history` checks every commit, not just the tree. A regex is not proof, so read your own diff too.
+
+Why it matters: a VIN identifies one car and, through it, its owner. Once a value is in a public commit it is in
+every clone, and rewriting history doesn't take it back.
+
+## Adding a command
+
+One module per command. `src/autodiag/commands/<name>.py` defines `COMMAND = Command(...)` (`autodiag.contract`);
+the registry finds it, with no list to edit. Use hyphens in the command name and underscores in the module name
+(`leak-hunt` lives in `leak_hunt.py`).
+
+- `run` returns a `Result` and never prints or calls `sys.exit`. A user error raises a `UserError` subclass with a
+  cause and a fix that says what to do.
+- Set `result_keys`, `example_argv` (must succeed) and `error_argv` with `error_exit` (must fail with that exit
+  code). `tests/test_command_contract.py` then checks the command for free: `--help` works, `--json` parses and has
+  the listed keys, the forced error returns `{error, cause, fix}` with a non-empty fix.
+- Anything that talks to the car goes through `adapter.session` (`open_adapter`), never pyserial directly.
+- Add tests for the command's own behaviour next to the contract tests, then regenerate the docs.
+
+## Adding a make profile
+
+A make profile adds a manufacturer's modules and read-only identifiers. It can't add a mode or a write.
+
+- Write `src/autodiag/makes/<make>.py` with `PROFILE = MakeProfile(...)` and add the make to `MAKES` in
+  `src/autodiag/makes/__init__.py`.
+- Cite a source, with its licence, for every table (modules, identifiers, scaling).
+- Services come only from `guard.ENABLEABLE`. `guard.validate` refuses the whole profile at load time if it names
+  anything else; a profile is never half-loaded.
+- Add tests with recorded replies (VINs sanitized), including the profile passing `validate`.
+
+## Changing the guard
+
+`src/autodiag/adapter/guard.py` decides what reaches the car. A change to it, or to how `adapter/session.py` uses
+it, lands with the test first:
+
+1. Write the test that shows the new allow or refuse, and see it fail.
+2. Make the change.
+3. Keep every existing refusal test passing. A change that only ever narrows what is sent is easier to accept than
+   one that widens it; a widening needs a written reason and a source for why the command can't write.
+
+Never add a write, clear, actuator, session, security-access or programming service. `SAFETY.md` must match the
+code: update it in the same change.
