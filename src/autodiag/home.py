@@ -178,8 +178,10 @@ def list_vehicles(home: Path) -> list[str]:
     return sorted(p.name for p in root.iterdir() if p.is_dir() and _VEHICLE_NAME.match(p.name))
 
 
-def resolve_dir(arg: str | Path, home: Path | None = None) -> Path:
-    """A vehicle folder from a path or a name, whether or not it exists. Moved unchanged from the old scorecard.
+def resolve_dir(arg: str | Path, *, home: Path | None = None) -> Path:
+    """A vehicle folder from a path or a name, whether or not it exists.
+
+    Logic from the old scorecard; names resolve under the data home instead of the old repo.
 
     An existing path, or any absolute one, is used as is (resolved when it exists). Otherwise `arg` is a name under
     the cars folder: `<cars folder>/<name>` and plain `<name>` both mean the same folder, and a name may have

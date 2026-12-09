@@ -1,11 +1,11 @@
 """autodiag.readers: the shared scan parser and log helpers, moved unchanged from the old repo's tools/scorecard.py.
 
 The old repo tested these through the scorecard and analysis tools (test_obd_tool, test_compare, test_clear_check,
-cat_check, trend). The parts of those tests that check the helpers themselves are ported here; the rest moves with
+test_evap_check). The parts of those tests that check the helpers themselves are ported here; the rest moves with
 analysis (ticket 5) and purchase (ticket 6). Data is synthetic, apart from the bundled example scans (VIN masked).
 """
 
-import re
+import ast
 from pathlib import Path
 
 import pytest
@@ -50,7 +50,8 @@ def test_example_code_lists_match_the_scan_record(stem):
     [("scan_2026-11-28_1127", 1649.0, 1025, 61.0), ("scan_2026-12-01_1714", 1951.0, 1212, 68.0)],
 )
 def test_example_since_clear_counters(stem, km, miles, warmups):
-    """Old test_clear_check: the markdown-only scans read 1,025 mi / 61 and 1,212 mi / 68 warm-ups since the clear."""
+    """Old test_clear_check: parse_scan reads the same since-clear counters the old fill-obd showed: 1,025 mi / 61 and
+    1,212 mi / 68 warm-ups."""
     scan = parse_scan(EXAMPLE_SCANS / f"{stem}.md")
     assert scan["distance_km"] == km
     assert round(scan["distance_km"] * readers.KM_TO_MI) == miles
@@ -59,6 +60,7 @@ def test_example_since_clear_counters(stem, km, miles, warmups):
 
 
 def test_example_scan_header_and_mode06():
+    """Old test_evap_check: the EVAP monitor's failing Mode 06 reading is -519.0."""
     scan = parse_scan(EXAMPLE_SCANS / "scan_2026-12-01_1714.md")
     assert scan["date"] == "2026-12-01"
     assert scan["vin"] == "3FA**************"  # masked: not a 17-character VIN, so kept as written
@@ -120,6 +122,8 @@ def test_missing_sections_come_back_empty(tmp_path):
 
 
 def test_partial_text():
+    # Pins user-facing text on purpose: the old handoff parses it with re.escape(PARTIAL). Its usage tests come with
+    # ticket 6.
     assert PARTIAL == "(couldn't decode the rest: more may be missing)"
 
 
@@ -171,16 +175,33 @@ def test_is_cruise(kph, want):
 
 
 # ----------------------------------------------------------------------------- one home each
-SHARED = ("resolve_dir", "load_log", "is_warm_idle", "is_cruise", "parse_scan")
-REDEFINED = re.compile(rf"^\s*(?:def ({'|'.join(SHARED)})\b|(PARTIAL)\s*=)")
-HOMES = {"resolve_dir": "home.py", "PARTIAL": "readers.py", **{n: "readers.py" for n in SHARED[1:]}}
+HOMES = {
+    "resolve_dir": "home.py",
+    "load_log": "readers.py",
+    "is_warm_idle": "readers.py",
+    "is_cruise": "readers.py",
+    "parse_scan": "readers.py",
+    "PARTIAL": "readers.py",
+}
+
+
+def top_level_names(tree):
+    """Names a module binds at its top level: functions, classes, and assignment targets."""
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            yield node.name
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                yield from (n.id for n in ast.walk(target) if isinstance(n, ast.Name))
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            yield node.target.id
 
 
 def test_shared_helpers_are_defined_once():
     found = [
-        (m.group(1) or m.group(2), str(path.relative_to(SRC)))
+        (name, str(path.relative_to(SRC)))
         for path in sorted(SRC.rglob("*.py"))
-        for line in path.read_text(encoding="utf-8").splitlines()
-        if (m := REDEFINED.match(line))
+        for name in top_level_names(ast.parse(path.read_text(encoding="utf-8")))
+        if name in HOMES
     ]
     assert sorted(found) == sorted(HOMES.items())

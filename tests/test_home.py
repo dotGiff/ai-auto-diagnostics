@@ -213,7 +213,7 @@ def test_commands_works_without_a_data_home(capsys):
     assert cli.main(["commands", "--json"]) == 0
 
 
-# resolve_dir: the old scorecard's vehicle lookup (path or name), moved here unchanged.
+# resolve_dir: the old scorecard's vehicle lookup (path or name), now under the data home.
 def test_resolve_dir_name_is_under_the_cars_folder(temp_home):
     assert home.resolve_dir("2014-honda-accord") == home.vehicles_dir(temp_home) / "2014-honda-accord"
 
@@ -229,7 +229,7 @@ def test_resolve_dir_keeps_subfolders(temp_home):
 
 
 def test_resolve_dir_uses_the_given_home(tmp_path):
-    assert home.resolve_dir("demo-car", tmp_path) == tmp_path / home.VEHICLES_DIR / "demo-car"
+    assert home.resolve_dir("demo-car", home=tmp_path) == tmp_path / home.VEHICLES_DIR / "demo-car"
 
 
 def test_resolve_dir_absolute_path_as_is(tmp_path):
