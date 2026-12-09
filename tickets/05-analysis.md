@@ -2,7 +2,7 @@ id: 5
 title: analysis/
 release: 0.1
 status: todo
-depends_on: 2
+depends_on: 2b, 4
 
 ## Scope
 - `analysis/`: lean, cat, converter gate, misfire, cooling, evap, charging, cold, trend, clear check, fix check,
@@ -22,3 +22,5 @@ Old analysis tests pass unchanged except imports and paths.
 - So as planned, slice 5 either waits on 4 and 6 (and 6 already waits on 5: a cycle), or the shared helpers move to a
   neutral home first (`scan_data` loading to a shared module, `resolve_dir` to `home.py`, log helpers to an analysis
   helper). Decide before starting.
+
+- Exit also: nothing in `analysis/` imports `purchase/` (architect 2026-12-08).
