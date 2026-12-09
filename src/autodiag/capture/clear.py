@@ -52,7 +52,7 @@ def run(e, confirmed, vehicle_dir):
         try:
             saved = scan_mod.scan(s, vehicle_dir, taken_by="clear")
         except scan_mod.ScanStopped as st:  # saved with what it read; Ctrl-C is not caught (no clear, exit 130)
-            raise guard.clear_scan_stopped(scan_mod.error_text(st.cause), str(st.paths[0]), st.not_read) from st
+            raise guard.clear_scan_stopped(st.cause, str(st.paths[0]), st.not_read) from st
         if saved:  # saved either way (a capture); cleared only when its codes were read
             rec = sd.load_scan(saved[1])
             raw = rec.get("raw_dtc") or {}

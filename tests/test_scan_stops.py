@@ -399,6 +399,32 @@ def test_clear_refuses_when_its_scan_stopped(tmp_path, no_sleep, at):
     assert js.stem in cm.value.fix and nr and f"({', '.join(nr)} not read)" in cm.value.cause
 
 
+@pytest.mark.parametrize("kind", ["bug", "refused"])
+def test_clear_refusal_fix_follows_what_stopped_its_scan(tmp_path, no_sleep, monkeypatch, kind):
+    """A bug or a guard refusal isn't fixed by reseating the adapter: the refusal says what is."""
+    from autodiag.adapter import guard
+
+    real_cmd = session.Elm.cmd
+
+    def broken(self, c, wait=5.0):
+        if c == "0101":
+            raise ValueError("decode bug") if kind == "bug" else guard.Refused("not on the list", "Do the other thing.")
+        return real_cmd(self, c, wait)
+
+    monkeypatch.setattr(session.Elm, "cmd", broken)
+    s = clear_car("never", KeyboardInterrupt)
+    with pytest.raises(GuardRefusal) as cm, contextlib.redirect_stdout(io.StringIO()):
+        clear.run(session.Elm(s, "fake", 38400), True, tmp_path)
+    assert cm.value.error == "clear_scan_stopped" and cm.value.exit_code == 5 and "04" not in s.written
+    (md,) = (tmp_path / "scans").glob("scan_*.md")
+    assert md.name in cm.value.fix and "adapter is seated" not in cm.value.fix
+    if kind == "bug":
+        assert "(ValueError: decode bug)" in cm.value.cause
+        assert "This is a bug. Rerun with AUTODIAG_DEBUG=1" in cm.value.fix
+    else:
+        assert "(not on the list)" in cm.value.cause and cm.value.fix.endswith("Do the other thing.")
+
+
 def test_clear_refuses_a_stop_after_everything_was_read_without_claiming_unread_data(tmp_path, no_sleep, monkeypatch):
     def stopped_last(e, vdir, taken_by=None):
         raise scan_mod.ScanStopped(OSError("device gone"), (tmp_path / "scan_x.md", tmp_path / "scan_x.json"), [], "x")

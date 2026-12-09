@@ -28,7 +28,7 @@ import string
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from autodiag.contract import GuardRefusal
+from autodiag.contract import GuardRefusal, UserError
 
 # ------------------------------------------------------------------------------------------- generic OBD-II
 # OBD requests: hex only, first byte a read-only service (SAE J1979): 01 current data, 02 freeze frame,
@@ -565,10 +565,12 @@ def clear_codes_known(undecoded: list[str] | None, unanswered: list[str] | None,
     )
 
 
-def clear_scan_stopped(why: str, scan: str, not_read: list[str]) -> GuardRefusal:
+def clear_scan_stopped(cause: BaseException, scan: str, not_read: list[str]) -> GuardRefusal:
     """The refusal when the scan clear saves before 04 stopped at any request, before or after its trouble codes:
-    nothing was cleared. The partial scan is saved. not_read: its sections not read ([]: a stop after every section
-    was read, at the last adapter command)."""
+    nothing was cleared. The partial scan is saved. cause: the error that stopped it, which picks the fix (an adapter
+    error: check the adapter; a UserError: its own fix; anything else: a bug). not_read: its sections not read ([]: a
+    stop after every section was read, at the last adapter command)."""
+    why = str(cause) or type(cause).__name__
     if not_read:
         what = (
             f"before it read everything ({', '.join(not_read)} not read), so there is no full record of what a clear "
@@ -576,10 +578,17 @@ def clear_scan_stopped(why: str, scan: str, not_read: list[str]) -> GuardRefusal
         )
     else:
         what = "after it read everything, at its last adapter command, so the adapter may not answer the clear either"
+    if isinstance(cause, OSError):
+        fix = "Check the adapter is seated, key on and engine off, then retry."
+    elif isinstance(cause, UserError):
+        fix = cause.fix
+    else:
+        why = f"{type(cause).__name__}: {why}"
+        fix = "This is a bug. Rerun with AUTODIAG_DEBUG=1 for the full traceback and file an issue."
     return GuardRefusal(
         "clear_scan_stopped",
         f"The scan taken before clearing stopped ({why}) {what}. Nothing was cleared.",
-        f"What it read is saved ({scan}). Check the adapter is seated, key on and engine off, then retry.",
+        f"What it read is saved ({scan}). {fix}",
     )
 
 
