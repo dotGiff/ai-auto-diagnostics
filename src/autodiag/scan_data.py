@@ -68,17 +68,20 @@ Schema (SCHEMA = 1). Bump it on any change a reader must know about; add fields 
                 sent with headers on (modes 01, 02, 06 and 09, e.g. "010C", "020C00", "0601", "090A"), in the
                 order sent, and the reply lines as received. The trouble-code reads stay in raw_dtc. Everything below
                 is decoded from these lines (autodiag.obd_values), so an older scan can be decoded again later.
+  raw_unparsed  [line] (optional; converted records only): lines under the .md's raw replies heading that don't
+                parse as "<request>: [reply lines]", kept as text so nothing read is dropped
   supported     {"01" | "06" | "09": {ECU: [id hex]}}  (with raw_replies) the PIDs, MIDs and info types each ECU
                 lists as supported, e.g. {"01": {"PCM": ["01", "03", "04", ...]}}. A mode no ECU answered is absent
   values        [row]  (with raw_replies) one per ECU per mode 01 / 06 / 09 request it answered, in request order:
                   request "010C", mode "01", id "0C", ecu, name, raw [message hex] (the ECU's messages, mode
                   byte first), decoded bool, value float | str | null, units str | null, parts {field: {"value",
                   "units"}} (only when the value has several fields: readiness monitors, IUPR counters, O2 sensor
-                  voltage and trim...; value/units are then the first field's). decoded false = no decoder yet, a
+                  voltage and trim...; value/units are then the first field's; also a lone field that isn't the PID's
+                  first, e.g. only "idle" of 01 7F's run times). decoded false = no decoder yet, a
                   refusal (name "Other reply (not decoded)") or a short message: value null, the raw kept
   flags         [{"flag": "iupr_low", "ecu", "text"}]  (with raw_replies) plain hints for a buyer
                 (obd_values.flags): never a verdict
-  taken_by     "clear" (optional; absent = taken by `autodiag scan`): the command that took the scan. `autodiag clear`
+  taken_by      "clear" (optional; absent = taken by `autodiag scan`): the command that took the scan. `autodiag clear`
                 saves one right before it clears codes, so what it erased stays on record.
   module_codes  (optional; only on `obd_tool scan --modules`, absent otherwise; capture/module_codes.py). Other modules'
                 codes by UDS 19 02 <mask>, kept apart from `codes`/`ecus` (engine Mode 03/07/0A):
@@ -602,7 +605,7 @@ def set_status(rec, status):
         rec["readiness"][k] = "complete" if done else "incomplete"
 
 
-def _qty(value):
+def qty(value):
     """Decoded value -> {"value", "units"}: a j1979.Value -> float + unit text, else str (None stays)."""
     if value is None:
         return {"value": None, "units": None}
@@ -614,7 +617,7 @@ def _qty(value):
 
 
 def set_pid(rec, name, value):
-    rec["pids"][name] = _qty(value)
+    rec["pids"][name] = qty(value)
 
 
 def set_freeze(rec, dtc=None, name=None, value=None):
@@ -622,7 +625,7 @@ def set_freeze(rec, dtc=None, name=None, value=None):
         m = re.search(r"\b[PCBU][0-9A-F]{4}\b", str(dtc[0] if isinstance(dtc, (tuple, list)) and dtc else dtc))
         rec["freeze_frame"]["dtc"] = m.group(0) if m else None
     else:
-        rec["freeze_frame"]["pids"][name] = _qty(value)
+        rec["freeze_frame"]["pids"][name] = qty(value)
 
 
 def mode06_uas(data):
@@ -715,6 +718,7 @@ M6_RE = re.compile(
     r"(?:\s+\[MID (?P<mid>[0-9A-F]{2}) TID (?P<tid>[0-9A-F]{2})\])?"
     r"(?P<flag>\s+(?:<-- FAIL|\(not run\)))?\s*$"
 )
+ONOFF = {"True": 1.0, "False": 0.0}  # how a Mode 06 on/off test's value and limits print in the .md
 DTC_LINE = re.compile(r"(Stored \(confirmed\)|Pending|Permanent)\s+(.*)$")
 DTC_LABEL_MODE = {"Stored (confirmed)": "03", "Pending": "07", "Permanent": "0A"}
 UNDECODED = "couldn't decode"  # obd_tool prints this instead of "none" when dtc_undecoded
@@ -835,6 +839,10 @@ def from_markdown(text, name=None):
             mm = M6_RE.match("val=" + rest)
             if not mm:
                 continue
+            try:  # an on/off test prints True / False; the live record keeps it as 1.0 / 0.0
+                v, lo, hi = (ONOFF[t] if t in ONOFF else float(t) for t in mm.group("v", "lo", "hi"))
+            except ValueError:  # any other value that isn't a number: not a row
+                continue
             mid_name, tid_desc = prefix[2:40].strip(), prefix[41:].strip()
             mid = int(mm.group("mid"), 16) if mm.group("mid") else _mid_from_name(mid_name)
             tid = int(mm.group("tid"), 16) if mm.group("tid") else _tid_from_desc(tid_desc)
@@ -845,19 +853,24 @@ def from_markdown(text, name=None):
                 mid_name,
                 tid,
                 tid_name,
-                float(mm.group("v")),
-                float(mm.group("lo")),
-                float(mm.group("hi")),
+                v,
+                lo,
+                hi,
                 units=mm.group("vu").strip() or None,
             )
         elif section == "replies":
             mm = re.match(r"([0-9A-F]{2,8}):\s*(\[.*\])\s*$", s)
             rec.setdefault("raw_replies", {})
+            lines = None
             if mm:
                 try:
-                    rec["raw_replies"][mm.group(1)] = list(ast.literal_eval(mm.group(2)))
+                    lines = list(ast.literal_eval(mm.group(2)))
                 except (ValueError, SyntaxError):
                     pass
+            if lines is None:  # a line that doesn't parse: kept as text, never dropped
+                rec.setdefault("raw_unparsed", []).append(s)
+            else:
+                rec["raw_replies"][mm.group(1)] = lines
         elif section == "raw":
             mm = re.match(r"(03|07|0A):\s*(\[.*\])\s*$", s)
             if mm:

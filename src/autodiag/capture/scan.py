@@ -9,7 +9,8 @@ supported (odometer, engine run time, fuel type, OBD standard, ECU names, monito
 saved raw with the scan and decoded by autodiag.obd_values where a decoder exists; the rest show as raw only, never
 dropped. A value the car doesn't support says "not supported". Low monitor run counts for the car's age get a plain
 flag (a hint that codes or memory were cleared recently, not a verdict). Progress prints per section, since a full
-read takes longer on a real car. Sections not read are listed as not read (unknown), never as none.
+read takes longer on a real car. Sections not read are listed as not read (unknown), never as none. Ctrl-C while
+every value is being read saves the scan with what was read (all_values not read), then stops.
 
 The ECUs that answer 0100 (headers on) are the roster: a stored or pending code read counts as read only when
 every ECU on it answered with a code list. Values come from the engine ECU's answer.
@@ -86,10 +87,10 @@ class Recorder:
         return list(self.replies[c])
 
 
-def read_mode09(e, rd=None):
+def read_mode09(e, rd):
     """VIN (0902), calibration ID (0904) and CVN (0906), read with headers on so every protocol's frames can be
-    told apart: (vin or None, {hdr: [str]}, {hdr: [str]}). rd: a Recorder to send them through."""
-    rd = rd or e
+    told apart: (vin or None, {hdr: [str]}, {hdr: [str]}). e: the session (headers on and off); rd: the Recorder
+    the requests go through."""
     e.cmd("ATH1")
     try:
         vin = vin_text(rd.cmd("0902", wait=5))
@@ -280,6 +281,7 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
     say("\n## Readiness monitors & live snapshot")
 
     at = ["readiness"]  # the section being read; None once all of them were read
+    stopped = False  # Ctrl-C during the read of every value: raised again once the scan is saved
 
     def decoded_sections():
         e.cmd("ATH1")
@@ -344,7 +346,7 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
                         rec, mid, mid_name, test.tid, test.desc, test.value, test.min, test.max, uas=test.uas
                     )
                     st, idx = row["status"], row["index"]
-                except (TypeError, ValueError):  # value not a number (an on/off test): keep it in the .md only
+                except (TypeError, ValueError):  # a value that isn't a number: keep it in the .md only
                     st, idx = m6_status(test), None
                 flag = {"FAIL": "   <-- FAIL", "NOT RUN": "   (not run)"}.get(st, "")
                 say(
@@ -370,6 +372,14 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
     else:
         try:
             decoded_sections()
+        except KeyboardInterrupt:
+            if at[0] != "all_values":
+                raise
+            stopped = True  # Ctrl-C while reading every value: save what was read, then stop
+            say(
+                "couldn't read: stopped (Ctrl-C) while reading every supported value. What was read is saved; "
+                "the codes above still stand."
+            )
         except Exception as ex:  # noqa: BLE001  (never lose the engine codes already read)
             say(
                 f"couldn't read: the read stopped ({ex or type(ex).__name__}). Sections from here on were "
@@ -385,7 +395,7 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
     for m, ln in raw.items():
         say(f"  {m}: {ln}")
     rec["raw_replies"] = rd.replies  # what was read, even when a read stopped: never dropped
-    obd_values.derive(rec)
+    sd.finish(rec)  # derived fields, the decoded values among them (obd_values.derive)
     lines = obd_values.markdown(rec)
     cut = lines.index(obd_values.RAW_HEADING)
     for line in lines[:cut]:
@@ -394,7 +404,9 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
     print("(Raw replies to every request are in the saved scan.)")
     # both twins or neither: a lone .md or .json of an earlier scan moves both to the next free name
     path, jpath = home.write_new_twins(
-        out_dir / f"scan_{stamp}.md", {".md": "\n".join(report) + "\n", ".json": sd.dumps(sd.finish(rec))}
+        out_dir / f"scan_{stamp}.md", {".md": "\n".join(report) + "\n", ".json": sd.dumps(rec)}
     )
     print(f"\nSaved {path}\nSaved {jpath}")
+    if stopped:
+        raise KeyboardInterrupt
     return path, jpath

@@ -11,12 +11,14 @@ without the car, when a decoder is added or fixed:
 
 A row: {"request": "010C", "mode": "01", "id": "0C", "ecu": "PCM", "name": "Engine speed",
 "raw": ["41 0C 0A 8A"] (the ECU's messages, as hex), "decoded": bool, "value": float | str | None,
-"units": str | None, and "parts": {name: {"value", "units"}} when the value has more than one field}. A reply
+"units": str | None, and "parts": {name: {"value", "units"}} when the value has more than one field, or one
+field that isn't the PID's first}. A reply
 nothing here can decode yet (a PID with no decoder, a refusal, a short message) is still a row: decoded false,
 value null, its raw bytes kept.
 
-Formulas are written from SAE J1979 (Mode 01 PIDs, Mode 09 info types, the IUPR layouts). PIDs whose layout is not
-written down here yet stay raw-only rows; NOT_DECODED_NOTE says so in the scan.
+Formulas are written from SAE J1979 (Mode 01 PIDs, Mode 09 info types, the IUPR layouts). PIDs the scan and the
+logger already decode take their formula from autodiag.j1979. PIDs whose layout is not written down here yet stay
+raw-only rows; NOT_DECODED_NOTE says so in the scan.
 """
 
 from __future__ import annotations
@@ -25,19 +27,22 @@ import re
 
 from autodiag.j1979 import (
     FUEL_STATUS,
+    PIDS,
+    SCAN_PIDS,
     Value,
     dtc_code,
+    kpa,
     monitor_tests,
+    percent,
     readiness,
     supported_bits,
+    temp,
+    trim,
+    u16,
 )
-from autodiag.scan_data import MID_NAMES, _qty, ecu_messages, ecu_name, header_kind, m6_status
+from autodiag.scan_data import MID_NAMES, ecu_messages, ecu_name, header_kind, m6_status, qty
 
 MODES = {"01": 0x41, "06": 0x46, "09": 0x49}  # the modes `values` decodes, and their positive reply byte
-
-
-def u16(a, b):
-    return (a << 8) | b
 
 
 def s16(a, b):
@@ -46,18 +51,6 @@ def s16(a, b):
 
 
 # ----------------------------------------------------------------------------------- Mode 01 field decoders
-def pct(d):
-    return Value(d[0] * 100.0 / 255.0, "percent")
-
-
-def temp(d):
-    return Value(d[0] - 40, "degree_Celsius")
-
-
-def trim(x):
-    return Value((x - 128) * 100.0 / 128.0, "percent")
-
-
 def count(n):
     return Value(n, "count")
 
@@ -66,39 +59,70 @@ def torque_pct(x):
     return Value(x - 125, "percent")
 
 
-O2_LOCATIONS = [f"B{b}S{s}" for b in (1, 2) for s in (1, 2, 3, 4)]  # PID 13 layout: 2 banks of 4 sensors
+def b1(i, fn):
+    """Field: the one-byte decoder fn applied to data byte i."""
+    return lambda d: fn([d[i]])
 
 
-def o2_present_2(d):
-    return " ".join(n for i, n in enumerate(O2_LOCATIONS) if d[0] >> i & 1) or "none"
+def w(i, scale, units, offset=0):
+    """Field: data bytes i and i+1 as an unsigned 16-bit count, times scale, plus offset."""
+    return lambda d: Value(round(u16(d[i], d[i + 1]) * scale + offset, 6), units)
 
 
-def o2_present_4(d):
-    names = [f"B{b}S{s}" for b in (1, 2, 3, 4) for s in (1, 2)]  # PID 1D layout: 4 banks of 2 sensors
-    return " ".join(n for i, n in enumerate(names) if d[0] >> i & 1) or "none"
+def sw(i, scale, units):
+    """Field: data bytes i and i+1 as a signed 16-bit count, times scale."""
+    return lambda d: Value(round(s16(d[i], d[i + 1]) * scale, 6), units)
+
+
+class Reported(dict):
+    """gated's fields. partial: the layout's first field isn't reported, so a lone field keeps its name in the row."""
+
+    partial = False
+
+
+def gated(*fields, other=0):
+    """A PID whose byte A says which fields the ECU reports (bit set = field present). fields: (bit, name, decoder
+    of the whole data). other: bits J1979 defines for fields not decoded here. A bit outside both is a layout this
+    table doesn't know, so the reply stays raw only (ValueError)."""
+    known = other
+    for bit, _, _ in fields:
+        known |= 1 << bit
+
+    def dec(d):
+        if d[0] & ~known:
+            raise ValueError(f"support bits {d[0]:02X} not in this layout")
+        out = Reported((name, fn(d)) for bit, name, fn in fields if d[0] >> bit & 1)
+        out.partial = fields[0][1] not in out
+        return out or "no fields reported"
+
+    return dec
+
+
+# Oxygen sensor locations, bit 0 first. PID 13 layout: 2 banks of 4 sensors. PID 1D layout: 4 banks of 2 sensors.
+# PIDs 14-1B, 24-2B and 34-3B name their sensor by the layout the ECU supports (1D when it lists 1D).
+O2_LOCATIONS_13 = [f"B{b}S{s}" for b in (1, 2) for s in (1, 2, 3, 4)]
+O2_LOCATIONS_1D = [f"B{b}S{s}" for b in (1, 2, 3, 4) for s in (1, 2)]
+O2_PIDS = {p for base in (0x14, 0x24, 0x34) for p in range(base, base + 8)}
+
+
+def o2_present(names):
+    return lambda d: " ".join(n for i, n in enumerate(names) if d[0] >> i & 1) or "none"
 
 
 def o2_narrow(d):
     # A: voltage (0.005 V a bit); B: short term fuel trim for this sensor, FF = sensor not used in trim
-    return {"voltage": Value(d[0] / 200, "volt"), "short_term_fuel_trim": None if d[1] == 0xFF else trim(d[1])}
+    return {"voltage": Value(d[0] / 200, "volt"), "short_term_fuel_trim": None if d[1] == 0xFF else trim([d[1]])}
 
 
 def o2_wide_v(d):
-    return {
-        "equivalence_ratio": Value(u16(d[0], d[1]) * 2 / 65536, "ratio"),
-        "voltage": Value(u16(d[2], d[3]) * 8 / 65536, "volt"),
-    }
+    return {"equivalence_ratio": w(0, 2 / 65536, "ratio")(d), "voltage": w(2, 8 / 65536, "volt")(d)}
 
 
 def o2_wide_ma(d):
     return {
-        "equivalence_ratio": Value(u16(d[0], d[1]) * 2 / 65536, "ratio"),
+        "equivalence_ratio": w(0, 2 / 65536, "ratio")(d),
         "current": Value(u16(d[2], d[3]) / 256 - 128, "milliampere"),
     }
-
-
-def cat_temp(d):
-    return Value(round(u16(d[0], d[1]) / 10 - 40, 1), "degree_Celsius")
 
 
 def fuel_system(d):
@@ -133,7 +157,23 @@ OBD_STANDARDS = {
     11: "JOBD and OBD-II",
     12: "JOBD and EOBD",
     13: "JOBD, EOBD and OBD-II",
+    17: "Engine manufacturer diagnostics (EMD)",
+    18: "Engine manufacturer diagnostics enhanced (EMD+)",
+    19: "Heavy duty OBD, child or partial (HD OBD-C)",
+    20: "Heavy duty OBD (HD OBD)",
+    21: "World wide harmonized OBD (WWH OBD)",
+    23: "Heavy duty Euro OBD stage I without NOx control (HD EOBD-I)",
+    24: "Heavy duty Euro OBD stage I with NOx control (HD EOBD-I N)",
+    25: "Heavy duty Euro OBD stage II without NOx control (HD EOBD-II)",
+    26: "Heavy duty Euro OBD stage II with NOx control (HD EOBD-II N)",
+    28: "Brazil OBD phase 1 (OBDBr-1)",
+    29: "Brazil OBD phase 2 (OBDBr-2)",
+    30: "Korean OBD (KOBD)",
+    31: "India OBD I (IOBD I)",
+    32: "India OBD II (IOBD II)",
+    33: "Heavy duty Euro OBD (HD EOBD-IV)",
 }
+OBD_STANDARDS.update({n: f"reserved ({n:02X})" for n in (14, 15, 16, 22, 27)})
 
 FUEL_TYPES = [
     "Not available",
@@ -162,6 +202,12 @@ FUEL_TYPES = [
     "Bifuel running diesel",
 ]
 
+EMISSION_REQUIREMENTS = {  # 01 5F
+    0x0E: "Heavy duty vehicles (EURO IV) B1",
+    0x0F: "Heavy duty vehicles (EURO V) B2",
+    0x10: "Heavy duty vehicles (EURO EEV) C",
+}
+
 
 def enum(table):
     def dec(d):
@@ -181,26 +227,25 @@ def monitors_since_clear(d):
     return out
 
 
-def monitors_this_drive(d):
+def monitors_this_drive(d, compression=None):
     """01 41: same layout as 01 01 bytes B-D, read as "enabled this drive cycle" and "not complete this drive
-    cycle". Byte A is reserved."""
-    r = readiness([0] + list(d[1:4]))
+    cycle". Byte A is reserved. The ignition type (spark or compression) is defined in 01 01 byte B bit 3, so
+    compression comes from that ECU's 01 01 reply; None (no 01 01 saved) falls back to the same bit here."""
+    b = d[1] if compression is None else (d[1] & ~0x08) | (0x08 if compression else 0)
+    r = readiness([0, b, d[2], d[3]])
     done = sum(r.monitors.values())
     out = {"summary": f"{done} of {len(r.monitors)} enabled monitors complete this drive"}
     out.update({k: "complete" if ok else "incomplete" for k, ok in r.monitors.items()})
     return out
 
 
-def run_time(d):
-    """01 7F: A = which of the three totals the ECU supports (bit 0 total, bit 1 idle, bit 2 with PTO), then three
-    4-byte counts of seconds."""
-    names = ["total", "idle", "pto"]
-    out = {}
-    for i, n in enumerate(names):
-        if i == 0 or d[0] >> i & 1:
-            b = d[1 + 4 * i : 5 + 4 * i]
-            out[n] = Value(int.from_bytes(bytes(b), "big"), "second")
-    return out
+# 01 7F: byte A says which totals are reported (bit 0 total, bit 1 idle, bit 2 with PTO), then three 4-byte counts
+run_time = gated(
+    *[
+        (i, n, lambda d, i=i: Value(int.from_bytes(bytes(d[1 + 4 * i : 5 + 4 * i]), "big"), "second"))
+        for i, n in enumerate(["total", "idle", "pto"])
+    ]
+)
 
 
 def max_values(d):
@@ -216,103 +261,308 @@ def bitmap_text(base):
     return lambda d: " ".join(f"{p:02X}" for p in sorted(supported_bits(base, d))) or "none"
 
 
-def _one(name, n, fn):
-    return (name, n, fn)
+def nte(what):
+    """01 7D / 7E: not-to-exceed control area status, one bit each."""
+    bits = [
+        "inside the control area",
+        "outside the control area",
+        "inside the manufacturer-specific carve-out area",
+        f"NTE deficiency for {what} active",
+    ]
+    return lambda d: ", ".join(t for i, t in enumerate(bits) if d[0] >> i & 1) or "none"
+
+
+# Units for the logger's Mode 01 formulas (autodiag.j1979.PIDS), which return plain numbers.
+LOGGER_UNITS = {
+    0x0E: "degree",
+    0x0F: "degree_Celsius",
+    0x11: "percent",
+    0x1F: "second",
+    0x2E: "percent",
+    0x2F: "percent",
+    0x32: "pascal",
+    0x33: "kilopascal",
+    0x3C: "degree_Celsius",
+    0x44: "ratio",
+    0x53: "kilopascal",
+    0x54: "pascal",
+}
+
+
+def shared(pid, like=None):
+    """The formula autodiag.j1979 already has for pid: the scan snapshot's (SCAN_PIDS), else the logger's (PIDS)
+    with its units. like: another PID with the same formula (catalyst temperatures 3D-3F use 3C's)."""
+    for p, dec in SCAN_PIDS.values():
+        if p == pid:
+            return dec
+    fn, units = PIDS[like or pid][2], LOGGER_UNITS[like or pid]
+    return lambda d: Value(fn(d), units)
+
+
+def two_banks(names):
+    return lambda d: {names[0]: trim([d[0]]), names[1]: trim([d[1]])}
+
+
+def pct_fields(*names):
+    return [(i, n, b1(1 + i, percent)) for i, n in enumerate(names)]
 
 
 # pid -> (name, data bytes, decoder). A decoder gets exactly that many bytes and returns a Value, a str, or a dict
-# of named fields (the first field is the row's value).
+# of named fields (the first field is the row's value). {loc} in a name is the oxygen sensor's location.
 MODE01 = {
-    0x01: _one("Monitor status since codes cleared", 4, monitors_since_clear),
-    0x02: _one("Freeze frame trouble code", 2, lambda d: dtc_code(d[0], d[1])),
-    0x03: _one("Fuel system status", 2, fuel_system),
-    0x04: _one("Calculated engine load", 1, pct),
-    0x05: _one("Engine coolant temperature", 1, temp),
-    0x06: _one("Short term fuel trim, bank 1", 1, lambda d: trim(d[0])),
-    0x07: _one("Long term fuel trim, bank 1", 1, lambda d: trim(d[0])),
-    0x08: _one("Short term fuel trim, bank 2", 1, lambda d: trim(d[0])),
-    0x09: _one("Long term fuel trim, bank 2", 1, lambda d: trim(d[0])),
-    0x0A: _one("Fuel pressure (gauge)", 1, lambda d: Value(d[0] * 3, "kilopascal")),
-    0x0B: _one("Intake manifold absolute pressure", 1, lambda d: Value(d[0], "kilopascal")),
-    0x0C: _one("Engine speed", 2, lambda d: Value(u16(*d) / 4, "revolutions_per_minute")),
-    0x0D: _one("Vehicle speed", 1, lambda d: Value(d[0], "kilometer_per_hour")),
-    0x0E: _one("Timing advance", 1, lambda d: Value(d[0] / 2 - 64, "degree")),
-    0x0F: _one("Intake air temperature", 1, temp),
-    0x10: _one("Mass air flow rate", 2, lambda d: Value(u16(*d) / 100, "gps")),
-    0x11: _one("Throttle position", 1, pct),
-    0x12: _one("Commanded secondary air status", 1, enum(SECONDARY_AIR)),
-    0x13: _one("Oxygen sensors present (2 banks)", 1, o2_present_2),
-    0x1C: _one("OBD standard", 1, enum(OBD_STANDARDS)),
-    0x1D: _one("Oxygen sensors present (4 banks)", 1, o2_present_4),
-    0x1E: _one("Auxiliary input status", 1, lambda d: "PTO active" if d[0] & 1 else "PTO not active"),
-    0x1F: _one("Run time since engine start", 2, lambda d: Value(u16(*d), "second")),
-    0x21: _one("Distance traveled with MIL on", 2, lambda d: Value(u16(*d), "kilometer")),
-    0x22: _one("Fuel rail pressure (relative to manifold vacuum)", 2, lambda d: Value(u16(*d) * 0.079, "kilopascal")),
-    0x23: _one("Fuel rail gauge pressure", 2, lambda d: Value(u16(*d) * 10, "kilopascal")),
-    0x2C: _one("Commanded EGR", 1, pct),
-    0x2D: _one("EGR error", 1, lambda d: trim(d[0])),
-    0x2E: _one("Commanded evaporative purge", 1, pct),
-    0x2F: _one("Fuel tank level", 1, pct),
-    0x30: _one("Warm-ups since codes cleared", 1, lambda d: count(d[0])),
-    0x31: _one("Distance traveled since codes cleared", 2, lambda d: Value(u16(*d), "kilometer")),
-    0x32: _one("Evap system vapor pressure", 2, lambda d: Value(s16(*d) / 4, "pascal")),
-    0x33: _one("Absolute barometric pressure", 1, lambda d: Value(d[0], "kilopascal")),
-    0x41: _one("Monitor status this drive cycle", 4, monitors_this_drive),
-    0x42: _one("Control module voltage", 2, lambda d: Value(u16(*d) / 1000, "volt")),
-    0x43: _one("Absolute load value", 2, lambda d: Value(u16(*d) * 100.0 / 255.0, "percent")),
-    0x44: _one("Commanded air-fuel equivalence ratio", 2, lambda d: Value(u16(*d) * 2 / 65536, "ratio")),
-    0x45: _one("Relative throttle position", 1, pct),
-    0x46: _one("Ambient air temperature", 1, temp),
-    0x47: _one("Absolute throttle position B", 1, pct),
-    0x48: _one("Absolute throttle position C", 1, pct),
-    0x49: _one("Accelerator pedal position D", 1, pct),
-    0x4A: _one("Accelerator pedal position E", 1, pct),
-    0x4B: _one("Accelerator pedal position F", 1, pct),
-    0x4C: _one("Commanded throttle actuator", 1, pct),
-    0x4D: _one("Time run with MIL on", 2, lambda d: Value(u16(*d), "minute")),
-    0x4E: _one("Time since codes cleared", 2, lambda d: Value(u16(*d), "minute")),
-    0x4F: _one("Maximum values (ratio, O2 voltage, O2 current, intake pressure)", 4, max_values),
-    0x50: _one("Maximum air flow rate", 4, lambda d: Value(d[0] * 10, "gps")),
-    0x51: _one("Fuel type", 1, enum(FUEL_TYPES)),
-    0x52: _one("Ethanol fuel", 1, pct),
-    0x53: _one("Absolute evap system vapor pressure", 2, lambda d: Value(u16(*d) / 200, "kilopascal")),
-    0x54: _one("Evap system vapor pressure (wide range)", 2, lambda d: Value(s16(*d), "pascal")),
-    0x55: _one(
-        "Short term secondary O2 trim, banks 1 and 3", 2, lambda d: {"bank_1": trim(d[0]), "bank_3": trim(d[1])}
-    ),
-    0x56: _one("Long term secondary O2 trim, banks 1 and 3", 2, lambda d: {"bank_1": trim(d[0]), "bank_3": trim(d[1])}),
-    0x57: _one(
-        "Short term secondary O2 trim, banks 2 and 4", 2, lambda d: {"bank_2": trim(d[0]), "bank_4": trim(d[1])}
-    ),
-    0x58: _one("Long term secondary O2 trim, banks 2 and 4", 2, lambda d: {"bank_2": trim(d[0]), "bank_4": trim(d[1])}),
-    0x59: _one("Fuel rail absolute pressure", 2, lambda d: Value(u16(*d) * 10, "kilopascal")),
-    0x5A: _one("Relative accelerator pedal position", 1, pct),
-    0x5B: _one("Hybrid battery pack remaining life", 1, pct),
-    0x5C: _one("Engine oil temperature", 1, temp),
-    0x5D: _one("Fuel injection timing", 2, lambda d: Value(u16(*d) / 128 - 210, "degree")),
-    0x5E: _one("Engine fuel rate", 2, lambda d: Value(u16(*d) / 20, "liter / hour")),
-    0x61: _one("Driver's demand engine torque", 1, lambda d: torque_pct(d[0])),
-    0x62: _one("Actual engine torque", 1, lambda d: torque_pct(d[0])),
-    0x63: _one("Engine reference torque", 2, lambda d: Value(u16(*d), "newton_meter")),
-    0x64: _one(
+    0x01: ("Monitor status since codes cleared", 4, monitors_since_clear),
+    0x02: ("Freeze frame trouble code", 2, lambda d: dtc_code(d[0], d[1])),
+    0x03: ("Fuel system status", 2, fuel_system),
+    0x04: ("Calculated engine load", 1, shared(0x04)),
+    0x05: ("Engine coolant temperature", 1, shared(0x05)),
+    0x06: ("Short term fuel trim, bank 1", 1, shared(0x06)),
+    0x07: ("Long term fuel trim, bank 1", 1, shared(0x07)),
+    0x08: ("Short term fuel trim, bank 2", 1, shared(0x08)),
+    0x09: ("Long term fuel trim, bank 2", 1, shared(0x09)),
+    0x0A: ("Fuel pressure (gauge)", 1, lambda d: Value(d[0] * 3, "kilopascal")),
+    0x0B: ("Intake manifold absolute pressure", 1, shared(0x0B)),
+    0x0C: ("Engine speed", 2, shared(0x0C)),
+    0x0D: ("Vehicle speed", 1, shared(0x0D)),
+    0x0E: ("Timing advance", 1, shared(0x0E)),
+    0x0F: ("Intake air temperature", 1, shared(0x0F)),
+    0x10: ("Mass air flow rate", 2, shared(0x10)),
+    0x11: ("Throttle position", 1, shared(0x11)),
+    0x12: ("Commanded secondary air status", 1, enum(SECONDARY_AIR)),
+    0x13: ("Oxygen sensors present (2 banks)", 1, o2_present(O2_LOCATIONS_13)),
+    0x1C: ("OBD standard", 1, enum(OBD_STANDARDS)),
+    0x1D: ("Oxygen sensors present (4 banks)", 1, o2_present(O2_LOCATIONS_1D)),
+    0x1E: ("Auxiliary input status", 1, lambda d: "PTO active" if d[0] & 1 else "PTO not active"),
+    0x1F: ("Run time since engine start", 2, shared(0x1F)),
+    0x21: ("Distance traveled with MIL on", 2, shared(0x21)),
+    0x22: ("Fuel rail pressure (relative to manifold vacuum)", 2, lambda d: Value(u16(*d) * 0.079, "kilopascal")),
+    0x23: ("Fuel rail gauge pressure", 2, lambda d: Value(u16(*d) * 10, "kilopascal")),
+    0x2C: ("Commanded EGR", 1, percent),
+    0x2D: ("EGR error", 1, trim),
+    0x2E: ("Commanded evaporative purge", 1, shared(0x2E)),
+    0x2F: ("Fuel tank level", 1, shared(0x2F)),
+    0x30: ("Warm-ups since codes cleared", 1, shared(0x30)),
+    0x31: ("Distance traveled since codes cleared", 2, shared(0x31)),
+    0x32: ("Evap system vapor pressure", 2, shared(0x32)),
+    0x33: ("Absolute barometric pressure", 1, shared(0x33)),
+    0x41: ("Monitor status this drive cycle", 4, monitors_this_drive),
+    0x42: ("Control module voltage", 2, shared(0x42)),
+    0x43: ("Absolute load value", 2, lambda d: Value(u16(*d) * 100.0 / 255.0, "percent")),
+    0x44: ("Commanded air-fuel equivalence ratio", 2, shared(0x44)),
+    0x45: ("Relative throttle position", 1, percent),
+    0x46: ("Ambient air temperature", 1, temp),
+    0x47: ("Absolute throttle position B", 1, percent),
+    0x48: ("Absolute throttle position C", 1, percent),
+    0x49: ("Accelerator pedal position D", 1, percent),
+    0x4A: ("Accelerator pedal position E", 1, percent),
+    0x4B: ("Accelerator pedal position F", 1, percent),
+    0x4C: ("Commanded throttle actuator", 1, percent),
+    0x4D: ("Time run with MIL on", 2, shared(0x4D)),
+    0x4E: ("Time since codes cleared", 2, shared(0x4E)),
+    0x4F: ("Maximum values (ratio, O2 voltage, O2 current, intake pressure)", 4, max_values),
+    0x50: ("Maximum air flow rate", 4, lambda d: Value(d[0] * 10, "gps")),
+    0x51: ("Fuel type", 1, enum(FUEL_TYPES)),
+    0x52: ("Ethanol fuel", 1, percent),
+    0x53: ("Absolute evap system vapor pressure", 2, shared(0x53)),
+    0x54: ("Evap system vapor pressure (wide range)", 2, shared(0x54)),
+    0x55: ("Short term secondary O2 trim, banks 1 and 3", 2, two_banks(["bank_1", "bank_3"])),
+    0x56: ("Long term secondary O2 trim, banks 1 and 3", 2, two_banks(["bank_1", "bank_3"])),
+    0x57: ("Short term secondary O2 trim, banks 2 and 4", 2, two_banks(["bank_2", "bank_4"])),
+    0x58: ("Long term secondary O2 trim, banks 2 and 4", 2, two_banks(["bank_2", "bank_4"])),
+    0x59: ("Fuel rail absolute pressure", 2, lambda d: Value(u16(*d) * 10, "kilopascal")),
+    0x5A: ("Relative accelerator pedal position", 1, percent),
+    0x5B: ("Hybrid battery pack remaining life", 1, percent),
+    0x5C: ("Engine oil temperature", 1, temp),
+    0x5D: ("Fuel injection timing", 2, lambda d: Value(u16(*d) / 128 - 210, "degree")),
+    0x5E: ("Engine fuel rate", 2, lambda d: Value(u16(*d) / 20, "liter / hour")),
+    0x5F: ("Emission requirements the vehicle is designed to", 1, enum(EMISSION_REQUIREMENTS)),
+    0x61: ("Driver's demand engine torque", 1, lambda d: torque_pct(d[0])),
+    0x62: ("Actual engine torque", 1, lambda d: torque_pct(d[0])),
+    0x63: ("Engine reference torque", 2, lambda d: Value(u16(*d), "newton_meter")),
+    0x64: (
         "Engine torque data (idle, points 1 to 4)",
         5,
         lambda d: {
             k: torque_pct(x) for k, x in zip(["idle", "point_1", "point_2", "point_3", "point_4"], d, strict=True)
         },
     ),
-    0x7F: _one("Engine run time", 13, run_time),
-    0x8E: _one("Engine friction torque", 1, lambda d: torque_pct(d[0])),
-    0xA6: _one("Odometer", 4, lambda d: Value(int.from_bytes(bytes(d), "big") / 10, "kilometer")),
+    0x65: (
+        "Auxiliary inputs and outputs",
+        2,
+        gated(
+            (0, "power_take_off", lambda d: "active" if d[1] & 1 else "not active"),
+            (1, "automatic_transmission", lambda d: "drive" if d[1] & 2 else "park or neutral"),
+            (2, "manual_transmission", lambda d: "in gear" if d[1] & 4 else "neutral or clutch in"),
+            (3, "glow_plug_lamp", lambda d: "on" if d[1] & 8 else "off"),
+        ),
+    ),
+    0x66: (
+        "Mass air flow sensors",
+        5,
+        gated((0, "sensor_a", w(1, 1 / 32, "gps")), (1, "sensor_b", w(3, 1 / 32, "gps"))),
+    ),
+    0x67: ("Engine coolant temperature sensors", 3, gated((0, "sensor_1", b1(1, temp)), (1, "sensor_2", b1(2, temp)))),
+    0x68: (
+        "Intake air temperature sensors",
+        7,
+        gated(*[(i, f"bank_{i // 3 + 1}_sensor_{i % 3 + 1}", b1(1 + i, temp)) for i in range(6)]),
+    ),
+    0x69: (
+        "Commanded EGR and EGR error",
+        7,
+        gated(
+            (0, "commanded_egr_a", b1(1, percent)),
+            (1, "actual_egr_a", b1(2, percent)),
+            (2, "egr_a_error", b1(3, trim)),
+            (3, "commanded_egr_b", b1(4, percent)),
+            (4, "actual_egr_b", b1(5, percent)),
+            (5, "egr_b_error", b1(6, trim)),
+        ),
+    ),
+    0x6A: (
+        "Commanded diesel intake air flow and relative intake air flow position",
+        5,
+        gated(*pct_fields("commanded_a", "relative_position_a", "commanded_b", "relative_position_b")),
+    ),
+    0x6B: (
+        "Exhaust gas recirculation temperature",
+        5,
+        gated(*[(i, f"bank_{i // 2 + 1}_sensor_{i % 2 + 1}", b1(1 + i, temp)) for i in range(4)]),
+    ),
+    0x6C: (
+        "Commanded throttle actuator and relative throttle position",
+        5,
+        gated(*pct_fields("commanded_a", "relative_position_a", "commanded_b", "relative_position_b")),
+    ),
+    0x6D: (
+        "Fuel pressure control system",
+        11,
+        gated(
+            (0, "commanded_rail_pressure_a", w(1, 10, "kilopascal")),
+            (1, "rail_pressure_a", w(3, 10, "kilopascal")),
+            (2, "rail_temperature_a", b1(5, temp)),
+            (3, "commanded_rail_pressure_b", w(6, 10, "kilopascal")),
+            (4, "rail_pressure_b", w(8, 10, "kilopascal")),
+            (5, "rail_temperature_b", b1(10, temp)),
+        ),
+    ),
+    0x6E: (
+        "Injection pressure control system",
+        9,
+        gated(
+            *[
+                (i, n, w(1 + 2 * i, 10, "kilopascal"))
+                for i, n in enumerate(["commanded_a", "actual_a", "commanded_b", "actual_b"])
+            ]
+        ),
+    ),
+    0x6F: (
+        "Turbocharger compressor inlet pressure",
+        3,
+        gated((0, "sensor_a", b1(1, kpa)), (1, "sensor_b", b1(2, kpa))),
+    ),
+    0x70: (
+        "Boost pressure control",
+        10,
+        gated(
+            *[
+                (i, n, w(1 + 2 * i, 0.03125, "kilopascal"))
+                for i, n in enumerate(["commanded_a", "sensor_a", "commanded_b", "sensor_b"])
+            ],
+            other=0x30,  # bits 4 and 5: the control status in byte J, not decoded here
+        ),
+    ),
+    0x71: (
+        "Variable geometry turbo control",
+        6,
+        gated(*pct_fields("commanded_a", "position_a", "commanded_b", "position_b"), other=0x30),  # status in F
+    ),
+    0x72: ("Wastegate control", 5, gated(*pct_fields("commanded_a", "position_a", "commanded_b", "position_b"))),
+    0x73: (
+        "Exhaust pressure",
+        5,
+        gated((0, "bank_1", w(1, 0.01, "kilopascal")), (1, "bank_2", w(3, 0.01, "kilopascal"))),
+    ),
+    0x74: (
+        "Turbocharger speed",
+        5,
+        gated((0, "turbo_a", w(1, 10, "revolutions_per_minute")), (1, "turbo_b", w(3, 10, "revolutions_per_minute"))),
+    ),
+    0x77: (
+        "Charge air cooler temperature",
+        5,
+        gated(*[(i, f"bank_{i // 2 + 1}_sensor_{i % 2 + 1}", b1(1 + i, temp)) for i in range(4)]),
+    ),
+    0x7C: (
+        "Diesel particulate filter temperature",
+        9,
+        gated(
+            *[
+                (i, n, w(1 + 2 * i, 0.1, "degree_Celsius", -40))
+                for i, n in enumerate(["bank_1_inlet", "bank_1_outlet", "bank_2_inlet", "bank_2_outlet"])
+            ]
+        ),
+    ),
+    0x7D: ("NOx NTE control area status", 1, nte("NOx")),
+    0x7E: ("PM NTE control area status", 1, nte("PM")),
+    0x7F: ("Engine run time", 13, run_time),
+    0x84: ("Manifold surface temperature", 1, temp),
+    0x87: (
+        "Intake manifold absolute pressure sensors",
+        5,
+        gated((0, "sensor_a", w(1, 1 / 32, "kilopascal")), (1, "sensor_b", w(3, 1 / 32, "kilopascal"))),
+    ),
+    0x8D: ("Throttle position G", 1, percent),
+    0x8E: ("Engine friction torque", 1, lambda d: torque_pct(d[0])),
+    0x9D: (
+        "Engine and vehicle fuel rate",
+        4,
+        lambda d: {"engine": w(0, 0.02, "gps")(d), "vehicle": w(2, 0.02, "gps")(d)},
+    ),
+    0x9E: ("Engine exhaust flow rate", 2, w(0, 0.2, "kilogram / hour")),
+    0xA2: ("Cylinder fuel rate", 2, w(0, 1 / 32, "milligram / stroke")),
+    0xA4: (
+        "Transmission actual gear",
+        4,
+        gated((1, "gear", lambda d: d[1] >> 4), (1, "gear_ratio", w(2, 0.001, "ratio"))),
+    ),
+    0xA5: ("Commanded diesel exhaust fluid dosing", 4, gated((0, "dosing", lambda d: Value(d[1] / 2, "percent")))),
+    0xA6: ("Odometer", 4, lambda d: Value(int.from_bytes(bytes(d), "big") / 10, "kilometer")),
 }
-for _i, _loc in enumerate(O2_LOCATIONS):
-    MODE01[0x14 + _i] = _one(f"Oxygen sensor {_loc} voltage", 2, o2_narrow)
-    MODE01[0x24 + _i] = _one(f"Oxygen sensor {_loc} wide range (voltage)", 4, o2_wide_v)
-    MODE01[0x34 + _i] = _one(f"Oxygen sensor {_loc} wide range (current)", 4, o2_wide_ma)
+for _i in range(8):
+    MODE01[0x14 + _i] = ("Oxygen sensor {loc} voltage", 2, o2_narrow)
+    MODE01[0x24 + _i] = ("Oxygen sensor {loc} wide range (voltage)", 4, o2_wide_v)
+    MODE01[0x34 + _i] = ("Oxygen sensor {loc} wide range (current)", 4, o2_wide_ma)
 for _i, _loc in enumerate(["B1S1", "B2S1", "B1S2", "B2S2"]):
-    MODE01[0x3C + _i] = _one(f"Catalyst temperature {_loc}", 2, cat_temp)
+    MODE01[0x3C + _i] = (f"Catalyst temperature {_loc}", 2, shared(0x3C + _i, like=0x3C))
+for _bank, _pid in ((1, 0x75), (2, 0x76)):  # turbocharger A, B
+    MODE01[_pid] = (
+        f"Turbocharger {'AB'[_bank - 1]} temperature",
+        7,
+        gated(
+            (0, "compressor_inlet", b1(1, temp)),
+            (1, "compressor_outlet", b1(2, temp)),
+            (2, "turbine_inlet", w(3, 0.1, "degree_Celsius", -40)),
+            (3, "turbine_outlet", w(5, 0.1, "degree_Celsius", -40)),
+        ),
+    )
+for _bank, _pid in ((1, 0x78), (2, 0x79)):
+    MODE01[_pid] = (
+        f"Exhaust gas temperature, bank {_bank}",
+        9,
+        gated(*[(i, f"sensor_{i + 1}", w(1 + 2 * i, 0.1, "degree_Celsius", -40)) for i in range(4)]),
+    )
+for _bank, _pid in ((1, 0x7A), (2, 0x7B)):
+    MODE01[_pid] = (
+        f"Diesel particulate filter, bank {_bank}",
+        7,
+        gated(
+            (0, "delta_pressure", sw(1, 0.01, "kilopascal")),
+            (1, "inlet_pressure", w(3, 0.01, "kilopascal")),
+            (2, "outlet_pressure", w(5, 0.01, "kilopascal")),
+        ),
+    )
 for _base in range(0, 0x100, 0x20):
-    MODE01[_base] = _one(f"PIDs supported {_base + 1:02X}-{_base + 0x20:02X}", 4, bitmap_text(_base))
+    MODE01[_base] = (f"PIDs supported {_base + 1:02X}-{_base + 0x20:02X}", 4, bitmap_text(_base))
 MODE01 = dict(sorted(MODE01.items()))
 
 
@@ -388,21 +638,24 @@ MODE09 = {
     0x09: ("ECU name message count", None, lambda b: count(b[0])),
     0x0A: ("ECU name", 20, lambda rs: ecu_name_text(rs[0])),
     0x0B: ("Monitor run counts (IUPR, compression)", None, iupr(IUPR_COMPRESSION)),
+    0x0D: ("Engine serial number", None, ascii_text),  # ASCII, read as one block (padding dropped)
+    0x0F: ("Exhaust regulation or type approval number", None, ascii_text),
 }
 COUNT_TYPES = {0x01, 0x03, 0x05, 0x07, 0x09}  # one byte, the number of messages the next info type takes (non-CAN)
 
 
 def mode09_body(hdr, msgs, it):
     """The data an ECU sent for info type `it`, after 49 <it>: CAN, one message 49 it NN data (NN, the item count,
-    is dropped); non-CAN, one message per 4 bytes, 49 it <seq> d d d d, joined in seq order. Bitmaps and the
-    message counts carry no NN on CAN."""
+    is dropped); non-CAN, one message per 4 bytes, 49 it <seq> d d d d, joined in seq order (a seq sent twice
+    counts once, the last copy). Bitmaps and the message counts carry no NN on CAN."""
     mine = [p for p in msgs if len(p) >= 3 and p[0] == 0x49 and p[1] == it]
     if not mine:
         return None
     if header_kind(hdr) == "noncan":
         if it % 0x20 == 0 or it in COUNT_TYPES:
             return mine[-1][3:] if it % 0x20 == 0 else mine[-1][2:]
-        return [b for p in sorted(mine, key=lambda p: p[2]) for b in p[3:]]
+        by_seq = {p[2]: p for p in mine}
+        return [b for seq in sorted(by_seq) for b in by_seq[seq][3:]]
     p = mine[-1]
     return p[2:] if it % 0x20 == 0 or it in COUNT_TYPES else p[3:]
 
@@ -435,43 +688,59 @@ def _row(request, mode, pid, hdr, name, msgs, decoded=None):
     if decoded is None:
         return row
     if isinstance(decoded, dict):
-        parts = {k: _qty(v) for k, v in decoded.items()}
+        parts = {k: qty(v) for k, v in decoded.items()}
         first = next(iter(parts.values()), {"value": None, "units": None})
         row.update(value=first["value"], units=first["units"])
-        if len(parts) > 1:
+        if len(parts) > 1 or getattr(decoded, "partial", False):
             row["parts"] = parts
     else:
-        row.update(_qty(decoded))
+        row.update(qty(decoded))
     return row
 
 
-def _decode01(pid, data):
-    name, n, fn = MODE01.get(pid, (f"PID {pid:02X}", None, None))
+def name_of(mode, id_, o2_layout_1d=False):
+    """The row name for one request: the table's name, else a plain one ("PID 83"). o2_layout_1d: the ECU lists
+    PID 1D, so its oxygen sensor PIDs follow the 4-bank layout."""
+    if mode == "01":
+        name = MODE01.get(id_, (f"PID {id_:02X}",))[0]
+        if id_ in O2_PIDS:
+            name = name.format(loc=(O2_LOCATIONS_1D if o2_layout_1d else O2_LOCATIONS_13)[(id_ & 0x0F) - 4])
+        return name
+    if id_ % 0x20 == 0:
+        what = {"06": "MIDs", "09": "Info types"}[mode]
+        return f"{what} supported {id_ + 1:02X}-{id_ + 0x20:02X}"
+    if mode == "09":
+        return MODE09.get(id_, (f"Info type {id_:02X}",))[0]
+    return MID_NAMES.get(id_, f"MID {id_:02X}")
+
+
+def _decode01(pid, data, compression=None):
+    """Decoded value of one Mode 01 reply's data, or None (no decoder, or short). compression: 01 41 only, the
+    ignition type from the same ECU's 01 01 (None when not saved)."""
+    _, n, fn = MODE01.get(pid, (None, None, None))
     if fn is None or len(data) < n:
-        return name, None
-    return name, fn(list(data[:n]))
+        return None
+    d = list(data[:n])
+    return monitors_this_drive(d, compression) if pid == 0x41 else fn(d)
 
 
 def _decode09(it, hdr, msgs):
-    name, size, fn = MODE09.get(it, (f"Info type {it:02X}", None, None))
-    if it % 0x20 == 0:
-        name, fn = f"Info types supported {it + 1:02X}-{it + 0x20:02X}", None
-        body = mode09_body(hdr, msgs, it)
-        return name, (bitmap_text(it)(body) if body is not None and len(body) >= 4 else None)
     body = mode09_body(hdr, msgs, it)
+    if it % 0x20 == 0:
+        return bitmap_text(it)(body) if body is not None and len(body) >= 4 else None
+    _, size, fn = MODE09.get(it, (None, None, None))
     if fn is None or not body:
-        return name, None
+        return None
     if size:
         rs = records(body, size)
-        return name, (fn(rs) if rs else None)
-    return name, fn(body)
+        return fn(rs) if rs else None
+    return fn(body)
 
 
 def _decode06(mid, msg):
     """One ECU's Mode 06 reply to one MID -> a summary string and one text part per test."""
     if mid % 0x20 == 0:
-        return f"MIDs supported {mid + 1:02X}-{mid + 0x20:02X}", bitmap_text(mid)(msg[2:6]) if len(msg) >= 6 else None
-    name = MID_NAMES.get(mid, f"MID {mid:02X}")
+        return bitmap_text(mid)(msg[2:6]) if len(msg) >= 6 else None
     d = msg[1:]
     tests = monitor_tests(d)
     parts, counts = {}, {}
@@ -490,16 +759,24 @@ def _decode06(mid, msg):
             parts[f"TID {tid:02X}"] = f"raw only: {_hex(d[n : n + 9])}"
             counts["raw only"] = counts.get("raw only", 0) + 1
     if not parts:
-        return name, None
+        return None
     summary = f"{len(parts)} test{'s' if len(parts) != 1 else ''}: " + ", ".join(f"{v} {k}" for k, v in counts.items())
-    return name, {"summary": summary, **parts}
+    return {"summary": summary, **parts}
 
 
 def values(raw):
     """[row] from {request: [reply lines]} (headers on): every ECU message to a mode 01, 06 or 09 request, decoded
     where a decoder exists, raw-only otherwise. Requests in their saved order, ECUs by header."""
+    raw = raw or {}
+    layout_1d = {e for e, ids in supported(raw).get("01", {}).items() if "1D" in ids}
+    compression = {  # the ignition type each ECU gives in 01 01 byte B bit 3 (for 01 41)
+        h: bool(p[3] & 0x08)
+        for h, ms in ecu_messages(raw.get("0101") or []).items()
+        for p in ms
+        if len(p) >= 4 and p[:2] == [0x41, 0x01]
+    }
     out = []
-    for request, lines in (raw or {}).items():
+    for request, lines in raw.items():
         m = REQUEST_RE.match(request or "")
         if not m:
             continue
@@ -508,15 +785,16 @@ def values(raw):
             mine = [p for p in msgs if len(p) >= 2 and p[0] == MODES[mode] and p[1] == pid]
             other = [p for p in msgs if p and p not in mine]
             if mine:
+                name = name_of(mode, pid, ecu_name(hdr) in layout_1d)
                 try:
                     if mode == "01":
-                        name, dec = _decode01(pid, mine[-1][2:])
+                        dec = _decode01(pid, mine[-1][2:], compression.get(hdr))
                     elif mode == "09":
-                        name, dec = _decode09(pid, hdr, mine)
+                        dec = _decode09(pid, hdr, mine)
                     else:
-                        name, dec = _decode06(pid, mine[-1])
-                except (IndexError, ValueError, TypeError):  # a malformed reply: keep it raw
-                    name, dec = f"{mode} {pid:02X}", None
+                        dec = _decode06(pid, mine[-1])
+                except (IndexError, ValueError, TypeError):  # a malformed reply or unknown layout: keep it raw
+                    dec = None
                 out.append(_row(request, mode, pid, hdr, name, mine, dec))
             if other:  # a refusal (7F) or anything unexpected: never dropped
                 out.append(_row(request, mode, pid, hdr, "Other reply (not decoded)", other))
@@ -593,21 +871,27 @@ def flags(rec):
     """Plain hints for a buyer, from the scan record alone. One rule so far:
 
     iupr_low: an ECU's ignition cycle counter (Mode 09 IUPR, 08 or 0B) is under IUPR_LOW_PER_YEAR for each year of
-    the car's age (model year from the VIN; counted as one year when the VIN gives no year, or the car is this
-    year's). The counters climb every time the car is started, and go back to zero when the ECU's memory is cleared
-    (battery off, a reflash, some code clears). A low count on an older car means that happened recently: codes or
-    memory recently cleared. It is a hint to ask about, never a verdict."""
+    the car's age (model year from the VIN; checked as one year old when the VIN gives no year). A car whose model
+    year is the scan's year or later is never flagged: it is too new for any count to be low. The counters climb
+    every time the car is started, and go back to zero when the ECU's memory is cleared (battery off, a reflash,
+    some code clears). A low count on an older car means that happened recently: codes or memory recently cleared.
+    It is a hint to ask about, never a verdict."""
     out = []
     year = int(rec["taken_at"][:4]) if re.match(r"\d{4}", (rec or {}).get("taken_at") or "") else None
-    my = model_year(rec.get("vin"), year)
-    age = max(1, year - my) if my and year else 1
+    my = model_year(rec.get("vin"), year) if year else None
+    if my and my >= year:
+        return out
+    age = year - my if my else 1
+    if my:
+        car = f"a {my} model year car (about {age} year{'s' if age != 1 else ''} old)"
+    else:
+        car = "a car of unknown age (no model year in the VIN, so checked as if one year old)"
     for r in rec.get("values") or []:
         if r["mode"] != "09" or r["id"] not in ("08", "0B") or not r.get("parts"):
             continue
         ign = (r["parts"].get("ignition_cycles") or {}).get("value")
         if not isinstance(ign, float) or ign >= IUPR_LOW_PER_YEAR * age:
             continue
-        car = f"a {my} model year car (about {age} year{'s' if age != 1 else ''} old)" if my else "a car of unknown age"
         out.append(
             {
                 "flag": "iupr_low",

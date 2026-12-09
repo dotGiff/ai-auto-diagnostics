@@ -307,19 +307,19 @@ def _uas_of(uid):
     return lambda d: uas(uid, d)
 
 
-def _temp(d):
+def temp(d):
     return Value(d[0] - 40, "degree_Celsius")
 
 
-def _trim(d):
+def trim(d):
     return Value((d[0] - 128) * 100.0 / 128.0, "percent")
 
 
-def _percent(d):
+def percent(d):
     return Value(d[0] * 100.0 / 255.0, "percent")
 
 
-def _kpa(d):
+def kpa(d):
     return Value(d[0], "kilopascal")
 
 
@@ -330,15 +330,15 @@ SCAN_PIDS = {
     "TIME_SINCE_DTC_CLEARED": (0x4E, _uas_of(0x34)),
     "RUN_TIME_MIL": (0x4D, _uas_of(0x34)),
     "DISTANCE_W_MIL": (0x21, _uas_of(0x25)),
-    "COOLANT_TEMP": (0x05, _temp),
+    "COOLANT_TEMP": (0x05, temp),
     "RPM": (0x0C, _uas_of(0x07)),
     "SPEED": (0x0D, _uas_of(0x09)),
-    "ENGINE_LOAD": (0x04, _percent),
-    "SHORT_FUEL_TRIM_1": (0x06, _trim),
-    "LONG_FUEL_TRIM_1": (0x07, _trim),
-    "SHORT_FUEL_TRIM_2": (0x08, _trim),
-    "LONG_FUEL_TRIM_2": (0x09, _trim),
-    "INTAKE_PRESSURE": (0x0B, _kpa),
+    "ENGINE_LOAD": (0x04, percent),
+    "SHORT_FUEL_TRIM_1": (0x06, trim),
+    "LONG_FUEL_TRIM_1": (0x07, trim),
+    "SHORT_FUEL_TRIM_2": (0x08, trim),
+    "LONG_FUEL_TRIM_2": (0x09, trim),
+    "INTAKE_PRESSURE": (0x0B, kpa),
     "MAF": (0x10, _uas_of(0x27)),
     "FUEL_STATUS": (0x03, fuel_status),
     "CONTROL_MODULE_VOLTAGE": (0x42, _uas_of(0x0B)),

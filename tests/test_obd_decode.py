@@ -37,7 +37,7 @@ def hexes(s):
 
 def qty(v):
     """A decoded value as the golden file stores it: (printed text, scan .json value, units)."""
-    q = sd._qty(v)
+    q = sd.qty(v)
     return str(v), q["value"], q["units"]
 
 
