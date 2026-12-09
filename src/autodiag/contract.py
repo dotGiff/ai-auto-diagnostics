@@ -15,7 +15,8 @@ from enum import IntEnum
 from typing import Any
 
 # Versions the `--json` envelope only. Bump when a key changes meaning or goes away; adding a key is not a bump.
-# Separate from the data format version (`.autodiag-format`); whether to tie the two together is still open.
+# Separate from the data format version (`.autodiag-format`): result shapes and files change at different times.
+# Bump on any removed or renamed key.
 JSON_FORMAT = 1
 
 # Keys every successful `--json` result carries, on top of the command's own `result_keys`.

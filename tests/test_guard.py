@@ -510,6 +510,9 @@ class TestClearPermit:
             (dict(volts=14.2), "clear_engine_running"),
             (dict(volts=float("nan")), "clear_engine_running"),
             (dict(rpm=float("nan")), "clear_engine_running"),
+            (dict(volts=0.0), "clear_bad_voltage"),
+            (dict(volts=7.0), "clear_bad_voltage"),
+            (dict(volts=8.99), "clear_bad_voltage"),
             (dict(volts=-0.1), "clear_bad_voltage"),
             (dict(volts=-12.4), "clear_bad_voltage"),
             (dict(volts=20.1), "clear_bad_voltage"),
@@ -522,6 +525,11 @@ class TestClearPermit:
             guard.clear_permit(**self.args(**kw))
         assert cm.value.error == error
         assert cm.value.exit_code == ExitCode.GUARD
+
+    @pytest.mark.parametrize("volts", [9.0, 12.6, 12.99])
+    def test_allowed_voltage_band(self, volts):
+        permit = guard.clear_permit(**self.args(volts=volts))
+        assert permit.volts == volts
 
 
 CAR_OFF = {"0100": ["41 00 BE 3F A8 13"], "ATRV": ["12.4V"], "010C": ["41 0C 00 00"], "04": ["44"]}
@@ -612,7 +620,7 @@ class TestClearCodes:
             e.clear_codes(True, lambda e: ("scan.md", "scan.json"), wait=0.2)
         assert cm.value.error == "clear_header_set" and s.written == []
 
-    @pytest.mark.parametrize("atrv", ["-1.0V", "25.3V", "124V"])
+    @pytest.mark.parametrize("atrv", ["-1.0V", "0.0V", "7.0V", "8.9V", "25.3V", "124V"])
     def test_out_of_range_voltage_reading_refuses(self, atrv):
         s, _, clear = self.run({**CAR_OFF, "ATRV": [atrv]})
         with pytest.raises(GuardRefusal) as cm:
