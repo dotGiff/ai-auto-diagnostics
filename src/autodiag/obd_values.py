@@ -881,8 +881,9 @@ def flags(rec):
     iupr_low: an ECU's ignition cycle counter (Mode 09 IUPR, 08 or 0B) is under IUPR_LOW_PER_YEAR for each year of
     the car's age (model year from the VIN; checked as one year old when the VIN gives no year). A car whose model
     year is the scan's year or later is never flagged: it is too new for any count to be low. The counters climb
-    every time the car is started. A low count on an older car means the counters were reset recently: codes
-    cleared, battery disconnected or the computer reflashed. It is a hint to ask about, never a verdict."""
+    every time the car is started. A low count on an older car means the counters were reset: a reflash or a replaced
+    computer, or on cars that keep them in keep-alive memory a power loss (CARB 13 CCR 1968.2). Clearing codes does
+    not reset them. It is a hint to ask about, never a verdict."""
     out = []
     year = int(rec["taken_at"][:4]) if re.match(r"\d{4}", (rec or {}).get("taken_at") or "") else None
     my = model_year(rec.get("vin"), year) if year else None
@@ -905,7 +906,8 @@ def flags(rec):
                 "ecu": r["ecu"],
                 "text": (
                     f"{r['ecu']} monitor run counts are low for the car's age: {int(ign)} ignition cycles on {car}. "
-                    "The counters were reset recently: codes cleared, battery disconnected or the computer reflashed. "
+                    "The counters may have been reset: the engine computer reflashed or replaced, or on some cars a "
+                    "power loss. Clearing codes does not reset them. "
                     "A hint, not a verdict: ask why."
                 ),
             }

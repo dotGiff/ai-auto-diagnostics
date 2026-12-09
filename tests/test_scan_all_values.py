@@ -468,7 +468,10 @@ def test_model_year_position_7_picks_the_cycle():
     assert ov.model_year("1ABCDE*" + "X1" + "V" + "X123456", 2026) == 2027  # masked: falls back to the scan year
     text = ov.flags(iupr_rec(old, 3))[0]["text"]
     assert "3 ignition cycles on a 1997 model year car (about 29 years old)" in text
-    assert "The counters were reset recently: codes cleared, battery disconnected or the computer reflashed." in text
+    assert (
+        "The counters may have been reset: the engine computer reflashed or replaced, or on some cars a power loss. "
+        "Clearing codes does not reset them." in text
+    )
     assert text.endswith("A hint, not a verdict: ask why.")
 
 

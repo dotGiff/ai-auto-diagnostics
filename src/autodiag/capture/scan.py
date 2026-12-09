@@ -8,7 +8,7 @@ Mode 06 (on-board test results, CAN cars). Then every other Mode 01 PID and Mode
 supported (odometer, engine run time, fuel type, OBD standard, ECU names, monitor run counts...). Every OBD reply is
 saved raw with the scan and decoded by autodiag.obd_values where a decoder exists; the rest show as raw only, never
 dropped. A value the car doesn't support says "not supported". Low monitor run counts for the car's age get a plain
-flag (a hint that the counters were reset recently, not a verdict). Progress prints per section, since a full
+flag (a hint that the counters were reset, not a verdict). Progress prints per section, since a full
 read takes longer on a real car. Sections not read are listed as not read (unknown), never as none. Ctrl-C while
 every value is being read saves the scan with what was read (all_values not read), then stops.
 
