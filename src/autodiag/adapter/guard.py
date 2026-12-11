@@ -473,7 +473,8 @@ def link_blocked(cmd: str, profile: MakeProfile | None) -> str | None:
 # ------------------------------------------------------------------------------------------- clearing codes
 CLEAR_REQUEST = "04"
 RUNNING_V = 13.0  # at the OBD port: this or more means the engine (alternator) is running; clear refuses
-VOLTS_RANGE = (0.0, 20.0)  # a 12 V car's port reads inside this; outside it the reading is wrong, so clear refuses
+# Key on, engine off, a healthy 12 V car reads inside this; outside it clear refuses (design ADR 0005).
+VOLTS_RANGE = (9.0, 20.0)
 
 
 @dataclass(frozen=True)
@@ -503,9 +504,10 @@ def clear_permit(confirmed: bool, ecu_answered: bool, rpm: float | None, volts: 
     if volts < VOLTS_RANGE[0] or volts > VOLTS_RANGE[1]:  # NaN passes here and is refused just below
         raise GuardRefusal(
             "clear_bad_voltage",
-            f"The adapter read {volts:g} V at the port, which no 12 V car shows, so the engine-off check can't be "
-            "trusted.",
-            "Check the adapter is seated (ATRV should read about 12 V with the key on), then retry.",
+            f"The adapter read {volts:g} V at the port, outside {VOLTS_RANGE[0]:g} to {VOLTS_RANGE[1]:g} V: a bad "
+            "reading or a weak battery, so the engine-off check can't be trusted.",
+            "Check the adapter is seated and the battery is charged (ATRV should read about 12 V with the key on), "
+            "then retry.",
         )
     if rpm != 0 or not volts < RUNNING_V:  # `not <` so a NaN reading refuses too
         raise GuardRefusal(

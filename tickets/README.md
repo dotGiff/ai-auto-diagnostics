@@ -11,7 +11,10 @@ flowchart LR
   T2 --> T3[3] --> T4[4] --> T4b[4b] --> T4c[4c]
   T4c --> T6
   T4c --> T13[13 after 0.1]
-  T2 --> T5[5]
+  T2 --> T2b[2b]
+  T4 --> T2b
+  T2b --> T5[5]
+  T4 --> T5
   T2 --> T8[8]
   T2 --> T9b[9b]
   T2 --> T12[12]
@@ -40,7 +43,8 @@ flowchart LR
 | 4b | 4 |
 | 4c | 4b |
 | 4d | 4c |
-| 5 | 2 |
+| 2b | 2, 4 |
+| 5 | 2b, 4 |
 | 6 | 4, 4c, 5 |
 | 7 | 5, 6 |
 | 8 | 2 |
@@ -51,4 +55,5 @@ flowchart LR
 | 12 | 2 |
 | 13 (after 0.1) | 4c |
 
-Open: ticket 5's notes list imports from slices 4 and 6 in the old analysis code. Settle that before slice 5 starts.
+Ticket 5's notes list imports from slices 4 and 6 in the old analysis code. Ticket 2b settles the slice 6 half: the
+shared readers move to `home.py` and `readers.py`, so 5 no longer needs 6.

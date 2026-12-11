@@ -1,0 +1,147 @@
+"""Shared readers: the markdown scan parser and the drive log helpers that analysis and purchase both use. Stdlib only.
+
+Moved unchanged from the old repo's `tools/scorecard.py`, where analysis tools (cat, cold, lean, evap, trend,
+charging) imported them from the purchase scorecard. Here they sit next to `scan_data` and `cue`, so analysis never
+imports purchase and purchase can import analysis.
+
+    from autodiag.readers import PARTIAL, is_cruise, is_warm_idle, load_log, parse_scan
+    scan = parse_scan(path)                 # an older scan_*.md as a flat dict
+    cols, rows = load_log(path)             # an obd_log CSV, slow PIDs forward-filled
+    idle = [r for r in rows if is_warm_idle(r)]
+    cruise = [r for r in rows if is_cruise(r)]
+
+Vehicle lookup (`resolve_dir`) moved to `autodiag.home`, the only module that knows the data home's layout.
+"""
+
+from __future__ import annotations
+
+import csv
+import re
+from pathlib import Path
+
+KM_TO_MI = 0.621371
+
+PARTIAL = "(couldn't decode the rest: more may be missing)"  # a code list cut short (scan_data dtc_undecoded)
+
+
+# ----------------------------------------------------------------------------- scan parser
+def parse_scan(path):
+    """Parse an obd_tool scan_*.md. Missing sections come back empty/None."""
+    out = {
+        "vin": None,
+        "dtcs": {"stored": [], "pending": [], "permanent": []},
+        "dtcs_undecoded": [],
+        "mil": None,
+        "monitors": {},
+        "distance_km": None,
+        "warmups": None,
+        "minutes_since_clear": None,
+        "calid": None,
+        "cvn": None,
+        "mode06": [],
+        "date": None,
+    }
+    text = Path(path).read_text(encoding="utf-8", errors="replace")
+    m = re.search(r"scan_(\d{4}-\d{2}-\d{2})", str(path))
+    if m:
+        out["date"] = m.group(1)
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("VIN:"):
+            vin = s[4:].strip()
+            out["vin"] = vin if re.fullmatch(r"[A-HJ-NPR-Z0-9]{17}", vin) else (vin or None)
+        elif s.startswith("Calibration ID:"):
+            out["calid"] = s.split(":", 1)[1].strip() or None
+        elif s.startswith("CVN:"):
+            out["cvn"] = s.split(":", 1)[1].strip() or None
+        elif re.match(r"(Stored \(confirmed\)|Pending|Permanent)\s{2,}", s) or re.match(
+            r"(Stored \(confirmed\)|Pending|Permanent)\s+\S+:", s
+        ):
+            key = "stored" if s.startswith("Stored") else s.split()[0].lower()
+            out["dtcs"][key] += re.findall(r"\b[PBCU][0-9A-F]{4}\b", s)
+            if "couldn't decode" in s:  # obd_tool: reply arrived, codes unknown (never "none")
+                out["dtcs_undecoded"].append(key)
+        elif s.startswith("MIL"):
+            mm = re.search(r":\s*(ON|OFF)", s, re.I)
+            if mm:
+                out["mil"] = mm.group(1).upper() == "ON"
+        elif re.match(r"[A-Z_]+_MONITORING\s+\S", s):
+            name, st = s.split()[:2]
+            out["monitors"][name] = st.lower()
+        elif s.startswith("Distance traveled since codes cleared"):
+            mm = re.search(r"([\d.]+)\s*(kilometer|km|mile|mi)", s)
+            if mm:
+                v = float(mm.group(1))
+                out["distance_km"] = v if mm.group(2).startswith("k") else v / KM_TO_MI
+        elif s.startswith("Number of warm-ups since codes cleared"):
+            mm = re.search(r"([\d.]+)", s.split("cleared", 1)[1])
+            if mm:
+                out["warmups"] = float(mm.group(1))
+        elif s.lower().startswith("time since trouble codes cleared"):
+            mm = re.search(r"([\d.]+)\s*(minute|hour)?", s[len("time since trouble codes cleared") :])
+            if mm:
+                v = float(mm.group(1))
+                out["minutes_since_clear"] = v * 60 if mm.group(2) == "hour" else v
+        elif "val=" in s and line.startswith("  "):
+            left, right = s.split("val=", 1)
+            parts = re.split(r"\s{2,}", left.strip(), maxsplit=1)
+            name = parts[0].strip()
+            desc = parts[1].strip() if len(parts) > 1 else ""
+            fail = "<-- FAIL" in right
+            right = right.replace("<-- FAIL", "")
+            nums = re.findall(r"(?:^|\b(min|max)=)(-?[\d.]+(?:e-?\d+)?)\s*([^=]*?)(?=\s+(?:min|max)=|$)", right.strip())
+            rec = {"name": name, "desc": desc, "fail": fail, "val": None, "min": None, "max": None, "unit": ""}
+            for key, num, unit in nums:
+                try:
+                    f = float(num)
+                except ValueError:
+                    continue
+                if not key:
+                    rec["val"], rec["unit"] = f, unit.strip()
+                else:
+                    rec[key] = f
+            out["mode06"].append(rec)
+    return out
+
+
+# ----------------------------------------------------------------------------- log analysis
+def fnum(x):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def load_log(path):
+    """Read an obd_log CSV, forward-filling slow PIDs (read every ~4th row)."""
+    with open(path, newline="", encoding="utf-8") as f:
+        rdr = csv.DictReader(f)
+        cols = rdr.fieldnames or []
+        rows, last = [], {}
+        for r in rdr:
+            row = {}
+            for c in cols:
+                v = fnum(r.get(c))
+                if v is None:
+                    v = last.get(c)
+                else:
+                    last[c] = v
+                row[c] = v
+            rows.append(row)
+    return cols, rows
+
+
+def mph(r):
+    return r["speed_kph"] * KM_TO_MI if r.get("speed_kph") is not None else None
+
+
+def is_warm_idle(r):
+    """Warm idle: stopped (< 1 mph), under 1,000 RPM, coolant at least 80 °C. Rows must be forward-filled."""
+    m = mph(r)
+    return m is not None and m < 1 and (r.get("rpm") or 9e9) < 1000 and (r.get("coolant_C") or -99) >= 80
+
+
+def is_cruise(r):
+    """Cruise: 45 to 75 mph. Rows must be forward-filled (speed is a slow PID outside drive logs)."""
+    m = mph(r)
+    return m is not None and 45 <= m <= 75

@@ -1,0 +1,120 @@
+# Safety
+
+autodiag reads from a car. It does not write to it, with one exception: `autodiag clear --yes`, which clears
+trouble codes and only after the checks below pass. This file says what the tool sends, what it refuses, and the
+rules for the people and agents who use it.
+
+## Ground rules
+
+1. **Read-only by default.** OBD-II Modes 01, 02, 03, 05, 06, 07, 09 and 0A and informational `AT`/`ST` adapter
+   commands only. The one addition is a make profile's named enhanced reads (`autodiag module`, `autodiag scan
+   --modules`, the enhanced columns of `autodiag log`): read-only services, to the modules in the profile's table,
+   one identifier per request. Writes, actuator tests, session changes, security access and programming are never
+   sent. Clearing codes is its own command, run only when the owner asks for it in so many words, and never on a
+   car they don't own. A clear resets the readiness monitors and erases the car's code history: clear once, after
+   a repair, with the owner's approval.
+2. **Nobody operates the laptop while driving.** Start a log before driving and stop it after parking, or let a
+   passenger run it. Run the engine only outdoors or with ventilation. When spraying carb cleaner on a hot engine
+   (`autodiag leak-hunt`), use short bursts, away from exhaust manifolds and belts.
+3. **Verify the VIN** against the vehicle's `profile.md` every session. Take the odometer from the owner or the
+   dash when the car doesn't report it, and never guess it.
+
+## How the guard works
+
+`src/autodiag/adapter/session.py` is the only code that writes to the serial port. Every write is checked first
+by `src/autodiag/adapter/guard.py`, and a refused command is never sent. A refusal exits with code 5 and an
+`{error, cause, fix}` message.
+
+What generic OBD-II may send (`guard.blocked`):
+
+- OBD requests whose first byte is a read-only mode: 01 (current data), 02 (freeze frame), 03 (stored codes),
+  05 (O2 sensor tests, non-CAN), 06 (on-board test results), 07 (pending codes), 09 (vehicle info), 0A (permanent
+  codes).
+- Adapter commands that only report or set how replies are shown: `ATZ`, `ATWS`, `ATD`, `ATI`, `AT@1`, `ATDP`/`ATDPN`,
+  `ATRV`, `ATCS`, `ATIGN`, `ATKW`, `ATPPS`, `ATBD`, `ATE0/1`, `ATL0/1`, `ATS0/1`, `ATH0/1`, `ATCAF1`, `ATAT0-2`,
+  `ATST`, `ATSP`/`ATSPA`, `ATTP`/`ATTPA`, and the STN commands `STI`, `STDI`, `STSN`, `STMFR`, `STDICPO`.
+- Whitespace is stripped and the command upper-cased before the check, so a carriage return can't smuggle in a
+  second command.
+
+Everything else is refused, including:
+
+- Mode 04 (clear codes) outside `autodiag clear`, and Mode 08 (on-board actuator test).
+- Mode 22 (manufacturer data), even though it reads: only a make profile's named reads reach it.
+- UDS and KWP services that write, clear, actuate or unlock: 10 (session control), 11 (ECU reset), 14 (clear
+  diagnostic info), 27 (security access), 28 (communication control), 2C (define data ID), 2E (write data by ID),
+  2F and 30 (I/O control), 31 (routine control), 34 to 37 (download, upload, transfer), 3B (write data), 3D (write
+  memory), 85 (DTC setting control).
+- Adapter commands that could put an arbitrary frame on the bus or change the adapter: `ATSH` (a header turns a
+  read into a frame to any CAN ID), `ATCAF0` (formatting off), `STPX`/`STPXR` (send any message), `ATWM`, `ATSD`,
+  `ATPP`, `ATFC`, `ATCEA`, the bus monitors `ATMA`/`STM`, and baud changes `ATBRD`/`STSBR`. Any command not on the
+  list is refused.
+
+`autodiag raw` checks its whole batch before it opens the adapter: one refused command refuses the batch and
+nothing is sent.
+
+### Make profiles
+
+A make profile (`src/autodiag/makes/`) can name modules, identifiers and read services. It can never widen the
+core rules:
+
+- The services a profile may enable are fixed in `guard.ENABLEABLE`: 22 (one 2-byte identifier per request), 19 01
+  and 19 02 (codes by status mask) and 3E 00 (tester present). Each must have its exact length.
+- A profile that names a blocked service, a module ID outside the CAN diagnostic range (700 to 7F7 for requests),
+  or a bus-switch command other than `STP 33`, `STP 53` and `STPR` is refused when it loads, never half-loaded.
+- A module request goes only to a module in the profile's table, and a 22 read only for an identifier the profile
+  names for that module.
+- The module link may set `ATSH` and `ATCRA` only to IDs in the profile, and always puts the adapter back
+  (`ATCRA`, `ATTP`, `ATSH 7DF`, headers) when it finishes, on error or on Ctrl-C.
+- The enhanced logger addresses only the engine module on the default bus and never switches buses.
+
+Nothing in a make profile, `config.toml` or a command argument can widen these lists.
+
+## Clearing codes
+
+`autodiag clear` is the only command that writes to the car. It sends Mode 04 once, and only when every check
+passes, in this order:
+
+1. **The owner's yes.** Without `--yes` it refuses (`clear_not_confirmed`) before the port is opened. `--yes`
+   stands for the owner's yes in this session, and is never used on a car they don't own.
+2. **No module header set.** A session that still addresses one module is refused (`clear_header_set`).
+3. **Key on, engine off,** read by the session itself: the ECU must answer 0100 (`clear_no_ecu`), RPM and battery
+   voltage must be readable (`clear_unconfirmed_engine_off`), and the engine must be off: RPM 0 and port voltage
+   from 9.0 V to under 13.0 V. A reading outside 9.0 to 20 V means the measurement is wrong, so it refuses
+   (`clear_bad_voltage`); RPM above 0 or 13.0 V and up means the engine is running (`clear_engine_running`). A car
+   with under 9.0 V at the port can't be cleared until its battery is charged.
+4. **A fresh scan is saved first.** It reads stored, pending and permanent codes and freeze frame and saves a new
+   `scans/scan_<stamp>.md` and `.json`, marked as taken by clear, never replacing a file. If the scan can't be
+   saved, nothing is cleared (`clear_scan_not_saved`).
+5. **The codes in that scan were read.** Every ECU that answered 0100 must have answered the stored (03) and
+   pending (07) code reads, and every code reply must decode. Otherwise it refuses (`clear_codes_unknown`) and
+   keeps the scan as the record. No answer to Mode 0A is allowed: cars before about 2010 don't support it.
+6. **Key on, engine off again,** read right before 04, since the scan takes time.
+
+Then it sends 04 with headers on, reports each ECU's reply, and reads back stored, pending and permanent codes and
+the check-engine light. Permanent codes stay until the monitor that set them passes on a later drive.
+
+A clear erases stored and pending codes, freeze frame and readiness monitors. A buyer or inspector will see
+"monitors incomplete" until the car has been driven through its monitors.
+
+## The port lock
+
+One process owns the adapter at a time. Every session takes a lock file (`.adapter.lock` in the data home) before
+it opens the port and holds it until it closes; a second process gets `port_busy` (exit 3) instead of sharing the
+port. The serial port is also opened exclusive, which covers another program or another data home on macOS and
+Linux. The OS drops the lock when the process ends, so a crash never leaves it held.
+
+## Ctrl-C
+
+Ctrl-C stops the command and exits with code 130. The port is closed and the lock released on the way out. Files
+already written are kept. Ctrl-C while `autodiag scan` reads every supported value saves the scan with what was
+read, marks the rest not read, then stops. A module link that is interrupted still runs its restore steps before it
+stops. Clear does not catch Ctrl-C: stopped before 04 is sent, nothing is cleared.
+
+## Reporting a safety bug
+
+A safety bug is anything that lets the tool send the car something this file says it refuses, clear codes without
+the checks above, or leave the adapter pointed at one module. Report it privately through the repository's
+Security tab (Report a vulnerability) rather than a public issue. Include the command, the `--json` output, and the
+adapter (`autodiag probe`). Mask the VIN to its last 6 characters and leave out location, names and emails.
+
+Fixes to the guard land with a test first (see `CONTRIBUTING.md`).
