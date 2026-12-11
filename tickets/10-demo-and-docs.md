@@ -1,7 +1,7 @@
 id: 10
 title: Demo car and docs
 release: 0.1
-status: built, awaiting qa
+status: done (2026-12-11; qa passed after fixes; fresh macOS account run is a manual step for Scott)
 depends_on: 7, 9
 
 ## Scope
