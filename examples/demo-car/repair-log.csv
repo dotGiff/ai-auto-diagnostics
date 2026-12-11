@@ -1,0 +1,3 @@
+date,odometer,work_done,codes_before,codes_after,parts_cost,notes
+2026-08-20,63500,"[maint:oil] Oil change",,,45,""
+2026-10-13,64250,"Replaced cracked intake vacuum hose","P0171 P0174","",18,"codes not cleared; waiting to see if they come back"

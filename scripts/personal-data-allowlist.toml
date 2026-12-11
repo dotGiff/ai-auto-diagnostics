@@ -16,6 +16,7 @@ vins = [
   "3FAFAKE0XCR000000",
   "3FAFAKE0XCR123456",
   "3FAFAKE0XCR654321",
+  "9ZZFAKE0XGA100023",  # examples/demo-car (slice 10): made-up make, the README walk's car
 ]
 
 # Extra email patterns (fnmatch, case-insensitive). Built in: *@users.noreply.github.com, noreply@github.com, example.* and git@*.

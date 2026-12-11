@@ -1,0 +1,108 @@
+{
+ "schema": 1,
+ "source": "obd_tool",
+ "file": "scan_2026-10-12_1740",
+ "taken_at": "2026-10-12T17:40",
+ "battery_v": 12.5,
+ "protocol": "ISO 15765-4 (CAN 11/500)",
+ "vin": "9ZZFAKE0XGA100023",
+ "vin_last6": "100023",
+ "calibration": {
+  "calid": {},
+  "cvn": {}
+ },
+ "ecus": {
+  "PCM": {
+   "header": "7E8",
+   "stored": [
+    "P0171"
+   ],
+   "pending": [
+    "P0174"
+   ],
+   "permanent": [
+    "P0171"
+   ]
+  }
+ },
+ "codes": {
+  "stored": [
+   "P0171"
+  ],
+  "pending": [
+   "P0174"
+  ],
+  "permanent": [
+   "P0171"
+  ]
+ },
+ "mil": true,
+ "dtc_count": 1,
+ "ignition": "spark",
+ "readiness": {
+  "MISFIRE_MONITORING": "complete",
+  "FUEL_SYSTEM_MONITORING": "complete",
+  "COMPONENT_MONITORING": "complete",
+  "CATALYST_MONITORING": "complete",
+  "HEATED_CATALYST_MONITORING": "not_supported",
+  "EVAPORATIVE_SYSTEM_MONITORING": "incomplete",
+  "SECONDARY_AIR_SYSTEM_MONITORING": "not_supported",
+  "OXYGEN_SENSOR_MONITORING": "complete",
+  "OXYGEN_SENSOR_HEATER_MONITORING": "complete",
+  "EGR_VVT_SYSTEM_MONITORING": "complete"
+ },
+ "since_clear": {
+  "distance_km": 1319.662,
+  "warmups": 48,
+  "minutes": 2400.0
+ },
+ "mil_on": {
+  "distance_km": 0.0,
+  "minutes": 0.0
+ },
+ "pids": {},
+ "freeze_frame": {
+  "dtc": null,
+  "pids": {}
+ },
+ "mode06": [
+  {
+   "mid": 1,
+   "mid_name": "Oxygen Sensor Monitor Bank 1 - Sensor 1",
+   "tid": 1,
+   "tid_name": null,
+   "index": 0,
+   "value": 0.31,
+   "min": 0.2,
+   "max": 0.9,
+   "units": "V",
+   "status": "PASS"
+  },
+  {
+   "mid": 33,
+   "mid_name": "Catalyst Monitor Bank 1",
+   "tid": 128,
+   "tid_name": null,
+   "index": 0,
+   "value": 0.52,
+   "min": 0.0,
+   "max": 0.75,
+   "units": "ratio",
+   "status": "PASS"
+  },
+  {
+   "mid": 60,
+   "mid_name": "EVAP Monitor (0.020in)",
+   "tid": 128,
+   "tid_name": null,
+   "index": 0,
+   "value": 0.0,
+   "min": 0.0,
+   "max": 0.0,
+   "units": "",
+   "status": "NOT RUN"
+  }
+ ],
+ "raw_dtc": {},
+ "not_read": []
+}

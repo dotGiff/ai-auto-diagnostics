@@ -47,6 +47,17 @@ Car data is personal. The repo holds logic and config only; a user's cars live i
 Why it matters: a VIN identifies one car and, through it, its owner. Once a value is in a public commit it is in
 every clone, and rewriting history doesn't take it back.
 
+## The demo car and the README walk
+
+`examples/demo-car` is a made-up car for the README's "Try it on the demo car" walk. `examples/make_demo_car.py`
+writes it, and `examples/demo-car-file.md` is the car file `autodiag report` must make from it.
+`tests/test_demo_car.py` checks the folder matches the script and runs the README's walk block as written, so a
+change to the report, the data format or the README that breaks the walk fails CI.
+
+- To change the demo car, edit `examples/make_demo_car.py` and run `python examples/make_demo_car.py`.
+- When the car file changes on purpose, copy the new report over `examples/demo-car-file.md` and read the diff.
+- The demo car uses an invented make and model and an allow-listed fake VIN. Never base it on a real car.
+
 ## Adding a command
 
 One module per command. `src/autodiag/commands/<name>.py` defines `COMMAND = Command(...)` (`autodiag.contract`);
