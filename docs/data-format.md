@@ -26,6 +26,9 @@ like. It never goes inside a code checkout, and `autodiag init` refuses a folder
       repair-log.csv  maintenance.json  parts.json  fixes.json  scorecard.json  history.csv
       reports/car-file.md
   listings/            cars being considered for purchase
+    <name>/            one folder per car, created by `autodiag scorecard init <name>`
+      scorecard.json
+      listing/  scans/  logs/  reports/  inspection/
 ```
 
 `autodiag init` writes `.autodiag-format`, `config.toml`, `AGENTS.md` and `CLAUDE.md` and creates `vehicles/` and
@@ -62,6 +65,14 @@ commands find both.
 | `logs/<log stem>_capture_<HHMMSS>_<trigger>.json` | `autodiag log`, when a trigger fires during the log |
 | `logs/<date>_<HHMM>_leak_hunt.csv` | `autodiag leak-hunt` |
 | `photos/<name>.jpg` | `autodiag photo` (no EXIF, GPS, XMP or comments) |
+| `scorecard.json` | `autodiag scorecard`, `previsit` and `inspection` (the one file they update in place) |
+| `reports/<date>_purchase-report.html` | `autodiag scorecard render` |
+| `reports/<date>_offer-sheet.html` | `autodiag scorecard sheet` |
+| `reports/<date>_mechanic-handoff.html` and its `.txt` twin | `autodiag scorecard handoff` |
+| `inspection/<step>.jpg` | `autodiag inspection record --photo` (no EXIF, GPS, XMP or comments) |
+
+The purchase reports above are date-named, not timestamped, and follow the same rule: a second report on one day is
+`_2`, `_3`. Their `--out` writes exactly the path given.
 
 A log CSV has one row per sample: `t_s`, `wall`, then one column per PID the car reports (names in
 `capture/log.py`, `PIDS`), forward-filled between reads, then the make profile's enhanced columns with `--enhanced`.
@@ -114,6 +125,21 @@ schema 1 or the data format version: they are new, optional keys, and readers ig
   read)" on that line, never "none". A permanent (0A) read nobody answered is not listed: the .md says permanent
   codes are not supported (cars before about 2010).
 - `mil`: `true`, `false` or `null`, whether the check engine light was on.
+
+## Purchase scorecard
+
+A car you are looking at lives in `listings/<name>/`; the purchase commands take its name (they look in
+`listings/`, then `vehicles/`) or its folder. `scorecard.json` holds the car (`vehicle`: year, make, model, VIN,
+mileage), the `listing` (price, title status, the seller's claims), `checks` (one per standard check: `id`, `label`,
+`status` pending, pass, warn, fail or na, `value`, `detail`), the seller answers and history checklist from
+`previsit`, the photo walkthrough from `inspection`, `repairs` and the saved `grade`.
+
+A check the newest scan couldn't read is never "none found":
+- never decided: it stays `pending`, and its detail says what wasn't read (for the code checks, "Not read: ...
+  stopped before it read the ... codes").
+- decided by an earlier scan: it keeps that result and gets a `scan_note`: "<scan> couldn't read ...; kept previous
+  result". The mechanic handoff lists it to re-check, never as cleared.
+- the clear check's `not_judged` verdict (old counters, but the codes or monitors unread) is unknown the same way.
 
 ## config.toml
 

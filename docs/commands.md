@@ -22,6 +22,20 @@ Every command takes `--help` and `--json`. Text is the default output; `--json` 
 | 4 | data home or file format |
 | 5 | refused by the read-only guard |
 
+## `autodiag brief`
+
+What to bring for a hands-on test: tools, time, a helper and the safety steps.
+
+```
+autodiag brief <TEST>... [--json]
+```
+
+Arguments:
+
+- `what` (positional, required): test id(s), or `list`, or `check`.
+
+Result keys: `command`, `format`, `files`, `details`.
+
 ## `autodiag cat-temp`
 
 Check whether the two catalyst temps are one shared PCM value (read-only capture).
@@ -138,6 +152,22 @@ Arguments:
 
 Result keys: `command`, `format`, `files`, `commands`.
 
+## `autodiag compare`
+
+Rank two or more cars you are looking at by true cost: price plus the shop repairs found.
+
+```
+autodiag compare <car>... [--offer <CAR=PRICE>] [--out <out>] [--json]
+```
+
+Arguments:
+
+- `cars` (positional, required): two or more cars: names in the listings or vehicles folder.
+- `--offer` (option, optional): grade this car at your offer instead of its asking price (repeatable).
+- `--out` (option, optional): also write a phone-friendly HTML page here.
+
+Result keys: `command`, `format`, `files`, `comparison`.
+
 ## `autodiag cooling`
 
 Cooling-system verdict from a saved log: sensor, thermostat, fan, temperature under load.
@@ -239,6 +269,27 @@ Arguments:
 - `path` (positional, optional): folder to use (default: $AUTODIAG_HOME, else ~/autodiag).
 
 Result keys: `command`, `format`, `files`, `home`, `data_format`, `already_set_up`, `env_line`, `plugin_install`.
+
+## `autodiag inspection`
+
+Photo walkthrough at the car: the next photo to take, record each result, see what is still unchecked.
+
+```
+autodiag inspection <action> <car> [<step>] [--result <result>] [--reason <reason>] [--photo <photo>] [--by-eye] [--supersede <WHY>] [--json]
+```
+
+Arguments:
+
+- `action` (positional, required): plan: build or refresh the checklist. next: the next unanswered step. record <step>: save one step's result. status: every step. Choices: `plan`, `next`, `record`, `status`.
+- `car` (positional, required): the car: a name in the listings or vehicles folder, or its folder.
+- `step` (positional, optional): record: the step id (from `next` or `status`).
+- `--result` (option, optional). Choices: `pass`, `concern`, `fail`, `not-checked`.
+- `--reason` (option, optional): one line: what the photo shows, or why it couldn't be checked.
+- `--photo` (option, optional): the JPEG you looked at (convert HEIC/PNG first with `autodiag photo`).
+- `--by-eye` (option, optional): no photo: the buyer looked and said so.
+- `--supersede` (option, optional): replace a worse earlier answer for this step.
+
+Result keys: `command`, `format`, `files`, `action`, `car`, `summary`, `steps`, `next`.
 
 ## `autodiag leak-hunt`
 
@@ -390,6 +441,22 @@ Arguments:
 
 Result keys: `command`, `format`, `files`, `action`, `make`, `chosen_by`, `adapter_restored`, `details`.
 
+## `autodiag nhtsa`
+
+Public NHTSA data: decode a VIN, list recalls and complaints for a make, model and year.
+
+```
+autodiag nhtsa <action> <ARG>... [--top <top>] [--json]
+```
+
+Arguments:
+
+- `action` (positional, required): decode <VIN>, recalls <make> <model> <year>, complaints <make> <model> <year>. Choices: `decode`, `recalls`, `complaints`.
+- `args` (positional, required).
+- `--top` (option, optional): complaints: how many components to list (default 8). Default: `8`.
+
+Result keys: `command`, `format`, `files`, `action`, `details`.
+
 ## `autodiag parts`
 
 Parts lookups gated on the diagnosis: may you buy this part yet, and save a sourced lookup.
@@ -444,6 +511,36 @@ Arguments:
 
 Result keys: `command`, `format`, `files`, `port_setting`, `candidates`, `ports`.
 
+## `autodiag previsit`
+
+Before the visit: seller message, history-report checklist, and recording the seller's answers.
+
+```
+autodiag previsit <action> <car> [<text>...] [--from <origin>] [--quote <quote>] [--title <title>] [--accidents <accidents>] [--loss-record <loss_record>] [--cleared-days <cleared_days>] [--cleared <cleared>] [--mil <mil>] [--price <price>] [--issue <issue> <issue>] [--symptom <symptom>] [--price-repair] [--records <records>] [--odometer-ok <odometer_ok>] [--json]
+```
+
+Arguments:
+
+- `action` (positional, required): draft: seller message and history checklist. answer: record facts and re-grade. suggest <text>: suggest answer lines for a pasted reply. Choices: `draft`, `answer`, `suggest`.
+- `car` (positional, required): the car: a name in the listings or vehicles folder, or its folder.
+- `text` (positional, optional): suggest: the pasted reply (default: read from stdin).
+- `--from` (option, optional). Choices: `seller`, `report`.
+- `--quote` (option, optional): the seller's (or report's) own words for these facts.
+- `--title` (option, optional). Choices: `clean`, `salvage`, `rebuilt`, `flood`, `lemon`, `missing`, `lien`, `not-in-name`.
+- `--accidents` (option, optional). Choices: `none`, `minor`, `major`, `unknown`.
+- `--loss-record` (option, optional). Choices: `none`, `total-loss`, `flood`, `theft`.
+- `--cleared-days` (option, optional): days since the codes were cleared, by their account.
+- `--cleared` (option, optional). Choices: `never`, `unknown`.
+- `--mil` (option, optional). Choices: `on`, `off`.
+- `--price` (option, optional): the seller's asking or will-accept price (--from seller).
+- `--issue` (option, optional).
+- `--symptom` (option, optional): the seller's description (recorded only, never matched).
+- `--price-repair` (option, optional): with --issue <id> yes: add that issue's repair.
+- `--records` (option, optional). Choices: `yes`, `no`, `partial`.
+- `--odometer-ok` (option, optional). Choices: `yes`, `no`, `tmu`.
+
+Result keys: `command`, `format`, `files`, `action`, `car`, `grade`, `checks`, `previsit`.
+
 ## `autodiag probe`
 
 Check the OBD adapter answers: firmware, device and battery voltage. Reads nothing from the car.
@@ -490,6 +587,43 @@ Arguments:
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
 Result keys: `command`, `format`, `files`, `scan`.
+
+## `autodiag scorecard`
+
+Used-car purchase scorecard: create, fill from a scan, record checks, grade, report, offer sheet.
+
+```
+autodiag scorecard <action> <car> [<ARG>...] [--year <year>] [--make <make>] [--model <model>] [--trim <trim>] [--engine <engine>] [--transmission <transmission>] [--drivetrain <drivetrain>] [--vin <vin>] [--url <url>] [--source <source>] [--location <location>] [--title-status <title_status>] [--mileage <mileage>] [--price <price>] [--scan <scan>] [--log <log>] [--value <value>] [--detail <detail>] [--supersede <WHY>] [--all] [--out <out>] [--json]
+```
+
+Arguments:
+
+- `action` (positional, required): init: create the scorecard (all checks pending). fill-obd: fill the OBD checks from a scan (default: the newest) and a drive log. set <check_id> <status>: record one check by hand. status: what is still unknown. grade: compute and save the grade. render: the full HTML report. sheet: the phone offer sheet. handoff: the one-page mechanic handoff (.html + .txt). Choices: `init`, `fill-obd`, `set`, `status`, `grade`, `render`, `sheet`, `handoff`.
+- `car` (positional, required): the car: a name in the listings or vehicles folder, or its folder.
+- `args` (positional, optional): set: <check_id> <status>.
+- `--year` (option, optional).
+- `--make` (option, optional).
+- `--model` (option, optional).
+- `--trim` (option, optional).
+- `--engine` (option, optional).
+- `--transmission` (option, optional).
+- `--drivetrain` (option, optional).
+- `--vin` (option, optional).
+- `--url` (option, optional).
+- `--source` (option, optional).
+- `--location` (option, optional).
+- `--title-status` (option, optional). Choices: `clean`, `salvage`, `rebuilt`, `lien`, `unknown`.
+- `--mileage` (option, optional).
+- `--price` (option, optional): asking price.
+- `--scan` (option, optional): a scan file (.md or .json; default: the newest in the car's scans/).
+- `--log` (option, optional): a drive log.csv.
+- `--value` (option, optional).
+- `--detail` (option, optional).
+- `--supersede` (option, optional): why a photo-backed concern/fail is overruled.
+- `--all` (option, optional): status: list every pending check.
+- `--out` (option, optional): render/sheet/handoff: write this exact path instead.
+
+Result keys: `command`, `format`, `files`, `action`, `car`, `grade`, `checks`.
 
 ## `autodiag trend`
 

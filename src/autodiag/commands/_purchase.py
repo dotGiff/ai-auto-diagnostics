@@ -1,0 +1,76 @@
+"""Helpers shared by the purchase commands (not a command: the registry skips modules starting with `_`).
+
+A purchase car is a folder holding scorecard.json: a car you are looking at lives in the data home's listings
+folder, a car you own in its vehicles folder. A command takes the car as a name (listings first, then vehicles) or
+a path, runs the ported module's `main(argv)` once through `run_old`, and reads the saved scorecard back for its
+data.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+from autodiag import home
+from autodiag.commands._analysis import OldRun, jsonable, run_old
+from autodiag.contract import DataError, UsageError
+
+SCORECARD = "scorecard.json"
+INIT_FIX = "Start one with `autodiag scorecard init <name> --year <year> --make <make> --model <model>`."
+
+
+def car_dir(arg: str, *, write: bool = False) -> Path:
+    """The folder of an existing purchase car: a path, or a name in the listings folder (then vehicles)."""
+    h = home.require_home(write=write)
+    p = Path(arg).expanduser()
+    tried = [p] if p.is_dir() else [home.listings_dir(h) / arg, home.vehicles_dir(h) / arg]
+    for d in tried:
+        if (d / SCORECARD).is_file():
+            return d.resolve()
+    where = str(p) if p.is_dir() else f"{home.listings_dir(h)} or {home.vehicles_dir(h)}"
+    raise DataError("no_scorecard", f"No {SCORECARD} for {arg!r} in {where}.", INIT_FIX)
+
+
+def new_car_dir(arg: str) -> Path:
+    """The folder `scorecard init` creates: a name goes under listings/; a path is used as given."""
+    h = home.require_home(write=True)
+    if "/" in arg or arg.startswith((".", "~")):
+        return Path(arg).expanduser().resolve()
+    return home.listings_dir(h) / home.check_vehicle_name(arg)
+
+
+def run(
+    module: ModuleType,
+    argv: list[str],
+    command: str,
+    *,
+    vdir: Path | None,
+    error: str,
+    fix: str,
+    record: str | None = None,
+    ok: tuple[int | None, ...] = (0, None),
+) -> OldRun:
+    """run_old, with the ported parser's own usage errors (exit status 2) as UsageErrors."""
+    got = run_old(module, argv, error=error, fix=fix, record=record, vdir=vdir, ok=(*ok, 2))
+    if got.status == 2 and 2 not in ok:
+        lines = [x for x in got.text.splitlines() if x.strip()]
+        cause = lines[-1].split(": error: ", 1)[-1] if lines else "bad arguments"
+        raise UsageError("bad_usage", cause, f"See `autodiag {command} --help`.")
+    return got
+
+
+def scorecard_data(d: Path) -> dict[str, Any]:
+    """The saved scorecard's grade and checks, as the commands' JSON data."""
+    sc = json.loads((d / SCORECARD).read_text(encoding="utf-8"))
+    keep = ("id", "label", "status", "value", "detail", "scan_note", "incomplete")
+    checks = [{k: c.get(k) for k in keep if k in c} for c in sc.get("checks") or []]
+    return {"grade": jsonable(sc.get("grade") or {}), "checks": checks}
+
+
+def opt(argv: list[str], flag: str, value: Any) -> None:
+    """Append `flag value` (or a bare `flag` for True) when the option was given."""
+    if value is None or value is False:
+        return
+    argv.extend([flag] if value is True else [flag, str(value)])

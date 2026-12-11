@@ -21,7 +21,7 @@ def test_only_home_py_names_the_data_home_layout():
         for path in sorted(SRC.rglob("*.py"))
         if path.name != "home.py"
         for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
-        if LAYOUT_LITERAL.search(line)
+        if LAYOUT_LITERAL.search(re.sub(r"https?://\S+", "", line))  # a web API's path is not the data home
     ]
     assert offenders == [], "build these paths with autodiag.home instead"
 

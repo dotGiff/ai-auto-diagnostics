@@ -12,3 +12,6 @@ depends_on: 4, 5, 6, 7, 8, 9b
 
 ## Done when
 Harness-word check green; one skill run end to end in Claude Code and one other harness.
+
+- From slice 6 (2026-12-11): data/briefs.json lists every skill as `planned`. Move each to `skills` as it lands;
+  test_brief.py's `test_each_skill_shows_its_briefs` then runs (it skips while skills/ is missing).

@@ -6,6 +6,16 @@ vins = [
   "1FTFW1EF2EF123456",  # made-up Ford truck VIN in tests/test_make_profile.py (WMI pick)
   "JTDKB20U793123456",  # made-up non-Ford VIN, same test
   "ZZZ12345678901234",  # dummy make profile's VIN, same test
+  # Made-up VINs (FAKE0X in the middle) in the purchase tests (slice 6): the redaction tests plant them in pages
+  # and check that only the last 6 come out.
+  "1FAFAKE0XCW123456",
+  "1HGFAKE0X3A004352",
+  "1HGFAKE0X3A654321",
+  "2T1FAKE0XJC123456",
+  "2T1FAKE0XJC654321",
+  "3FAFAKE0XCR000000",
+  "3FAFAKE0XCR123456",
+  "3FAFAKE0XCR654321",
 ]
 
 # Extra email patterns (fnmatch, case-insensitive). Built in: *@users.noreply.github.com, noreply@github.com, example.* and git@*.
