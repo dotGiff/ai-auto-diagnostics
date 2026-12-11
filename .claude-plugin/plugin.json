@@ -1,0 +1,11 @@
+{
+  "name": "autodiag",
+  "description": "Skills for read-only OBD-II car diagnostics with the autodiag command (pip install ai-auto-diagnostics): check engine light, lean and vacuum leaks, misfires, catalyst, cold start, cooling, charging, evap, fix checks, parts, and used-car purchase checks.",
+  "author": {
+    "name": "dotGiff"
+  },
+  "homepage": "https://github.com/dotGiff/ai-auto-diagnostics",
+  "repository": "https://github.com/dotGiff/ai-auto-diagnostics",
+  "license": "MIT",
+  "keywords": ["obd2", "car", "diagnostics", "check-engine", "used-car"]
+}

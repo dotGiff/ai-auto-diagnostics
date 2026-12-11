@@ -12,8 +12,8 @@ run `autodiag brief <id>` before its first hands-on step; `check` (and tests/tes
   - a skill runs `brief <id>` for an id with no definition,
   - a skill listed under a brief's `skills` (or a `planned` one that now exists) never shows that brief,
   - a skill dir shows no brief at all and isn't in `no_hands_on`,
-  - a skill's first brief comes after its first hands-on step (obd_log, leak_hunt, a coil swap, charging
-    log/guide, cue),
+  - a skill's first brief comes after its first hands-on step (`autodiag log`, `leak-hunt`, `cue`,
+    `charging log` or `guide`, a coil swap),
   - a definition is missing a field, has more than one safety line, or renders too long for a phone.
 `autodiag brief <placeholder>` in angle brackets (e.g. `<test>`) counts as showing a brief (a skill that
 re-runs whichever test found the fault). Stdlib only.
@@ -39,9 +39,11 @@ ID_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 # `autodiag brief a b`, or the old repo's `./diag run brief a b` / `./diag <v> brief a` (in backticks): the ids up to
 # the closing backtick
 REF_RE = re.compile(r"(?:\bautodiag|\bdiag(?:\.cmd)?\s+\S+)\s+brief((?:[ \t]+(?:<[^>`\n]+>|[a-z][a-z0-9-]*))+)")
-# first hands-on step in a skill (searched after its first "## 1" heading, so the rules section doesn't count)
+# first hands-on step in a skill (searched after its first "## 1" heading, so the rules section doesn't count):
+# `autodiag log`, `leak-hunt`, `cue`, `charging log|guide`, or the old repo's script names
 HANDS_ON_RE = re.compile(
-    r"obd_log \w|leak_hunt \d|\$V leak_hunt|→ \*\*LH\*\*|swap its coil|charging (?:log|guide)"
+    r"\bautodiag (?:log|leak-hunt|cue)\b|\bautodiag charging (?:log|guide)\b"
+    r"|obd_log \w|leak_hunt \d|\$V leak_hunt|→ \*\*LH\*\*|swap its coil|charging (?:log|guide)"
     r"|\bcue \"|spray_hunt"
 )
 

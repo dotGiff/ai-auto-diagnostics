@@ -1,0 +1,18 @@
+{
+  "name": "ai-auto-diagnostics",
+  "owner": {
+    "name": "dotGiff"
+  },
+  "metadata": {
+    "description": "The autodiag skills for read-only OBD-II car diagnostics."
+  },
+  "plugins": [
+    {
+      "name": "autodiag",
+      "source": "./",
+      "description": "Skills for read-only OBD-II car diagnostics with the autodiag command. The skills live in skills/ at the repo root.",
+      "license": "MIT",
+      "keywords": ["obd2", "car", "diagnostics"]
+    }
+  ]
+}

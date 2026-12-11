@@ -1,5 +1,5 @@
 {
-  "_about": "Pre-job 'bring this' briefs, one per hands-on test type. Shown with `autodiag brief <id>` before the first hands-on step of a skill. Every item comes from the skill that runs the test (SKILL.md / reference.md named in `source`), not from a generic list. `autodiag brief check` validates this file and the skills. Fields: title, time, car (state the car must be in), tools, consumables, helper, optional, safety (one line), skills (skill dirs under skills/ that show it), planned (skills not written yet that will show it; every skill is planned until the skills land in slice 9), source.",
+  "_about": "Pre-job 'bring this' briefs, one per hands-on test type. Shown with `autodiag brief <id>` before the first hands-on step of a skill. Every item comes from the skill that runs the test (SKILL.md / reference.md named in `source`), not from a generic list. `autodiag brief check` validates this file and the skills. Fields: title, time, car (state the car must be in), tools, consumables, helper, optional, safety (one line), skills (skill dirs under skills/ that show it), planned (skills not written yet that will show it), source.",
   "always": "OBD adapter + USB · laptop charged, lid open (or the Pi + phone hotspot) · phone on this chat",
   "no_hands_on": [
     "car-intake",
@@ -16,11 +16,11 @@
       "helper": "no: you sit in the driver's seat, foot on the pedal",
       "optional": [],
       "safety": "Outdoors or door wide open, parking brake on, in Park (manual: neutral).",
-      "skills": [],
-      "planned": [
+      "skills": [
         "check-engine",
         "lean-vacuum"
       ],
+      "planned": [],
       "source": "check-engine reference §Tests B"
     },
     "cruise": {
@@ -32,11 +32,11 @@
       "helper": "a passenger helps (marks the steady part, handles the laptop); none is fine",
       "optional": [],
       "safety": "Nobody touches the laptop while driving: start the logger parked.",
-      "skills": [],
-      "planned": [
-        "check-engine",
-        "catalyst"
+      "skills": [
+        "catalyst",
+        "check-engine"
       ],
+      "planned": [],
       "source": "check-engine reference §Tests C, CLAUDE.md test C"
     },
     "leak-hunt": {
@@ -56,11 +56,11 @@
         "phone camera for each hit spot"
       ],
       "safety": "Short bursts, away from exhaust manifolds and belts; outdoors.",
-      "skills": [],
-      "planned": [
+      "skills": [
         "check-engine",
         "lean-vacuum"
       ],
+      "planned": [],
       "source": "check-engine SKILL §4 + reference §Tests LH; examples/2012-ford-fusion/reports/2026-11-28_report.md"
     },
     "misfire-swap": {
@@ -80,11 +80,11 @@
         "phone photo before unplugging anything"
       ],
       "safety": "Engine cool before pulling plugs. Light flashing: no drive, idle only.",
-      "skills": [],
-      "planned": [
+      "skills": [
         "check-engine",
         "misfire"
       ],
+      "planned": [],
       "source": "check-engine SKILL §4 M6 + §1 (flashing light), reference §Families P0301–P0312"
     },
     "cold-start": {
@@ -98,10 +98,10 @@
         "speaker on (./diag voice), or keep this chat open for CRANK NOW"
       ],
       "safety": "Outdoors or door wide open, brake on, in Park; hands away from belts and fan.",
-      "skills": [],
-      "planned": [
+      "skills": [
         "cold-start"
       ],
+      "planned": [],
       "source": "cold-start SKILL Rules + §1–§4"
     },
     "charging": {
@@ -115,10 +115,10 @@
         "multimeter (only for the drain or voltage-drop checks)"
       ],
       "safety": "Outdoors, brake on, in Park; hands and sleeves away from belt and fan.",
-      "skills": [],
-      "planned": [
+      "skills": [
         "charging"
       ],
+      "planned": [],
       "source": "charging SKILL §1–§3 + Rules"
     },
     "charging-drain": {
@@ -136,10 +136,10 @@
         "fuse puller"
       ],
       "safety": "Meter on 10 A in series: never open a door, turn the key or crank.",
-      "skills": [],
-      "planned": [
+      "skills": [
         "charging"
       ],
+      "planned": [],
       "source": "charging SKILL §6 + reference §Drain, §Wiring"
     },
     "evap": {
@@ -155,10 +155,10 @@
         "the maker's capless funnel (capless filler)"
       ],
       "safety": "No sparks near the filler; under the car only on stands (never a jack alone), engine cool; never shop air.",
-      "skills": [],
-      "planned": [
+      "skills": [
         "evap-leak"
       ],
+      "planned": [],
       "source": "evap-leak SKILL §2–§5"
     },
     "cooling": {
@@ -176,10 +176,10 @@
         "IR thermometer for the upper hose"
       ],
       "safety": "Never open a hot cap; engine off at 110 °C / 230 °F; hands away from the fan.",
-      "skills": [],
-      "planned": [
+      "skills": [
         "cooling"
       ],
+      "planned": [],
       "source": "cooling SKILL §2–§5"
     },
     "test-drive": {
@@ -197,10 +197,10 @@
         "phone recorder app to narrate the drive"
       ],
       "safety": "Nobody touches the laptop while driving; never open a hot radiator cap.",
-      "skills": [],
-      "planned": [
+      "skills": [
         "test-drive"
       ],
+      "planned": [],
       "source": "car-intake SKILL §Bring + test-drive SKILL §4–§5"
     },
     "inspection": {
@@ -221,10 +221,10 @@
         "something to kneel on for the underside photos"
       ],
       "safety": "Never open a hot radiator cap; never reach under a car held up by a jack alone.",
-      "skills": [],
-      "planned": [
+      "skills": [
         "test-drive"
       ],
+      "planned": [],
       "source": "test-drive SKILL §5 + inspection.md; tools/inspection.py STANDARD_STEPS"
     }
   }
