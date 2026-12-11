@@ -59,3 +59,9 @@ as given, with no search.
 | `key_off` | From `raw`: the adapter answered but no ECU did (`UNABLE TO CONNECT`). Turn the ignition to ON. |
 
 All of these exit with code 3.
+
+## No adapter yet
+
+Commands that read saved files (`report`, `trend`, `clear-check`, `fix-check`, `scorecard`) need no adapter. The
+README's demo car walk shows them on a made-up car. The tests use a fake adapter (`tests/fake_adapter.py`) and never
+open a real port.

@@ -4,6 +4,10 @@ autodiag reads from a car. It does not write to it, with one exception: `autodia
 trouble codes and only after the checks below pass. This file says what the tool sends, what it refuses, and the
 rules for the people and agents who use it.
 
+In 0.1 autodiag is read-only. Clearing codes is the owner's call, never the tool's or an agent's. Active tests
+(commanding a part to move or switch, such as closing the EVAP vent for a smoke test) are not in 0.1; see
+[Active tests](#active-tests-not-in-01).
+
 ## Ground rules
 
 1. **Read-only by default.** OBD-II Modes 01, 02, 03, 05, 06, 07, 09 and 0A and informational `AT`/`ST` adapter
@@ -95,6 +99,14 @@ the check-engine light. Permanent codes stay until the monitor that set them pas
 
 A clear erases stored and pending codes, freeze frame and readiness monitors. A buyer or inspector will see
 "monitors incomplete" until the car has been driven through its monitors.
+
+## Active tests (not in 0.1)
+
+0.1 sends no active test. Mode 08 and the UDS services that command a part (2F, 30, 31) are refused by the guard,
+and no make profile can enable them. Active tests are planned for after 0.1. When they come, each will be a named
+test for one make, with the car's state checked in code before it starts, a time limit, control handed back to the
+car on exit, and a person confirming at the terminal. Reflashing, calibration and security access stay out for
+good.
 
 ## The port lock
 

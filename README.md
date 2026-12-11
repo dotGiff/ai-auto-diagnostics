@@ -1,10 +1,97 @@
 # ai-auto-diagnostics
 
-Read-only OBD-II car diagnostics from the command line. Install name `ai-auto-diagnostics`, command `autodiag`.
+Read-only OBD-II car diagnostics from the command line, for people and for any AI agent. Install name
+`ai-auto-diagnostics`, command `autodiag`. MIT licensed.
 
-Pre-release: nothing to use yet. MIT licensed.
+Plug an ELM327 or OBDLink adapter into the car, and autodiag reads codes, readiness monitors, freeze frame, Mode 06
+test results and live data, saves them as plain files in a folder of your own, and writes reports from them. It
+only reads from the car (see [Safety](#safety)). Every command takes `--json`, so an agent can drive it.
+
+Pre-release (0.1 in progress): not on PyPI yet, so install from a clone.
+
+## Install
+
+You need macOS or Linux, git, and Python 3.11 or newer. Check with `python3 --version`. A new Mac has an older
+Python 3: install a newer one from python.org or with Homebrew (`brew install python@3.13`), then use `python3.13`
+in place of `python3` below.
+
+```
+git clone https://github.com/dotGiff/ai-auto-diagnostics.git
+cd ai-auto-diagnostics
+python3 -m venv .venv
+. .venv/bin/activate
+pip install .
+autodiag --version
+```
+
+In a new terminal, run `. .venv/bin/activate` in the clone's folder again before you use `autodiag`.
+
+## Set up your data home
+
+```
+autodiag init
+```
+
+This makes `~/autodiag/`, the folder for your cars, scans, logs and reports. It is plain files you own, kept apart
+from the code. To keep it somewhere else, run `autodiag init <folder>` and add the `export AUTODIAG_HOME=...` line it
+prints to your shell profile. Running `init` again changes nothing.
+
+## Try it on the demo car
+
+No car or adapter needed. `examples/demo-car` is a made-up car with two saved scans, a repair log and a purchase
+scorecard. From the clone's folder:
+
+<!-- tests/test_demo_car.py runs the next block as written. Keep it runnable. -->
+```
+autodiag init
+cp -R examples/demo-car ~/autodiag/vehicles/
+autodiag report demo-car
+diff ~/autodiag/vehicles/demo-car/reports/car-file.md examples/demo-car-file.md && echo "Same as the expected car file."
+```
+
+`autodiag report` prints a one-line status and writes the car file, `~/autodiag/vehicles/demo-car/reports/car-file.md`:
+open codes, the last scan, open repairs, Mode 06 results and trends, and the purchase grade. Anything that wasn't
+read says "not read", never "none". The last line checks it against `examples/demo-car-file.md`. If you set
+`AUTODIAG_HOME`, use that folder in place of `~/autodiag`.
+
+More commands that read saved files only, with no adapter:
+
+```
+autodiag trend --vehicle demo-car              # Mode 06 results across scans
+autodiag clear-check --vehicle demo-car        # were the codes cleared recently?
+autodiag fix-check status --vehicle demo-car   # did the last repair work yet?
+```
+
+## Your own car
+
+1. Make a folder for the car: `mkdir ~/autodiag/vehicles/my-car`. To skip `--vehicle` on every command, set
+   `vehicle = "my-car"` under `[defaults]` in `~/autodiag/config.toml`.
+2. Give it a profile: `cp examples/demo-car/profile.md ~/autodiag/vehicles/my-car/` and edit it for your car (year,
+   make, model, the last 6 of the VIN). Each session, check that the VIN ending a scan shows matches this file.
+3. Plug the adapter into the car and the laptop. `autodiag ports` lists serial ports; `autodiag probe` checks the
+   adapter answers. [docs/adapters.md](docs/adapters.md) says which adapters work and what to do when one won't
+   connect.
+4. Ignition on, engine off: `autodiag scan --vehicle my-car`. It saves a scan under `scans/`.
+5. `autodiag report my-car` writes the car file.
+
+Every command, its arguments and its `--json` keys: [docs/commands.md](docs/commands.md). The file formats:
+[docs/data-format.md](docs/data-format.md).
+
+## Safety
+
+autodiag only reads. A guard checks every command before it reaches the adapter and refuses anything that could
+write to the car, change a module or unlock it. The one exception is `autodiag clear --yes`, which clears trouble
+codes. That is the owner's call: run it only on your own car, after a repair, knowing it erases the code history
+and the readiness monitors.
+
+Nobody works the laptop while driving: start a log before you drive, or let a passenger run it. Check the VIN
+against the car's `profile.md` every session.
+
+Active tests (commanding a part, such as closing the EVAP vent for a smoke test) are not in 0.1. Read
+[SAFETY.md](SAFETY.md) for the full rules and how the guard works.
 
 ## Skills
+
 `skills/` holds the agent skills (open Agent Skills format): when and why to run each test, when to stop, and when
 a car needs a shop. They are installed with the package; `autodiag commands` prints where.
 
@@ -15,4 +102,10 @@ In Claude Code, add them as a plugin:
 /plugin install autodiag@ai-auto-diagnostics
 ```
 
-Any other agent: run `autodiag init`, start the agent in the data home it made, and point it at the skills folder.
+Any other agent: run `autodiag init`, start the agent in the data home it made (it reads `AGENTS.md` there), and
+point it at the skills folder.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Car data is personal: never commit a full VIN, a location, a name or an
+email address.

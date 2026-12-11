@@ -1,0 +1,88 @@
+{
+ "schema": 1,
+ "vehicle": {
+  "year": 2016,
+  "make": "Example",
+  "model": "Demo Wagon",
+  "vin": "9ZZFAKE0XGA100023",
+  "mileage": 64000
+ },
+ "listing": {
+  "asking_price": null
+ },
+ "checks": [
+  {
+   "id": "stored_codes",
+   "group": "obd",
+   "label": "No stored codes",
+   "source": "obd",
+   "severity": "high",
+   "dealbreaker": false,
+   "status": "fail",
+   "value": "P0171",
+   "detail": null
+  },
+  {
+   "id": "mil_off",
+   "group": "obd",
+   "label": "Check engine light off",
+   "source": "obd",
+   "severity": "high",
+   "dealbreaker": false,
+   "status": "fail",
+   "value": "on",
+   "detail": null
+  },
+  {
+   "id": "battery",
+   "group": "obd",
+   "label": "Battery voltage",
+   "source": "obd",
+   "severity": "medium",
+   "dealbreaker": false,
+   "status": "pass",
+   "value": "12.5 V",
+   "detail": null
+  },
+  {
+   "id": "title_clean",
+   "group": "obd",
+   "label": "Clean title",
+   "source": "obd",
+   "severity": "high",
+   "dealbreaker": false,
+   "status": "pending",
+   "value": null,
+   "detail": null
+  },
+  {
+   "id": "test_drive",
+   "group": "obd",
+   "label": "Test drive",
+   "source": "obd",
+   "severity": "medium",
+   "dealbreaker": false,
+   "status": "pending",
+   "value": null,
+   "detail": null
+  }
+ ],
+ "repairs": [],
+ "grade": {
+  "letter": "D",
+  "label": "Walk away or negotiate hard",
+  "price": null,
+  "price_is_assumed": false,
+  "provisional": true,
+  "red_flags": [
+   "mil_off",
+   "stored_codes"
+  ],
+  "pending_high": [
+   "title_clean"
+  ],
+  "cant_judge": [],
+  "dealbreakers": [],
+  "computed_at": "2026-10-12T18:00:00"
+ }
+}

@@ -1,0 +1,22 @@
+{
+ "schema": 1,
+ "fixes": [
+  {
+   "id": "2026-10-13_1",
+   "date": "2026-10-13",
+   "odometer": 64250,
+   "work": "Replaced cracked intake vacuum hose",
+   "codes": [
+    "P0171",
+    "P0174"
+   ],
+   "baseline_scan": "scan_2026-10-12_1740",
+   "cleared": false,
+   "cleared_at": null,
+   "parts_cost": 18.0,
+   "created_at": "2026-10-13T11:00:00",
+   "status": "open",
+   "checks": []
+  }
+ ]
+}
