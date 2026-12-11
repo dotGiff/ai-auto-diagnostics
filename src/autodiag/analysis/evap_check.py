@@ -942,12 +942,12 @@ def jdump(r):
     print(json.dumps(r, indent=2, default=str, ensure_ascii=False))
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["scan", "log", "monitor"])
     ap.add_argument("paths", nargs="*", help="[vehicle dir] [scan.md | log.csv]")
     ap.add_argument("--json", action="store_true")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     d, f = pick_dir_and_file(a.paths, a.cmd)
     if a.cmd == "scan":
         f = f or (all_scans(d)[-1] if all_scans(d) else None)

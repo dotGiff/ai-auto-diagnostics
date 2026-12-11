@@ -1,0 +1,173 @@
+"""Ticket 5: the analysis commands (`autodiag lean`, `catalyst`, `misfire`, ...) run the ported modules and return
+what their verdict functions returned. The contract tests cover --help, --json keys and the forced error; these cover
+each command's own behaviour on the old repo's example car (tests/fixtures/fusion, VIN masked)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+import fake_adapter
+from autodiag.analysis import cat_check, clear_check, misfire
+from autodiag.cli import main
+from autodiag.scan_data import load_scan
+
+FUSION = Path(__file__).resolve().parent / "fixtures" / "fusion"
+
+
+@pytest.fixture
+def car(data_home):
+    d = data_home / "vehicles" / "fusion"
+    shutil.copytree(FUSION, d)
+    return d
+
+
+def run(capsys, *argv, code=0):
+    got = main([*argv, "--json"])
+    out = capsys.readouterr()
+    assert got == code, out.out + out.err
+    return json.loads(out.out)
+
+
+def test_catalyst_details_are_the_modules_verdict(car, capsys):
+    r = run(capsys, "catalyst", "--vehicle", "fusion")
+    want = json.loads(json.dumps(cat_check.analyse(car), default=str))
+    assert r["details"]["converter"] == want["converter"] and r["details"]["codes"] == want["codes"]
+    assert r["files"] == []  # read-only
+
+
+def test_clear_check_reads_a_named_scan(car, capsys):
+    r = run(capsys, "clear-check", "scan_2026-12-01_1714.json", "--vehicle", "fusion", "--for", "owner")
+    assert (
+        r["details"]["verdict"]
+        == clear_check.verdict(load_scan(car / "scans" / "scan_2026-12-01_1714.json"))["verdict"]
+    )
+
+
+def test_text_output_is_the_old_report(car, capsys):
+    assert main(["misfire", "check", "--vehicle", "fusion"]) == 0
+    assert capsys.readouterr().out.startswith("Misfire check, scan_2026-12-01_1714: NONE")
+
+
+def test_misfire_swap_writes_the_plan_and_lists_it(car, capsys):
+    r = run(capsys, "misfire", "swap", "--cyl", "2", "--vehicle", "fusion")
+    plan = car / misfire.PLAN
+    assert r["files"] == [str(plan)]
+    assert r["details"]["cylinder"] == 2 == json.loads(plan.read_text())["cylinder"]
+
+
+def test_misfire_verdict_without_a_plan_names_the_fix(car, capsys):
+    assert main(["misfire", "verdict", "--vehicle", "fusion", "--json"]) == 4
+    err = json.loads(capsys.readouterr().out)
+    assert "misfire swap" in err["cause"] and "misfire swap" in err["fix"]
+
+
+def test_lean_mark_appends_and_lists_the_marks_file(car, capsys):
+    r = run(capsys, "lean", "mark", "intake", "front", "--at", "12:00:01", "--vehicle", "fusion")
+    (marks,) = r["files"]
+    assert Path(marks).read_text().endswith("12:00:01 intake front\n")
+    assert main(["lean", "mark", "x", "--at", "noon", "--vehicle", "fusion"]) == 4  # old sys.exit -> error + fix
+
+
+def test_lean_trims_on_a_named_log(car, capsys):
+    r = run(capsys, "lean", "trims", "2026-11-28_warm_idle_2500.csv", "--vehicle", "fusion")
+    assert r["details"]["verdict"]["pattern"] == "vacuum_leak"
+
+
+def test_missing_file_names_the_folder(car, capsys):
+    assert main(["cooling", "nope.csv", "--vehicle", "fusion", "--json"]) == 4
+    err = json.loads(capsys.readouterr().out)
+    assert err["error"] == "file_not_found" and str(car / "logs") in err["fix"]
+
+
+def test_trend_chart_is_written_and_listed(car, capsys):
+    r = run(capsys, "trend", "--measure", "catalyst", "--chart", "reports/cat.svg", "--vehicle", "fusion")
+    assert r["files"] == [str(car / "reports" / "cat.svg")]
+    assert all("atalyst" in m["name"] or "catalyst" in m["id"] for m in r["details"]["measures"])
+
+
+def test_fix_check_start_then_status(car, capsys):
+    (car / "fixes.json").unlink()
+    r = run(
+        capsys,
+        "fix-check",
+        "start",
+        "P0420",
+        "--odometer",
+        "162300",
+        "--work",
+        "test",
+        "--vehicle",
+        "fusion",
+        "--anyway",
+    )
+    assert sorted(Path(f).name for f in r["files"]) == ["fixes.json", "repair-log.csv"]
+    r = run(capsys, "fix-check", "status", "--vehicle", "fusion")
+    assert r["details"]["verdict"] == "waiting" and r["files"] == []
+
+
+def test_fix_check_apply_needs_the_odometer(car, capsys):
+    assert main(["fix-check", "status", "--apply", "--vehicle", "fusion"]) == 2
+    assert "never guess" in capsys.readouterr().err
+
+
+def test_fix_check_recipe_needs_no_vehicle(data_home, capsys):
+    assert main(["fix-check", "recipe", "P0420"]) == 0
+    assert "catalyst monitor" in capsys.readouterr().out
+
+
+def test_maintenance_due_needs_the_owners_odometer(car, capsys):
+    assert main(["maintenance", "due", "--vehicle", "fusion"]) == 2
+    assert "owner" in capsys.readouterr().err
+    r = run(capsys, "maintenance", "due", "--odometer", "162500", "--date", "2026-12-08", "--vehicle", "fusion")
+    assert r["details"]["odometer"] == 162500
+
+
+def test_maintenance_log_appends_a_row(car, capsys):
+    before = (car / "repair-log.csv").read_text().count("\n")
+    r = run(
+        capsys,
+        "maintenance",
+        "log",
+        "oil",
+        "--odometer",
+        "162600",
+        "--date",
+        "2026-12-08",
+        "--vehicle",
+        "fusion",
+    )
+    assert r["files"] == [str(car / "repair-log.csv")]
+    assert (car / "repair-log.csv").read_text().count("\n") == before + 1
+
+
+def test_parts_gate_closed_is_a_result_not_an_error(car, capsys):
+    r = run(capsys, "parts", "gate", "--part", "bank 2 manifold catalytic converter", "--vehicle", "fusion")
+    assert r["details"]["open"] is False and r["details"]["category"] == "catalyst"
+
+
+def test_parts_check_lists_the_problems(car, capsys, tmp_path):
+    bad = tmp_path / "lookup.json"
+    bad.write_text(json.dumps({"part": "gasket", "oem": [{"number": "X1", "zip": "00000"}]}))
+    assert main(["parts", "check", str(bad), "--vehicle", "fusion", "--json"]) == 4
+    assert json.loads(capsys.readouterr().out)["cause"].startswith("problems:")
+
+
+def test_evap_monitor_takes_no_file(car, capsys):
+    assert main(["evap", "monitor", "x.md", "--vehicle", "fusion"]) == 2
+
+
+def test_charging_log_on_the_fake_adapter(car, capsys, monkeypatch):
+    fake_adapter.install(monkeypatch, {**fake_adapter.REPLIES, "ATRV": ["12.6V"], "0100": ["UNABLE TO CONNECT"]})
+    r = run(capsys, "charging", "log", "0.3", "--vehicle", "fusion")
+    (log,) = r["files"]
+    assert Path(log).parent == car / "logs" and r["details"]["rows"] >= 1
+    assert Path(log).read_text().splitlines()[1].endswith(",12.6,,")
+
+
+def test_charging_check_on_a_named_log(car, capsys):
+    r = run(capsys, "charging", "check", "2026-12-01_test_drive.csv", "--vehicle", "fusion")
+    assert r["details"]["verdicts"]["alternator"]["status"]
