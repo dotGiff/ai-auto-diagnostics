@@ -1,4 +1,4 @@
-"""`autodiag commands`: list every command with its arguments and result keys."""
+"""`autodiag commands`: list every command with its arguments and result keys, and where the skills are."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 
 from autodiag.catalog import describe_all
 from autodiag.contract import Command, Result, UsageError
+from autodiag.skill_files import skills_dir
 
 
 def _add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -24,14 +25,16 @@ def _run(ns: argparse.Namespace) -> Result:
             )
     width = max(len(d["name"]) for d in described)
     text = "\n".join(f"{d['name'].ljust(width)}  {d['summary']}" for d in described)
-    return Result(data={"commands": described}, text=text)
+    skills = skills_dir()
+    text += f"\n\nSkills: {skills if skills else 'not installed with this copy of autodiag'}"
+    return Result(data={"commands": described, "skills_dir": str(skills) if skills else None}, text=text)
 
 
 COMMAND = Command(
     name="commands",
     summary="List every command with its arguments and result keys.",
     run=_run,
-    result_keys=("commands",),
+    result_keys=("commands", "skills_dir"),
     add_arguments=_add_arguments,
     example_argv=(),
     error_argv=("no-such-command",),

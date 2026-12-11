@@ -43,7 +43,21 @@ limit. Zeros on a test since a clear mean not run yet, not a pass.
 
 **RAW. Extra read-only values:** the scan already reads and decodes every Mode 01 value the car supports. Use
 `autodiag raw` for one you need live, e.g. throttle position while the pedal moves slowly 0 to 100, or MAP key on
-vs barometric pressure (they should match).
+vs barometric pressure (they should match). It prints the reply undecoded: request `01xx`, reply `41 xx A B ...`.
+Decode by hand:
+| PID | What | Decode |
+|---|---|---|
+| 0x03 | Loop status | 1 open loop cold, 2 closed, 4 open on load or decel, 8 open with a fault, 16 closed with a fault |
+| 0x0A | Fuel pressure (gauge) | 3·A kPa (rarely supported) |
+| 0x0B | Intake manifold pressure (MAP) | A kPa |
+| 0x11 | Throttle position | 100·A/255 % |
+| 0x13 or 0x1D | Which O2 sensors exist | bitmap: tells you which of 0x14 to 0x1B is bank 2 sensor 1 |
+| 0x14 to 0x1B | Narrowband O2 voltage | A/200 V (upstream on cars without wideband) |
+| 0x1F | Run time since start | 256A+B s |
+| 0x22 / 0x23 | Fuel rail pressure | 0.079·(256A+B) kPa / 10·(256A+B) kPa |
+| 0x2C / 0x2D | EGR commanded / error | 100·A/255 % / 100·A/128 - 100 % |
+| 0x33 | Barometric pressure | A kPa |
+| 0x46 | Ambient air temperature | A - 40 °C |
 
 ## MAF sanity check (rule of thumb, say it's approximate)
 Expected airflow (g/s) ≈ VE × displacement (L) × RPM / 120 × MAP (kPa) / (0.287 × IAT (K)).

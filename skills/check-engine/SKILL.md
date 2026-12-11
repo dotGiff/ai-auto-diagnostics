@@ -47,7 +47,8 @@ the freeze-frame reading, symptom paths and escalation are in `reference.md` bes
    (reference §Freeze frame).
 4. **Diff** against the last scan or the car file: new codes, gone codes, codes that changed type (pending to
    confirmed, or only permanent left). Small since-clear counters with incomplete monitors mean a recent clear.
-   `autodiag clear-check` gives that verdict in owner words; lead with it when it says recently cleared.
+   `autodiag clear-check` gives that verdict; its default wording is a buyer's, so ask for the owner wording
+   (`--for owner`, see `--help`). Lead with it when it says recently cleared.
 5. Tell the owner in 5 lines or fewer: the codes in plain words, the light, anything urgent, the first test.
 
 ## 3. Triage: which family first

@@ -150,7 +150,7 @@ Arguments:
 
 - `name` (positional, optional): show only this command.
 
-Result keys: `command`, `format`, `files`, `commands`.
+Result keys: `command`, `format`, `files`, `commands`, `skills_dir`.
 
 ## `autodiag compare`
 
@@ -268,7 +268,7 @@ Arguments:
 
 - `path` (positional, optional): folder to use (default: $AUTODIAG_HOME, else ~/autodiag).
 
-Result keys: `command`, `format`, `files`, `home`, `data_format`, `already_set_up`, `env_line`, `plugin_install`.
+Result keys: `command`, `format`, `files`, `home`, `data_format`, `already_set_up`, `env_line`, `plugin_install`, `skills_dir`.
 
 ## `autodiag inspection`
 

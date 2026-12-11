@@ -68,8 +68,18 @@ ROUTING_FAMILIES = [("P0626, P2503, P2504", "System voltage, generator"), ("P048
 ROUTING_TRIAGE = [(1, "Safety and damage", "P0626, P2503, P2504"), (7, "Cooling", "P0117, P0118, P0480")]
 ROUTING_SAFETY_STOPS = {"P0626, P2503, P2504": "charging"}
 
+# Families the old triage table never ranked (slice 9 qa): each takes the rank its old "first test" points to.
+UNRANKED_TRIAGE = [
+    (3, "Sensor circuit", "P0105-P0109"),
+    (3, "Sensor circuit", "P0120-P0124, P2135"),
+    (3, "Sensor circuit", "P0201-P0212, P0351-P0362"),
+    (3, "Sensor circuit", "P0500-P0503"),
+    (4, "Fuel trim, lean/rich", "P0505-P0507"),
+    (2, "Network", "P0600-P0606"),
+]
+
 FAMILIES = OLD_FAMILIES + ROUTING_FAMILIES
-TRIAGE = [(1, "Safety and damage", WIDENED_SAFETY), *OLD_TRIAGE, *ROUTING_TRIAGE]
+TRIAGE = [(1, "Safety and damage", WIDENED_SAFETY), *OLD_TRIAGE, *ROUTING_TRIAGE, *UNRANKED_TRIAGE]
 SAFETY_STOPS = {WIDENED_SAFETY: "flashing_mil", **OLD_SAFETY_STOPS, **ROUTING_SAFETY_STOPS}
 
 
@@ -104,7 +114,7 @@ def test_table_sizes():
     assert len({r.fields["rank"] for r in triage.tables().triage}) == len(OLD_TRIAGE) == 11
     assert len(triage.tables().safety_stops) == 6
     assert len(FAMILY_CODES) == 388
-    assert len(TRIAGE_CODES) == 1227  # 1,000 of them are U0xxx
+    assert len(TRIAGE_CODES) == 1227 + 49  # 1,000 of them are U0xxx; 49 from the once-unranked families
 
 
 @pytest.mark.parametrize("code", FAMILY_CODES)
@@ -286,3 +296,12 @@ def test_usage_errors(data_home, capsys, argv, error):
     code, out = run_json(argv, capsys)
     assert code == ExitCode.USAGE
     assert out["error"] == error
+
+
+@pytest.mark.parametrize("codes", [codes for *_, codes in UNRANKED_TRIAGE])
+def test_once_unranked_families_have_a_rank(codes):
+    """MAP, throttle, injector/coil circuit, speed sensor, idle control and PCM each get a triage row."""
+    for code in expand(codes):
+        entry = triage.lookup(code)
+        assert entry["family"] is not None
+        assert entry["triage"] is not None, code

@@ -2,11 +2,13 @@
 
 import json
 import re
+from pathlib import Path
 
 import pytest
 
 import check_harness_words as chw
 from autodiag import __version__, registry
+from autodiag import skill_files as skill_files_mod
 from autodiag.commands.init import PLUGIN_INSTALL
 from conftest import REPO_ROOT
 
@@ -31,7 +33,8 @@ EXPECTED = {
 FRONT_RE = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 COMMAND_RE = re.compile(r"`autodiag ([a-z][a-z0-9-]*)")
 FLAG_RE = re.compile(r"(?<![\w-])--[a-z][a-z0-9-]*")
-ALLOWED_FLAGS = {"--help", "--json"}
+# --for owner: clear-check words its verdict for a buyer by default; the owner wording must be asked for (qa, slice 9)
+ALLOWED_FLAGS = {"--help", "--json", "--for"}
 # wording a read-only skill must not use: unknown is never "none", and the agent never clears or writes to the car
 BANNED = (
     re.compile(r"none found", re.I),
@@ -118,7 +121,7 @@ def test_harness_word_check_passes_on_the_repo(capsys):
 def test_templates_are_short_and_name_the_skills():
     agents = (TEMPLATES / "AGENTS.md").read_text(encoding="utf-8")
     assert len(agents.splitlines()) < 60
-    assert "skills/" in agents
+    assert "skills_dir" in agents
     claude = (TEMPLATES / "CLAUDE.md").read_text(encoding="utf-8")
     assert len(claude.splitlines()) == 1
     assert "AGENTS.md" in claude
@@ -136,3 +139,17 @@ def test_plugin_manifests_match_the_install_lines_init_prints():
     assert f"marketplace add dotGiff/{market['name']}" in joined
     assert f"install {plugin['name']}@{market['name']}" in joined
     assert "version" not in plugin or plugin["version"].startswith(__version__.split(".dev")[0])
+
+
+def test_commands_prints_the_skills_folder(capsys):
+    from autodiag.cli import main
+
+    assert main(["commands", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert (Path(out["skills_dir"]) / "check-engine" / "SKILL.md").is_file()
+
+
+def test_the_wheel_ships_the_skills():
+    pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert '"skills" = "autodiag/skills"' in pyproject
+    assert skill_files_mod.PACKAGED.parts[-2:] == ("autodiag", "skills")

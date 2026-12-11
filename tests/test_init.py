@@ -140,3 +140,10 @@ def test_env_line_quotes_odd_paths(tmp_path, capsys):
     target = tmp_path / "a b$c"
     code, out = run_json(capsys, str(target))
     assert out["env_line"] == f"export AUTODIAG_HOME='{target}'"
+
+
+def test_says_where_the_skills_are(temp_home, capsys):
+    code, out = run_json(capsys)
+    assert code == 0
+    assert (Path(out["skills_dir"]) / "check-engine" / "SKILL.md").is_file()
+    assert any("autodiag commands" in line for line in out["plugin_install"])

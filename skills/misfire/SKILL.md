@@ -21,7 +21,8 @@ test and a worked lesson are in `reference.md` beside this file.
   touches the laptop while driving. Injector swaps open the fuel system: relieve pressure, new O-rings, no fuel
   smell afterwards, or leave it to a shop.
 - **No parts until the misfire follows one.** Then the parts skill.
-- **Unknown is never "none".** No per-cylinder counts, or a monitor that hasn't run, is not "no misfires".
+- **Unknown is never "none".** No Mode 06 answer, or a misfire monitor that hasn't completed, is not "no misfires".
+  A car with no per-cylinder counts at all is ruled out on codes only, with low confidence: say so.
 - Messages: phone-readable `Found:` (2 lines or less) / `Next:` (one action) / `After that:` (one line).
 
 ## 1. Intake (one message)
@@ -44,7 +45,7 @@ test and a worked lesson are in `reference.md` beside this file.
    | recently cleared | The counts and monitor haven't had time: drive a few days (several warm-ups, 200+ mi), re-scan |
    | monitor incomplete | Drive 10 to 15 min, re-scan |
    | unknown | Mode 06 didn't answer or the misfire monitor is missing: re-scan after a drive |
-   | none / no data | Ruled out. "no data" (no per-cylinder counts on this car) rests on codes only: say so |
+   | none / no data | Ruled out. Both need Mode 06 rows and the misfire monitor complete. "no data" (no per-cylinder counts on this car) rests on codes only, low confidence: say so |
 3. Tell the owner the worst cylinder, where it sits (bank, front or rear, from the profile), and the plan.
 
 ## 3. Guided swap

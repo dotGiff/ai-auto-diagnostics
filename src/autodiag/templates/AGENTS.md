@@ -15,8 +15,8 @@ writes it. Code lives elsewhere; nothing here is code.
 - Unknown is never "none". A code, module or test that wasn't read is "not read" or "not run yet", never clean.
 
 ## Skills
-The ai-auto-diagnostics project ships skills (open Agent Skills format) in its `skills/` folder: when and why to
-run each test, when to stop, when a shop is needed. Start with `check-engine` for an owned car and `car-intake`
+autodiag ships skills (open Agent Skills format): when and why to run each test, when to stop, when a shop is
+needed. `autodiag commands --json` gives their folder as `skills_dir`. Start with `check-engine` for an owned car and `car-intake`
 for a car you are thinking of buying. Load them the way your agent loads skills, or read the `SKILL.md` you need.
 Each command's arguments come from `autodiag <command> --help`, never from a skill.
 

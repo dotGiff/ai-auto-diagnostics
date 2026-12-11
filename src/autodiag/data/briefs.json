@@ -1,6 +1,6 @@
 {
   "_about": "Pre-job 'bring this' briefs, one per hands-on test type. Shown with `autodiag brief <id>` before the first hands-on step of a skill. Every item comes from the skill that runs the test (SKILL.md / reference.md named in `source`), not from a generic list. `autodiag brief check` validates this file and the skills. Fields: title, time, car (state the car must be in), tools, consumables, helper, optional, safety (one line), skills (skill dirs under skills/ that show it), planned (skills not written yet that will show it), source.",
-  "always": "OBD adapter + USB · laptop charged, lid open (or the Pi + phone hotspot) · phone on this chat",
+  "always": "OBD adapter + USB · laptop charged, lid open · phone on this chat",
   "no_hands_on": [
     "car-intake",
     "car-grade",
@@ -21,7 +21,7 @@
         "lean-vacuum"
       ],
       "planned": [],
-      "source": "check-engine reference §Tests B"
+      "source": "check-engine SKILL §4 + reference §Tests (B)"
     },
     "cruise": {
       "title": "Test C: cruise drive",
@@ -37,7 +37,7 @@
         "check-engine"
       ],
       "planned": [],
-      "source": "check-engine reference §Tests C, CLAUDE.md test C"
+      "source": "check-engine SKILL §4 + reference §Tests (C)"
     },
     "leak-hunt": {
       "title": "Leak hunt with carb cleaner",
@@ -61,7 +61,7 @@
         "lean-vacuum"
       ],
       "planned": [],
-      "source": "check-engine SKILL §4 + reference §Tests LH; examples/2012-ford-fusion/reports/2026-11-28_report.md"
+      "source": "check-engine SKILL §4 + reference §Tests (LH); lean-vacuum SKILL + reference"
     },
     "misfire-swap": {
       "title": "Coil (and plug) swap test",
@@ -85,7 +85,7 @@
         "misfire"
       ],
       "planned": [],
-      "source": "check-engine SKILL §4 M6 + §1 (flashing light), reference §Families P0301–P0312"
+      "source": "check-engine SKILL §4 (M6); misfire SKILL"
     },
     "cold-start": {
       "title": "Cold start",
@@ -95,14 +95,14 @@
       "consumables": [],
       "helper": "optional: one watches the tailpipe while you crank",
       "optional": [
-        "speaker on (./diag voice), or keep this chat open for CRANK NOW"
+        "speaker on ([voice] enabled in config.toml), or keep this chat open for CRANK NOW"
       ],
       "safety": "Outdoors or door wide open, brake on, in Park; hands away from belts and fan.",
       "skills": [
         "cold-start"
       ],
       "planned": [],
-      "source": "cold-start SKILL Rules + §1–§4"
+      "source": "cold-start SKILL Rules + §1 to §4"
     },
     "charging": {
       "title": "Battery and alternator test",
@@ -119,7 +119,7 @@
         "charging"
       ],
       "planned": [],
-      "source": "charging SKILL §1–§3 + Rules"
+      "source": "charging SKILL Rules + §1 to §3"
     },
     "charging-drain": {
       "title": "Parasitic drain (battery dies overnight)",
@@ -159,7 +159,7 @@
         "evap-leak"
       ],
       "planned": [],
-      "source": "evap-leak SKILL §2–§5"
+      "source": "evap-leak SKILL §2 to §5"
     },
     "cooling": {
       "title": "Cooling: warm-up, drive and parked idle",
@@ -180,7 +180,7 @@
         "cooling"
       ],
       "planned": [],
-      "source": "cooling SKILL §2–§5"
+      "source": "cooling SKILL §2 to §5"
     },
     "test-drive": {
       "title": "Used-car test drive",
@@ -201,7 +201,7 @@
         "test-drive"
       ],
       "planned": [],
-      "source": "car-intake SKILL §Bring + test-drive SKILL §4–§5"
+      "source": "car-intake SKILL §9 (Bring) + test-drive SKILL §1 to §5"
     },
     "inspection": {
       "title": "Inspection photo walkthrough",
@@ -225,7 +225,7 @@
         "test-drive"
       ],
       "planned": [],
-      "source": "test-drive SKILL §5 + inspection.md; tools/inspection.py STANDARD_STEPS"
+      "source": "test-drive SKILL §5 + inspection.md; purchase/inspection.py STANDARD_STEPS"
     }
   }
 }
