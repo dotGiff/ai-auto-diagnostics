@@ -8,8 +8,16 @@
  "vin": "9ZZFAKE0XGA100023",
  "vin_last6": "100023",
  "calibration": {
-  "calid": {},
-  "cvn": {}
+  "calid": {
+   "PCM": [
+    "DEMOCAL-0042"
+   ]
+  },
+  "cvn": {
+   "PCM": [
+    "1A2B3C4D"
+   ]
+  }
  },
  "ecus": {
   "PCM": {
@@ -60,10 +68,60 @@
   "distance_km": 0.0,
   "minutes": 0.0
  },
- "pids": {},
+ "pids": {
+  "FUEL_STATUS": {
+   "value": "Closed loop",
+   "units": null
+  },
+  "COOLANT_TEMP": {
+   "value": 29.0,
+   "units": "degree_Celsius"
+  },
+  "SHORT_FUEL_TRIM_1": {
+   "value": 3.1,
+   "units": "percent"
+  },
+  "LONG_FUEL_TRIM_1": {
+   "value": 17.2,
+   "units": "percent"
+  },
+  "LONG_FUEL_TRIM_2": {
+   "value": 15.6,
+   "units": "percent"
+  },
+  "RPM": {
+   "value": 0.0,
+   "units": "rpm"
+  },
+  "CONTROL_MODULE_VOLTAGE": {
+   "value": 12.4,
+   "units": "volt"
+  }
+ },
  "freeze_frame": {
-  "dtc": null,
-  "pids": {}
+  "dtc": "P0171",
+  "pids": {
+   "FUEL_STATUS": {
+    "value": "Closed loop",
+    "units": null
+   },
+   "COOLANT_TEMP": {
+    "value": 88.0,
+    "units": "degree_Celsius"
+   },
+   "RPM": {
+    "value": 760.0,
+    "units": "rpm"
+   },
+   "SHORT_FUEL_TRIM_1": {
+    "value": 6.3,
+    "units": "percent"
+   },
+   "LONG_FUEL_TRIM_1": {
+    "value": 19.5,
+    "units": "percent"
+   }
+  }
  },
  "mode06": [
   {

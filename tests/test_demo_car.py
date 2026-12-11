@@ -56,7 +56,9 @@ def test_demo_car_shows_only_the_last_6_of_its_vin():
 def test_readme_demo_walk_runs_as_written(tmp_path):
     bindir = Path(sys.executable).parent
     if not (bindir / "autodiag").exists():
-        pytest.skip("autodiag is not installed next to this Python")
+        if os.environ.get("AUTODIAG_SKIP_README_WALK") == "1":
+            pytest.skip("AUTODIAG_SKIP_README_WALK=1")
+        pytest.fail(f"no autodiag in {bindir}: run `pip install -e .` (or set AUTODIAG_SKIP_README_WALK=1 to skip)")
     home = tmp_path / "home"
     home.mkdir()
     env = {k: v for k, v in os.environ.items() if k not in ("AUTODIAG_HOME", "AUTODIAG_PORT")}

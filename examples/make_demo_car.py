@@ -41,7 +41,20 @@ def m06(mid, name, tid, value, lo, hi, units, status):
     }
 
 
-def scan(stamp, codes, mil, incomplete, miles, warmups, mode06):
+def pids(coolant, stft1, ltft1, ltft2):
+    """A key-on PID snapshot (made-up values)."""
+    return {
+        "FUEL_STATUS": {"value": "Closed loop", "units": None},
+        "COOLANT_TEMP": {"value": coolant, "units": "degree_Celsius"},
+        "SHORT_FUEL_TRIM_1": {"value": stft1, "units": "percent"},
+        "LONG_FUEL_TRIM_1": {"value": ltft1, "units": "percent"},
+        "LONG_FUEL_TRIM_2": {"value": ltft2, "units": "percent"},
+        "RPM": {"value": 0.0, "units": "rpm"},
+        "CONTROL_MODULE_VOLTAGE": {"value": 12.4, "units": "volt"},
+    }
+
+
+def scan(stamp, codes, mil, incomplete, miles, warmups, mode06, snapshot, freeze_frame):
     readiness = {
         m: "not_supported" if m in NOT_SUPPORTED else ("incomplete" if m in incomplete else "complete")
         for m in MONITORS
@@ -55,7 +68,7 @@ def scan(stamp, codes, mil, incomplete, miles, warmups, mode06):
         "protocol": "ISO 15765-4 (CAN 11/500)",
         "vin": VIN,
         "vin_last6": VIN[-6:],
-        "calibration": {"calid": {}, "cvn": {}},
+        "calibration": {"calid": {"PCM": ["DEMOCAL-0042"]}, "cvn": {"PCM": ["1A2B3C4D"]}},
         "ecus": {"PCM": {"header": "7E8", **codes}},
         "codes": codes,
         "mil": mil,
@@ -64,8 +77,8 @@ def scan(stamp, codes, mil, incomplete, miles, warmups, mode06):
         "readiness": readiness,
         "since_clear": {"distance_km": round(miles * 1.609344, 3), "warmups": warmups, "minutes": 2400.0},
         "mil_on": {"distance_km": 0.0, "minutes": 0.0},
-        "pids": {},
-        "freeze_frame": {"dtc": None, "pids": {}},
+        "pids": snapshot,
+        "freeze_frame": freeze_frame,
         "mode06": mode06,
         "raw_dtc": {},
         "not_read": [],
@@ -86,6 +99,8 @@ SCANS = [
             m06(0x01, O2, 0x01, 0.46, 0.2, 0.9, "V", "PASS"),
             m06(0x21, CAT, 0x80, 0.38, 0.0, 0.75, "ratio", "PASS"),
         ],
+        pids(31.0, 0.8, 2.3, 1.6),
+        {"dtc": None, "pids": {}},  # no code set, so the car keeps no freeze frame
     ),
     scan(
         "2026-10-12_1740",
@@ -99,6 +114,17 @@ SCANS = [
             m06(0x21, CAT, 0x80, 0.52, 0.0, 0.75, "ratio", "PASS"),
             m06(0x3C, "EVAP Monitor (0.020in)", 0x80, 0.0, 0.0, 0.0, "", "NOT RUN"),
         ],
+        pids(29.0, 3.1, 17.2, 15.6),
+        {
+            "dtc": "P0171",
+            "pids": {
+                "FUEL_STATUS": {"value": "Closed loop", "units": None},
+                "COOLANT_TEMP": {"value": 88.0, "units": "degree_Celsius"},
+                "RPM": {"value": 760.0, "units": "rpm"},
+                "SHORT_FUEL_TRIM_1": {"value": 6.3, "units": "percent"},
+                "LONG_FUEL_TRIM_1": {"value": 19.5, "units": "percent"},
+            },
+        },
     ),
 ]
 
