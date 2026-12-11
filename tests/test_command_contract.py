@@ -15,6 +15,7 @@ from autodiag.capture import photo
 from autodiag.catalog import describe_all
 from autodiag.cli import main
 from autodiag.contract import BASE_KEYS, Command, ExitCode
+from autodiag.purchase import nhtsa
 from autodiag.registry import all_commands
 from fake_adapter import REPLIES as FAKE_REPLIES
 from fake_adapter import install as install_fake_adapter
@@ -31,7 +32,8 @@ def _initialized_home(data_home, old_checkout, monkeypatch):
     """Run every contract test against an initialized temp data home, from a folder that holds a sample old
     car-diag checkout named `car-diag` (for `migrate`'s example), and one vehicle `demo-car` (a Ford, nothing
     saved yet) for the capture commands' examples, `scanned-car` (one saved scan) for `clear`, and `fusion` (the old
-    repo's example car: scans, logs, repair log, maintenance schedule) for the analysis commands."""
+    repo's example car: scans, logs, repair log, maintenance schedule, purchase scorecard) for the analysis and
+    purchase commands, and `corolla` under listings/ (a second scorecard) for `compare`."""
     (old_checkout.parent / "photo.jpg").write_bytes((FIXTURES / "photo" / "towel.jpg").read_bytes())
     demo = data_home / "vehicles" / "demo-car"
     demo.mkdir(parents=True)
@@ -40,6 +42,8 @@ def _initialized_home(data_home, old_checkout, monkeypatch):
     scanned.mkdir(parents=True)
     (scanned / "scan_2026-01-01_0900.md").write_text("# Scan\n", encoding="utf-8")
     shutil.copytree(FIXTURES / "fusion", data_home / "vehicles" / "fusion")  # the analysis commands' examples
+    # a second car you are looking at, for `compare` (purchase cars live under listings/)
+    shutil.copytree(FIXTURES / "compare" / "2011-toyota-corolla", data_home / "listings" / "corolla")
     monkeypatch.chdir(old_checkout.parent)
 
 
@@ -67,6 +71,7 @@ def _fake_adapter(monkeypatch):
     """Commands that use the adapter talk to a fake ELM327 (tests/fake_adapter.py); no real port is opened."""
     install_fake_adapter(monkeypatch, CONTRACT_REPLIES, can_headers=True)
     monkeypatch.setattr(photo, "CONVERTERS", (_copy_converter,))  # no image tools needed
+    monkeypatch.setattr(nhtsa, "get", lambda url: {"results": [], "Results": [{}]})  # never the internet
 
 
 def _copy_converter(src, dst, mx):

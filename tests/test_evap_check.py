@@ -335,3 +335,29 @@ class RepairLogClearWording(unittest.TestCase):
         self.assertNotIn("codes were cleared since", r["headline"])
         self.assertIn("may have been reset since", r["headline"])  # quoted for the reader, never dropped
         self.assertEqual(r["clears_in_repair_log_since_latest_scan"], [])
+
+
+class ScorecardEvapCheck(unittest.TestCase):
+    """scorecard fill-obd's evap check judges the same real tests (from the scan's structured record)."""
+
+    def evap(self, value):
+        from autodiag.purchase import scorecard
+        from autodiag.scan_data import load_scan
+
+        rec = load_scan(FUSION / "scans" / "scan_2026-12-01_1714.json")
+        for r in rec["mode06"]:
+            if r["mid"] == 0x3A and r["status"] != "NOT RUN":
+                r["value"] = value
+        scan = scorecard.parse_scan(SCAN)
+        scan["record"] = rec
+        sc = {"vehicle": {}, "listing": {}, "checks": [scorecard.new_check(r) for r in scorecard.STANDARD_CHECKS]}
+        scorecard.apply_scan(sc, scan, 2)
+        return scorecard.check_map(sc)["evap"]
+
+    def test_real_fusion_fails(self):
+        c = self.evap(-519.0)
+        self.assertEqual((c["status"], c["value"]), ("fail", '0.090" fail'))
+
+    def test_vacuum_reached_is_not_a_fail(self):
+        c = self.evap(-2400.0)  # pair passes; the evap monitor is still incomplete on this scan
+        self.assertEqual((c["status"], c["value"]), ("pending", "incomplete"))
