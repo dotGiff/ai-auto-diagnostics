@@ -4,7 +4,9 @@ The only write this tool ever sends to a car. `Elm.clear_codes` refuses without 
 anything), reads key on, RPM 0 and battery voltage itself, has this module save a new scan of the car (codes and
 freeze frame, `capture.scan` with taken_by "clear", never replacing a file), reads the engine-off checks again and
 sends 04 only when `guard.clear_permit` passes and the scan was saved with its stored, pending and permanent codes
-read (`guard.clear_codes_known`; readiness, freeze frame and Mode 06 may be missing). After the clear this module
+read (`guard.clear_codes_known`; readiness, freeze frame and Mode 06 may be missing when the scan says so itself).
+A scan that stops at any request (Ctrl-C, the adapter going away), before or after its codes, is saved with what it
+read and refuses the clear (`guard.clear_scan_stopped`; Ctrl-C stops the command). After the clear this module
 reads stored, pending and permanent codes and the MIL, all plain mode 01/03/07/0A reads.
 """
 
@@ -47,7 +49,10 @@ def run(e, confirmed, vehicle_dir):
     any check fails or the scan wasn't saved; nothing that clears is sent then."""
 
     def save(s):
-        saved = scan_mod.scan(s, vehicle_dir, taken_by="clear")
+        try:
+            saved = scan_mod.scan(s, vehicle_dir, taken_by="clear")
+        except scan_mod.ScanStopped as st:  # saved with what it read; Ctrl-C is not caught (no clear, exit 130)
+            raise guard.clear_scan_stopped(st.cause, str(st.paths[0]), st.not_read) from st
         if saved:  # saved either way (a capture); cleared only when its codes were read
             rec = sd.load_scan(saved[1])
             raw = rec.get("raw_dtc") or {}

@@ -252,6 +252,8 @@ def read_all(elm, profile, vehicle_dir, all_=False, report=None, chosen_by=""):
             res["interrupted"] = True
         except (guard.Refused, ml.LinkError, OSError) as ex:
             res["error"] = str(ex)
+            if isinstance(ex, OSError):  # the adapter went away: a scan stops on it (kept out of record())
+                res["adapter_error"] = ex
     finally:
         try:
             link.restore()
