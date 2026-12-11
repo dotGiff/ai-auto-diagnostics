@@ -71,7 +71,7 @@ def test_evap_scan_reads_the_json_when_the_md_is_gone(car, capsys):
     assert named["mode06_verdict"] == want["mode06_verdict"]
 
 
-@pytest.mark.parametrize("argv", [["cooling"], ["cold"], ["lean", "trims"], ["lean", "spray"]])
+@pytest.mark.parametrize("argv", [["cooling"], ["cold"], ["lean", "trims"], ["lean", "spray"], ["charging", "check"]])
 def test_a_log_that_is_not_utf8_is_unreadable(car, capsys, argv):
     (car / "logs" / "bad.csv").write_bytes(b"time,\xff\xfecoolant\n1,\x80\x81\n")
     assert main([*argv, "bad.csv", "--vehicle", "fusion", "--json"]) == 4

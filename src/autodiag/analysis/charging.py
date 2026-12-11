@@ -194,7 +194,7 @@ def secs_of_day(hms):
 
 def load(path):
     """Rows: t_s, wall, rpm (forward-filled), raw volts columns (not filled: a blank cell = not read)."""
-    with open(path, newline="", encoding="utf-8", errors="replace") as f:
+    with open(path, newline="", encoding="utf-8") as f:
         rdr = csv.reader(f)
         cols = next(rdr, [])
         raw = [r for r in rdr if r]
