@@ -1,7 +1,7 @@
 id: 7
 title: autodiag report (car file)
 release: 0.1
-status: todo
+status: built (awaiting qa)
 depends_on: 5, 6
 
 ## Scope

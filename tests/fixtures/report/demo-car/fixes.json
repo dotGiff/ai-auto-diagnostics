@@ -1,0 +1,41 @@
+{
+ "schema": 1,
+ "fixes": [
+  {
+   "id": "2026-10-01_1",
+   "date": "2026-10-01",
+   "odometer": 98000,
+   "work": "Replaced gas cap",
+   "codes": [
+    "P0455"
+   ],
+   "baseline_scan": "scan_2026-11-02_0910",
+   "cleared": false,
+   "cleared_at": null,
+   "parts_cost": 20.0,
+   "created_at": "2026-10-01T10:00:00",
+   "status": "held",
+   "decided": {
+    "P0455": "held"
+   },
+   "checks": []
+  },
+  {
+   "id": "2026-11-21_1",
+   "date": "2026-11-21",
+   "odometer": 99100,
+   "work": "Replaced upstream oxygen sensor",
+   "codes": [
+    "P0420",
+    "P0171"
+   ],
+   "baseline_scan": "scan_2026-11-20_1630",
+   "cleared": true,
+   "cleared_at": null,
+   "parts_cost": 60.0,
+   "created_at": "2026-11-21T09:00:00",
+   "status": "open",
+   "checks": []
+  }
+ ]
+}

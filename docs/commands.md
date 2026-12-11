@@ -571,6 +571,21 @@ Arguments:
 
 Result keys: `command`, `format`, `files`, `replies`.
 
+## `autodiag report`
+
+Rewrite the car file (reports/car-file.md): status, codes, last scan, open repairs, trends, grade.
+
+```
+autodiag report [<vehicle>] [--out <PATH>] [--json]
+```
+
+Arguments:
+
+- `vehicle` (positional, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--out` (option, optional): write the car file to this exact path instead (relative to the current folder). Refuses a file that isn't a car file written by `autodiag report`.
+
+Result keys: `command`, `format`, `files`, `vehicle`, `path`, `changed`, `status`, `codes`, `last_scan`, `open_repairs`, `purchase_grade`.
+
 ## `autodiag scan`
 
 Ignition ON: read codes, readiness, freeze frame, Mode 6 and every supported value; save a scan.

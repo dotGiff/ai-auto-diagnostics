@@ -1,0 +1,88 @@
+{
+ "schema": 1,
+ "vehicle": {
+  "year": 2012,
+  "make": "Demo",
+  "model": "Sedan",
+  "vin": "1FAFAKE0XCW123456",
+  "mileage": 99000
+ },
+ "listing": {
+  "asking_price": null
+ },
+ "checks": [
+  {
+   "id": "stored_codes",
+   "group": "obd",
+   "label": "No stored codes",
+   "source": "obd",
+   "severity": "high",
+   "dealbreaker": false,
+   "status": "fail",
+   "value": "P0420",
+   "detail": null
+  },
+  {
+   "id": "mil_off",
+   "group": "obd",
+   "label": "Check engine light off",
+   "source": "obd",
+   "severity": "high",
+   "dealbreaker": false,
+   "status": "fail",
+   "value": "on",
+   "detail": null
+  },
+  {
+   "id": "battery",
+   "group": "obd",
+   "label": "Battery voltage",
+   "source": "obd",
+   "severity": "medium",
+   "dealbreaker": false,
+   "status": "pass",
+   "value": "12.6 V",
+   "detail": null
+  },
+  {
+   "id": "title_clean",
+   "group": "obd",
+   "label": "Clean title",
+   "source": "obd",
+   "severity": "high",
+   "dealbreaker": false,
+   "status": "pending",
+   "value": null,
+   "detail": null
+  },
+  {
+   "id": "test_drive",
+   "group": "obd",
+   "label": "Test drive",
+   "source": "obd",
+   "severity": "medium",
+   "dealbreaker": false,
+   "status": "pending",
+   "value": null,
+   "detail": null
+  }
+ ],
+ "repairs": [],
+ "grade": {
+  "letter": "D",
+  "label": "Walk away or negotiate hard",
+  "price": null,
+  "price_is_assumed": false,
+  "provisional": true,
+  "red_flags": [
+   "mil_off",
+   "stored_codes"
+  ],
+  "pending_high": [
+   "title_clean"
+  ],
+  "cant_judge": [],
+  "dealbreakers": [],
+  "computed_at": "2026-11-22T12:00:00"
+ }
+}
