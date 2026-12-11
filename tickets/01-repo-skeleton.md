@@ -21,5 +21,19 @@ depends_on: none
 CI green on an empty package; the checks fail on a planted VIN and a planted `CLAUDE.md` mention.
 
 ## Notes
-- Known gaps in `check_personal_data.py`, left on purpose: emails written as "name at domain dot com", and
-  anything inside files with NUL bytes (treated as binary and skipped).
+- Known gaps in `check_personal_data.py`, left on purpose (slice 1h closed spelled-out emails, binary files,
+  EXIF GPS and hyphen-joined split VINs):
+  - A plain " at " with a literal dot is caught only for big mail providers (gmail, icloud and the like), not
+    for any domain: prose such as "the docs at docs.python.org" reads the same.
+  - Values split across lines, and spelled-out emails with a TLD outside the mail list in the script.
+  - Compressed content is not opened: zip, docx, xlsx, gz, PDF streams. Neither are GPS tags outside a TIFF
+    block (video location atoms, maker notes).
+  - In binary files an email's domain must be lowercase and end in a mail TLD, to keep random bytes quiet.
+  - A plain " at " after a common prose word ("work at", "look at", "me at") is not read as an email.
+  - Bare degrees-minutes with N and E can match unit text (newtons next to an E); a lat label, a space and a
+    3-place number can match a latency timing. Binary runs miss capitalised domains.
+  - In a row of 3+ decimals a pair counts only when both values are 10 or more, unless a CSV header names
+    latitude and longitude. A lone pair of 5-place sensor columns can still be flagged; round them.
+  - VINs written with no separator after a label ("VIN1HG..."), in 4+ pieces, or joined by "." "_" "/" or
+    unusual spaces; split VINs made only of hex characters (they read as short shas; about 1 real VIN in 10,000).
+  - `_at_`/`_dot_` spellings, UTF-32 files, and EXIF blocks after 64 TIFF-looking marks in one file.
