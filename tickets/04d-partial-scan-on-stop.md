@@ -1,7 +1,7 @@
 id: 4d
 title: Save what a scan read when it stops early
 release: 0.1
-status: built
+status: done (qa passed 2026-12-11)
 depends_on: 4c
 
 ## Scope (qa 2026-12-08; owner: "I don't want to miss any information")
