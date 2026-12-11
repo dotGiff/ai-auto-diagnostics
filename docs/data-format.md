@@ -69,10 +69,12 @@ commands find both.
 | `reports/<date>_purchase-report.html` | `autodiag scorecard render` |
 | `reports/<date>_offer-sheet.html` | `autodiag scorecard sheet` |
 | `reports/<date>_mechanic-handoff.html` and its `.txt` twin | `autodiag scorecard handoff` |
+| `reports/car-file.md` | `autodiag report`: the one report it replaces, rewritten from the car's files on each run (same files, same text) |
 | `inspection/<step>.jpg` | `autodiag inspection record --photo` (no EXIF, GPS, XMP or comments) |
 
 The purchase reports above are date-named, not timestamped, and follow the same rule: a second report on one day is
-`_2`, `_3`. Their `--out` writes exactly the path given.
+`_2`, `_3`. Their `--out` writes exactly the path given. `autodiag report --out` also writes exactly the path given,
+but only a new file or an earlier car file; it leaves any other file alone.
 
 A log CSV has one row per sample: `t_s`, `wall`, then one column per PID the car reports (names in
 `capture/log.py`, `PIDS`), forward-filled between reads, then the make profile's enhanced columns with `--enhanced`.

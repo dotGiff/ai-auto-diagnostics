@@ -1,0 +1,4 @@
+date,odometer,work_done,codes_before,codes_after,parts_cost,notes
+2026-10-01,98000,"Replaced gas cap",P0455,"cleared",20,""
+2026-10-15,98400,"[maint:oil] Oil change",,,40,""
+2026-11-21,99100,"Replaced upstream oxygen sensor","P0420 P0171","cleared",60,"waiting on drive cycle"
