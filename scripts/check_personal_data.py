@@ -23,6 +23,7 @@ import re
 import struct
 import subprocess
 import sys
+import threading
 import tomllib
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
@@ -42,7 +43,11 @@ DEFAULT_EMAIL_ALLOW = (
 )
 
 # Domains whose last label is a file extension are image names like logo@2x.png, not addresses.
-NOT_EMAIL_TLDS = {"png", "jpg", "jpeg", "gif", "svg", "webp", "heic", "py", "md", "txt", "json", "csv"}
+# Also file names and code: pkg@1.2.3.tar.gz, a@b.yaml, user@host.local, numpy's w@x.shape.
+NOT_EMAIL_TLDS = set(
+    "png jpg jpeg gif svg webp heic py md txt json csv lock yaml yml toml ini cfg ts tsx js jsx mjs sh rs go rb "
+    "html htm xml zip gz tgz tar whl local lan internal localdomain shape dtype size ndim".split()
+)
 
 SKIP_DIRS = {".git", ".venv", "venv", "__pycache__", ".pytest_cache", ".ruff_cache", "build", "dist", "node_modules"}
 
@@ -53,25 +58,39 @@ EMAIL_RE = re.compile(r"(?<![\w.+-])([\w.+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\
 # first). More than 8 places is float noise, not a coordinate. Tolerance, to keep OBD logs quiet:
 # - 5 to 8 places: any comma, semicolon or whitespace between them.
 # - 4 places: only "comma or semicolon, then a space", the way people write a pair by hand. A bare comma or
-#   whitespace between two 4-place floats is how OBD CSVs and tables print sensor columns, so it passes.
+#   whitespace between two 4-place floats is how OBD CSVs and tables print sensor columns, so it passes,
+#   except as a bracketed GeoJSON position ([lng,lat] with nothing else before the comma).
 _COORD = r"(-?\d{1,3}\.(\d{4,8}))(?!\d)"
-# A lookahead, so a skipped 4-place pair does not hide the next pair on the line.
-LATLONG_PAIR_RE = re.compile(r"(?<![\d.-])(?=" + _COORD + r"(\s*[,;]\s*|\s+)" + _COORD + r"(?!\.))")
+# A lookahead, so a skipped 4-place pair does not hide the next pair on the line. No ":" before the first
+# number, so the seconds of a timestamp (10:00:01.123456) do not pair with the next column.
+LATLONG_PAIR_RE = re.compile(r"(?<![\d.:-])(?=" + _COORD + r"(\s*[,;]\s*|\s+)" + _COORD + r"(?!\.\d))")
 _HAND_WRITTEN_SEP_RE = re.compile(r"\s*[,;]\s+")
+# In a row of 3+ decimals of 4+ places each (a table of sensor values or a list of floats), a pair counts
+# only when both values are 10 or more, unless a line of the file names latitude and longitude (a CSV header).
+_DECIMAL_ROW_RE = re.compile(r"(?<![\w.:-])-?\d+\.\d{4,}(?:(?:\s*[,;]\s*|\s+)-?\d+\.\d{4,}){2,}(?![\w.])")
+_HEADER_LINE_RE = re.compile(r"""[\w ."'-]*(?:[,;\t][\w ."'-]*)+""")
+GEO_CONTEXT_RE = re.compile(r"(?i)(?<![a-z])(?:lat|latitude)(?![a-z]).*(?<![a-z])(?:lng|lon|longitude)(?![a-z])")
+# Hemisphere letters after each value: decimal degrees (with or without a degree sign), degrees and decimal
+# minutes, or degrees-minutes-seconds with prime marks or exiftool's "deg".
+_HEMI = (
+    r"\d{1,3}(?:\.\d{3,}\s*°?|\s*(?:°|deg\b|\s)\s*\d{1,2}(?:\.\d+)?\s*['′]?"
+    r"""(?:\s*\d{1,2}(?:\.\d+)?\s*["″]?)?)\s*"""
+)
+HEMISPHERE_PAIR_RE = re.compile(r"(?<![\w.])" + _HEMI + r"[NS](?:\s*[,;/]\s*|\s+)" + _HEMI + r"[EW](?![A-Za-z])")
 # A lat, lng, lon, latitude or longitude key (also gps_lat, lat_deg) followed by a decimal with 3+ places.
 # XMP writes GPSLatitude as degrees, a comma and decimal minutes plus N, S, E or W, as an attribute or element.
 LATLONG_KEY_RE = re.compile(
-    r"""(?i)(?<![a-z])(?:gps)?(lat|lng|lon|latitude|longitude)(?![a-z])\w*["']?\s*[:=>]\s*["']?"""
+    r"""(?i)(?<![a-z])(?:gps)?(lat|lng|lon|latitude|longitude)(?:(?![a-z])\w*["']?\s*[:=>]\s*["']?|\s+)"""
     r"""-?\d{1,3}(?:\.\d{3,}|,\d{1,2}(?:\.\d+)?[NSEW])"""
 )
 # Emails spelled out to dodge scrapers: the words "at" and "dot", or [at], (at), {at}, <at> and the same for dot.
 # Prose says "at" and "dot" all the time, so a plain " at " needs a spelled-out dot or a personal mail provider,
 # the last label must be a mail TLD, and the first domain word cannot be an article ("look at the dot com era").
 _AT_BRACKETED = r"\s*[\[({<]\s*at\s*[\])}>]\s*"
-_DOT_SPELLED = r"(?:\s*[\[({<]\s*dot\s*[\])}>]\s*|\s+dot\s+)"
+_DOT_SPELLED = r"(?:\s*[\[({<]\s*(?:dot|\.)\s*[\])}>]\s*|\s+dot\s+)"
 _DOT_ANY = r"(?:" + _DOT_SPELLED + r"|\s*\.\s*)"
 SPELLED_EMAIL_RE = re.compile(
-    r"(?i)(?<![\w.+-])(?P<local>[\w+-]+(?:\.[\w+-]+)*)(?P<at>" + _AT_BRACKETED + r"|\s+at\s+)"
+    r"(?i)(?<![\w.+-])(?P<local>[\w+-]+(?:\.[\w+-]+)*)(?P<at>" + _AT_BRACKETED + r"|\s+at\s+|\s*@\s*)"
     r"(?P<domain>[a-z0-9-]+(?:" + _DOT_ANY + r"[a-z0-9-]+)+)(?![\w-])"
 )
 _DOT_SPELLED_RE = re.compile(r"(?i)" + _DOT_SPELLED)
@@ -86,9 +105,21 @@ MAIL_PROVIDERS = set(
     "verizon sbcglobal yandex msn".split()
 )
 NOT_A_DOMAIN = set("the a an this that these those my your our their his her its one some any each every no".split())
+# With a plain " at ", prose puts a verb, pronoun or noun before it ("I work at Google dot com", "look at
+# gmail.com"). A word from this list before " at " is prose, not a mailbox.
+PROSE_BEFORE_AT = set(
+    "look looks looking looked work works working worked stay stays staying stayed talk talks talking talked "
+    "wait waits waiting waited meet meets meeting met live lives living lived start starts starting started "
+    "stop stops stopped arrive arrives arrived point points pointed aim aimed hit hits check checks checked "
+    "find finds found see sees saw seen sign signed log logged run runs running ran hosted served stored "
+    "located available value values index offset address docs page site online it is are was were be been "
+    "me us him her them you we they i up in out here there laugh laughed good bad best "
+    "great well".split()
+)
 # Printable runs in a binary file, read as text. 6+ characters keeps random bytes quiet.
 ASCII_RUN_RE = re.compile(rb"[\x20-\x7e\t]{6,}")
 UTF16_RUN_RE = re.compile(rb"(?:[\x20-\x7e]\x00){6,}")
+UTF16BE_RUN_RE = re.compile(rb"(?:\x00[\x20-\x7e]){6,}")
 TIFF_MARKS = (b"II*\0", b"MM\0*")
 MAX_TIFF_BLOCKS = 64  # per file: a photo has one or two, the rest is chance in compressed data
 # A VIN split into 2 or 3 pieces by single spaces or hyphens (5+6+6 with spaces, 9+8 with a hyphen).
@@ -134,8 +165,13 @@ class Allowlist:
 
     def email_ok(self, email: str) -> bool:
         low = email.lower()
-        if low.rsplit(".", 1)[-1] in NOT_EMAIL_TLDS:
-            return True
+        # A file extension ends an image or package name (logo@2x.png), unless what is left is still an
+        # address, as in a file named after one.
+        while low.rsplit(".", 1)[-1] in NOT_EMAIL_TLDS:
+            low = low.rsplit(".", 1)[0]
+            rest = low.rpartition("@")[2]
+            if "." not in rest or rest.rsplit(".", 1)[-1] not in MAIL_TLDS:
+                return True
         return any(fnmatch.fnmatch(low, pat.lower()) for pat in self.emails)
 
 
@@ -146,6 +182,11 @@ def _looks_like_vin(token: str) -> bool:
         return False
     # Masked examples keep only the last 6: XXXXXXXXXXX123456.
     return token[:11].upper() != "X" * 11
+
+
+def _is_hex(token: str) -> bool:
+    """Short shas and CAN frames: a real VIN nearly always has a letter past F."""
+    return all(c in "0123456789abcdefABCDEF" for c in token)
 
 
 def mask_vin(vin: str) -> str:
@@ -198,6 +239,7 @@ def split_vins(line: str) -> Iterator[str]:
                 and VIN_RE.fullmatch(token)
                 and token[-4:].isdigit()
                 and sum(c.isalpha() for c in token) >= 3
+                and not _is_hex(token)
                 and _looks_like_vin(token)
             ):
                 yield token
@@ -211,11 +253,17 @@ def spelled_emails(line: str, allow: Allowlist) -> Iterator[str]:
             continue
         if not all(any(c.isalpha() for c in x) for x in labels):
             continue
-        bracketed = m.group("at").strip().lower() != "at"
+        at = m.group("at").strip().lower()
         spelled_dot = _DOT_SPELLED_RE.search(m.group("domain")) is not None
-        provider = len(labels) == 2 and labels[0] in MAIL_PROVIDERS
-        if not (bracketed or spelled_dot or provider):
-            continue
+        if at == "@":  # a literal @ with only literal dots is a plain email, found by EMAIL_RE
+            if not spelled_dot:
+                continue
+        elif at == "at":
+            if m.group("local").lower() in PROSE_BEFORE_AT:
+                continue
+            provider = len(labels) == 2 and labels[0] in MAIL_PROVIDERS
+            if not (spelled_dot or provider):
+                continue
         email = f"{m.group('local')}@{'.'.join(labels)}"
         if not allow.email_ok(email):
             yield email
@@ -223,34 +271,47 @@ def spelled_emails(line: str, allow: Allowlist) -> Iterator[str]:
 
 def scan_text(text: str, where: str, allow: Allowlist, binary: bool = False) -> list[Finding]:
     """`binary`: the text is printable runs pulled from a binary file, where random bytes make an email-shaped
-    run about once per 30 MB. There an email must end in a mail TLD written in one case: none in 300 MB of noise.
+    run about once per 30 MB. There an email's domain must be all lowercase and end in a mail TLD: none in 600 MB
+    of noise.
     """
     findings: list[Finding] = []
+    geo_context = any(
+        GEO_CONTEXT_RE.search(ln) and _HEADER_LINE_RE.fullmatch(ln.strip()) for ln in text.splitlines()[:50]
+    )
     for lineno, line in enumerate(text.splitlines(), start=1):
         for m in VIN_RE.finditer(line):
             token = m.group(1)
-            if _looks_like_vin(token) and not allow.vin_ok(token):
+            if _looks_like_vin(token) and not (token.islower() and _is_hex(token)) and not allow.vin_ok(token):
                 findings.append(Finding(where, lineno, "full VIN", mask_vin(token)))
         for token in split_vins(line):
             if not allow.vin_ok(token):
                 findings.append(Finding(where, lineno, "full VIN (split)", mask_vin(token)))
         for m in EMAIL_RE.finditer(line):
             email = m.group(1)
-            tld = email.rsplit(".", 1)[-1]
-            if binary and (tld.lower() not in MAIL_TLDS or not (tld.islower() or tld.isupper())):
+            if line[m.end() : m.end() + 1] == "(":
+                continue  # a method call, as in q@k.transpose(0, 1)
+            domain = email.rpartition("@")[2]
+            if binary and (domain.rsplit(".", 1)[-1] not in MAIL_TLDS or not domain.islower()):
                 continue
             if not allow.email_ok(email):
                 findings.append(Finding(where, lineno, "email address", mask_email(email)))
         for email in spelled_emails(line, allow):
             findings.append(Finding(where, lineno, "email address (spelled out)", mask_email(email)))
+        rows = [] if geo_context else [r.span() for r in _DECIMAL_ROW_RE.finditer(line)]
         for m in LATLONG_PAIR_RE.finditer(line):
             a, places_a, sep, b, places_b = m.groups()
-            if min(len(places_a), len(places_b)) == 4 and not _HAND_WRITTEN_SEP_RE.fullmatch(sep):
+            if any(lo <= m.start() < hi for lo, hi in rows) and min(abs(float(a)), abs(float(b))) < 10:
+                continue
+            bracketed = line[m.start() - 1 : m.start()] == "[" and line[m.end(4) : m.end(4) + 1] in ("]", ",")
+            short = min(len(places_a), len(places_b)) == 4
+            if short and not (_HAND_WRITTEN_SEP_RE.fullmatch(sep) or bracketed):
                 continue
             if _is_coordinate_pair(a, b):
                 shown = f"{float(a):.0f}, {float(b):.0f} (rounded)"
                 findings.append(Finding(where, lineno, "lat/long pair", shown))
                 break  # one per line
+        if HEMISPHERE_PAIR_RE.search(line):
+            findings.append(Finding(where, lineno, "lat/long pair (N/S, E/W)", "values hidden"))
         if LATLONG_KEY_RE.search(line):
             findings.append(Finding(where, lineno, "labelled coordinate", "lat/long value"))
     return findings
@@ -261,19 +322,20 @@ def _decode(data: bytes) -> str | None:
     if head.startswith((b"\xff\xfe", b"\xfe\xff")):
         return data.decode("utf-16", errors="replace")
     if b"\0" in data:  # anywhere: a NUL after the first 8 KB still makes UTF-8 decoding split tokens
-        # UTF-16 without a BOM: every other byte is NUL in ASCII text.
-        if head[1::2].count(0) > len(head) // 4:
-            return data.decode("utf-16-le", errors="replace")
-        if head[0::2].count(0) > len(head) // 4:
-            return data.decode("utf-16-be", errors="replace")
+        # UTF-16 without a BOM: nearly every other byte is NUL and the rest are not. A database or other
+        # zero-padded binary has NULs on both sides, so it goes to the binary scan, which reads UTF-16 runs too.
+        for nuls, chars, codec in ((head[1::2], head[0::2], "utf-16-le"), (head[0::2], head[1::2], "utf-16-be")):
+            if nuls.count(0) >= len(nuls) * 0.9 and chars.count(0) <= len(chars) * 0.05:
+                return data.decode(codec, errors="replace")
         return None  # binary
     return data.decode("utf-8", errors="replace")
 
 
 def binary_text(data: bytes) -> str:
-    """The printable runs of a binary file, one per line: ASCII first, then UTF-16LE."""
+    """The printable runs of a binary file, one per line: ASCII first, then UTF-16LE and UTF-16BE."""
     runs = [m.group().decode("ascii") for m in ASCII_RUN_RE.finditer(data)]
     runs += [m.group().decode("utf-16-le") for m in UTF16_RUN_RE.finditer(data)]
+    runs += [m.group().decode("utf-16-be") for m in UTF16BE_RUN_RE.finditer(data)]
     return "\n".join(runs)
 
 
@@ -359,12 +421,17 @@ def working_tree_files(root: Path) -> Iterator[Path]:
             yield Path(dirpath) / name
 
 
-def history_blobs(root: Path) -> Iterator[tuple[str, bytes]]:
-    """Every blob reachable from any ref, once each, with one path it was seen at."""
+def _history_objects(root: Path) -> list[tuple[str, str]]:
+    """(sha, path) for every object reachable from any ref; path is empty for commits and root trees."""
     out = os.fsdecode(_git(root, "rev-list", "--objects", "--all"))
+    return [(sha, path) for sha, _, path in (ln.partition(" ") for ln in out.splitlines())]
+
+
+def history_blobs(root: Path, objects: list[tuple[str, str]]) -> Iterator[tuple[str, bytes]]:
+    """Every blob reachable from any ref, once each, with one path it was seen at. Streamed: one blob in memory
+    at a time."""
     paths: dict[str, str] = {}
-    for line in out.splitlines():
-        sha, _, path = line.partition(" ")
+    for sha, path in objects:
         if path and sha not in paths:
             paths[sha] = path
     if not paths:
@@ -373,21 +440,37 @@ def history_blobs(root: Path) -> Iterator[tuple[str, bytes]]:
     blobs = [ln.split()[0] for ln in checks.splitlines() if ln.split()[1:2] == ["blob"]]
     if not blobs:
         return
-    raw = _git(root, "cat-file", "--batch", stdin="\n".join(blobs).encode() + b"\n")
-    pos = 0
-    while pos < len(raw):
-        header_end = raw.index(b"\n", pos)
-        sha, _type, size = raw[pos:header_end].decode().split()
-        start = header_end + 1
-        end = start + int(size)
-        yield f"{paths[sha]}@{sha[:10]}", raw[start:end]
-        pos = end + 1
+    proc = subprocess.Popen(
+        ["git", "-C", str(root), "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    )
+    assert proc.stdin is not None and proc.stdout is not None
+
+    def feed() -> None:
+        assert proc.stdin is not None
+        try:
+            proc.stdin.write("\n".join(blobs).encode() + b"\n")
+        finally:
+            proc.stdin.close()
+
+    writer = threading.Thread(target=feed, daemon=True)
+    writer.start()
+    try:
+        for _ in blobs:
+            sha, _type, size = proc.stdout.readline().decode().split()
+            data = proc.stdout.read(int(size))
+            proc.stdout.read(1)  # the newline after each object
+            yield f"{paths[sha]}@{sha[:10]}", data
+    finally:
+        proc.stdout.close()
+        writer.join()
+        if proc.wait() != 0:
+            raise subprocess.CalledProcessError(proc.returncode, "git cat-file --batch")
 
 
-def history_metadata(root: Path) -> Iterator[tuple[str, bytes]]:
-    """What a push publishes besides file contents: commit authors, committers and messages, tag messages, and
-    every path that ever existed."""
-    if not _git(root, "rev-list", "--all", "--max-count=1").strip():
+def history_metadata(root: Path, objects: list[tuple[str, str]]) -> Iterator[tuple[str, bytes]]:
+    """What a push publishes besides file contents: commit authors, committers and messages, tag messages,
+    branch and tag names, and every path that ever existed."""
+    if not objects:
         return
     log = _git(root, "log", "--all", "--format=commit %h%n%an <%ae>%n%cn <%ce>%n%B")
     yield "commit metadata", log
@@ -396,10 +479,12 @@ def history_metadata(root: Path) -> Iterator[tuple[str, bytes]]:
     )
     if tags.strip():
         yield "tag metadata", tags
-    paths = sorted(
-        {ln.partition(" ")[2] for ln in os.fsdecode(_git(root, "rev-list", "--objects", "--all")).splitlines()}
-    )
-    yield "paths in history", "\n".join(p for p in paths if p).encode()
+    yield "ref names", _git(root, "for-each-ref", "--format=%(refname)")
+    # rev-list names each object once, so a file whose contents also sit at another path (an empty file, a
+    # copy) needs the log's file lists too.
+    names = _git(root, "log", "--all", "--format=", "--name-only", "--no-renames", "-m", "-z")
+    paths = {p for _, p in objects} | set(os.fsdecode(names).replace("\n", "\0").split("\0"))
+    yield "paths in history", "\n".join(sorted(p for p in paths if p)).encode()
 
 
 def run(root: Path, history: bool, allow: Allowlist) -> tuple[int, list[Finding]]:
@@ -407,7 +492,8 @@ def run(root: Path, history: bool, allow: Allowlist) -> tuple[int, list[Finding]
     count = 0
     sources: Iterable[tuple[str, bytes]]
     if history:
-        sources = itertools.chain(history_metadata(root), history_blobs(root))
+        objects = _history_objects(root)
+        sources = itertools.chain(history_metadata(root, objects), history_blobs(root, objects))
     else:
         files = list(working_tree_files(root))
         rels = [p.relative_to(root).as_posix() for p in files]

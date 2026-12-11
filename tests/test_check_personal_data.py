@@ -446,7 +446,7 @@ def test_exif_gps_in_a_jpeg_fails(tree, capsys, order):
     out = capsys.readouterr().out
     assert "car.jpg" in out
     assert "EXIF GPS position" in out
-    assert "34" not in out.split("EXIF GPS position", 1)[1].splitlines()[0], "the log must not repeat the place"
+    assert "car.jpg:1: EXIF GPS position: values hidden" in out, "the log must not repeat the place"
 
 
 def test_exif_gps_in_a_png_exif_chunk_fails(tree):
@@ -502,3 +502,207 @@ def test_truncated_exif_does_not_crash(tree, blob):
 def test_xmp_gps_fails(tree):
     write(tree, "photo.xmp", "<rdf:Description exif:GPS" + 'Latitude="' + "12,34.5678N" + '"/>\n')
     assert cpd.main(["--root", str(tree)]) == 1
+
+
+# Round 1 review of slice 1h. Coordinates and emails are joined at runtime so this file stays clean.
+LAT, LON = "40." + "44612", "79." + "98234"
+
+
+def kinds(capsys) -> str:
+    return capsys.readouterr().out
+
+
+def test_vin_in_a_sqlite_file_fails(tree, capsys):
+    import sqlite3
+
+    con = sqlite3.connect(tree / "scans.db")
+    con.execute("create table scan (vin text)")
+    con.execute("insert into scan values (?)", (FAKE_VIN,))
+    con.commit()
+    con.close()
+    assert cpd.main(["--root", str(tree)]) == 1
+    assert "scans.db (binary)" in kinds(capsys)
+
+
+def test_vin_in_a_zero_padded_binary_fails(tree, capsys):
+    (tree / "pad.bin").write_bytes(bytes(4096) + b"vin " + FAKE_VIN.encode() + bytes(100))
+    assert cpd.main(["--root", str(tree)]) == 1
+    assert "full VIN" in kinds(capsys)
+
+
+def test_utf16be_run_inside_a_binary_file_fails(tree, capsys):
+    (tree / "doc.bin").write_bytes(bytes(range(1, 256)) * 40 + f"vin {FAKE_VIN}".encode("utf-16-be") + b"\x01")
+    assert cpd.main(["--root", str(tree)]) == 1
+    assert "full VIN" in kinds(capsys)
+
+
+def test_uppercase_email_shaped_noise_in_a_binary_file_passes(tree):
+    (tree / "blob.bin").write_bytes(b"\0\x01c" + b"@" + b"Qx9.JP\0" + b"y" + b"@" + b"kW.MX\0")
+    assert cpd.main(["--root", str(tree)]) == 0
+
+
+def test_history_finds_a_vin_in_a_name_whose_contents_sit_elsewhere(tree, capsys):
+    init_repo(tree)
+    write(tree, "a.txt", "")
+    git(tree, "add", "-A")
+    git(tree, "commit", "-qm", "one")
+    write(tree, f"scan-{FAKE_VIN}.txt", "")
+    git(tree, "add", "-A")
+    git(tree, "commit", "-qm", "two")
+    git(tree, "rm", "-q", f"scan-{FAKE_VIN}.txt")
+    git(tree, "commit", "-qm", "three")
+    assert cpd.main(["--root", str(tree), "--history"]) == 1
+    assert "paths in history:" in kinds(capsys)
+
+
+def test_history_finds_a_vin_in_a_branch_name(tree, capsys):
+    init_repo(tree)
+    git(tree, "commit", "-q", "--allow-empty", "-m", "one")
+    git(tree, "branch", f"car-{FAKE_VIN}")
+    assert cpd.main(["--root", str(tree), "--history"]) == 1
+    assert "ref names:" in kinds(capsys)
+
+
+def test_history_finds_a_spelled_out_email_in_a_commit_message(tree, capsys):
+    init_repo(tree)
+    git(tree, "commit", "-q", "--allow-empty", "-m", "mail {} [at] {} [dot] {}".format(*SPELLED))
+    assert cpd.main(["--root", str(tree), "--history"]) == 1
+    assert "commit metadata" in kinds(capsys)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{LAT}N {LON}W",
+        f"{LAT} N, {LON} W",
+        f"{LAT}° N, {LON}° W",
+        "40°" + "26′46″N 79°" + "58′56″W",
+        "40 " + "26.767 N, 79 " + "58.933 W",
+        "GPS Position: 40 deg " + "26' 46.32\" N, 79 deg " + "58' 56.10\" W",
+    ],
+)
+def test_hemisphere_coordinates_fail(tree, capsys, text):
+    write(tree, "notes.md", text + "\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+    assert "lat/long pair (N/S, E/W)" in kinds(capsys)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"type": "Point", "coordinates": [-' + "79.9823," + "40.4461]}",  # GeoJSON, 4 places, bare comma
+        "We parked at " + LAT + ", -" + LON + ".",  # end of a sentence
+    ],
+)
+def test_more_coordinate_shapes_fail(tree, capsys, text):
+    write(tree, "geo.txt", text + "\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+    assert "lat/long pair" in kinds(capsys)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "103" + ".81980,1" + ".35210,15.0",  # KML lon, lat, altitude near the equator
+        "-0." + "18653 -78." + "46780 2800.5",
+    ],
+)
+def test_coordinates_with_altitude_fail(tree, capsys, text):
+    write(tree, "track.kml", text + "\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+    assert "lat/long pair" in kinds(capsys)
+
+
+def test_file_named_after_an_email_fails(tree, capsys):
+    write(tree, "exports/someone" + "@" + "mailbox.net.json", "{}\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+    assert "file paths:" in kinds(capsys)
+
+
+def test_label_then_space_fails(tree, capsys):
+    write(tree, "notes.md", "la" + "t " + LAT + " lo" + "n -" + LON + "\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+    assert "labelled coordinate" in kinds(capsys)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2026-12-08T10:00:01.123456,45.123456",  # microsecond timestamp, then a column
+        "0.12345,-0.43210,4.71234",  # sensor columns
+        "7,3.14159,2.71828,1.41421",
+        "expected = [0.5678, 1.2345, 2.3456]",
+        "1.2345 6.54321 2.34567 8.76543",
+    ],
+)
+def test_sensor_rows_and_float_lists_pass(tree, text):
+    write(tree, "obd.csv", text + "\n")
+    assert cpd.main(["--root", str(tree)]) == 0
+
+
+def test_gps_row_under_a_lat_lon_header_fails(tree, capsys):
+    header = ",".join(["time", "la" + "t", "lo" + "n", "speed"])
+    write(tree, "drive.csv", header + "\n" + ",".join(["1.5", "1." + "23456", "2." + "34567", "3.5"]) + "\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+    assert "lat/long pair" in kinds(capsys)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{0}" + "@" + "{1} dot {2}",  # real @, spelled-out dot
+        "{0} [at] {1} [.] {2}",
+        "{0}" + "@" + "{1}[.]{2}",
+        "{0} at {1} (.) {2}",
+    ],
+)
+def test_more_disguised_emails_fail(tree, capsys, text):
+    write(tree, "CONTRIBUTING.md", text.format(*SPELLED) + "\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+    out = kinds(capsys)
+    assert "email address (spelled out)" in out
+    assert "mailbox" not in out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I work at Google dot com.",
+        "the value at index dot com",
+        "available at github dot io",
+        "Look at gm" + "ail.com later.",
+        "tell me at gm" + "ail.com",
+        "stay at hotel dot com",
+        "talk at length dot org",
+    ],
+)
+def test_more_at_and_dot_prose_passes(tree, text):
+    write(tree, "notes.md", text + "\n")
+    assert cpd.main(["--root", str(tree)]) == 0
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "attn = q" + "@" + "k.transpose(0, 1)",
+        "y = w" + "@" + "x.shape",
+        "pip install pkg" + "@" + "1.2.3.tar.gz",
+        "see name" + "@" + "x.lock and a" + "@" + "b.yaml",
+        "scp user" + "@" + "host.local:/tmp/x",
+    ],
+)
+def test_code_and_file_names_with_at_pass(tree, text):
+    write(tree, "notes.md", text + "\n")
+    assert cpd.main(["--root", str(tree)]) == 0
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "6898e5bf d36c6930" + "3 0942b9d",  # three short shas
+        "commits 0123456789" + "abcdef0",  # 17 lowercase hex characters
+    ],
+)
+def test_hex_runs_are_not_vins(tree, text):
+    write(tree, "notes.md", text + "\n")
+    assert cpd.main(["--root", str(tree)]) == 0
