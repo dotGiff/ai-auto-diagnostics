@@ -178,6 +178,25 @@ def list_vehicles(home: Path) -> list[str]:
     return sorted(p.name for p in root.iterdir() if p.is_dir() and _VEHICLE_NAME.match(p.name))
 
 
+def resolve_dir(arg: str | Path, *, home: Path | None = None) -> Path:
+    """A vehicle folder from a path or a name, whether or not it exists.
+
+    Logic from the old scorecard; names resolve under the data home instead of the old repo.
+
+    An existing path, or any absolute one, is used as is (resolved when it exists). Otherwise `arg` is a name under
+    the cars folder: `<cars folder>/<name>` and plain `<name>` both mean the same folder, and a name may have
+    subfolders (`prospects/<name>`). `home` defaults to `home_dir()`. Unlike `resolve_vehicle`, it does not check
+    the name or that the folder exists.
+    """
+    p = Path(arg).expanduser()
+    if p.exists() or p.is_absolute():
+        return p.resolve() if p.exists() else p
+    home = home_dir() if home is None else home
+    if str(arg).startswith(f"{VEHICLES_DIR}/"):
+        return home / arg
+    return vehicles_dir(home) / arg
+
+
 def replace_text(path: Path, text: str) -> None:
     """Replace the file at `path` with `text` in one step, so a crash leaves the old or the new file, never half."""
     tmp = path.with_name(f".{path.name}.autodiag-tmp")
