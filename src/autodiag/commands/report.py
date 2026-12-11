@@ -24,9 +24,19 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _target(ns: argparse.Namespace, vdir: Path) -> Path:
-    if not ns.out:
+    if ns.out is None:
         return report.car_file_path(vdir)
+    if not ns.out.strip():
+        raise UsageError(
+            "bad_out", "--out is empty.", "Pass a file path to --out, or leave --out off for reports/car-file.md."
+        )
     out = Path(ns.out).expanduser().absolute()
+    if out.is_symlink():
+        raise UsageError(
+            "out_is_symlink",
+            f"--out {out} is a symlink, so the file it points at is left alone.",
+            "Pass the real file's path, or a new path, to --out.",
+        )
     if out.is_dir():
         raise UsageError("out_is_folder", f"--out {out} is a folder.", "Pass a file path, like car-file.md.")
     if out.exists() and not report.is_car_file(out):

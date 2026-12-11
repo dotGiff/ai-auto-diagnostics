@@ -318,6 +318,19 @@ def test_no_vehicle_given(data_home, capsys):
         ("scorecard.json", b'{"checks": 3}'),
         ("history.csv", b"date,measure,value\n\xff,1,2\n"),
         ("logs/log_2026-11-20_1640.csv", b"t,rpm\n\xff\xfe,1\n"),
+        # valid JSON, wrong inner types (QA F1)
+        ("fixes.json", b'{"fixes": [{"id": 1, "odometer": "x", "codes": 5, "checks": [3]}]}'),
+        ("fixes.json", b'{"fixes": [{"id": "a", "codes": ["P0420"], "checks": [3]}]}'),
+        ("fixes.json", b'{"fixes": [{"id": "a", "codes": [5]}]}'),
+        ("fixes.json", b'{"fixes": [{"id": "a", "status": ["open"]}]}'),
+        ("scorecard.json", b'{"grade": {"letter": "A", "red_flags": 5}}'),
+        ("scorecard.json", b'{"grade": {"letter": "A", "dealbreakers": "x"}}'),
+        ("scorecard.json", b'{"grade": {"letter": "A", "pending_high": {"a": 1}}}'),
+        ("scorecard.json", b'{"grade": {"letter": "A", "cant_judge": [3]}}'),
+        ("scorecard.json", b'{"grade": {"letter": ["A"]}}'),
+        ("scorecard.json", b'{"checks": [{"id": "x", "status": ["fail"]}]}'),
+        ("scans/scan_2026-11-21_0900.json", b'{"file": "scan_2026-11-21_0900", "mode06": [1, 2]}'),
+        ("scans/scan_2026-11-21_0900.json", b'{"file": "scan_2026-11-21_0900", "codes": {"stored": 5}}'),
     ],
 )
 def test_corrupt_or_non_utf8_input_exits_4_and_names_the_file(demo, capsys, rel, content):
@@ -383,3 +396,69 @@ def test_car_file_mode_is_plain(demo, capsys):
     _run(capsys, "demo-car")
     assert not (demo / "reports" / ".car-file.md.autodiag-tmp").exists()
     assert os.access(demo / "reports" / "car-file.md", os.R_OK)
+
+
+def test_out_empty_is_a_usage_error(demo, capsys):
+    assert main(["report", "demo-car", "--out", "", "--json"]) == 2
+    err = json.loads(capsys.readouterr().out)
+    assert err["error"] == "bad_out" and err["fix"]
+    assert not (demo / "reports" / "car-file.md").exists()
+
+
+def test_out_refuses_a_symlink(demo, capsys, tmp_path):
+    target = tmp_path / "target.md"
+    _run(capsys, "demo-car", "--out", str(target))  # a real car file, so only the link is refused
+    link = tmp_path / "link.md"
+    link.symlink_to(target)
+    assert main(["report", "demo-car", "--out", str(link), "--json"]) == 2
+    err = json.loads(capsys.readouterr().out)
+    assert err["error"] == "out_is_symlink" and str(link) in err["cause"]
+    assert link.is_symlink()
+
+
+# ----------------------------------------------------------------------------- trend wording (QA F3)
+def _m06(value, status, lo=0.0, hi=0.75):
+    return {
+        "mid": 0x21,
+        "mid_name": "Catalyst Monitor Bank 1",
+        "tid": 0x80,
+        "index": 0,
+        "value": value,
+        "min": lo,
+        "max": hi,
+        "units": "ratio",
+        "status": status,
+    }
+
+
+def test_single_failing_reading_is_failing_not_worse(data_home, capsys):
+    car = _car(data_home)
+    _scan(car, mode06=[_m06(0.81, "FAIL")])
+    _run(capsys, "test-car")
+    trends = _section(_file(car), "Trends")
+    assert "worse" not in trends
+    assert "0.81 to 0.81" not in trends
+    assert "failing on the latest scan" in trends
+
+
+def test_worse_overall_keeps_first_and_latest(demo, capsys):
+    _run(capsys, "demo-car")
+    assert "worse, 0.6 to 0.81" in _section(_file(demo), "Trends")
+
+
+# ----------------------------------------------------------------------------- stale saved grade (QA F4)
+def test_saved_grade_out_of_date(demo, capsys):
+    sc = json.loads((demo / "scorecard.json").read_text())
+    sc["grade"].update(letter="A", label="Good deal", provisional=False, red_flags=[], pending_high=[])
+    (demo / "scorecard.json").write_text(json.dumps(sc))
+    _, out = _run(capsys, "demo-car")
+    text = _file(demo)
+    assert "saved grade, checks have changed since" in _status(text)
+    assert "saved grade, checks have changed since" in _section(text, "Purchase grade").lower()
+    assert out["purchase_grade"]["out_of_date"] is True
+
+
+def test_saved_grade_matches_checks(demo, capsys):
+    _, out = _run(capsys, "demo-car")
+    assert out["purchase_grade"]["out_of_date"] is False
+    assert "changed since" not in _file(demo)

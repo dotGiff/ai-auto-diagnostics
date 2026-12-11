@@ -107,6 +107,22 @@ def _list_of_dicts(value: Any, path: Path, key: str) -> list[dict[str, Any]]:
     return value
 
 
+def _strs(value: Any, path: Path, key: str) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+        raise _bad(path, f'"{key}" is not a list of strings')
+    return value
+
+
+def _scalar(obj: dict[str, Any], path: Path, *keys: str) -> None:
+    """Each of `keys` in `obj` is missing, null, a string or a number: never a list or an object."""
+    for key in keys:
+        value = obj.get(key)
+        if value is not None and not isinstance(value, str | int | float):
+            raise _bad(path, f'"{key}" is not a string or a number')
+
+
 # ----------------------------------------------------------------------------- scans
 def _scans(vdir: Path) -> list[tuple[Path, dict[str, Any]]]:
     out = []
@@ -121,8 +137,13 @@ def _scans(vdir: Path) -> list[tuple[Path, dict[str, Any]]]:
         for key in ("codes", "since_clear", "readiness"):
             if rec.get(key) is not None and not isinstance(rec[key], dict):
                 raise _bad(src, f'"{key}" is not an object')
-        if not isinstance(rec.get("mode06") or [], list):
-            raise _bad(src, '"mode06" is not a list')
+        _list_of_dicts(rec.get("mode06"), src, "mode06")
+        for kind in KINDS:
+            _strs((rec.get("codes") or {}).get(kind), src, f"codes.{kind}")
+        _strs(rec.get("dtc_undecoded"), src, "dtc_undecoded")
+        if not all(isinstance(v, str) for v in (rec.get("readiness") or {}).values()):
+            raise _bad(src, '"readiness" values are not strings')
+        _scalar(rec, src, "file", "taken_at", "vin_last6", "battery_v")
         out.append((src, rec))
     return out
 
@@ -228,7 +249,13 @@ def _fixes(vdir: Path) -> list[dict[str, Any]] | None:
     p = vdir / "fixes.json"
     if not p.is_file():
         return None
-    return _list_of_dicts(_json(p).get("fixes"), p, "fixes")
+    fixes = _list_of_dicts(_json(p).get("fixes"), p, "fixes")
+    for f in fixes:
+        _scalar(f, p, "id", "date", "odometer", "work", "status")
+        _strs(f.get("codes"), p, "codes")
+        for c in _list_of_dicts(f.get("checks"), p, "checks"):
+            _scalar(c, p, "verdict", "scan")
+    return fixes
 
 
 def _fix_line(f: dict[str, Any]) -> str:
@@ -270,6 +297,19 @@ def _scorecard(vdir: Path) -> dict[str, Any] | None:
     grade = sc.get("grade") or {}
     if not isinstance(grade, dict):
         raise _bad(p, '"grade" is not an object')
+    for c in checks:
+        _scalar(c, p, "id", "status", "severity")
+    _scalar(grade, p, "letter", "label", "computed_at")
+    for key in ("red_flags", "dealbreakers", "pending_high"):
+        _strs(grade.get(key), p, f"grade.{key}")
+    cant_judge = _list_of_dicts(grade.get("cant_judge"), p, "grade.cant_judge")
+    # The saved grade was computed from the checks as they were then. Its red flags (every fail or warn) and pending
+    # high checks are compute_grade's own lists: when the checks now give other lists, the grade is out of date.
+    now_red = {c.get("id") for c in checks if c.get("status") in ("fail", "warn")}
+    now_high = {c.get("id") for c in checks if c.get("status") == "pending" and c.get("severity") == "high"}
+    out_of_date = bool(grade) and (
+        set(grade.get("red_flags") or []) != now_red or set(grade.get("pending_high") or []) != now_high
+    )
     counts = {s: sum(1 for c in checks if c.get("status") == s) for s in ("pass", "warn", "fail", "pending", "na")}
     return {
         "letter": grade.get("letter"),
@@ -280,7 +320,8 @@ def _scorecard(vdir: Path) -> dict[str, Any] | None:
         "red_flags": list(grade.get("red_flags") or []),
         "dealbreakers": list(grade.get("dealbreakers") or []),
         "pending_high": list(grade.get("pending_high") or []),
-        "cant_judge": [x.get("id") for x in grade.get("cant_judge") or [] if isinstance(x, dict)],
+        "cant_judge": [str(x.get("id")) for x in cant_judge],
+        "out_of_date": out_of_date,
         "counts": counts,
         "pending": counts["pending"],
     }
@@ -292,7 +333,8 @@ def _grade_phrase(g: dict[str, Any] | None) -> str:
     if not g["graded"]:
         return "purchase grade not graded yet"
     text = f"purchase grade {g['letter'] or 'none (no price)'}"
-    notes = (["provisional"] if g["provisional"] else []) + ([f"{g['pending']} pending"] if g["pending"] else [])
+    notes = ["saved grade, checks have changed since"] if g["out_of_date"] else []
+    notes += (["provisional"] if g["provisional"] else []) + ([f"{g['pending']} pending"] if g["pending"] else [])
     return text + (f" ({', '.join(notes)})" if notes else "")
 
 
@@ -427,14 +469,24 @@ def build(vdir: Path) -> dict[str, Any]:
     for m in shown:
         u = m["units"] if m["kind"] == "log" else None
         c = m["change"]
-        word = "worse" if m["flag"] else "moving toward its limit"
-        out.append(f"- {trend.label(m)}: {word}, {trend.fmt(c['first'], u)} to {trend.fmt(c['latest'], u)}")
+        first, latest = trend.fmt(c["first"], u), trend.fmt(c["latest"], u)
+        if m["flag_reason"] == "overall":
+            text = f"worse, {first} to {latest}"
+        elif m["flag_reason"] == "last_step":
+            text = f"worse since the reading before, now {latest} ({first} at first)"
+        elif m["flag_reason"] == "scan_fail":
+            text = f"failing on the latest scan, {latest} ({trend.limit_text(m)})"
+        else:
+            text = f"moving toward its limit, {first} to {latest} (still in the safe half)"
+        out.append(f"- {trend.label(m)}: {text}")
     if not tr["measures"]:
         out.append("No readings to trend yet.")
     elif not trended:
         out.append("One reading per measure so far: no trend yet.")
     elif not shown:
-        out.append(f"Nothing worse or moving toward its limit in the {len(trended)} measures with two or more dates.")
+        out.append(
+            f"Nothing worse, failing or moving toward its limit in the {len(trended)} measures with two or more dates."
+        )
     out.append("")
 
     out += ["## Purchase grade", ""]
@@ -448,6 +500,10 @@ def build(vdir: Path) -> dict[str, Any]:
         if grade["computed_at"]:
             line += f" Saved {grade['computed_at']}."
         out.append(line)
+        if grade["out_of_date"]:
+            out.append(
+                "- Saved grade, checks have changed since: it may be out of date. Run `autodiag scorecard grade <car>`."
+            )
         if grade["red_flags"]:
             out.append(f"- Red flags: {', '.join(grade['red_flags'])}")
         if grade["dealbreakers"]:
