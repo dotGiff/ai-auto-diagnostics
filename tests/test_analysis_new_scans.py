@@ -98,6 +98,10 @@ def test_evap_scan_report_names_unknown_codes(car):
         if not rec["codes"][kind]:
             label = {"stored": "Stored", "pending": "Pending", "permanent": "Permanent"}[kind]
             assert f"{label:10s} unreadable" in out.getvalue()
+    if "mode06" in sd.not_read(rec):
+        assert "unknown" in r["interpretation"] or "couldn't read Mode 06" in r["interpretation"]
+        if not r["mode06_evap"]:
+            assert "unknown (Mode 06 not read)" in out.getvalue()  # the evap test list is unknown, not empty
 
 
 def test_cat_check_and_gate_read_the_new_scan(car):
@@ -108,6 +112,8 @@ def test_cat_check_and_gate_read_the_new_scan(car):
     g = quiet(converter_gate.gate, d)
     if sd.unreadable(rec) or "mode06" in sd.not_read(rec):
         assert g["clear"] is False  # unknown codes or counts never clear the converter gate
+    if any(b["verdict"] == "unknown" for b in r["banks"]) and not r["converter"]["banks"]:
+        assert "No converter needed" not in r["converter"]["text"] and "look OK" not in r["next"]
 
 
 def test_trend_skips_unread_mode06(car):

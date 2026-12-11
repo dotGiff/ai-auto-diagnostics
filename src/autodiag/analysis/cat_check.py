@@ -623,7 +623,14 @@ def converter_part(d, text, banks, g, full):
         "text": "",
     }
     if not failing:
-        conv["text"] = "No converter needed: no bank is failing."
+        unknown = [x["bank"] for x in banks if x["verdict"] == "unknown"]
+        conv["text"] = (
+            "Can't tell: the scan didn't read what judges the converter on bank "
+            + ", ".join(str(b) for b in unknown)
+            + " (codes or Mode 06). Re-scan with the key on."
+            if unknown
+            else "No converter needed: no bank is failing."
+        )
         return conv
     names = "; ".join(bank_label(b, pos) for b in failing)
     if not g["clear"]:
@@ -699,6 +706,9 @@ def analyse(d, log=None, test_b=None):
     elif failing:
         nxt = "Look up the exact part with /parts (fitment, stock near you, dealer-only or not)."
         after = "After the new converter: /fix-check on the catalyst code."
+    elif any(x["verdict"] == "unknown" for x in banks):
+        nxt = "Converters unknown: the scan didn't read their codes or Mode 06. Re-scan with the key on."
+        after = "Re-run cat_check after the new scan."
     elif not g["clear"]:
         nxt = f"Converters look OK, but {g['fix_first']} has work to do first."
         after = "Re-run cat_check after that fix."

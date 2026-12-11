@@ -373,6 +373,7 @@ def interpret(rows, unread=False):
         + ", ".join(ran)
         + ")"
         + (f"; not run yet: {', '.join(notrun)}" if notrun else "")
+        + ("; the rest of Mode 06 wasn't read (the scan stopped): other evap tests unknown" if unread else "")
         + "."
     )
 
@@ -487,7 +488,7 @@ def print_scan(r):
         )
         print(f"    {x['mid']:02X} {x['test']:16s} {tid}  {x['value']:g} {x['unit']}{extra}  {lim}  {x['status']}")
     if not r["mode06_evap"]:
-        print("    none")
+        print("    unknown (Mode 06 not read)" if "mode06" in r.get("not_read", []) else "    none")
 
 
 # ----------------------------------------------------------------------------- log

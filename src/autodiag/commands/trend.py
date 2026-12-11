@@ -9,7 +9,7 @@ from pathlib import Path
 
 from autodiag.analysis import trend
 from autodiag.commands._analysis import add_vehicle_argument, result, run_old, vehicle_dir
-from autodiag.contract import Command, ExitCode, Result
+from autodiag.contract import Command, ExitCode, Result, UsageError
 
 
 def _add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -31,7 +31,14 @@ def _run(ns: argparse.Namespace) -> Result:
     for m in ns.measure:
         argv += ["--measure", m]
     if ns.chart:
-        argv += ["--chart", str(vdir / Path(ns.chart).expanduser())]
+        chart = (vdir / Path(ns.chart).expanduser()).resolve()
+        if not chart.is_relative_to(vdir.resolve()) or chart.suffix.lower() not in (".svg", ".html"):
+            raise UsageError(
+                "bad_chart_path",
+                f"--chart {ns.chart} must be an .svg or .html file inside the vehicle folder.",
+                "Pass a path like reports/trend.svg (relative to the vehicle folder).",
+            )
+        argv += ["--chart", str(chart)]
     run = run_old(
         trend, argv, error="trend_failed", fix="Pass a vehicle with saved scans or logs.", record="build", vdir=vdir
     )

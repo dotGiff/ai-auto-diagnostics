@@ -6,6 +6,7 @@ receipt (it isn't read over OBD). No adapter. See autodiag.analysis.maintenance.
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 from autodiag.analysis import maintenance
 from autodiag.commands._analysis import add_vehicle_argument, existing, result, run_old, vehicle_dir
@@ -34,8 +35,14 @@ def _run(ns: argparse.Namespace) -> Result:
     if not (vdir / "maintenance.json").is_file() and not ns.schedule:
         raise UsageError("no_schedule", f"No maintenance schedule at {schedule}.", NO_SCHEDULE)
     if ns.action == "show":
-        run = run_old(maintenance, ["show", str(vdir), "--schedule", schedule], error="bad_schedule", fix=NO_SCHEDULE)
-        return result(run, action="show", details=None)
+        run = run_old(
+            maintenance,
+            ["show", str(vdir), "--schedule", schedule],
+            error="bad_schedule",
+            fix=NO_SCHEDULE,
+            record="load_schedule",
+        )
+        return result(run, action="show", details=run.data)
     if ns.odometer is None:
         raise UsageError(
             "no_odometer",
@@ -51,6 +58,8 @@ def _run(ns: argparse.Namespace) -> Result:
         run = run_old(
             maintenance, ["log", str(vdir), ns.item, *opts, "--note", ns.note], error="bad_service", fix=FIX, vdir=vdir
         )
+        log = Path(opts[opts.index("--log") + 1]) if "--log" in opts else vdir / "repair-log.csv"
+        run.files = sorted({*run.files, str(log)})
         return result(run, action="log", details=None)
     opts += [*(["--severe"] if ns.severe else []), *(["--explain"] if ns.explain else [])]
     run = run_old(maintenance, ["due", str(vdir), *opts], error="bad_due", fix=FIX, record="due_list")

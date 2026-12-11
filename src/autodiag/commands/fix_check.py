@@ -7,10 +7,27 @@ runs it. No adapter. See autodiag.analysis.fix_check."""
 from __future__ import annotations
 
 import argparse
+import datetime as dt
+import re
 
 from autodiag.analysis import fix_check
 from autodiag.commands._analysis import add_vehicle_argument, result, run_old, vehicle_dir
 from autodiag.contract import Command, ExitCode, Result, UsageError
+
+CODE = re.compile(r"[PBCU][0-9A-F]{4}")
+
+
+def _recipe(code: str) -> dict:
+    key, mids = fix_check.code_monitor(code.upper())
+    m = fix_check.MONITORS[key]
+    return {
+        "code": code.upper(),
+        "monitor": m["name"],
+        "continuous": m["continuous"],
+        "mode06_mids": list(mids),
+        "recipe": m["recipe"],
+    }
+
 
 FIX = "Take a scan first (`autodiag scan`), and record the repair with `fix-check start`."
 
@@ -55,7 +72,7 @@ def _run(ns: argparse.Namespace) -> Result:
                 "no_codes", "recipe needs one or more codes.", "Pass codes, e.g. `fix-check recipe P0420`."
             )
         run = run_old(fix_check, ["recipe", *ns.codes], error="unknown_code", fix="Pass OBD-II codes like P0420.")
-        return result(run, action="recipe", details=None)
+        return result(run, action="recipe", details=[_recipe(c) for c in ns.codes])
     vdir = vehicle_dir(ns, write=ns.action != "status" or ns.apply)
     if ns.action == "start":
         if not ns.codes or ns.odometer is None:
@@ -64,6 +81,16 @@ def _run(ns: argparse.Namespace) -> Result:
                 "start needs the repaired codes and --odometer.",
                 "Pass the codes and the odometer from the owner, e.g. `start P0420 --odometer 162205`.",
             )
+        bad = [c for c in ns.codes if not CODE.fullmatch(c.upper())]
+        if bad:
+            raise UsageError("bad_code", f"Not a trouble code: {', '.join(bad)}.", "Pass codes like P0420 or U0100.")
+        if ns.date:
+            try:
+                dt.date.fromisoformat(ns.date)
+            except ValueError:
+                raise UsageError("bad_date", f"--date {ns.date} isn't a date.", "Pass YYYY-MM-DD.") from None
+        if ns.odometer <= 0:
+            raise UsageError("bad_odometer", "--odometer must be above 0.", "Pass the miles from the owner.")
         argv = ["start", str(vdir), "--codes", *ns.codes, "--odometer", str(ns.odometer)]
         argv += _opts(ns, ("work", "date", "baseline", "cleared", "parts_cost", "no_log", "anyway"))
         record = None

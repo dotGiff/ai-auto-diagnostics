@@ -42,15 +42,16 @@ def jsonable(value: Any) -> Any:
     return json.loads(json.dumps(value, default=str, ensure_ascii=False))
 
 
-def _snapshot(root: Path) -> dict[str, int]:
-    out: dict[str, int] = {}
+def _snapshot(root: Path) -> dict[str, tuple[int, int]]:
+    out: dict[str, tuple[int, int]] = {}
     if not root.is_dir():
         return out
     for dirpath, _, names in os.walk(root):
         for name in names:
             p = os.path.join(dirpath, name)
             with contextlib.suppress(OSError):
-                out[p] = os.stat(p).st_mtime_ns
+                st = os.stat(p)
+                out[p] = (st.st_mtime_ns, st.st_size)
     return out
 
 
@@ -108,6 +109,15 @@ def run_old(
             if ex.code not in (None, 0) and not isinstance(ex.code, int):
                 raise DataError(error, str(ex.code), fix) from None
             status = ex.code
+        except (ValueError, KeyError, TypeError, IndexError, OSError) as ex:
+            # A file the module read isn't what it expects (corrupt JSON, wrong shape, a binary "log", a path that
+            # isn't there). The old tools crashed with a traceback here; say which file kind and how to get past it.
+            raise DataError(
+                "unreadable_file",
+                f"{type(ex).__name__}: {ex}",
+                "A file this command reads is corrupt or not the kind it expects (a scan, a log.csv, the car's "
+                "JSON files). Pass the right file, or move the bad one out of the vehicle folder.",
+            ) from None
     returned = status if not isinstance(status, int) else None
     status = status if isinstance(status, int) or status is None else 0
     printed = text_of(out) if live else out.getvalue().rstrip()

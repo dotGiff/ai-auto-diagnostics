@@ -171,3 +171,33 @@ def test_charging_log_on_the_fake_adapter(car, capsys, monkeypatch):
 def test_charging_check_on_a_named_log(car, capsys):
     r = run(capsys, "charging", "check", "2026-12-01_test_drive.csv", "--vehicle", "fusion")
     assert r["details"]["verdicts"]["alternator"]["status"]
+
+
+def test_trend_chart_stays_in_the_vehicle_folder(car, capsys):
+    for chart in ("../../out.svg", "/tmp/out.svg", "reports/x.png"):
+        assert main(["trend", "--chart", chart, "--vehicle", "fusion", "--json"]) == 2
+        assert json.loads(capsys.readouterr().out)["error"] == "bad_chart_path"
+    assert not (car.parent.parent / "out.svg").exists()
+
+
+def test_recipe_and_schedule_are_data(data_home, car, capsys):
+    (r,) = run(capsys, "fix-check", "recipe", "P0420")["details"]
+    assert r["code"] == "P0420" and r["monitor"] == "catalyst monitor" and r["recipe"]
+    d = run(capsys, "maintenance", "show", "--vehicle", "fusion")["details"]
+    assert any(i["id"] == "oil" for i in d["items"])
+
+
+def test_fix_check_start_refuses_bad_input(car, capsys):
+    for extra in (
+        ["BADCODE", "--odometer", "1"],
+        ["P0420", "--odometer", "1", "--date", "2026-13-45"],
+        ["P0420", "--odometer", "0"],
+    ):
+        assert main(["fix-check", "start", *extra, "--vehicle", "fusion"]) == 2
+    assert "BADCODE" not in (car / "fixes.json").read_text()
+
+
+def test_a_corrupt_file_is_a_data_error_not_a_crash(car, capsys):
+    (car / "parts.json").write_text("nope")
+    assert main(["parts", "show", "--vehicle", "fusion", "--json"]) == 4
+    assert json.loads(capsys.readouterr().out)["error"] == "unreadable_file"
