@@ -7,6 +7,7 @@ masked).
 """
 
 import ast
+import json
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,26 @@ def write(tmp_path, name, text):
 
 
 # ----------------------------------------------------------------------------- parse_scan
+def test_read_scan_falls_back_to_the_json(tmp_path):
+    """A scan whose .md is gone reads from its .json: the same codes, monitors and counters; unread codes stay
+    unknown."""
+    fusion = ROOT / "tests" / "fixtures" / "fusion" / "scans" / "scan_2026-12-01_1714"
+    want = parse_scan(fusion.with_suffix(".md"))
+    assert readers.read_scan(fusion.with_suffix(".json")) == want  # the .md twin wins when it is there
+    js = tmp_path / "scan_2026-12-01_1714.json"
+    rec = load_scan(fusion.with_suffix(".json"))
+    js.write_text(json.dumps(rec), encoding="utf-8")
+    got = readers.read_scan(js)
+    for key in ("dtcs", "dtcs_undecoded", "mil", "monitors", "distance_km", "warmups", "date"):
+        assert got[key] == want[key], key
+    assert [(r["val"], r["min"], r["max"], r["fail"]) for r in got["mode06"]] == [
+        (r["val"], r["min"], r["max"], r["fail"]) for r in want["mode06"]
+    ]
+    rec.update(dtc_undecoded=["07", "03"], codes={"stored": [], "pending": [], "permanent": []})
+    js.write_text(json.dumps(rec), encoding="utf-8")
+    assert readers.read_scan(js)["dtcs_undecoded"] == ["stored", "pending"]
+
+
 def test_undecoded_code_lists_are_marked(tmp_path):
     """Old test_obd_tool ScorecardUndecoded (#39): a reply it couldn't decode is listed, never read as no codes."""
     md = (
@@ -182,6 +203,7 @@ HOMES = {
     "is_warm_idle": "readers.py",
     "is_cruise": "readers.py",
     "parse_scan": "readers.py",
+    "read_scan": "readers.py",
     "PARTIAL": "readers.py",
 }
 

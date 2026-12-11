@@ -47,6 +47,38 @@ def test_clear_check_reads_a_named_scan(car, capsys):
     )
 
 
+def test_clear_check_on_a_stopped_scan_is_not_judged(car, capsys):
+    """A scan that stopped before the codes and monitors: old counters alone never make it clean."""
+    rec = load_scan(car / "scans" / "scan_2026-12-01_1714.json")
+    rec.update(not_read=["codes", "readiness"], dtc_undecoded=["03", "07", "0A"], readiness={})
+    rec["codes"] = {"stored": [], "pending": [], "permanent": []}
+    (car / "scans" / "scan_2026-12-02_0900.json").write_text(json.dumps(rec))
+    r = run(capsys, "clear-check", "--vehicle", "fusion")
+    assert r["details"]["verdict"] == "not_judged" and r["details"]["status"] != "pass"
+    assert "Re-scan with the key on" in r["details"]["text"]["buyer"]
+
+
+def test_evap_scan_reads_the_json_when_the_md_is_gone(car, capsys):
+    want = run(capsys, "evap", "scan", "--vehicle", "fusion")["details"]
+    for md in (car / "scans").glob("scan_*.md"):
+        md.unlink()
+    got = run(capsys, "evap", "scan", "--vehicle", "fusion")["details"]
+    assert got["scan"].endswith("scan_2026-12-01_1714.json")
+    for key in ("all_codes", "codes", "codes_unreadable", "evap_readiness", "mil", "mode06_verdict", "not_read"):
+        assert got[key] == want[key], key
+    assert [t["status"] for t in got["mode06_evap"]] == [t["status"] for t in want["mode06_evap"]]
+    named = run(capsys, "evap", "scan", "scan_2026-12-01_1714.json", "--vehicle", "fusion")["details"]
+    assert named["mode06_verdict"] == want["mode06_verdict"]
+
+
+@pytest.mark.parametrize("argv", [["cooling"], ["cold"], ["lean", "trims"], ["lean", "spray"]])
+def test_a_log_that_is_not_utf8_is_unreadable(car, capsys, argv):
+    (car / "logs" / "bad.csv").write_bytes(b"time,\xff\xfecoolant\n1,\x80\x81\n")
+    assert main([*argv, "bad.csv", "--vehicle", "fusion", "--json"]) == 4
+    err = json.loads(capsys.readouterr().out)
+    assert err["error"] == "unreadable_file" and "UnicodeDecodeError" in err["cause"]
+
+
 def test_text_output_is_the_old_report(car, capsys):
     assert main(["misfire", "check", "--vehicle", "fusion"]) == 0
     assert capsys.readouterr().out.startswith("Misfire check, scan_2026-12-01_1714: NONE")

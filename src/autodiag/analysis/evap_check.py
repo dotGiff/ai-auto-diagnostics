@@ -21,8 +21,8 @@ from pathlib import Path
 
 from autodiag.analysis.cold_check import COLD_MAX, SOAK_GAP
 from autodiag.home import resolve_dir
-from autodiag.readers import PARTIAL, parse_scan
-from autodiag.scan_data import load_scan, mode06_tests, not_read
+from autodiag.readers import PARTIAL, read_scan
+from autodiag.scan_data import load_scan, m6_status, mode06_tests, not_read, scan_files
 
 PA_PER_INH2O = 249.089
 FUEL_LO, FUEL_HI = 25.0, 75.0
@@ -93,7 +93,7 @@ def pick_dir_and_file(paths, want):
     d = f = None
     for p in paths:
         q = Path(p).expanduser()
-        if q.is_file() or q.suffix in (".md", ".csv"):
+        if q.is_file() or q.suffix in (".md", ".json", ".csv"):
             f = q
         else:
             d = resolve_dir(p)
@@ -111,7 +111,8 @@ def scan_time(p):
 
 
 def all_scans(d):
-    return sorted((d / "scans").glob("scan_*.md"), key=lambda p: p.name)
+    """One file per scan, oldest first: the .md, else the .json (scan_data.scan_files)."""
+    return scan_files(d)
 
 
 CLEAR_MARKER = re.compile(r"\[(?:maint:)?clear\]", re.I)  # typed marker: the clear was done
@@ -180,8 +181,12 @@ def possible_clears_from_repair_log(d):
 
 
 def scan_engine(path):
-    """(rpm, coolant_C) from a scan .md's live snapshot; None for what it didn't record."""
+    """(rpm, coolant_C) from a scan .md's live snapshot (else its .json's PIDs); None for what it didn't record."""
     rpm = cool = None
+    if not Path(path).with_suffix(".md").exists():
+        pids = load_scan(path).get("pids") or {}
+        return tuple((pids.get(k) or {}).get("value") for k in ("RPM", "COOLANT_TEMP"))
+    path = Path(path).with_suffix(".md")
     for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
         m = re.match(r"\s*Engine RPM\s+(-?[\d.]+)", line)
         if m:
@@ -249,7 +254,25 @@ def clears_after(clears, scan, prev, possible=()):
 def evap_rows(path):
     """Mode 06 evap rows from a scan .md, in order, one per row as the car reported it. MID/TID come from
     the [MID xx TID yy] tag when the scan has one (scans from 2026-12-02 on), else from the test name (TID
-    unknown). "index" = the row's place within its MID (as scan_data numbers them). Judge with evap_tests."""
+    unknown). "index" = the row's place within its MID (as scan_data numbers them). Judge with evap_tests.
+    With no .md, the rows come from the scan's .json record."""
+    if not Path(path).with_suffix(".md").exists():
+        return [
+            {
+                "mid": r["mid"],
+                "test": EVAP_MIDS[r["mid"]],
+                "tid": r.get("tid"),
+                "index": r.get("index", 0),
+                "value": r["value"],
+                "min": r["min"],
+                "max": r["max"],
+                "unit": r.get("units") or "",
+                "status": r.get("status") or m6_status(r["value"], r["min"], r["max"]),
+            }
+            for r in load_scan(path).get("mode06") or []
+            if r.get("mid") in EVAP_MIDS and None not in (r.get("value"), r.get("min"), r.get("max"))
+        ]
+    path = Path(path).with_suffix(".md")
     rows, seen = [], {}
     for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
         if "val=" not in line or not line.startswith("  "):
@@ -389,7 +412,7 @@ def scan_not_read(path):
 
 
 def scan_report(d, path):
-    s = parse_scan(path)
+    s = read_scan(path)
     unread = scan_not_read(path)
     raw = evap_rows(path)
     rows = evap_tests(raw)
@@ -399,7 +422,7 @@ def scan_report(d, path):
     prev_p = next((q for q in reversed(all_scans(d)) if q.name < Path(path).name), None)
     prev = None
     if prev_p is not None:
-        ps = parse_scan(prev_p)
+        ps = read_scan(prev_p)
         prev = {"time": scan_time(prev_p), "km": ps["distance_km"], "warmups": ps["warmups"]}
     possible = possible_clears_from_repair_log(d)
     later_clears = (
@@ -721,7 +744,7 @@ def monitor_report(d, now=None):
     now = now or dt.datetime.now()
     scans = []
     for p in all_scans(d):
-        s, t = parse_scan(p), scan_time(p)
+        s, t = read_scan(p), scan_time(p)
         rows = evap_tests(evap_rows(p))
         scans.append(
             {

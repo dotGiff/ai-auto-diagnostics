@@ -154,6 +154,55 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(cc.THRESHOLDS["fail_mi"], cc.FAIL_MI)
 
 
+def stopped(km=None, warmups=None, readiness=None, not_read=(), undecoded=()):
+    """Synthetic scan that stopped early: `not_read` sections and `undecoded` code modes are unknown."""
+    r = rec(km=km, warmups=warmups, readiness=readiness)
+    r["not_read"] = list(not_read)
+    r["dtc_undecoded"] = list(undecoded)
+    return r
+
+
+class UnreadNeverClean(unittest.TestCase):
+    """Old counters say "cleared long ago", but codes or monitors the scan couldn't read are unknown: not judged."""
+
+    def assert_not_judged(self, r, *words):
+        self.assertEqual(r["verdict"], "not_judged")
+        self.assertNotEqual(r["status"], "pass")
+        for t in (*r["text"].values(), *r["say"].values()):
+            self.assertNotIn("No recent code clear", t)
+        for t in r["text"].values():
+            self.assertIn("Re-scan with the key on", t)
+            for w in words:
+                self.assertIn(w, t)
+
+    def test_stopped_before_codes_and_monitors(self):
+        r = cc.verdict(
+            stopped(
+                km=mi(3000), warmups=120, readiness={}, not_read=["codes", "readiness"], undecoded=["03", "07", "0A"]
+            )
+        )
+        self.assert_not_judged(r, "stored and pending and permanent codes", "monitor status")
+        self.assertEqual(r["codes_unreadable"], ["pending", "permanent", "stored"])
+        self.assertEqual((r["miles"], r["warmups"]), (3000, 120))  # what was read is still shown
+
+    def test_unreadable_codes_alone(self):
+        r = cc.verdict(stopped(km=mi(3000), warmups=120, undecoded=["0A"]))
+        self.assert_not_judged(r, "permanent codes")
+        self.assertNotIn("monitor status", r["text"]["buyer"])
+
+    def test_unread_monitors_alone(self):
+        r = cc.verdict(stopped(km=mi(3000), warmups=120, readiness={}, not_read=["readiness"]))
+        self.assert_not_judged(r, "monitor status")
+
+    def test_recent_counters_still_say_recent(self):
+        r = cc.verdict(stopped(km=mi(50), warmups=3, readiness={}, not_read=["codes", "readiness"], undecoded=["03"]))
+        self.assertEqual((r["verdict"], r["status"]), ("recent", "fail"))
+
+    def test_fully_read_scan_is_unchanged(self):
+        r = cc.verdict(stopped(km=mi(3000), warmups=120))
+        self.assertEqual((r["verdict"], r["status"]), ("clean", "pass"))
+
+
 class Cli(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())

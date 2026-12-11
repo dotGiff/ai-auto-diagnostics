@@ -7,6 +7,7 @@ Verdicts:
   clean    codes last cleared long ago: the monitors have had time to catch hidden faults
   recent   codes cleared recently: whatever was wrong may not show yet (a seller's wipe before a showing)
   unknown  can't tell: the car doesn't report the clear counters and the monitors don't settle it
+  not_judged  the counters say long ago, but the scan couldn't read the codes or the monitors: re-scan
 
 Evidence: miles and warm-ups since the clear (PIDs 0x31/0x30), engine time since it (0x4E), incomplete
 monitors (evap left out: it is often incomplete on a healthy car), permanent codes with no matching stored
@@ -51,6 +52,7 @@ STATUS = {
     ("clean", None): "pass",
     ("unknown", "warn"): "warn",
     ("unknown", None): "pending",
+    ("not_judged", None): "pending",
 }
 
 
@@ -71,6 +73,14 @@ def _since(mi, wu):
     if wu is not None:
         parts.append(f"{wu} warm-up" + ("" if wu == 1 else "s"))
     return " and ".join(parts)
+
+
+def _unread_what(unread, unread_sec):
+    """'stored and pending codes and the monitor status': what a scan couldn't read, for the not_judged text."""
+    parts = [unreadable_text(unread).split(" codes unreadable")[0] + " codes"] if unread else []
+    if "readiness" in unread_sec:
+        parts.append("monitor status")
+    return " and the ".join(parts)
 
 
 def counters_dropped(prev, cur):
@@ -115,6 +125,10 @@ def verdict(rec, prev=None):
                 f"the counters say {_since(mi, wu)} ago, but {len(inc)} monitors aren't done. A battery "
                 "disconnect or module reset also does that, or a fault keeps them from running"
             )
+        elif unread or "readiness" in unread_sec:
+            # Old counters, but codes or monitors the scan couldn't read: unknown is never "none", so no "clean"
+            v, level = "not_judged", None
+            reason = _unread_what(unread, unread_sec)
         else:
             v, level = "clean", None
     elif unread_sec:
@@ -230,6 +244,13 @@ def verdict(rec, prev=None):
         buyer = f"No recent code clear: last cleared {ago}." + caveat
         owner = f"Codes last cleared {ago}, so this isn't a fresh clear." + caveat
         say_b = say_o = "No recent code clear."
+    elif v == "not_judged":
+        buyer = (
+            f"Not judged: the counters say {since} since the last clear, but this scan couldn't read the {reason}, "
+            "so a fault or a recent clear may not show. Re-scan with the key on."
+        )
+        owner = buyer
+        say_b = say_o = "Can't judge the code clear: the scan was incomplete."
     else:
         buyer = f"Can't tell if the codes were cleared: {reason}."
         owner = buyer
