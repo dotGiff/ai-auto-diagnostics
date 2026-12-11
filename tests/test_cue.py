@@ -191,6 +191,21 @@ class Stats(unittest.TestCase):
         self.assertIn("Monitors not read.", t)
         self.assertNotIn("Battery", t)
 
+    def test_codes_a_stopped_scan_never_read_are_not_read_not_unreadable(self):
+        self.save(
+            "2026-12-05_1014",
+            mil=None,
+            dtc_undecoded=["03", "07", "0A"],
+            not_read=["codes", "readiness", "pids"],
+            raw_dtc={"03": ["43 00"]},  # stored was read (and couldn't be decoded); pending and permanent weren't
+            codes={"stored": [], "pending": [], "permanent": []},
+        )
+        t = cue.stats_text(self.v)
+        self.assertIn("Stored codes unreadable.", t)
+        self.assertIn("Pending codes not read (the scan stopped).", t)
+        self.assertIn("Permanent codes not read (the scan stopped).", t)
+        self.assertNotIn("No pending codes", t)
+
     def test_cli_speaks_summary_read_only(self):
         self.save("2026-12-05_1014", mil=False, codes={"stored": [], "pending": [], "permanent": []})
         # read-only: importing the serial or adapter code during --stats would fail

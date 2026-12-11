@@ -229,13 +229,15 @@ class StopsAt(FakeSerial):
         return super().write(data)
 
 
-def test_run_decoded_sections_not_read_still_clear(tmp_path, no_sleep):
-    """Readiness, PIDs, freeze frame and Mode 06 not read don't stop a clear; the codes do."""
+def test_run_refuses_when_its_scan_stopped_after_the_codes(tmp_path, no_sleep):
+    """A stop after the codes still refuses: the freeze frame, readiness and Mode 06 a clear erases weren't saved."""
     s = StopsAt(CAR_OFF, "0105", can_headers=True)
-    out = clear.run(Elm(s, "fake", 38400), True, tmp_path)
-    rec = json.loads(sd.json_path(out["saved_scan"]).read_text(encoding="utf-8"))
-    assert rec["not_read"] == sd.OBD_SECTIONS[1:] and "dtc_undecoded" not in rec
-    assert "04" in s.written
+    with pytest.raises(GuardRefusal) as ex:
+        clear.run(Elm(s, "fake", 38400), True, tmp_path)
+    assert ex.value.error == "clear_scan_stopped"
+    assert "04" not in s.written
+    rec = sd.load_scan(next((tmp_path / "scans").glob("scan_*.json")))
+    assert rec["not_read"] == sd.OBD_SECTIONS[1:] and "dtc_undecoded" not in rec  # the codes were read
 
 
 @pytest.mark.parametrize("mode", ["03", "07"])

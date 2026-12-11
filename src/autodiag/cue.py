@@ -153,9 +153,13 @@ def stats_text(vdir):
         else f"Check engine light {'on' if mil else 'off'}."
     )
     codes = rec.get("codes") or {}
+    raw = rec.get("raw_dtc") or {}
+    stopped = {sd.DTC_MODES[m] for m in sd.DTC_MODES if m not in raw} if "codes" in nr else set()  # never asked
     for kind in ("stored", "pending", "permanent"):
         got = codes.get(kind) or []
-        if kind in bad:
+        if kind in bad and kind in stopped:
+            parts.append(f"{kind.capitalize()} codes not read (the scan stopped).")
+        elif kind in bad:
             parts.append(f"{kind.capitalize()} codes unreadable.")
         elif got:
             parts.append(

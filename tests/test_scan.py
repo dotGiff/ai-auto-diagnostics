@@ -164,8 +164,10 @@ class Stops(FakeCar):
 )
 def test_a_read_that_stops_lists_the_rest_as_not_read(tmp_path, at, not_read):
     fake = Stops(SCENARIOS["can11_spark"], at)
-    with contextlib.redirect_stdout(io.StringIO()):
-        md, js = scan_mod.scan(session.Elm(fake, fake.port, 38400), tmp_path)
+    with pytest.raises(scan_mod.ScanStopped) as stopped, contextlib.redirect_stdout(io.StringIO()):
+        scan_mod.scan(session.Elm(fake, fake.port, 38400), tmp_path)
+    md, js = stopped.value.paths  # saved with what was read, then raised
+    assert stopped.value.not_read == list(not_read) and isinstance(stopped.value.cause, OSError)
     rec = json.loads(js.read_text(encoding="utf-8"))
     assert rec["not_read"] == list(not_read) and rec["codes"]["stored"]  # the engine codes still stand
     text = md.read_text(encoding="utf-8")
