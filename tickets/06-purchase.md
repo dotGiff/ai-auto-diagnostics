@@ -1,7 +1,7 @@
 id: 6
 title: purchase/
 release: 0.1
-status: built (awaiting qa)
+status: done (2026-12-11; qa passed after fixes)
 depends_on: 4, 4c, 5
 
 ## Scope
