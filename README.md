@@ -67,7 +67,7 @@ autodiag fix-check status --vehicle demo-car   # did the last repair work yet?
 1. Make a folder for the car: `mkdir ~/autodiag/vehicles/my-car`. To skip `--vehicle` on every command, set
    `vehicle = "my-car"` under `[defaults]` in `~/autodiag/config.toml`.
 2. Give it a profile: `cp examples/demo-car/profile.md ~/autodiag/vehicles/my-car/` and edit it for your car (year,
-   make, model, the last 6 of the VIN). You check the VIN a scan reads against this file every session.
+   make, model, the last 6 of the VIN). Each session, check that the VIN ending a scan shows matches this file.
 3. Plug the adapter into the car and the laptop. `autodiag ports` lists serial ports; `autodiag probe` checks the
    adapter answers. [docs/adapters.md](docs/adapters.md) says which adapters work and what to do when one won't
    connect.
