@@ -1,7 +1,7 @@
 id: 9
 title: Skills, templates and Claude plugin wrapper
 release: 0.1
-status: built, awaiting qa
+status: done (2026-12-11; qa passed after fixes; two-harness run is a manual step for Scott)
 depends_on: 4, 5, 6, 7, 8, 9b
 
 ## Scope
