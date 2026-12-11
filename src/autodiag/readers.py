@@ -19,6 +19,8 @@ import csv
 import re
 from pathlib import Path
 
+from autodiag.scan_data import NOT_READ_MARK
+
 KM_TO_MI = 0.621371
 
 PARTIAL = "(couldn't decode the rest: more may be missing)"  # a code list cut short (scan_data dtc_undecoded)
@@ -59,7 +61,8 @@ def parse_scan(path):
         ):
             key = "stored" if s.startswith("Stored") else s.split()[0].lower()
             out["dtcs"][key] += re.findall(r"\b[PBCU][0-9A-F]{4}\b", s)
-            if "couldn't decode" in s:  # obd_tool: reply arrived, codes unknown (never "none")
+            if "couldn't decode" in s or NOT_READ_MARK in s:  # codes unknown, never "none": a reply that
+                # wouldn't decode, or a scan that stopped before this read (autodiag scan, ticket 4d)
                 out["dtcs_undecoded"].append(key)
         elif s.startswith("MIL"):
             mm = re.search(r":\s*(ON|OFF)", s, re.I)
