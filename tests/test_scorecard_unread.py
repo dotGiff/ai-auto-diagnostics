@@ -304,5 +304,59 @@ class JsonScanPath(unittest.TestCase):
             self.assertEqual(scorecard.check_map(sb)["stored_codes"]["status"], "fail")
 
 
+class NeverScanned(unittest.TestCase):
+    """QA on slice 6: a car with no scan yet, or a scan that read nothing, is unknown, never "no problems"."""
+
+    def test_handoff_says_not_scanned_never_none(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t) / "car"
+            d.mkdir()
+            sc = card()
+            h = handoff.handoff_data(sc, d)
+            text, html = handoff.handoff_text(h), handoff.handoff_html(h, "t")
+            for claim in ("none found", "None found"):
+                self.assertNotIn(claim, text + html)
+            self.assertIn("not scanned yet", text)
+            self.assertIn("None yet: not scanned yet", html)
+
+    def test_grade_headline_says_not_enough_data(self):
+        for sc in (card(), card(asking_price=None)):
+            g = scorecard.compute_grade(sc)
+            self.assertEqual(g["label"], scorecard.NO_DATA_LABEL)
+            sheet = scorecard.sheet_text(scorecard.sheet_data(sc))
+            self.assertNotIn("No problems found", sheet + g["headline"])
+            self.assertIn(scorecard.NO_DATA_LABEL, sheet)
+            self.assertNotIn("no problems found", str(compare.car("x", sc)).lower())
+
+    def test_grade_headline_after_a_stopped_scan(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t) / "car"
+            sc, _ = fill(d, card(), save_scan(d, "0100"))
+            self.assertEqual(scorecard.compute_grade(sc)["label"], scorecard.NO_DATA_LABEL)
+
+    def test_a_scanned_clean_car_still_reads_no_problems(self):
+        sc = card()
+        C = scorecard.check_map(sc)
+        for cid in scorecard.SCAN_CHECKS:
+            scorecard.setc(C[cid], "pass", "ok", "read")
+        self.assertEqual(scorecard.compute_grade(sc)["label"], scorecard.COND_LABELS["B"])
+
+    def test_nothing_kept_never_says_kept(self):
+        """A stopped scan with no earlier result: the checks it couldn't read are pending and say not read; no
+        "Kept from an earlier scan" or "kept previous result" anywhere."""
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t) / "car"
+            sc, out = fill(d, card(), save_scan(d, "0100"))
+            text, _ = every_text(d, sc)
+            for claim in ("Kept from an earlier scan", "kept previous result", "kept:"):
+                self.assertNotIn(claim, text + out)
+            self.assertFalse([c["id"] for c in sc["checks"] if c.get("scan_note")])
+            self.assertIsNone(sc["vehicle"].get("vin"))  # "not read (...)" is never stored as the VIN
+            self.assertNotIn("VIN …", text)
+            ev = scorecard.check_map(sc)["readiness"]
+            self.assertEqual(ev["status"], "pending")
+            self.assertIn("not read", ev["detail"].lower())
+
+
 if __name__ == "__main__":
     unittest.main()

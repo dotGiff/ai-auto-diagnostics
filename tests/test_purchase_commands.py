@@ -76,3 +76,33 @@ def test_compare_offer_takes_the_car_name(data_home, capsys):
     code, out = run(capsys, "compare", "a", "b", "--offer", "a=1000")
     assert code == 0
     assert out["comparison"]
+
+
+def test_fill_obd_missing_files_name_the_file(data_home, capsys):
+    """QA on slice 6: a missing --scan or --log is a clean data error naming the file passed, never a traceback."""
+    shutil.copytree(FUSION, data_home / "listings" / "car")
+    for flag, name in (("--scan", "scan_1999-01-01_0000.json"), ("--log", "nope.csv")):
+        code, out = run(capsys, "scorecard", "fill-obd", "car", flag, name)
+        assert (code, out["error"]) == (4, "file_not_found"), out
+        assert name in out["cause"] and ".md" not in out["cause"]
+        assert flag in out["fix"]
+
+
+def test_compare_usage_errors(data_home, capsys):
+    shutil.copytree(FUSION, data_home / "listings" / "a")
+    shutil.copytree(FUSION, data_home / "listings" / "b")
+    for argv in (("a",), ("a", "b", "--offer", "bad"), ("a", "b", "--offer", "a=abc"), ("a", "b", "--offer", "c=1")):
+        code, out = run(capsys, "compare", *argv)
+        assert (code, out["error"]) == (2, "bad_usage"), (argv, out)
+        assert "CAR=PRICE" in out["fix"] or "two or more" in out["fix"], out
+        assert "DIR=" not in out["cause"] + out["fix"]
+
+
+def test_unknown_check_or_step_is_usage(data_home, capsys):
+    shutil.copytree(FUSION, data_home / "listings" / "car")
+    code, out = run(capsys, "scorecard", "set", "car", "no_such_check", "pass")
+    assert (code, out["error"]) == (2, "unknown_check"), out
+    assert "stored_codes" in out["cause"]
+    assert run(capsys, "inspection", "plan", "car")[0] == 0
+    code, out = run(capsys, "inspection", "record", "car", "no_such_step", "--result", "fail", "--reason", "x")
+    assert (code, out["error"]) == (2, "unknown_step"), out

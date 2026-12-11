@@ -153,6 +153,8 @@ class Verdicts(unittest.TestCase):
 
     def test_thresholds_live_in_one_place(self):
         self.assertEqual(cc.THRESHOLDS["fail_mi"], cc.FAIL_MI)
+        # the scorecard uses the clear check's thresholds, never its own (guard restored in slice 6)
+        self.assertNotIn("< 200", Path(scorecard.__file__).read_text(encoding="utf-8"))
 
 
 def stopped(km=None, warmups=None, readiness=None, not_read=(), undecoded=()):

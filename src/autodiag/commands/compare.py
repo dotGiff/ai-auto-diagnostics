@@ -7,7 +7,7 @@ from __future__ import annotations
 import argparse
 
 from autodiag.commands import _purchase as P
-from autodiag.contract import Command, ExitCode, Result
+from autodiag.contract import Command, ExitCode, Result, UsageError
 from autodiag.purchase import compare
 
 
@@ -24,12 +24,36 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--out", help="also write a phone-friendly HTML page here")
 
 
+OFFER_FIX = "Write each offer as CAR=PRICE with a car being compared, like `--offer civic=8000`."
+
+
+def _offers(items: list[str] | None, cars: list[str]) -> list[tuple[str, str]]:
+    """Each --offer as (car, price), checked before any car is read (the ported parser's errors named DIR=PRICE)."""
+    out = []
+    for o in items or []:
+        k, sep, v = o.rpartition("=")
+        if not sep or not k:
+            raise UsageError("bad_usage", f"--offer wants CAR=PRICE, got {o!r}.", OFFER_FIX)
+        try:
+            int(float(v.replace(",", "").lstrip("$")))
+        except (ValueError, OverflowError):
+            raise UsageError("bad_usage", f"--offer price isn't a number: {o!r}.", OFFER_FIX) from None
+        if k not in cars:
+            raise UsageError("bad_usage", f"--offer names a car that isn't being compared: {k!r}.", OFFER_FIX)
+        out.append((k, v))
+    return out
+
+
 def _run(ns: argparse.Namespace) -> Result:
+    if len(ns.cars) < 2:
+        raise UsageError(
+            "bad_usage", "compare needs two or more cars.", "Pass two or more cars, each with a scorecard."
+        )
+    offers = _offers(ns.offer, ns.cars)
     dirs = {c: P.car_dir(c) for c in ns.cars}
     argv = [str(d) for d in dirs.values()]
-    for o in ns.offer or []:
-        k, sep, v = o.rpartition("=")
-        argv += ["--offer", f"{dirs[k]}={v}" if sep and k in dirs else o]
+    for k, v in offers:
+        argv += ["--offer", f"{dirs[k]}={v}"]
     P.opt(argv, "--out", ns.out)
     run = P.run(
         compare,

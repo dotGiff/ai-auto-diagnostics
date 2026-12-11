@@ -762,6 +762,7 @@ def handoff_data(sc, d=None, g=None):
         "flags_more": f_more,
         "flags_total": len(f_all),
         "unread": unread_count(sc),
+        "scanned": bool(files.get("scan")),
         "lift": lft,
         "lift_more": l_more,
         "lift_total": len(l_all),
@@ -783,6 +784,9 @@ def unread_count(sc):
 
 def none_found(h, html=False):
     """The red-flags line when there are none: "none found" only when the scan read everything it feeds."""
+    if not h.get("scanned", True):
+        text = "none yet: not scanned yet (unknown, not none). Scan with the key on"
+        return "N" + text[1:] + "." if html else text
     if not h.get("unread"):
         return "None found on the scan or drive." if html else "none found"
     n = h["unread"]

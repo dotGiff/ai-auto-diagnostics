@@ -38,6 +38,13 @@ def _run(ns: argparse.Namespace) -> Result:
         )
     d = P.car_dir(ns.car, write=ns.action in ("plan", "record"))
     argv = [ns.action, str(d)]
+    steps = [x["id"] for x in (inspection.scorecard.load(d).get("inspection") or {}).get("steps") or []]
+    if ns.action == "record" and steps and ns.step not in steps:
+        raise UsageError(
+            "unknown_step",
+            f"Unknown step {ns.step!r}. Steps: {', '.join(steps)}.",
+            "Pick a step id from `autodiag inspection status <car>`.",
+        )
     if ns.action == "record":
         argv.append(ns.step)
         for f in ("result", "reason", "photo", "by_eye", "supersede"):

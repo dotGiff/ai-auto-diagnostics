@@ -7,9 +7,10 @@ car's reports/ as new files, never replacing one. See autodiag.purchase.scorecar
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 from autodiag.commands import _purchase as P
-from autodiag.contract import Command, ExitCode, Result, UsageError
+from autodiag.contract import Command, DataError, ExitCode, Result, UsageError
 from autodiag.purchase import scorecard
 
 ACTIONS = ("init", "fill-obd", "set", "status", "grade", "render", "sheet", "handoff")
@@ -65,6 +66,34 @@ def _argv(ns: argparse.Namespace, d) -> list[str]:
     return argv
 
 
+def _existing(arg: str | None, d: Path, sub: str, flag: str) -> str | None:
+    """A file option as given, else under the car folder or its <sub>/ (a scan may name either twin)."""
+    if arg is None:
+        return None
+    p = Path(arg).expanduser()
+    for c in (p, d / p, d / sub / p.name):
+        twins = (c, c.with_suffix(".md"), c.with_suffix(".json")) if sub == "scans" else (c,)
+        if any(t.is_file() for t in twins):
+            return str(c)
+    raise DataError(
+        "file_not_found",
+        f"No file at {arg} (looked as given and in {d / sub}).",
+        f"Pass an existing file to {flag}, or leave {flag} out for the newest in the car's {sub} folder.",
+    )
+
+
+def _check_set(args: list[str], d: Path) -> None:
+    if len(args) != 2:
+        raise UsageError("bad_usage", "set takes <check_id> <status>.", "See `autodiag scorecard --help`.")
+    ids = [c["id"] for c in scorecard.load(d)["checks"]]
+    if args[0] not in ids:
+        raise UsageError(
+            "unknown_check",
+            f"Unknown check {args[0]!r}. Known: {', '.join(ids)}.",
+            "Pick a check id from `autodiag scorecard status <car> --all`.",
+        )
+
+
 def _run(ns: argparse.Namespace) -> Result:
     if ns.args and ns.action != "set":
         raise UsageError(
@@ -82,6 +111,11 @@ def _run(ns: argparse.Namespace) -> Result:
             )
     else:
         d = P.car_dir(ns.car, write=ns.action in WRITES)
+    if ns.action == "fill-obd":
+        ns.scan = _existing(ns.scan, d, "scans", "--scan")
+        ns.log = _existing(ns.log, d, "logs", "--log")
+    if ns.action == "set":
+        _check_set(ns.args, d)
     run = P.run(
         scorecard,
         _argv(ns, d),

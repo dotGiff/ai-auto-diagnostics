@@ -41,7 +41,7 @@ from autodiag.readers import (  # noqa: F401  (moved here from this module in sl
     parse_scan,
     read_scan,
 )
-from autodiag.scan_data import load_scan, mode06_tests, not_read
+from autodiag.scan_data import NOT_READ_MARK, load_scan, mode06_tests, not_read
 
 TEMPLATE = Path(__file__).resolve().parent.parent / "templates" / "purchase-report.html"
 STATUSES = ("pending", "pass", "warn", "fail", "na")
@@ -92,6 +92,7 @@ GRADE_LABELS = {
     "F": "Walk away",
 }
 # condition-only labels (no market tiers)
+NO_DATA_LABEL = "Not enough data yet: no scan result"  # a B on nothing read is unknown, not "no problems"
 COND_LABELS = {"B": "No problems found", "C": "Minor problems found", "D": "Serious problems found", "F": "Walk away"}
 
 # A seller (or report) admitted a recent code clear (previsit answer --cleared-days at the fail level): the car
@@ -400,6 +401,9 @@ def keep_unread(C, scan, sections):
     file = (scan.get("record") or {}).get("file") or "the key-on scan"
     notes = {}
     for cid, t in texts.items():
+        if C[cid]["status"] == "pending":  # nothing earlier to keep: say what wasn't read (autodiag slice 6)
+            setc(C[cid], "pending", None, f"Not read: {file} couldn't read {' or '.join(t)}. Re-scan with the key on")
+            continue
         C[cid]["scan_note"] = notes[cid] = f"{file} couldn't read {' or '.join(t)}; kept previous result"
     return notes
 
@@ -427,7 +431,10 @@ def apply_scan(sc, scan, banks):
     keep_unread(C, scan, nr)
     v = sc.setdefault("vehicle", {})
     # vin_match
-    if scan["vin"]:
+    if scan["vin"] and NOT_READ_MARK in str(scan["vin"]):  # the scan stopped before the VIN: unknown, not a VIN
+        if C["vin_match"]["status"] == "pending":
+            setc(C["vin_match"], "pending", None, f"Not read: the scan {scan['vin']}")
+    elif scan["vin"]:
         if not v.get("vin"):
             v["vin"] = scan["vin"]
             setc(
@@ -1265,6 +1272,10 @@ def compute_grade(sc):
     else:
         letter = "D" if high_fail else ("C" if fails else "B")
         g["letter"], g["label"] = letter, COND_LABELS[letter]
+    if g["label"] == COND_LABELS["B"] and not any(
+        c["status"] in ("pass", "warn", "fail") for c in sc.get("checks", []) if c["id"] in SCAN_CHECKS
+    ):
+        g["label"] = NO_DATA_LABEL  # wording only: the letter and the scoring are unchanged (autodiag slice 6)
     if dealbreakers:
         g["letter"], g["label"] = "F", GRADE_LABELS["F"]
     elif adm:

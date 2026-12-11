@@ -27,3 +27,8 @@ Old purchase tests pass.
 - Reports (render, sheet, handoff) are new files, never replacing one; `--out` writes the exact path.
 - Skipped: two `drive_notes` tests in test_inspection.py (drive moves in 0.2). Every brief's skills are `planned`
   until slice 9; test_brief's `test_each_skill_shows_its_briefs` runs once skills/ exists.
+- QA round 1 fixes (2026-12-11): a never-scanned car's handoff says "none yet: not scanned yet"; a B grade with no
+  scan result reads "Not enough data yet: no scan result" (letter and scoring unchanged); a stopped scan with
+  nothing earlier says "Not read" instead of "kept previous result", and never stores "not read (...)" as the VIN;
+  a missing --scan/--log, compare with one car or a bad --offer, an unknown check id or step id are clean errors
+  (exit 4 or 2); the "< 200" scorecard guard is back in test_clear_check.py.

@@ -1213,8 +1213,10 @@ class RoundFive(unittest.TestCase):
 
     def test_vin_masker_allows_separators(self):
         mask = handoff.vin_masker({"vehicle": {"vin": "1FAFAKE0XCW123456"}})
-        for s in ("see 1FAFA: KE0XC: W12: 34: 56 here", "1fahp-3hn5c.w123/456", "1FAFAKE0XCW123456"):
+        for s in ("see 1FAFA: KE0XC: W12: 34: 56 here", "1fafa-ke0xc.w123/456", "1FAFAKE0XCW123456"):
+            self.assertIn("[VIN]", mask(s), s)  # masked, not just changed in case
             self.assertNotIn("1FAFA", mask(s).upper(), s)
+            self.assertNotIn("KE0XC", mask(s).upper(), s)
         self.assertEqual(mask("Ford 6F35 halfshaft seal"), "Ford 6F35 halfshaft seal")
 
     # gap (c): 7+ characters in a row of the VIN on file drop the field
