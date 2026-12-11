@@ -39,6 +39,42 @@ Arguments:
 
 Result keys: `command`, `format`, `files`, `capture`, `verdict`, `rounds`, `paired`, `singles`, `reason`.
 
+## `autodiag catalyst`
+
+Catalytic converter verdict from saved scans and logs, and the gate before replacing one.
+
+```
+autodiag catalyst [<file>] [--test-b <LOG>] [--vehicle <NAME>] [--json]
+```
+
+Arguments:
+
+- `file` (positional, optional): a cruise log.csv for O2 switching (default: the newest one in the vehicle folder).
+- `--test-b` (option, optional): test B log for the lean gate (default: newest *2500* log).
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+
+Result keys: `command`, `format`, `files`, `details`.
+
+## `autodiag charging`
+
+Battery and alternator: a fast volts logger, a spoken guide, and the verdict from a saved log.
+
+```
+autodiag charging <action> [<arg>] [--wait <S>] [--marks <FILE>] [--log <GLOB>] [--vehicle <NAME>] [--port <port>] [--json]
+```
+
+Arguments:
+
+- `action` (positional, required): log (at the car), guide, check (offline). Choices: `log`, `guide`, `check`.
+- `arg` (positional, optional): log: seconds (default 600); check: a log.csv (default: the newest).
+- `--wait` (option, optional): log: wait up to S s for the adapter. Default: `0`.
+- `--marks` (option, optional): check: step marks (default <log>_marks.txt beside the log).
+- `--log` (option, optional): guide: the log to follow. Default: `logs/*charging*.csv`.
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
+
+Result keys: `command`, `format`, `files`, `action`, `details`.
+
 ## `autodiag clear`
 
 Clear diagnostic codes (owner's yes, engine off): save a scan first, clear, read back what is left.
@@ -55,6 +91,39 @@ Arguments:
 
 Result keys: `command`, `format`, `files`, `rpm`, `volts`, `saved_scan`, `result`, `left`, `mil_on`.
 
+## `autodiag clear-check`
+
+Were the codes cleared recently? Miles and warm-ups since the clear, from the newest scan.
+
+```
+autodiag clear-check [<file>] [--for <audience>] [--speak] [--vehicle <NAME>] [--json]
+```
+
+Arguments:
+
+- `file` (positional, optional): a scan file (default: the newest one in the vehicle folder).
+- `--for` (option, optional): word the verdict for a buyer (default) or the owner. Choices: `buyer`, `owner`. Default: `buyer`.
+- `--speak` (option, optional): say the short verdict (only when voice is on).
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+
+Result keys: `command`, `format`, `files`, `details`.
+
+## `autodiag cold`
+
+Cold-start verdict from a saved key-on log: sensors after a soak, warm-up, cold fuel trims.
+
+```
+autodiag cold [<file>] [--warm <CSV>] [--vehicle <NAME>] [--json]
+```
+
+Arguments:
+
+- `file` (positional, optional): a cold-start log.csv (default: the newest one in the vehicle folder).
+- `--warm` (option, optional): a warm-idle log to compare trims with (e.g. test B).
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+
+Result keys: `command`, `format`, `files`, `details`.
+
 ## `autodiag commands`
 
 List every command with its arguments and result keys.
@@ -68,6 +137,23 @@ Arguments:
 - `name` (positional, optional): show only this command.
 
 Result keys: `command`, `format`, `files`, `commands`.
+
+## `autodiag cooling`
+
+Cooling-system verdict from a saved log: sensor, thermostat, fan, temperature under load.
+
+```
+autodiag cooling [<file>] [--soak-hours <H>] [--ambient <C>] [--vehicle <NAME>] [--json]
+```
+
+Arguments:
+
+- `file` (positional, optional): a log.csv (default: the newest *cool*, *cold*, *drive* or *warm* log) (default: the newest one in the vehicle folder).
+- `--soak-hours` (option, optional): hours the car sat before key-on (owner).
+- `--ambient` (option, optional): outside air in °C: names the sensor that's off.
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+
+Result keys: `command`, `format`, `files`, `details`.
 
 ## `autodiag cue`
 
@@ -94,6 +180,51 @@ Arguments:
 - `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
 
 Result keys: `command`, `format`, `files`, `cues`.
+
+## `autodiag evap`
+
+EVAP verdicts: a scan's evap tests, a drive log's purge, and why the evap monitor hasn't run.
+
+```
+autodiag evap <action> [<file>] [--vehicle <NAME>] [--json]
+```
+
+Arguments:
+
+- `action` (positional, required): scan, log or monitor. Choices: `scan`, `log`, `monitor`.
+- `file` (positional, optional): scan: a scan file; log: a log.csv (default: the newest).
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+
+Result keys: `command`, `format`, `files`, `action`, `details`.
+
+## `autodiag fix-check`
+
+Did the repair hold? Record a repair, then judge each code from the scans since.
+
+```
+autodiag fix-check <action> [<CODE>...] [--odometer <odometer>] [--work <work>] [--date <date>] [--baseline <baseline>] [--cleared] [--parts-cost <parts_cost>] [--no-log] [--anyway] [--fix <fix>] [--at <at>] [--scan <scan>] [--drives <drives>] [--apply] [--vehicle <NAME>] [--json]
+```
+
+Arguments:
+
+- `action` (positional, required): start, cleared, status, recipe. Choices: `start`, `cleared`, `status`, `recipe`.
+- `codes` (positional, optional): start/recipe: the trouble codes, e.g. P0420.
+- `--odometer` (option, optional): start/status --apply: miles now, from the owner (never a guess).
+- `--work` (option, optional): start: what was done. Default: ``.
+- `--date` (option, optional): start: YYYY-MM-DD (default today).
+- `--baseline` (option, optional): start: scan stem or file (default: newest scan).
+- `--cleared` (option, optional): start: codes were cleared at the repair.
+- `--parts-cost` (option, optional): start: parts cost. Default: `0.0`.
+- `--no-log` (option, optional): start: don't add a repair-log row (it exists).
+- `--anyway` (option, optional): start: use a baseline that couldn't read some parts.
+- `--fix` (option, optional): cleared/status: the fix id (default: the newest open one).
+- `--at` (option, optional): cleared: YYYY-MM-DDTHH:MM (default: at the repair).
+- `--scan` (option, optional): status: judge as of this scan (default: newest).
+- `--drives` (option, optional): status: warm-up drives since the repair, when the car has no count.
+- `--apply` (option, optional): status: save to fixes.json, profile.md, repair-log.csv.
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+
+Result keys: `command`, `format`, `files`, `action`, `details`.
 
 ## `autodiag init`
 
@@ -124,6 +255,24 @@ Arguments:
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
 Result keys: `command`, `format`, `files`, `log`, `rows`, `hits`.
+
+## `autodiag lean`
+
+Lean and vacuum-leak verdicts from saved logs: test B trims, spray-test hits, spray marks.
+
+```
+autodiag lean <action> [<ARG>...] [--marks <FILE>] [--at <HH:MM:SS>] [--vehicle <NAME>] [--json]
+```
+
+Arguments:
+
+- `action` (positional, required): trims: test B verdict. spray: hits in a leak-hunt log. mark: note a sprayed spot now (or --at). Choices: `trims`, `spray`, `mark`.
+- `args` (positional, optional): trims/spray: a log.csv (default: the newest matching log); mark: label.
+- `--marks` (option, optional): spray: a marks file (repeatable).
+- `--at` (option, optional): mark: the time of the mark (default now).
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+
+Result keys: `command`, `format`, `files`, `action`, `details`.
 
 ## `autodiag live`
 
@@ -162,6 +311,29 @@ Arguments:
 
 Result keys: `command`, `format`, `files`, `log`, `rows`, `seconds`, `captures`.
 
+## `autodiag maintenance`
+
+Service due at the owner's odometer, from the car's schedule and repair log; log a done service.
+
+```
+autodiag maintenance <action> [<item>] [--odometer <odometer>] [--date <date>] [--severe] [--explain] [--note <note>] [--schedule <schedule>] [--log <log>] [--vehicle <NAME>] [--json]
+```
+
+Arguments:
+
+- `action` (positional, required): due, log (a done service) or show. Choices: `due`, `log`, `show`.
+- `item` (positional, optional): log: the item id from `maintenance show`.
+- `--odometer` (option, optional): due/log: miles, from the owner or the receipt (required).
+- `--date` (option, optional): due: today; log: the date the work was done (YYYY-MM-DD, default today).
+- `--severe` (option, optional): due: use the special operating conditions schedule.
+- `--explain` (option, optional): due: show which repair-log row each item matched.
+- `--note` (option, optional): log: free text for the notes column (shop, parts, price). Default: ``.
+- `--schedule` (option, optional): schedule JSON (default: the vehicle's maintenance.json).
+- `--log` (option, optional): repair log CSV (default: the vehicle's repair-log.csv).
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+
+Result keys: `command`, `format`, `files`, `action`, `details`.
+
 ## `autodiag migrate`
 
 Copy cars and settings from an old car-diag checkout into the data home. Safe to run again.
@@ -175,6 +347,30 @@ Arguments:
 - `old_checkout` (positional, required): the car-diag checkout folder, the one that holds vehicles/.
 
 Result keys: `command`, `format`, `files`, `home`, `old_checkout`, `counts`, `changed`, `voice`, `env_vars`, `notes`.
+
+## `autodiag misfire`
+
+Misfire check from the newest scan, and a coil/plug swap test: plan it, then judge it.
+
+```
+autodiag misfire <action> [<arg>] [--cyl <cyl>] [--parts <parts>] [--coil-type <coil_type>] [--coil-to <coil_to>] [--plug-to <plug_to>] [--wire-to <wire_to>] [--injector-to <injector_to>] [--banks <banks>] [--vehicle <NAME>] [--json]
+```
+
+Arguments:
+
+- `action` (positional, required): check, swap (plan it), verdict (after it), say N. Choices: `check`, `swap`, `verdict`, `say`.
+- `arg` (positional, optional): check/swap/verdict: a scan file (default: the newest); say: step N.
+- `--cyl` (option, optional): swap: the misfiring cylinder (default: the worst one).
+- `--parts` (option, optional): swap: parts to move, from coil, plug, wire, injector (default by coil type).
+- `--coil-type` (option, optional): swap: cop, waste, distributor or unknown. Choices: `cop`, `waste`, `distributor`, `unknown`.
+- `--coil-to` (option, optional): swap: move the coil to this cylinder.
+- `--plug-to` (option, optional): swap: move the plug to this cylinder.
+- `--wire-to` (option, optional): swap: move the wire to this cylinder.
+- `--injector-to` (option, optional): swap: move the injector to this cylinder.
+- `--banks` (option, optional): swap: cylinders per bank, e.g. '1-3/4-6' or '1,3,5/2,4,6'.
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+
+Result keys: `command`, `format`, `files`, `action`, `details`.
 
 ## `autodiag module`
 
@@ -193,6 +389,29 @@ Arguments:
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
 Result keys: `command`, `format`, `files`, `action`, `make`, `chosen_by`, `adapter_restored`, `details`.
+
+## `autodiag parts`
+
+Parts lookups gated on the diagnosis: may you buy this part yet, and save a sourced lookup.
+
+```
+autodiag parts <action> [<file>] [--part <part>] [--confirmed <confirmed>] [--supported-by <supported_by>] [--evidence <evidence>] [--trims-log <trims_log>] [--category <category>] [--research] [--vehicle <NAME>] [--json]
+```
+
+Arguments:
+
+- `action` (positional, required): gate, template, check, add or show. Choices: `gate`, `template`, `check`, `add`, `show`.
+- `file` (positional, optional): check/add: the lookup JSON.
+- `--part` (option, optional): gate/template/add: the part, e.g. 'bank 2 manifold catalytic converter'.
+- `--confirmed` (option, optional): a physical check that confirmed it. Default: `[]`.
+- `--supported-by` (option, optional): the diagnosis verdict in words. Default: `[]`.
+- `--evidence` (option, optional): file the verdict came from. Default: `[]`.
+- `--trims-log` (option, optional): test B log for the lean check (default: newest *2500* log).
+- `--category` (option, optional): state the kind; can only make it stricter. Choices: `intake_leak`, `catalyst`, `other`.
+- `--research` (option, optional): add: save even when blocked, as research only.
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+
+Result keys: `command`, `format`, `files`, `action`, `details`.
 
 ## `autodiag photo`
 
@@ -271,6 +490,23 @@ Arguments:
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
 Result keys: `command`, `format`, `files`, `scan`.
+
+## `autodiag trend`
+
+Trends across a car's scans and logs: Mode 06 results and fuel trims moving toward a limit.
+
+```
+autodiag trend [--all] [--measure <TEXT>] [--chart <OUT>] [--vehicle <NAME>] [--json]
+```
+
+Arguments:
+
+- `--all` (option, optional): show every Mode 06 result, not just moving or failing ones.
+- `--measure` (option, optional): only measures whose id or name contains TEXT (repeatable), e.g. catalyst, 0x22, idle. Default: `[]`.
+- `--chart` (option, optional): write a chart: .svg or .html (relative to the vehicle folder).
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+
+Result keys: `command`, `format`, `files`, `details`.
 
 ## `autodiag triage`
 

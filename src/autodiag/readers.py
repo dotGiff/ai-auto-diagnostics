@@ -6,6 +6,7 @@ imports purchase and purchase can import analysis.
 
     from autodiag.readers import PARTIAL, is_cruise, is_warm_idle, load_log, parse_scan
     scan = parse_scan(path)                 # an older scan_*.md as a flat dict
+    scan = read_scan(path)                  # the same dict from the .md, else from its .json twin
     cols, rows = load_log(path)             # an obd_log CSV, slow PIDs forward-filled
     idle = [r for r in rows if is_warm_idle(r)]
     cruise = [r for r in rows if is_cruise(r)]
@@ -18,6 +19,8 @@ from __future__ import annotations
 import csv
 import re
 from pathlib import Path
+
+from autodiag.scan_data import NOT_READ_MARK, load_scan, unreadable
 
 KM_TO_MI = 0.621371
 
@@ -59,7 +62,8 @@ def parse_scan(path):
         ):
             key = "stored" if s.startswith("Stored") else s.split()[0].lower()
             out["dtcs"][key] += re.findall(r"\b[PBCU][0-9A-F]{4}\b", s)
-            if "couldn't decode" in s:  # obd_tool: reply arrived, codes unknown (never "none")
+            if "couldn't decode" in s or NOT_READ_MARK in s:  # codes unknown, never "none": a reply that
+                # wouldn't decode, or a scan that stopped before this read (autodiag scan, ticket 4d)
                 out["dtcs_undecoded"].append(key)
         elif s.startswith("MIL"):
             mm = re.search(r":\s*(ON|OFF)", s, re.I)
@@ -102,6 +106,45 @@ def parse_scan(path):
                     rec[key] = f
             out["mode06"].append(rec)
     return out
+
+
+def read_scan(path):
+    """parse_scan's dict for a scan_*.md or scan_*.json: the .md when it is there, else built from the .json record
+    (scan_data.load_scan), so a scan whose .md is missing still reads. Code lists the scan couldn't read stay
+    unknown (dtcs_undecoded), never "none"."""
+    p = Path(path)
+    md = p.with_suffix(".md")
+    if md.exists():
+        return parse_scan(md)
+    rec = load_scan(p)
+    codes = rec.get("codes") or {}
+    since = rec.get("since_clear") or {}
+    m = re.search(r"scan_(\d{4}-\d{2}-\d{2})", p.name)
+    return {
+        "vin": rec.get("vin"),
+        "dtcs": {k: list(codes.get(k) or []) for k in ("stored", "pending", "permanent")},
+        "dtcs_undecoded": [k for k in ("stored", "pending", "permanent") if k in unreadable(rec)],
+        "mil": rec.get("mil"),
+        "monitors": {k: v for k, v in (rec.get("readiness") or {}).items() if v != "not_supported"},  # as the .md
+        "distance_km": since.get("distance_km"),
+        "warmups": since.get("warmups"),
+        "minutes_since_clear": since.get("minutes"),
+        "calid": None,
+        "cvn": None,
+        "mode06": [
+            {
+                "name": r.get("mid_name") or "",
+                "desc": r.get("tid_name") or "",
+                "fail": r.get("status") == "FAIL",
+                "val": r.get("value"),
+                "min": r.get("min"),
+                "max": r.get("max"),
+                "unit": r.get("units") or "",
+            }
+            for r in rec.get("mode06") or []
+        ],
+        "date": m.group(1) if m else None,
+    }
 
 
 # ----------------------------------------------------------------------------- log analysis

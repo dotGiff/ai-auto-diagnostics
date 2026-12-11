@@ -1,0 +1,139 @@
+"""Charging system logger: battery volts at the OBD port (ATRV) every loop, plus RPM (0x0C) and control module
+volts (0x42) whenever the engine computer answers. About 5-10 rows a second, fast enough to catch the cranking dip.
+Read-only: ATRV and Mode 01. Writes <vehicle>/logs/YYYY-MM-DD_charging.csv (adds _HHMM if it exists): t_s, wall,
+batt_V, module_V, rpm. The verdicts from the log are autodiag.analysis.charging.
+
+Moved from the old repo's tools/charging.py (`charging log`), logic unchanged; the adapter is opened by the
+command (autodiag.adapter.session) and passed in.
+"""
+
+import csv
+import datetime as dt
+import time
+from pathlib import Path
+
+from autodiag.adapter.session import parse_volts
+from autodiag.home import open_new
+
+
+def run(e, vehicle_dir, secs=600):
+    """Log for `secs` on an open adapter; the caller opens it (waiting for it with --wait) and closes it.
+    Returns (log path, rows written)."""
+    e.cmd("ATH1")
+    logs = Path(vehicle_dir) / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    path = logs / f"{dt.date.today()}_charging.csv"
+    if path.exists():  # never overwrite an earlier run (open_new adds _2, _3 ... on a same-minute restart)
+        path = path.with_name(f"{dt.datetime.now():%Y-%m-%d_%H%M}_charging.csv")
+    f, path = open_new(path, newline="")
+    print(f"Logging battery volts to {path} for {secs:.0f}s (Ctrl-C stops)", flush=True)
+
+    single = [False]  # True once the multi-PID request fails but single PIDs work (most non-CAN cars)
+
+    def ecu():
+        """{'rpm': .., 'module_V': ..} or {} when the computer doesn't answer. Tries 01 0C 42 in one request
+        (CAN), then 010C and 0142 one at a time (K-line / J1850 / cars that refuse multi-PID requests)."""
+        if not single[0]:
+            got = parse_mode01(e.cmd("010C42", wait=1.0))
+            if got:
+                return got
+        got = {**parse_mode01(e.cmd("010C", wait=1.0)), **parse_mode01(e.cmd("0142", wait=1.0))}
+        if got:
+            single[0] = True
+        return got
+
+    t0, n, online, next_try, warned = time.time(), 0, False, 0.0, False
+    with f:
+        w = csv.DictWriter(f, fieldnames=["t_s", "wall", "batt_V", "module_V", "rpm"])
+        w.writeheader()
+        try:
+            while time.time() - t0 < secs:
+                row = {"batt_V": parse_volts(e.cmd("ATRV", wait=1.0))}
+                if online or time.time() >= next_try:
+                    answered = None
+                    if not online:
+                        # protocol search; key off = "UNABLE TO CONNECT", try again in 5 s
+                        answered = mode01_answered(e.cmd("0100", wait=8))
+                    got = ecu() if online or answered else {}  # key off: no extra requests (each can search)
+                    if answered and not got and not warned:
+                        print(
+                            "\nThe engine computer answers but not with RPM or volts on this car's protocol: "
+                            "only battery volts (ATRV) will be logged. The guide can't see key-on or the start; "
+                            "mark the steps by hand (see /charging).",
+                            flush=True,
+                        )
+                        warned = True
+                    if got and not online:
+                        print("\nEngine computer answered (key on).", flush=True)
+                    online = bool(got)
+                    if not online:
+                        next_try = time.time() + 5
+                    row.update(got)
+                row.update(t_s=round(time.time() - t0, 2), wall=dt.datetime.now().strftime("%H:%M:%S"))
+                w.writerow(row)
+                f.flush()
+                n += 1
+                if n == 1:
+                    print(f"First row saved {row['wall']}.", flush=True)
+                print(
+                    f"  {row['t_s']:6.0f}s  battery {row.get('batt_V') or '?'} V  module "
+                    f"{row.get('module_V', '-')} V  rpm {row.get('rpm', '-')}   ",
+                    end="\r",
+                    flush=True,
+                )
+        except KeyboardInterrupt:
+            pass
+    el = time.time() - t0
+    print(f"\nSaved {path}: {n} rows in {el:.0f}s ({n / max(el, 1e-6):.1f} Hz)")
+    return path, n
+
+
+def _reply_bytes(line):
+    """Hex bytes of one ELM reply line (ATS1 spaces), or None for status text. An 11-bit CAN header ("7E8")
+    is dropped; 29-bit CAN ("18 DA F1 10") and non-CAN ("48 6B 10") headers stay as bytes (skipped by the
+    0x41 search in parse_mode01)."""
+    toks = line.replace(":", " ").split()
+    if not toks or any(
+        w in line.upper() for w in ("SEARCHING", "NO DATA", "ERROR", "STOPPED", "UNABLE", "BUS INIT", "CAN ERROR", "?")
+    ):
+        return None
+    if len(toks[0]) == 3:
+        toks = toks[1:]
+    try:
+        out = [int(x, 16) for x in toks if len(x) == 2]
+    except ValueError:
+        return None
+    return out if len(out) == len([x for x in toks if x]) else None
+
+
+def parse_mode01(
+    lines,
+    pids={0x0C: ("rpm", lambda a, b: (256 * a + b) / 4), 0x42: ("module_V", lambda a, b: (256 * a + b) / 1000)},  # noqa: B006
+):
+    """{'rpm', 'module_V'} from Mode 01 reply lines in any of the ELM formats: CAN 11-bit with headers
+    (`7E8 06 41 0C 0B B8 42 37 DC`), CAN 29-bit (`18 DA F1 10 06 41 0C ...`), non-CAN with header and checksum
+    (`48 6B 10 41 0C 0B B8 C4`) or no headers (`41 0C 0B B8`). Every line is searched for 0x41 followed by
+    known PIDs and their two data bytes; the first ECU that answers a PID wins."""
+    out = {}
+    for line in lines:
+        b = _reply_bytes(line)
+        if not b:
+            continue
+        for i in range(len(b) - 3):
+            if b[i] != 0x41 or b[i + 1] not in pids:
+                continue
+            j = i + 1
+            while j + 2 < len(b) and b[j] in pids:
+                name, dec = pids[b[j]]
+                out.setdefault(name, dec(b[j + 1], b[j + 2]))
+                j += 3
+            break
+    return out
+
+
+def mode01_answered(lines):
+    """True when any ECU gave a positive Mode 01 reply (0x41) to 0100, in any reply format."""
+    return any(
+        b and any(b[i] == 0x41 and b[i + 1] == 0x00 for i in range(len(b) - 1))
+        for b in (_reply_bytes(l) for l in lines)  # noqa: E741
+    )

@@ -11,3 +11,7 @@ depends_on: 4, 4c, 5
 
 ## Done when
 Old purchase tests pass.
+
+- From slice 5 (2026-12-11): two old scorecard tests were left out of the analysis port because they test
+  `scorecard`: `test_clear_check.py::ScorecardHiddenHistory` (the "< 200" hidden-history line) and
+  `test_evap_check.py::ScorecardEvapCheck`. Port them with the scorecard.
