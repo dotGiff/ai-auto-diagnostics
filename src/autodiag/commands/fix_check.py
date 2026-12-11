@@ -71,6 +71,9 @@ def _run(ns: argparse.Namespace) -> Result:
             raise UsageError(
                 "no_codes", "recipe needs one or more codes.", "Pass codes, e.g. `fix-check recipe P0420`."
             )
+        bad = [c for c in ns.codes if not CODE.fullmatch(c.upper())]
+        if bad:
+            raise UsageError("bad_code", f"Not a trouble code: {', '.join(bad)}.", "Pass codes like P0420 or U0100.")
         run = run_old(fix_check, ["recipe", *ns.codes], error="unknown_code", fix="Pass OBD-II codes like P0420.")
         return result(run, action="recipe", details=[_recipe(c) for c in ns.codes])
     vdir = vehicle_dir(ns, write=ns.action != "status" or ns.apply)

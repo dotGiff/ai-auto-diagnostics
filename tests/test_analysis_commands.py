@@ -201,3 +201,22 @@ def test_a_corrupt_file_is_a_data_error_not_a_crash(car, capsys):
     (car / "parts.json").write_text("nope")
     assert main(["parts", "show", "--vehicle", "fusion", "--json"]) == 4
     assert json.loads(capsys.readouterr().out)["error"] == "unreadable_file"
+
+
+@pytest.mark.parametrize(
+    "name, argv",
+    [
+        ("fixes.json", ["fix-check", "status"]),
+        ("maintenance.json", ["maintenance", "show"]),
+        ("scorecard.json", ["trend"]),
+    ],
+)
+def test_a_json_file_of_the_wrong_shape_is_a_data_error(car, capsys, name, argv):
+    (car / name).write_text("[1, 2]")
+    assert main([*argv, "--vehicle", "fusion", "--json"]) == 4
+    err = json.loads(capsys.readouterr().out)
+    assert err["error"] == "unreadable_file" and name in err["cause"]
+
+
+def test_recipe_refuses_a_non_code(data_home, capsys):
+    assert main(["fix-check", "recipe", "hello"]) == 2

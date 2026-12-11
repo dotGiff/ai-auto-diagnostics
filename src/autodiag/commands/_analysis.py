@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import csv
 import io
 import json
 import os
@@ -55,6 +56,33 @@ def _snapshot(root: Path) -> dict[str, tuple[int, int]]:
     return out
 
 
+UNREADABLE_FIX = (
+    "A file this command reads is corrupt or not the kind it expects (a scan, a log.csv, the car's JSON files). "
+    "Pass the right file, or move the bad one out of the vehicle folder."
+)
+
+
+def _check_json_shapes(argv: list[str]) -> None:
+    """Every JSON file the module may read (a .json argument, the vehicle folder's *.json and scans/*.json) holds a
+    JSON object. A valid file of the wrong shape (a list, null) would otherwise crash deep in the ported code."""
+    paths: list[Path] = []
+    for a in argv:
+        p = Path(a)
+        if p.suffix == ".json" and p.is_file():
+            paths.append(p)
+        elif p.is_dir() and (p / "profile.md").is_file():
+            paths += [*p.glob("*.json"), *(p / "scans").glob("*.json")]
+    for p in paths:
+        try:
+            value = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue  # unreadable files are reported where the module reads them
+        if not isinstance(value, dict):
+            raise DataError(
+                "unreadable_file", f"{p} holds a JSON {type(value).__name__}, not an object.", UNREADABLE_FIX
+            )
+
+
 @contextlib.contextmanager
 def _record(module: ModuleType, name: str | None, box: list) -> Iterator[None]:
     """While active, every outermost call of module.<name> stores its return value in box (the last one wins)."""
@@ -95,6 +123,7 @@ def run_old(
     (parts gate returns 2 when the gate is closed). `cwd`: run from there (tools that read the current folder).
     `live`: also show what it prints on stderr as it happens (a guide that runs for minutes)."""
     out, err, box = (_Tee(sys.stderr) if live else io.StringIO()), io.StringIO(), []
+    _check_json_shapes(argv)
     before = _snapshot(vdir) if vdir else {}
     status: int | None
     with contextlib.ExitStack() as stack:
@@ -109,15 +138,10 @@ def run_old(
             if ex.code not in (None, 0) and not isinstance(ex.code, int):
                 raise DataError(error, str(ex.code), fix) from None
             status = ex.code
-        except (ValueError, KeyError, TypeError, IndexError, OSError) as ex:
-            # A file the module read isn't what it expects (corrupt JSON, wrong shape, a binary "log", a path that
-            # isn't there). The old tools crashed with a traceback here; say which file kind and how to get past it.
-            raise DataError(
-                "unreadable_file",
-                f"{type(ex).__name__}: {ex}",
-                "A file this command reads is corrupt or not the kind it expects (a scan, a log.csv, the car's "
-                "JSON files). Pass the right file, or move the bad one out of the vehicle folder.",
-            ) from None
+        except (json.JSONDecodeError, UnicodeDecodeError, csv.Error, FileNotFoundError, IsADirectoryError) as ex:
+            # A file the module read is corrupt, binary or missing. The old tools crashed with a traceback here.
+            # Anything else (a bug) goes on to the cli's internal-error handler.
+            raise DataError("unreadable_file", f"{type(ex).__name__}: {ex}", UNREADABLE_FIX) from ex
     returned = status if not isinstance(status, int) else None
     status = status if isinstance(status, int) or status is None else 0
     printed = text_of(out) if live else out.getvalue().rstrip()

@@ -625,9 +625,9 @@ def converter_part(d, text, banks, g, full):
     if not failing:
         unknown = [x["bank"] for x in banks if x["verdict"] == "unknown"]
         conv["text"] = (
-            "Can't tell: the scan didn't read what judges the converter on bank "
+            "Not judged yet for bank "
             + ", ".join(str(b) for b in unknown)
-            + " (codes or Mode 06). Re-scan with the key on."
+            + ": the codes or the catalyst test weren't read, or the test hasn't run since a clear."
             if unknown
             else "No converter needed: no bank is failing."
         )
@@ -680,6 +680,8 @@ def analyse(d, log=None, test_b=None):
         summary = f"Bank {', '.join(map(str, failing))} converter failing."
     elif weak:
         summary = f"Bank {', '.join(map(str, weak))} converter weak (not failing yet)."
+    elif any(x["verdict"] == "unknown" for x in banks):
+        summary = "Converters not judged yet (codes or catalyst test unknown)."
     elif banks:
         summary = "Converters OK."
     else:
@@ -707,7 +709,10 @@ def analyse(d, log=None, test_b=None):
         nxt = "Look up the exact part with /parts (fitment, stock near you, dealer-only or not)."
         after = "After the new converter: /fix-check on the catalyst code."
     elif any(x["verdict"] == "unknown" for x in banks):
-        nxt = "Converters unknown: the scan didn't read their codes or Mode 06. Re-scan with the key on."
+        nxt = (
+            "Converters not judged yet. If the scan stopped early, re-scan with the key on; if the catalyst test "
+            "shows NOT RUN, drive the catalyst monitor (`fix-check recipe P0420`) and re-scan."
+        )
         after = "Re-run cat_check after the new scan."
     elif not g["clear"]:
         nxt = f"Converters look OK, but {g['fix_first']} has work to do first."

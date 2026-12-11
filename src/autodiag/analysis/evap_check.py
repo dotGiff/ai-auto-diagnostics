@@ -365,7 +365,9 @@ def interpret(rows, unread=False):
     if v.get(0x3D) == "FAIL":
         return "Purge flow test FAIL → purge valve not flowing, or the purge line is off/blocked."
     if all(s == "NOT RUN" for s in v.values()):
-        return "Evap tests all zeros → not run since the last clear. Not a pass."
+        return "Evap tests all zeros → not run since the last clear. Not a pass." + (
+            " The rest of Mode 06 wasn't read (the scan stopped): other evap tests unknown." if unread else ""
+        )
     ran = [EVAP_MIDS[m].split()[0] for m, s in sorted(v.items()) if s == "PASS"]
     notrun = [EVAP_MIDS[m].split()[0] for m, s in sorted(v.items()) if s == "NOT RUN"]
     return (
