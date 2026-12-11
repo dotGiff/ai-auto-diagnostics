@@ -11,4 +11,7 @@ vins = [
 # Extra email patterns (fnmatch, case-insensitive). Built in: *@users.noreply.github.com, noreply@github.com, example.* and git@*.
 emails = [
   "noreply@anthropic.com",  # Co-Authored-By trailer on commits
+  # Placeholder from ticket 01's notes before slice 1h, spelled out with "at" and "dot" (git history only;
+  # --history needs it). The [o] keeps this line from being an email itself; fnmatch reads it as a plain o.
+  "name@domain.c[o]m",
 ]
