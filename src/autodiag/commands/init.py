@@ -9,12 +9,13 @@ from pathlib import Path
 
 from autodiag import config, home
 from autodiag.contract import Command, DataError, ExitCode, Result
+from autodiag.skill_files import skills_dir
 
 # How to add the skills to an agent harness. Slice 9 ships the plugin these lines install.
 PLUGIN_INSTALL = (
     "Claude Code: /plugin marketplace add dotGiff/ai-auto-diagnostics",
     "Claude Code: /plugin install autodiag@ai-auto-diagnostics",
-    "Any other agent: start it in the data home; it reads AGENTS.md there.",
+    "Any other agent: start it in the data home; it reads AGENTS.md; `autodiag commands` prints the skills folder.",
 )
 
 
@@ -104,7 +105,9 @@ def _run(ns: argparse.Namespace) -> Result:
     ]
     if env_line:
         lines += ["", "Other commands look in AUTODIAG_HOME. Add this to your shell profile:", f"  {env_line}"]
+    skills = skills_dir()
     lines += ["", "Add the skills to your agent:", *(f"  {line}" for line in PLUGIN_INSTALL)]
+    lines += [f"  Skills folder: {skills if skills else 'not installed with this copy of autodiag'}"]
     return Result(
         data={
             "home": str(target),
@@ -112,6 +115,7 @@ def _run(ns: argparse.Namespace) -> Result:
             "already_set_up": not changed,
             "env_line": env_line,
             "plugin_install": list(PLUGIN_INSTALL),
+            "skills_dir": str(skills) if skills else None,
         },
         text="\n".join(lines),
         files=written,
@@ -122,7 +126,7 @@ COMMAND = Command(
     name="init",
     summary="Create the data home (~/autodiag, or AUTODIAG_HOME). Safe to run again.",
     run=_run,
-    result_keys=("home", "data_format", "already_set_up", "env_line", "plugin_install"),
+    result_keys=("home", "data_format", "already_set_up", "env_line", "plugin_install", "skills_dir"),
     add_arguments=_add_arguments,
     example_argv=(),
     error_argv=("/dev/null",),

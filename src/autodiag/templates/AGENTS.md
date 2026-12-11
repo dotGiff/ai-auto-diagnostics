@@ -12,6 +12,13 @@ writes it. Code lives elsewhere; nothing here is code.
 - Personal data stays here. When you quote a VIN, show only its last 6 characters. Never copy location, names or
   contact details out of this folder.
 - Never delete or overwrite files here. autodiag writes new timestamped files; keep it that way.
+- Unknown is never "none". A code, module or test that wasn't read is "not read" or "not run yet", never clean.
+
+## Skills
+autodiag ships skills (open Agent Skills format): when and why to run each test, when to stop, when a shop is
+needed. `autodiag commands --json` gives their folder as `skills_dir`. Start with `check-engine` for an owned car and `car-intake`
+for a car you are thinking of buying. Load them the way your agent loads skills, or read the `SKILL.md` you need.
+Each command's arguments come from `autodiag <command> --help`, never from a skill.
 
 ## Layout
 - `config.toml`: settings. A command flag wins over an `AUTODIAG_*` env var, which wins over this file.

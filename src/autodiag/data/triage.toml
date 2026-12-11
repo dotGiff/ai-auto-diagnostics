@@ -145,6 +145,51 @@ name = "Transmission"
 codes = ["P07xx"]
 first_move = "Check the engine side first (voltage, P0500 speed sensor, throttle position), then OEM software for transmission data, then a shop"
 
+# Families the old skill's triage table never ranked (slice 9 qa, 2026-12-11). Rank and first move come from the old
+# Families table's "first test" column: a sensor read or "row 3" is the sensor-circuit rank, test B is the fuel-trim
+# rank, "escalate" (voltage and grounds first, then OEM software or a shop) sits with the network rank.
+[[triage]]
+rank = 3
+id = "sensor_circuit_map"
+name = "Sensor circuit: MAP"
+codes = ["P0105-P0109"]
+first_move = "RAW 0x0B vs 0x33 key on (they should match), then the sensor, its vacuum port and connector"
+
+[[triage]]
+rank = 3
+id = "sensor_circuit_throttle"
+name = "Sensor circuit: throttle position"
+codes = ["P0120-P0124", "P2135"]
+first_move = "RAW 0x11 key on, pedal slowly from 0 to 100, then the connector; often an electronic throttle body"
+
+[[triage]]
+rank = 3
+id = "sensor_circuit_injector_coil"
+name = "Sensor circuit: injector / coil circuit"
+codes = ["P0201-P0212", "P0351-P0362"]
+first_move = "Electrical, not mixture: check the connector and wiring for that cylinder before any mixture test"
+
+[[triage]]
+rank = 3
+id = "sensor_circuit_speed"
+name = "Sensor circuit: vehicle speed sensor"
+codes = ["P0500-P0503"]
+first_move = "Test C and read the speed column; then the sensor, tone ring or ABS module"
+
+[[triage]]
+rank = 4
+id = "fuel_trim_idle_control"
+name = "Fuel trim, lean/rich: idle control"
+codes = ["P0505-P0507"]
+first_move = "Test B; dirty throttle body, vacuum leak or an idle relearn"
+
+[[triage]]
+rank = 2
+id = "network_pcm"
+name = "Network: PCM internal"
+codes = ["P0600-P0606"]
+first_move = "Battery, charging voltage and grounds first, then escalate: reflash or replace is a dealer or shop job"
+
 # What a code means and the first test. Usual causes are most common first.
 [[families]]
 id = "lean"
