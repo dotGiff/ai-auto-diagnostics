@@ -107,6 +107,13 @@ In Claude Code, add them as a plugin:
 /plugin install autodiag@ai-auto-diagnostics
 ```
 
+To try the skills without installing them, so they stay out of your other Claude Code sessions, start Claude Code in
+your data home and load the plugin for that session only:
+
+```
+cd ~/autodiag && claude --plugin-dir /path/to/ai-auto-diagnostics
+```
+
 Any other agent: run `autodiag init`, start the agent in the data home it made (it reads `AGENTS.md` there), and
 point it at the skills folder.
 
