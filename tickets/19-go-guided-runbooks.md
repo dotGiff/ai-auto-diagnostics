@@ -1,6 +1,6 @@
 # 19. `autodiag go`: guided runbooks (first cut: continue yesterday's tests)
 
-status: open (2026-12-12)
+status: done (2026-12-12)
 
 Today a runbook (`docs/runbooks.md`) is a page to read, and every command needs its flags typed from memory. Add one
 easy command that asks for what it needs, runs the steps in order, pauses for the physical ones, and ends by opening
