@@ -278,9 +278,10 @@ class _Run:
             except KeyboardInterrupt:
                 say("")
                 say("Step stopped (Ctrl-C). Files it already wrote are kept.")
-                answer = ""
-                while answer not in ("", "q"):
+                while True:
                     answer = ask("Enter to go on with the next step, q to quit: ").lower()
+                    if answer in ("", "q"):
+                        break
                 if answer == "q":
                     self.record(step, "stopped (Ctrl-C), then quit", shown)
                     raise _Quit from None

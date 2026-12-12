@@ -390,16 +390,25 @@ def test_ctrl_c_in_a_step_stops_the_step_and_the_run_goes_on(fusion, capsys, ans
 
 
 def test_ctrl_c_in_a_step_then_quit_saves_the_prompt(fusion, capsys, answers, monkeypatch, launched):
+    calls = []
+
     def fake(argv, h):
+        calls.append(argv[0])
         if argv[0] == "scan":
             raise KeyboardInterrupt
         return 0
 
     monkeypatch.setattr(go, "run_command", fake)
-    answers("", "q")
-    code, _ = _go(capsys, "continue", "--vehicle", "fusion")
+    answers("", "x", "q")  # key on; at the stop prompt, a wrong answer is asked again, then q
+    code, out = _go(capsys, "continue", "--vehicle", "fusion")
     assert code == 0 and launched == []
-    assert "stopped early" in _prompt_file(fusion).read_text()
+    stop = "Step stopped (Ctrl-C). Files it already wrote are kept.\n"
+    again = "Enter to go on with the next step, q to quit: "
+    assert stop + again + again in out  # asked right after the stop, and again after the wrong answer
+    assert calls == ["report", "scan"]  # nothing ran after the quit
+    prompt = _prompt_file(fusion).read_text()
+    assert "(`autodiag scan --vehicle fusion`): stopped (Ctrl-C), then quit" in prompt
+    assert "stopped early" in prompt
 
 
 def test_ctrl_c_at_a_prompt_quits_and_saves_the_prompt(fusion, capsys, ran, launched, monkeypatch):
