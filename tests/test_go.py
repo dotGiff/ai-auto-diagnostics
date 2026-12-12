@@ -1103,3 +1103,83 @@ def test_prompt_points_at_the_car_file_when_there_is_one(fusion, data_home, caps
     assert main(["report", "fusion"]) == 0
     run = go._Run(runbooks.load("continue"), data_home, "fusion")
     assert "Read vehicles/fusion/reports/car-file.md first." in go.build_prompt(run, "finished")
+
+
+def _car_new_step() -> str:
+    car = '[[steps]]\nkind = "car"\ntext = "Make it."\nname_key = "name"\n'
+    return car + 'command = "car new {name} --year 2015 --make Example --model Wagon"\n'
+
+
+@pytest.fixture
+def car_in_process(monkeypatch) -> list[list[str]]:
+    """`car` commands really run (in this process); every other step is recorded and passes."""
+    calls: list[list[str]] = []
+
+    def run(argv, h):
+        monkeypatch.chdir(h)
+        calls.append(argv)
+        return main(argv) if argv[0] in ("car", "scorecard") else 0
+
+    monkeypatch.setattr(go, "run_command", run)
+    return calls
+
+
+def test_failed_car_new_adopts_an_existing_owned_car(fusion, capsys, answers, car_in_process, launched, book):
+    book(_ask("name", "name") + _car_new_step() + _run_step("report {vehicle}"), car="new")
+    answers("fusion", "s", "n")  # car new refuses (it exists); skip it
+    code, out = _go(capsys, "t")
+    assert code == 0
+    assert "Car for the rest of this run: fusion (its folder already exists)." in out
+    assert car_in_process[-1] == ["report", "fusion"]
+
+
+def test_failed_car_new_never_adopts_a_listing(data_home, capsys, answers, car_in_process, launched, book):
+    shutil.copytree(FIXTURES / "compare" / "2011-toyota-corolla", data_home / "listings" / "lot-car")
+    book(_ask("name", "name") + _car_new_step() + _run_step("report {vehicle}"), car="new")
+    answers("lot-car", "s")  # car new refuses a listing's name; skip it
+    code, out = _go(capsys, "t")
+    assert code == 0
+    assert "'lot-car' is a listing, and this step needs a car you own." in out
+    assert "The run stops here. Run it again and pick another name, like lot-car-car." in out
+    assert [c[0] for c in car_in_process] == ["car"]  # nothing after the car step
+    assert "stopped early" in _t_prompt(data_home)
+    assert not (data_home / "listings" / "lot-car" / "runs").exists()
+
+
+def test_car_step_with_no_folder_stops_the_run(data_home, capsys, answers, ran, launched, monkeypatch, book):
+    monkeypatch.setattr(go, "run_command", lambda argv, h: ran.append(argv) or 3)
+    book(_ask("name", "name") + _car_new_step() + _run_step("report {vehicle}"), car="new")
+    answers("demo-wagon", "s")
+    code, out = _go(capsys, "t")
+    assert code == 0
+    assert "There is no folder for 'demo-wagon', so the steps after this would have no car." in out
+    assert [c[0] for c in ran] == ["car"]
+
+
+def test_car_step_naming_an_owned_car_where_a_listing_is_needed_stops(
+    fusion, data_home, capsys, answers, ran, launched, book
+):
+    car = '[[steps]]\nkind = "car"\ncommand = "scorecard status {listing}"\nname_key = "listing"\n'
+    book(_ask("listing", "name") + car + _run_step("scan --vehicle {vehicle}"), car="none")
+    answers("fusion")
+    code, out = _go(capsys, "t")
+    assert code == 0
+    assert "'fusion' is a car you own, and this step needs a listing." in out and "fusion-listing" in out
+    assert ran == [["scorecard", "status", "fusion"]]
+
+
+def test_car_new_refuses_a_listings_name(data_home, capsys):
+    shutil.copytree(FIXTURES / "compare" / "2011-toyota-corolla", data_home / "listings" / "lot-car")
+    code = main(["car", "new", "lot-car", "--year", "2015", "--make", "Ford", "--model", "Fusion", "--json"])
+    assert code == ExitCode.USAGE
+    out = json.loads(capsys.readouterr().out)
+    assert out["error"] == "name_taken" and "lot-car-car" in out["fix"]
+    assert not (data_home / "vehicles" / "lot-car").exists()
+
+
+def test_scorecard_init_by_path_checks_the_folder_name(fusion, tmp_path, capsys):
+    target = tmp_path / "elsewhere" / "fusion"
+    argv = ["scorecard", "init", str(target), "--year", "2015", "--make", "Ford", "--model", "Fusion", "--json"]
+    assert main(argv) == ExitCode.USAGE
+    assert json.loads(capsys.readouterr().out)["error"] == "name_taken"
+    assert not target.exists()

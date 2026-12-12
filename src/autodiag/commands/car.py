@@ -291,6 +291,13 @@ def _run(ns: argparse.Namespace) -> Result:
     profile = car / "profile.md"
     if car.exists():
         raise _exists(car)
+    listing = home.listings_dir(h) / name
+    if listing.is_dir():  # the car commands would find the owned car and the purchase commands the listing
+        raise UsageError(
+            "name_taken",
+            f"{name!r} is already a listing, a car you are looking at ({listing}).",
+            f"Pick another name for your car, like {name}-car.",
+        )
     # Only --set-default reads config.toml. Without it a broken config.toml does not stop the car being created: the
     # car folder doesn't depend on it, and the command that next reads the config names the problem.
     cfg = _default_config(h, name) if ns.set_default else None

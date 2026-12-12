@@ -356,3 +356,21 @@ def test_buy_part_b_refuses_a_listing_named_like_an_owned_car(fusion, data_home,
     assert "is both a car you own" in out and "fusion-listing" in out
     assert [a[:2] for a, _ in in_process] == [["scorecard", "status"]]
     assert sorted((fusion / "scans").iterdir()) == scans_before
+
+
+def test_buy_part_a_with_an_owned_cars_name_stops_after_the_refused_init(
+    fusion, data_home, capsys, answers, in_process, launched
+):
+    """vehicles/fusion exists. Part A's scorecard init refuses the name; skipping it must not carry part A on in the
+    owned car's folder."""
+    files_before = sorted(p.name for p in fusion.rglob("*"))
+    answers("1", "fusion", "2015", "Example", "Wagon", "9000", "120000", "s")
+    code = main(["go", "buy"])
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert [a[:2] for a, _ in in_process] == [["scorecard", "init"]]
+    assert in_process[0][1] != 0  # refused: name_taken
+    assert "'fusion' is a car you own, and this step needs a listing." in out
+    assert "like fusion-listing" in out
+    assert sorted(p.name for p in fusion.rglob("*")) == files_before  # nothing written in the owned car
+    assert "stopped early" in _prompt(data_home, "buy")

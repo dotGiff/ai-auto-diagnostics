@@ -589,21 +589,30 @@ class _Run:
                 raise _Quit
 
     def take_car(self, step: Step, failed: bool = False) -> None:
-        """After a `car` step: its car is the run's car from here on. After a failed one, only if it exists."""
+        """After a `car` step (run, or failed and skipped): its car is the run's car from here on. Only a folder of
+        the kind the step deals in: an owned car for `car ...`, a listing for anything else (`scorecard init`,
+        `scorecard status`). A folder of the other kind, both kinds under one name, or no folder at all stops the
+        run: every step after this would use the wrong folder, or have none."""
         name = self.answers.get(step.name_key or "")
         if not isinstance(name, str):
             return
-        try:
-            vdir = _car_dir(self.home, name, listings=True)  # a `car` step may name a listing
-        except UserError as err:
-            if err.error == "car_name_clash" and not failed:
-                say(f"  {err.cause} {err.fix}")
-                raise _Quit from None  # every step after this would split between two folders
-            if not failed:
-                say(f"  {err.cause} {err.fix}")
+        owned_kind = shlex.split(step.command or "")[:1] == ["car"]
+        owned, listing = home.vehicles_dir(self.home) / name, home.listings_dir(self.home) / name
+        mine, other = (owned, listing) if owned_kind else (listing, owned)
+        if mine.is_dir() and not other.is_dir():
+            self.vehicle, self.vdir = name, mine
+            say(f"  Car for the rest of this run: {name}" + (" (its folder already exists)." if failed else "."))
             return
-        self.vehicle, self.vdir = name, vdir
-        say(f"  Car for the rest of this run: {name}" + (" (its folder already exists)." if failed else "."))
+        if mine.is_dir():
+            say(f"  {name!r} is both a car you own and a listing, so the steps would use two folders.")
+        elif other.is_dir():
+            what, want = ("a listing", "a car you own") if owned_kind else ("a car you own", "a listing")
+            say(f"  {name!r} is {what}, and this step needs {want}.")
+        else:
+            say(f"  There is no folder for {name!r}, so the steps after this would have no car.")
+        suffix = "car" if owned_kind else "listing"
+        say(f"  The run stops here. Run it again and pick another name, like {name}-{suffix}.")
+        raise _Quit
 
     def old_scan_note(self) -> str:
         scan = _newest_scan(self.vdir)
