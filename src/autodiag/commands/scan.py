@@ -26,7 +26,7 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _run(ns: argparse.Namespace) -> Result:
-    vdir = vehicle_dir(ns, write=True)
+    vdir = vehicle_dir(ns, write=True, listings=True)
     setting, lock_path = port_setting(ns)
     stopped = None
     try:

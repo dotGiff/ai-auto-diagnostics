@@ -18,7 +18,7 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _run(ns: argparse.Namespace) -> Result:
-    vdir = vehicle_dir(ns)
+    vdir = vehicle_dir(ns, listings=True)
     argv = [str(vdir), *([existing(ns.file, vdir, "logs")] if ns.file else [])]
     if ns.warm:
         argv += ["--warm", existing(ns.warm, vdir, "logs")]

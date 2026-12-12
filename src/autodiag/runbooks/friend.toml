@@ -1,0 +1,137 @@
+# Runbook 3 in docs/runbooks.md. `autodiag go friend` runs it. Step kinds: see autodiag/runbooks/__init__.py.
+# The friend's car is made without --set-default, so the owner's own car stays the default. Only the last 6 VIN
+# characters are ever asked for or saved.
+name = "friend"
+title = "Show a friend the tool on his car"
+summary = "Make his car (no default change), scan, recalls, live data, charging, a cold start or drive, his car file."
+order = 3
+car = "new"
+
+[[steps]]
+kind = "pause"
+text = "Get his say-so first. Tell him what gets saved on your laptop: a folder with year, make, model and the last 6 VIN characters only. Nothing leaves your machine except a recall lookup to NHTSA. Press Enter when he is fine with it."
+
+[[steps]]
+kind = "ask"
+key = "name"
+text = "A short name for his car, like friend-wagon (letters, numbers, dashes)"
+check = "name"
+
+[[steps]]
+kind = "ask"
+key = "year"
+text = "Model year"
+check = "year"
+
+[[steps]]
+kind = "ask"
+key = "make"
+text = "Make"
+check = "text"
+
+[[steps]]
+kind = "ask"
+key = "model"
+text = "Model"
+check = "text"
+
+[[steps]]
+kind = "ask"
+key = "vin_ending"
+text = "The last 6 characters of his VIN (never the full VIN)"
+check = "vin-ending"
+
+[[steps]]
+kind = "car"
+text = "Make his car's folder. Your own car stays the default."
+command = "car new {name} --year {year} --make {make} --model {model} --vin-ending {vin_ending}"
+name_key = "name"
+
+[[steps]]
+kind = "pause"
+text = "Plug the adapter into the port under the dash. Key ON, engine off. Press Enter when the key is on."
+
+[[steps]]
+kind = "run"
+text = "Find the adapter."
+command = "ports"
+
+[[steps]]
+kind = "run"
+text = "Battery volts."
+command = "probe"
+
+[[steps]]
+kind = "run"
+text = "The scan. Plain scan only: no module read on his car. Read it out: codes, readiness monitors, freeze frame, and the extras the car reports."
+command = "scan --vehicle {vehicle}"
+
+[[steps]]
+kind = "run"
+text = "Have the codes been cleared lately?"
+command = "clear-check --vehicle {vehicle} --for owner"
+
+[[steps]]
+kind = "run"
+text = "Recalls for his exact car (needs the internet)."
+command = "nhtsa recalls {make} {model} {year}"
+
+[[steps]]
+kind = "run"
+text = "Live data: coolant, RPM and fuel trims each second for a minute. Start the engine first and rev it a little."
+command = "live 60 --vehicle {vehicle}"
+confirm = "Is the engine running? Show a minute of live data?"
+
+[[steps]]
+kind = "run"
+text = "Battery and alternator, about 5 minutes: the spoken guide."
+command = "charging guide --vehicle {vehicle}"
+confirm = "Run the 5-minute battery and alternator guide?"
+
+[[steps]]
+kind = "run"
+text = "The charging verdict."
+command = "charging check --vehicle {vehicle}"
+confirm = "Did the charging guide run? Get the verdict?"
+
+[[steps]]
+kind = "run"
+text = "Cold start: key ON, the log waits for the adapter and says when to crank."
+command = "log cold_start 600 --wait --cue \"Logging. Start the engine.\" --vehicle {vehicle}"
+confirm = "Only if the engine sat 6+ hours and has not run yet today. Log the cold start?"
+
+[[steps]]
+kind = "run"
+text = "Judge the cold start."
+command = "cold --vehicle {vehicle}"
+confirm = "Did you log a cold start just now? Judge it?"
+
+[[steps]]
+kind = "run"
+text = "A short drive log, 20 minutes. Someone else on the laptop, or nobody."
+command = "log cruise 1200 --vehicle {vehicle}"
+confirm = "Log a 20-minute drive?"
+
+[[steps]]
+kind = "run"
+text = "Moving numbers across his scans and logs."
+command = "trend --vehicle {vehicle}"
+
+[[steps]]
+kind = "run"
+text = "If there are codes: the order to chase them."
+command = "triage {newest_scan}"
+
+[[steps]]
+kind = "run"
+text = "His car file, to look at on screen."
+command = "report {vehicle}"
+
+[[steps]]
+kind = "pause"
+text = "Leave out: `autodiag clear`, anything that writes to the car, and any test needing parts or tools (smoke machine, evap testing, spraying for leaks) unless he asks and you have the kit. Never put his full VIN, plate, name or address in a file, message or screenshot you share. Press Enter."
+
+[[steps]]
+kind = "agent"
+text = "Hand off to an agent with what this run saw."
+task = "Explain the results to my friend in plain words. Never write his full VIN, plate, name or address anywhere. If he wants his car gone when we are done, tell me how to remove its folder under vehicles/."

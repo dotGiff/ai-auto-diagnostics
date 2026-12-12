@@ -1,0 +1,107 @@
+# Runbook 5 in docs/runbooks.md. `autodiag go light` runs it. Step kinds: see autodiag/runbooks/__init__.py.
+# Read-only: it never clears the light.
+name = "light"
+title = "The check engine light came on"
+summary = "Scan without clearing, steady or flashing, the order to chase the codes, the brief for the first test."
+order = 5
+car = "pick"
+
+[[steps]]
+kind = "pause"
+text = "Do not clear the light: the codes and freeze frame are the evidence. Key ON, engine off. Press Enter when the key is on."
+
+[[steps]]
+kind = "run"
+text = "The scan: codes, freeze frame, readiness monitors."
+command = "scan --vehicle {vehicle}"
+
+[[steps]]
+kind = "choose"
+text = "With the engine running, is the light steady or flashing?"
+
+  [[steps.options]]
+  label = "Steady"
+
+    [[steps.options.steps]]
+    kind = "pause"
+    text = "Steady: no emergency. Chase the codes below one test at a time. Press Enter."
+
+  [[steps.options]]
+  label = "Flashing"
+
+    [[steps.options.steps]]
+    kind = "pause"
+    text = "Flashing means a misfire that can damage the catalyst. Drive gently or not at all until it is found. Press Enter."
+
+[[steps]]
+kind = "run"
+text = "Each code, the usual causes, the first test and the safety stops. Start at the lowest rank."
+command = "triage {newest_scan}"
+
+[[steps]]
+kind = "run"
+text = "The tests there are, and how long each takes."
+command = "brief list"
+
+[[steps]]
+kind = "choose"
+text = "Which kind of code is the lowest rank?"
+
+  [[steps.options]]
+  label = "Lean or fuel trim"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "What to bring for the lean test at idle."
+    command = "brief idle-2500"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "And for the leak hunt, if the trims point at a vacuum leak."
+    command = "brief leak-hunt"
+
+  [[steps.options]]
+  label = "Misfire"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "What to bring for the coil swap."
+    command = "brief misfire-swap"
+
+  [[steps.options]]
+  label = "Evap"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "The evap verdict from this scan."
+    command = "evap scan --vehicle {vehicle}"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "What to bring for the evap checks."
+    command = "brief evap"
+
+  [[steps.options]]
+  label = "Charging or low volts"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "What to bring for the charging test."
+    command = "brief charging"
+
+  [[steps.options]]
+  label = "Catalyst"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "What to bring for the cruise drive the catalyst test needs."
+    command = "brief cruise"
+
+[[steps]]
+kind = "pause"
+text = "After each test, triage again. Stop when one cause fits the evidence, or when the next step needs a shop (`autodiag go shop` helps you brief them). After you fix something, `autodiag go after-repair`. Press Enter."
+
+[[steps]]
+kind = "agent"
+text = "Hand off to an agent with what this run saw."
+task = "My check engine light is on. Pick the next test from the triage (skill check-engine), ask me for each physical step, run it, and triage again after it. Never clear the codes."
