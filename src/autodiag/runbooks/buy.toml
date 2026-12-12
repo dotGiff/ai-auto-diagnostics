@@ -1,0 +1,240 @@
+# Runbook 1 in docs/runbooks.md. `autodiag go buy` runs it. Step kinds: see autodiag/runbooks/__init__.py.
+# Part A (at home) makes the listing; part B (at the car) picks it by name. Read-only on the car: never clears codes,
+# never reads modules on a car you don't own.
+name = "buy"
+title = "A used car: is it worth a test drive, then the test drive"
+summary = "At home: make the listing, recalls, the seller message, the grade. At the car: scans, cold start, drive, photos."
+order = 1
+car = "new"
+
+[[steps]]
+kind = "choose"
+text = "Where are you?"
+
+  [[steps.options]]
+  label = "At home: is it worth a visit"
+
+    [[steps.options.steps]]
+    kind = "ask"
+    key = "name"
+    text = "A short name for this listing, like 2015-wagon-blue (letters, numbers, dashes)"
+    check = "name"
+
+    [[steps.options.steps]]
+    kind = "ask"
+    key = "year"
+    text = "Model year from the listing"
+    check = "year"
+
+    [[steps.options.steps]]
+    kind = "ask"
+    key = "make"
+    text = "Make from the listing"
+    check = "text"
+
+    [[steps.options.steps]]
+    kind = "ask"
+    key = "model"
+    text = "Model from the listing"
+    check = "text"
+
+    [[steps.options.steps]]
+    kind = "ask"
+    key = "price"
+    text = "Asking price (dollars)"
+    check = "money"
+
+    [[steps.options.steps]]
+    kind = "ask"
+    key = "mileage"
+    text = "Mileage on the listing"
+    check = "int"
+    remember = false
+
+    [[steps.options.steps]]
+    kind = "car"
+    text = "Make the listing's scorecard (every check starts pending)."
+    command = "scorecard init {name} --year {year} --make {make} --model {model} --price {price} --mileage {mileage}"
+    name_key = "name"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "Open recalls for this model and year (needs the internet)."
+    command = "nhtsa recalls {make} {model} {year}"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "What owners complain about on this model and year."
+    command = "nhtsa complaints {make} {model} {year}"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "The seller message and what to check on a history report."
+    command = "previsit draft {vehicle}"
+
+    [[steps.options.steps]]
+    kind = "pause"
+    text = "Send the seller the message above. Ask for the VIN and title status if the listing hides them. Press Enter when it is sent, or s to skip."
+
+    [[steps.options.steps]]
+    kind = "ask"
+    key = "seller_reply"
+    text = "Paste the seller's reply on one line (Enter if there is none yet)"
+    check = "text"
+    optional = true
+    remember = false
+
+    [[steps.options.steps]]
+    kind = "when"
+    key = "seller_reply"
+    text = "The seller replied: what it settles."
+
+      [[steps.options.steps.steps]]
+      kind = "run"
+      text = "Suggested answer lines from the reply. This changes nothing; the agent records them."
+      command = "previsit suggest {vehicle} {seller_reply}"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "The grade at the asking price."
+    command = "scorecard grade {vehicle}"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "What is still unknown."
+    command = "scorecard status {vehicle}"
+
+    [[steps.options.steps]]
+    kind = "pause"
+    text = "Go or no-go. Skip the drive for: a salvage or rebuilt title, a VIN that doesn't match, \"the light is on, it just needs a sensor\", a price far below market, a seller who won't give the VIN. Otherwise book the drive, best with a cold engine (nobody starts it before you arrive). Press Enter."
+
+  [[steps.options]]
+  label = "At the car: the test drive"
+
+    [[steps.options.steps]]
+    kind = "ask"
+    key = "listing"
+    text = "The listing's name, as you made it at home"
+    check = "name"
+
+    [[steps.options.steps]]
+    kind = "car"
+    text = "Use that listing for the rest of the run."
+    command = "scorecard status {listing}"
+    name_key = "listing"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "What to bring."
+    command = "brief test-drive"
+
+    [[steps.options.steps]]
+    kind = "pause"
+    text = "Ask the seller whether the car was started today. Warmed up before you came is a mild yellow flag. Press Enter."
+
+    [[steps.options.steps]]
+    kind = "pause"
+    text = "Key OFF. Plug the adapter into the port under the dash and the cable into the laptop. Press Enter when it is in."
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "Find the adapter."
+    command = "ports"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "Battery volts with the engine off: about 12.4 to 12.7 V is normal."
+    command = "probe"
+
+    [[steps.options.steps]]
+    kind = "pause"
+    text = "Key ON, engine off. Do not start the engine. Press Enter when the key is on."
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "The key-on scan. Plain scan only: no module read on a car you don't own."
+    command = "scan --vehicle {vehicle}"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "Fill the scorecard from that scan."
+    command = "scorecard fill-obd {vehicle}"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "Were the codes cleared lately? A recent clear is your first red flag. The VIN must match the listing."
+    command = "clear-check --vehicle {vehicle}"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "Log the cold start: keep the key ON, the log waits for the adapter and says when to crank."
+    command = "log cold_start 600 --wait --cue \"Logging. Start the engine.\" --vehicle {vehicle}"
+    confirm = "Is the engine cold (it sat 6 hours or more)? Log the cold start?"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "Judge the cold start."
+    command = "cold --vehicle {vehicle}"
+    confirm = "Did you log a cold start just now? Judge it?"
+
+    [[steps.options.steps]]
+    kind = "pause"
+    text = "The route: idle 30 s, one firm acceleration to about 45 mph, 5+ minutes steady at 45 to 65 mph, a couple of stops and a full-lock turn, then park and idle 2 minutes. Nobody touches the laptop while driving (a passenger or nobody). Press Enter."
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "The drive log. Start the engine and drive; it stops by itself after 20 minutes."
+    command = "log test_drive 1200 --vehicle {vehicle}"
+    confirm = "Start the 20-minute drive log now?"
+
+    [[steps.options.steps]]
+    kind = "pause"
+    text = "Parked. Turn the engine off, then key ON, engine off. Press Enter when the key is on."
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "The hot scan after the drive."
+    command = "scan --vehicle {vehicle}"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "Fill the scorecard again from the hot scan and the drive log."
+    command = "scorecard fill-obd {vehicle}"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "The photo walkthrough: the steps a scan can't see."
+    command = "inspection plan {vehicle}"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "The first photo step."
+    command = "inspection next {vehicle}"
+
+    [[steps.options.steps]]
+    kind = "pause"
+    text = "Take the photos the walkthrough lists; the agent records each one. Note what you felt and heard on the drive (shifts, brakes, pulling, clunks). Press Enter."
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "The grade."
+    command = "scorecard grade {vehicle}"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "The phone offer sheet, with numbers for the seller talk."
+    command = "scorecard sheet {vehicle}"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "One page for a shop inspection (no price on it)."
+    command = "scorecard handoff {vehicle}"
+
+[[steps]]
+kind = "pause"
+text = "Never clear codes on a seller's car, never read its modules, and never leave the laptop running while you drive. Press Enter."
+
+[[steps]]
+kind = "agent"
+text = "Hand off to an agent with what this run saw."
+task = "At home: read the listing, check the VIN against it with `autodiag nhtsa decode` if it has one, fill market value, finish the seller message and record the seller's answers with `autodiag previsit answer`. At the car: record each photo step with `autodiag inspection record`, then grade the car (skill car-grade)."

@@ -34,11 +34,18 @@ def car_dir(arg: str, *, write: bool = False) -> Path:
 
 
 def new_car_dir(arg: str) -> Path:
-    """The folder `scorecard init` creates: a name goes under listings/; a path is used as given."""
+    """The folder `scorecard init` creates: a name goes under listings/; a path is used as given. A name already used
+    by a car you own is refused: the purchase commands would find the listing and the car commands the owned car."""
     h = home.require_home(write=True)
-    if "/" in arg or arg.startswith((".", "~")):
-        return Path(arg).expanduser().resolve()
-    return home.listings_dir(h) / home.check_vehicle_name(arg)
+    path = Path(arg).expanduser().resolve() if "/" in arg or arg.startswith((".", "~")) else None
+    name = path.name if path is not None else home.check_vehicle_name(arg)
+    if (home.vehicles_dir(h) / name).is_dir():
+        raise UsageError(
+            "name_taken",
+            f"{name!r} is already a car you own ({home.vehicles_dir(h) / name}).",
+            f"Pick another name for the listing, like {name}-listing.",
+        )
+    return path if path is not None else home.listings_dir(h) / name
 
 
 def run(

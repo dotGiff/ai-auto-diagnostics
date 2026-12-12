@@ -1,0 +1,84 @@
+# Runbook 8 in docs/runbooks.md. `autodiag go sell` runs it. Step kinds: see autodiag/runbooks/__init__.py.
+# Read-only on the car: it never clears codes. The one write is a repair verdict, saved only after a yes.
+name = "sell"
+title = "Preparing to sell"
+summary = "The buyer's cleared-codes check, repair proof, service records, then the car file to show a buyer."
+order = 8
+car = "pick"
+
+[[steps]]
+kind = "pause"
+text = "Key ON, engine off. Do not start the engine. Press Enter when the key is on."
+
+[[steps]]
+kind = "run"
+text = "The scan a buyer will see."
+command = "scan --vehicle {vehicle}"
+
+[[steps]]
+kind = "run"
+text = "The buyer's check: a recent clear with unready monitors looks like hiding something."
+command = "clear-check --vehicle {vehicle} --for buyer"
+
+[[steps]]
+kind = "pause"
+text = "If you fix something before you list, drive until the monitors are ready again. Press Enter."
+
+[[steps]]
+kind = "ask"
+key = "odometer"
+text = "Odometer from the dash (miles)"
+check = "int"
+
+[[steps]]
+kind = "when"
+file = "fixes.json"
+text = "A repair is tracked: save the proof."
+
+  [[steps.steps]]
+  kind = "run"
+  text = "Judge the newest repair and save the verdict, so the proof is in the car file."
+  command = "fix-check status --apply --odometer {odometer} --vehicle {vehicle}"
+  confirm = "Save this repair's verdict to the repair log and car file?"
+
+[[steps]]
+kind = "when"
+file = "maintenance.json"
+text = "A service schedule is on file: the history and what is due."
+
+  [[steps.steps]]
+  kind = "run"
+  text = "The service history on file."
+  command = "maintenance show --vehicle {vehicle}"
+
+  [[steps.steps]]
+  kind = "run"
+  text = "What is due at this mileage."
+  command = "maintenance due --odometer {odometer} --vehicle {vehicle}"
+
+[[steps]]
+kind = "pause"
+text = "Anything done but not recorded? Find the receipts; the agent logs them at the end. Press Enter."
+
+[[steps]]
+kind = "pause"
+text = "Next is the car file, the history to show a buyer. It may hold details you would not want shared (names, places, notes). Check it first, and edit what you send, not the file. Press Enter."
+
+[[steps]]
+kind = "run"
+text = "Rewrite the car file: reports/car-file.md."
+command = "report {vehicle}"
+
+[[steps]]
+kind = "show"
+text = "The car file's status line and open items."
+show = "car-file"
+
+[[steps]]
+kind = "pause"
+text = "Do not clear codes before showing the car: buyers run the same check. Press Enter."
+
+[[steps]]
+kind = "agent"
+text = "Hand off to an agent with what this run saw."
+task = "I am preparing to sell this car. Save the verdict for any other recent repair (`autodiag fix-check status --apply`, asking me first), log the service I have receipts for with `autodiag maintenance log`, then list what in the car file I should leave out of what I send a buyer. Never clear codes."

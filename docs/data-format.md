@@ -19,18 +19,36 @@ like. It never goes inside a code checkout, and `autodiag init` refuses a folder
   config.toml          settings (below)
   AGENTS.md            notes for any agent working here; written once by init, then the owner's
   CLAUDE.md            one line pointing to AGENTS.md
+  runs/                `autodiag go` prompts and answers for runbooks with no car (like compare)
   vehicles/
     <year-make-model>/ one folder per car, like 2014-honda-accord, created by `autodiag car new`
       profile.md
       scans/  logs/  reports/  docs/  photos/
       repair-log.csv  maintenance.json  parts.json  fixes.json  scorecard.json  history.csv
       reports/car-file.md
-      runs/            agent prompts saved by `autodiag go` (<date>-<runbook>-prompt.md)
+      runs/            agent prompts saved by `autodiag go` (<date>-<runbook>-prompt.md) and answers.toml
   listings/            cars being considered for purchase
     <name>/            one folder per car, created by `autodiag scorecard init <name>`
       scorecard.json
-      listing/  scans/  logs/  reports/  inspection/
+      listing/  scans/  logs/  reports/  inspection/  runs/
 ```
+
+### runs/answers.toml
+
+`autodiag go` keeps a runbook's answers per car so the next run can offer them (Enter takes the last one). One table,
+`[answers]`, each key an ask's key and each value a string:
+
+```toml
+[answers]
+make = "Example"
+vin_ending = "A1B2C3"
+```
+
+Never kept: any ask whose key is or starts with `odometer`, `mileage` or `price` (`odometer_now` too), any money
+answer (always asked fresh), an ask with `remember = false`, and any answer holding 17 or more VIN characters in a
+row, even inside a URL (only the last 6 characters are ever asked for). A car not
+made yet has no answers file; a runbook with no car keeps its answers in the data home's `runs/`. Edit or delete it
+freely.
 
 `autodiag init` writes `.autodiag-format`, `config.toml`, `AGENTS.md` and `CLAUDE.md` and creates `vehicles/` and
 `listings/`. It never overwrites a file, so running it again changes nothing and fills in only what is missing.

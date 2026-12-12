@@ -1,0 +1,86 @@
+# Runbook 10 in docs/runbooks.md. `autodiag go drain` runs it. Step kinds: see autodiag/runbooks/__init__.py.
+# The drain test follows skills/charging/reference.md, section Drain. While the meter is in series no `run` step
+# may come: every step from the meter going on to it coming off is a pause or an ask.
+name = "drain"
+title = "Battery drains overnight"
+summary = "Rule out a weak battery, then measure the draw with the meter in series and find the circuit, then an agent."
+order = 10
+car = "pick"
+
+[[steps]]
+kind = "run"
+text = "What to bring and the timing (about 1 hour: modules take 20 to 60 minutes to sleep)."
+command = "brief charging-drain"
+
+[[steps]]
+kind = "pause"
+text = "Rule out a weak battery first. Start `autodiag charging log 300 --vehicle {vehicle}` in a second terminal, then press Enter for the spoken guide."
+
+[[steps]]
+kind = "run"
+text = "The spoken guide follows the log."
+command = "charging guide --vehicle {vehicle}"
+
+[[steps]]
+kind = "run"
+text = "The charging verdict from the log."
+command = "charging check --vehicle {vehicle}"
+
+[[steps]]
+kind = "pause"
+text = "A battery that fails its own test drains no matter what. If it failed, press q to stop and deal with the battery first. If it passed, press Enter."
+
+[[steps]]
+kind = "pause"
+text = "Charge the battery fully. Everything off, key out, a keyless fob 5 m or more away, windows up. Latch the door latches shut with a screwdriver so the car thinks the doors are closed. Note any hood light. Press Enter when done."
+
+[[steps]]
+kind = "pause"
+text = "Set the meter: red lead in the 10 A jack, dial on 10 A DC. Press Enter."
+
+[[steps]]
+kind = "pause"
+text = "SAFETY: never open a door, turn the key or crank while the meter is on 10 A. It can blow the meter's fuse. Press Enter to go on."
+
+[[steps]]
+kind = "pause"
+text = "Loosen the negative battery clamp. Hold the meter leads between the negative post and the clamp, then lift the clamp off the post. All current now goes through the meter. Press Enter."
+
+[[steps]]
+kind = "pause"
+text = "Wait for the modules to sleep: 20 to 60 minutes. Watch the reading step down; the first seconds can read amps, that is normal. Press Enter when it has settled."
+
+[[steps]]
+kind = "ask"
+key = "draw_ma"
+text = "The settled reading in milliamps (0.05 A on the meter is 50 mA). Press Enter to skip"
+check = "int"
+example = "35"
+optional = true
+remember = false
+
+[[steps]]
+kind = "pause"
+text = "Under 50 mA is normal. 50 to 100 mA is borderline. Over 100 mA is a drain: pull fuses one at a time (inside the car first, then under the hood), watch for the reading to drop, and put each fuse back before the next. Press Enter when done."
+
+[[steps]]
+kind = "ask"
+key = "circuit"
+text = "The fuse or circuit that dropped the reading, if any. Press Enter to skip"
+check = "text"
+optional = true
+remember = false
+
+[[steps]]
+kind = "pause"
+text = "Meter off: put the negative clamp back on the post and tighten it, then take the meter leads off. Free the door latches. Press Enter."
+
+[[steps]]
+kind = "run"
+text = "Rewrite the car file."
+command = "report {vehicle}"
+
+[[steps]]
+kind = "agent"
+text = "Hand off to an agent with the reading from this run."
+task = "Judge the drain reading from this run against the Drain section of skills/charging/reference.md: normal, borderline or a drain. Name the likely causes for the circuit found, and the next check. Help record what was found."
