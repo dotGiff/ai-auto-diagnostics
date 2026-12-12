@@ -42,6 +42,7 @@ from dataclasses import dataclass
 from importlib import resources
 from typing import Any
 
+from autodiag import home
 from autodiag.contract import DataError, GuardRefusal, UsageError
 
 KINDS = ("run", "ask", "car", "pause", "show", "when", "choose", "agent")
@@ -243,7 +244,7 @@ def parse(text: str, name: str) -> Runbook:
     car = data.get("car", "pick")
     if car not in CAR_MODES:
         raise _bad(name, f"`car` must be one of {', '.join(CAR_MODES)}")
-    listings = data.get("listings", False)
+    listings = data.get(home.LISTINGS_DIR, False)  # the `listings` key, named after the folder it opens
     if not isinstance(listings, bool):
         raise _bad(name, "`listings` must be true or false")
     steps = _steps(data.get("steps"), name, top=True)

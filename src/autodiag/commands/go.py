@@ -197,8 +197,8 @@ def _plan_text(rb: Runbook, steps: list[dict[str, Any]], vehicle: str | None) ->
 
 def _car_dir(h: Path, name: str, listings: bool = False) -> Path:
     """An existing car's folder. Owned cars only, unless `listings`: then a listing too, and a name used by both an
-    owned car and a listing is refused (the purchase commands look in listings/ first and the car commands in
-    vehicles/ first, so the steps of one run would land in two folders). Unknown: an error naming the cars."""
+    owned car and a listing is refused (the purchase commands look among listings first and the car commands
+    among owned cars first, so the steps of one run would land in two folders). Unknown: an error naming the cars."""
     home.check_vehicle_name(name)
     owned, listing = home.vehicles_dir(h) / name, home.listings_dir(h) / name
     if listings and owned.is_dir() and listing.is_dir():
