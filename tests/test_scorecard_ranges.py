@@ -484,6 +484,37 @@ def test_a_row_without_a_reading_says_not_read_yet_and_no_range():
     assert "Not read yet." in html and 'class="range"' not in html and "Good:" not in html
 
 
+def test_a_pending_check_gauge_has_no_colour():
+    c = log_grade("cooling", coolant_max_C=info.COOL_WARM - 1, minutes=info.COOL_MIN_MINUTES - 5)
+    assert c["status"] == "pending" and c["gauge"]
+    c.update(id="cooling", label="Cooling")
+    html = run_rows([c])[0]
+    for cls in ('class="z good"', 'class="z warn"', 'class="z bad"', 'class="bad"', 'class="warn"'):
+        assert cls not in html, cls
+    assert 'class="mk"' in html
+
+
+def test_a_judged_check_gauge_keeps_its_colours():
+    c = log_grade("cooling", coolant_max_C=info.COOL_FAIL + 1)
+    c.update(id="cooling", label="Cooling")
+    html = run_rows([c])[0]
+    assert 'class="z good"' in html and '<span class="bad">' in html
+
+
+@pytest.mark.parametrize("v,want", [(0, "0.0%"), (0.04, "0.0%"), (-0.04, "0.0%"), (2.5, "+2.5%"), (-0.5, "-0.5%")])
+def test_a_zero_trim_prints_without_a_sign(v, want):
+    assert info.pct_text(v) == want
+    assert info.gauge("cruise_trims", [("B1", v)])["readings"][0]["text"] == want
+    assert info.trim_readings({"b1": v}, 1)[0]["value"] == want
+
+
+def test_phone_rows_put_the_value_under_the_title():
+    css = (ROOT / "src" / "autodiag" / "templates" / "purchase-report.html").read_text(encoding="utf-8")
+    narrow = css[css.index("@media (max-width: 520px)") :]
+    narrow = narrow[: narrow.index("\n}\n")]
+    assert re.search(r"summary \.val \{ grid-column: 2 / -1;", narrow)
+
+
 def test_print_opens_every_row():
     tpl = scorecard.TEMPLATE.read_text(encoding="utf-8")
     assert 'addEventListener("beforeprint"' in tpl and "d.open = true" in tpl
@@ -547,3 +578,47 @@ def test_demo_car_page_every_row_expands(tmp_path):
     _, data = render(d, out)
     page = dom(out)
     assert rows_in(page) == len(data["checks"]) > 0
+
+
+# measured like QA did: open every row at phone width, compare tick label boxes and look for title squeeze. Headless
+# Chrome won't make a window under 500px, so the page runs in a 375px iframe and reports back to the outer page.
+PHONE_PROBE = """<script>
+document.querySelectorAll("details").forEach(function (d) { d.open = true; });
+var hit = [], squeezed = [];
+document.querySelectorAll(".gauge .tks").forEach(function (t) {
+  var is = [].slice.call(t.querySelectorAll("i")).map(function (i) { return i.getBoundingClientRect(); });
+  for (var a = 0; a < is.length; a++) for (var b = a + 1; b < is.length; b++) {
+    var A = is[a], B = is[b];
+    if (A.left < B.right && B.left < A.right && A.top < B.bottom && B.top < A.bottom) hit.push(t.textContent);
+  }
+});
+document.querySelectorAll(".checks li.ck summary .t").forEach(function (t) {
+  if (t.getBoundingClientRect().width < 200) squeezed.push(t.textContent);
+});
+parent.document.getElementById("probe").textContent = JSON.stringify({
+  w: innerWidth, hit: hit, squeezed: squeezed, ticks: document.querySelectorAll(".gauge .tks").length });
+</script>"""
+
+
+def phone_probe(tmp_path):
+    exe = chrome()
+    if not exe:
+        pytest.skip("Chrome not installed")
+    html, _ = render(filled_fusion(tmp_path), tmp_path / "r.html")
+    inner = html.replace("</body>", PHONE_PROBE + "</body>")
+    outer = tmp_path / "phone.html"
+    outer.write_text(
+        '<!doctype html><pre id="probe"></pre><iframe width="375" height="900" srcdoc="'
+        + inner.replace("&", "&amp;").replace('"', "&quot;")
+        + '"></iframe>',
+        encoding="utf-8",
+    )
+    page = dom(outer)
+    return json.loads(unescape(re.search(r'<pre id="probe">(.*?)</pre>', page, re.S).group(1)))
+
+
+def test_phone_width_tick_labels_do_not_overlap_and_titles_get_the_width(tmp_path):
+    probe = phone_probe(tmp_path)
+    assert probe["w"] == 375 and probe["ticks"] == len(GAUGED)
+    assert probe["hit"] == []
+    assert probe["squeezed"] == []

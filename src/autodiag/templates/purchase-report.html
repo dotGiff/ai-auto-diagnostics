@@ -141,9 +141,9 @@ svg .axis { stroke: var(--muted); stroke-width: 1; }
   border-radius: 2px; box-shadow: 0 0 0 1.5px var(--surface); }
 .gauge .mk.pr::after, .gauge .mk.pl::after { position: absolute; top: 0; font-size: 12px; line-height: 18px; color: var(--ink); }
 .gauge .mk.pr::after { content: "\25B8"; left: 5px; } .gauge .mk.pl::after { content: "\25C2"; right: 5px; }
-.gauge .tks { display: block; position: relative; height: 14px; font-family: var(--f-mono); font-size: 10.5px; color: var(--muted); }
+.gauge .tks { display: block; position: relative; height: 14px; line-height: 13px; font-family: var(--f-mono); font-size: 10.5px; color: var(--muted); }
 .gauge .tks i { position: absolute; transform: translateX(-50%); font-style: normal; white-space: nowrap; }
-.gauge .tks.two { height: 26px; } .gauge .tks i.lo { top: 12px; }
+.gauge .tks.two { height: 28px; } .gauge .tks i.lo { top: 14px; }
 .gauge .gv { display: block; font-family: var(--f-mono); font-size: 11.5px; color: var(--muted); }
 .gauge .gv b { font-weight: 500; color: var(--ink); } .gauge .gv .r { white-space: nowrap; }
 .gauge .gv .warn { color: var(--warn); font-weight: 600; } .gauge .gv .bad { color: var(--bad); font-weight: 600; }
@@ -193,6 +193,7 @@ footer ul { margin: 0; padding-left: 18px; }
   .panel { padding: 16px; }
   .stat .v { font-size: 25px; }
   .checks .val { white-space: normal; max-width: 38vw; overflow-wrap: anywhere; }
+  .checks li.ck > details > summary .val { grid-column: 2 / -1; max-width: none; text-align: left; }
 }
 @media (prefers-reduced-motion: no-preference) { .rung { transition: border-color .15s, box-shadow .15s; } }
 </style>
@@ -623,14 +624,16 @@ footer ul { margin: 0; padding-left: 18px; }
     if (!g || !(g.max > g.min)) return "";
     var pct = function (v) { return (v - g.min) / (g.max - g.min) * 100; };
     /* only colours the reading text; a reading on a zone edge reads as the plain side, the row's mark is the grade */
-    var zs = g.zones || [];
+    /* a pending or n/a check isn't judged yet: grey track, no coloured zones or text */
+    var judged = c.status !== "pending" && c.status !== "na";
+    var zs = judged ? g.zones || [] : [];
     var band = function (v) {
       if (zs.length && v < g.min) return zs[0].band;
       if (zs.length && v > g.max) return zs[zs.length - 1].band;
       var z = zs.filter(function (z) { return v > z.from && v < z.to; })[0];
       return z ? z.band : "good";
     };
-    var zones = (g.zones || []).map(function (z) {
+    var zones = zs.map(function (z) {
       return '<i class="z ' + esc(z.band) + '" style="left:' + pct(z.from).toFixed(2) + "%;width:" + (pct(z.to) - pct(z.from)).toFixed(2) + '%"></i>';
     }).join("");
     var rd = g.readings || [];

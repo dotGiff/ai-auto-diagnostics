@@ -109,6 +109,12 @@ def _signed(x):
     return "0" if x == 0 else f"{x:+g}"
 
 
+def pct_text(v):
+    """A trim percent with its sign; zero (or what rounds to it) prints plain, never +0.0% or -0.0%."""
+    s = f"{v:+.1f}"
+    return ("0.0" if float(s) == 0 else s) + "%"
+
+
 def gauge_scale(cid):
     """The gauge's scale for a check, from the limits above: {min, max, unit, zones, ticks}. None for a check with no
     sensible scale (catalyst pass or fail, codes cleared, readiness)."""
@@ -156,7 +162,7 @@ def gauge_scale(cid):
 
 def _fmt(cid, v, unit):
     if cid in ("idle_trims", "cruise_trims"):
-        return f"{v:+.1f}%"
+        return pct_text(v)
     if cid == "lambda_cruise":
         return f"{v:.3f}"
     if cid == "under_load":
@@ -214,7 +220,7 @@ def bank_pairs(vals, banks):
 def trim_readings(t, banks):
     return [
         reading(
-            bank_label(b, banks), f"{t[f'b{b}']:+.1f}%", "outside the good range" if abs(t[f"b{b}"]) > TRIM_OK else None
+            bank_label(b, banks), pct_text(t[f"b{b}"]), "outside the good range" if abs(t[f"b{b}"]) > TRIM_OK else None
         )
         for b in (1, 2)
         if t.get(f"b{b}") is not None
