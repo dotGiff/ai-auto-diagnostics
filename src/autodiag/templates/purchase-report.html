@@ -124,6 +124,41 @@ svg .axis { stroke: var(--muted); stroke-width: 1; }
 .checks .t { font-weight: 600; }
 .checks .d { font-size: 13.5px; color: var(--muted); }
 .checks .val { font-family: var(--f-mono); font-size: 12.5px; text-align: right; white-space: nowrap; }
+/* a check row opens on click: one line and its gauge closed; what it is, its readings and its source open */
+.checks li.ck { display: block; padding: 0; }
+.checks li.ck > details > summary { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 10px; padding: 10px 0;
+  align-items: baseline; cursor: pointer; list-style: none; }
+.checks li.ck > details > summary::-webkit-details-marker { display: none; }
+.checks .b, .checks .t, .checks .d { display: block; }
+/* static range gauge: zones from the check's own limits, one marker per reading, no script to draw it */
+.gauge { display: block; grid-column: 2 / -1; max-width: 420px; margin: -4px 0 2px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.gauge .bar { display: block; position: relative; height: 8px; margin: 6px 0 3px; }
+.gauge .trk { display: block; position: absolute; inset: 0; border-radius: 4px; overflow: hidden; background: var(--line); }
+.gauge .z { position: absolute; top: 0; bottom: 0; opacity: .75; }
+.gauge .z.good { background: var(--good); } .gauge .z.warn { background: var(--warn); }
+.gauge .z.bad { background: var(--bad); } .gauge .z.none { background: var(--line); }
+.gauge .mk { position: absolute; top: -5px; width: 3px; height: 18px; margin-left: -1.5px; background: var(--ink);
+  border-radius: 2px; box-shadow: 0 0 0 1.5px var(--surface); }
+.gauge .mk.pr::after, .gauge .mk.pl::after { position: absolute; top: 0; font-size: 12px; line-height: 18px; color: var(--ink); }
+.gauge .mk.pr::after { content: "\25B8"; left: 5px; } .gauge .mk.pl::after { content: "\25C2"; right: 5px; }
+.gauge .tks { display: block; position: relative; height: 14px; line-height: 13px; font-family: var(--f-mono); font-size: 10.5px; color: var(--muted); }
+.gauge .tks i { position: absolute; transform: translateX(-50%); font-style: normal; white-space: nowrap; }
+.gauge .tks.two { height: 28px; } .gauge .tks i.lo { top: 14px; }
+.gauge .gv { display: block; font-family: var(--f-mono); font-size: 11.5px; color: var(--muted); }
+.gauge .gv b { font-weight: 500; color: var(--ink); } .gauge .gv .r { white-space: nowrap; }
+.gauge .gv .warn { color: var(--warn); font-weight: 600; } .gauge .gv .bad { color: var(--bad); font-weight: 600; }
+.checks .mons { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.checks .mons .ok { color: var(--good); } .checks .mons .no { color: var(--warn); } .checks .mons .lag { color: var(--muted); }
+.checks li.ck .val::after { content: " \25B8"; color: var(--muted); }
+.checks li.ck details[open] .val::after { content: " \25BE"; }
+.checks .more { margin: 0 0 12px 32px; font-size: 13.5px; display: grid; gap: 6px; }
+.checks .more ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.checks .more li { display: list-item; padding: 0; border-top: 0; }
+@media print {
+  .checks li.ck .val::after { content: none; }
+}
+/* print opens every row (the beforeprint handler too); kept apart: a browser without ::details-content drops only this */
+@media print { details.row::details-content { content-visibility: visible; display: block; } }
 details.assumed { font-size: 13.5px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 10px; }
 details.assumed summary { cursor: pointer; }
 details.assumed ul { margin: 8px 0 0; padding-left: 18px; }
@@ -158,6 +193,7 @@ footer ul { margin: 0; padding-left: 18px; }
   .panel { padding: 16px; }
   .stat .v { font-size: 25px; }
   .checks .val { white-space: normal; max-width: 38vw; overflow-wrap: anywhere; }
+  .checks li.ck > details > summary .val { grid-column: 2 / -1; max-width: none; text-align: left; }
 }
 @media (prefers-reduced-motion: no-preference) { .rung { transition: border-color .15s, box-shadow .15s; } }
 </style>
@@ -581,12 +617,87 @@ footer ul { margin: 0; padding-left: 18px; }
     return ov ? '<span class="pill">' + (ov.by_eye ? "By-eye answer overruled" : "Photo overruled") + "</span>" +
       (ov.reason ? ' <span class="ovr">(' + esc(ov.reason) + ")</span>" : "") : "";
   }
+  /* the static range gauge from the check's `gauge` field (zones and ticks built in check_info.py from the same
+     limits that grade it). A reading past either end sits on the edge with an arrow */
+  function gaugeHtml(c) {
+    var g = c.gauge;
+    if (!g || !(g.max > g.min)) return "";
+    var pct = function (v) { return (v - g.min) / (g.max - g.min) * 100; };
+    /* only colours the reading text; a reading on a zone edge reads as the plain side, the row's mark is the grade */
+    /* a pending or n/a check isn't judged yet: grey track, no coloured zones or text */
+    var judged = c.status !== "pending" && c.status !== "na";
+    var zs = judged ? g.zones || [] : [];
+    var band = function (v) {
+      if (zs.length && v < g.min) return zs[0].band;
+      if (zs.length && v > g.max) return zs[zs.length - 1].band;
+      var z = zs.filter(function (z) { return v > z.from && v < z.to; })[0];
+      return z ? z.band : "good";
+    };
+    var zones = zs.map(function (z) {
+      return '<i class="z ' + esc(z.band) + '" style="left:' + pct(z.from).toFixed(2) + "%;width:" + (pct(z.to) - pct(z.from)).toFixed(2) + '%"></i>';
+    }).join("");
+    var rd = g.readings || [];
+    var marks = rd.map(function (r) {
+      var p = pct(r.value), cls = p < 0 ? " pl" : p > 100 ? " pr" : "";
+      return '<i class="mk' + cls + '" style="left:' + Math.max(0, Math.min(100, p)).toFixed(2) + '%" title="' + esc(r.label + " " + r.text) + '"></i>';
+    }).join("");
+    var lastAt = -99, ticks = (g.ticks || []).map(function (t) {  /* a label too close to the last drops a line */
+      var p = pct(t.at), low = p - lastAt < 12;
+      lastAt = low ? -99 : p;
+      return '<i ' + (low ? 'class="lo" ' : "") + 'style="left:' + p.toFixed(2) + '%">' + esc(t.label) + "</i>";
+    }).join("");
+    var text = rd.map(function (r) {
+      var b = band(r.value);
+      return '<span class="r">' + esc(r.label) + " " + (b === "warn" || b === "bad" ? '<span class="' + b + '">' + esc(r.text) + "</span>" : "<b>" + esc(r.text) + "</b>") + "</span>";
+    }).join(" · ");
+    return '<span class="gauge" role="img" aria-label="' + esc((c.range || "") + " Reading: " + rd.map(function (r) { return r.label + " " + r.text; }).join(", ")) +
+      '"><span class="bar"><span class="trk">' + zones + "</span>" + marks + '</span><span class="tks' + (ticks.indexOf('class="lo"') >= 0 ? " two" : "") + '">' + ticks + '</span><span class="gv">' + text + "</span></span>";
+  }
+  /* what opens under a check row: one sentence on what it is, then what the gauge doesn't already show. The text is
+     from check_info.py; an older scorecard.json without the new fields opens to whatever it has */
+  function moreHtml(c) {
+    var out = [];
+    if (c.about) out.push("<p>" + esc(c.about) + "</p>");
+    if (c.gauge && c.gauge.note) out.push('<p class="muted">' + esc(c.gauge.note) + "</p>");
+    if (!c.gauge && c.range && !(c.monitors || []).length) out.push('<p class="range">' + esc(c.range) + "</p>");
+    else if (!c.gauge && c.status === "pending" && (c.value == null || c.value === "") && c.source === "obd") out.push("<p><b>Not read yet.</b></p>");
+    var rd = c.gauge ? [] : c.readings || [];
+    if (rd.length) {
+      out.push('<p class="rd">' + rd.map(function (r) {
+        return esc(r.label) + ' <b class="num">' + esc(r.value) + "</b>" +
+          (r.flag ? ' <span class="pill ' + (c.status === "fail" ? "bad" : "warn") + '">' + esc(r.flag) + "</span>" : "");
+      }).join(" · ") + "</p>");
+    }
+    var mo = c.monitors || [];
+    if (mo.length) {
+      out.push('<p class="mons">' + mo.map(function (m) {
+        var done = m.status === "complete", lag = /^EVAPORATIVE/.test(m.id || "");
+        return '<span title="' + (done ? "complete" : "not complete yet") + '"><span class="' + (done ? "ok" : lag ? "lag" : "no") + '">' +
+          (done ? "✓" : "•") + "</span> " + esc(m.name || m.id) + "</span>";
+      }).join(" ") + "</p>");
+    }
+    if (c.reading_from) out.push('<p class="muted">From: ' + esc(c.reading_from) + "</p>");
+    return out.length ? out.join("") : '<p class="muted">No more detail for this check.</p>';
+  }
   function item(c, cls, mark, title, pill) {
     var op = ovPill(c);
     if (op) pill = (pill ? pill + " " : "") + op;
-    return '<li class="' + cls + '"><span class="mark">' + mark + '</span><div><div class="t">' + esc(title) + (pill ? " " + pill : "") +
-      "</div>" + (shownDetail(c) ? '<div class="d">' + esc(shownDetail(c)) + "</div>" : "") + '</div><span class="val">' + esc(c.value || "") + "</span></li>";
+    return row(c, cls, mark, title, pill);
   }
+  /* one check row: the line as before in <summary>, the detail under it; `fallback` when the check has no detail */
+  function row(c, cls, mark, title, pill, fallback) {
+    var det = shownDetail(c) || fallback || "";
+    return '<li class="' + cls + ' ck"><details class="row"><summary><span class="mark">' + mark + '</span><span class="b"><span class="t">' +
+      esc(title) + (pill ? " " + pill : "") + "</span>" + (det ? '<span class="d">' + esc(det) + "</span>" : "") +
+      '</span><span class="val">' + esc(c.value || "") + "</span>" + gaugeHtml(c) + '</summary><div class="more">' + moreHtml(c) + "</div></details></li>";
+  }
+  /* print shows every row opened, then puts them back */
+  var printOpened = [];
+  window.addEventListener("beforeprint", function () {
+    printOpened = Array.prototype.filter.call(document.querySelectorAll("details"), function (d) { return !d.open; });
+    printOpened.forEach(function (d) { d.open = true; });
+  });
+  window.addEventListener("afterprint", function () { printOpened.forEach(function (d) { d.open = false; }); printOpened = []; });
   var passes = checks.filter(function (c) { return c.status === "pass" && !assumed(c); })
     .sort(function (a, b) { return rank(a) - rank(b); });
   var assumedList = checks.filter(assumed);
@@ -792,8 +903,7 @@ footer ul { margin: 0; padding-left: 18px; }
       : "None of these is high severity, so the grade stands.";
     var SRC = { listing: "from the listing", research: "research", obd: "OBD scan or drive", inspection: "look or feel", owner: "ask the owner" };
     $("pendList").innerHTML = pend.map(function (c) {
-      return '<li class="pd"><span class="mark">?</span><div><div class="t">' + esc(c.label) + " " + sevPill(c.severity) + (ovPill(c) ? " " + ovPill(c) : "") + "</div>" +
-        '<div class="d">' + esc(shownDetail(c) || ("How: " + (SRC[c.source] || c.source))) + '</div></div><span class="val">' + esc(c.value || "") + "</span></li>";
+      return row(c, "pd", "?", c.label, sevPill(c.severity) + (ovPill(c) ? " " + ovPill(c) : ""), "How: " + (SRC[c.source] || c.source));
     }).join("");
   }
 

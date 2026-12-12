@@ -155,6 +155,19 @@ mileage), the `listing` (price, title status, the seller's claims), `checks` (on
 `status` pending, pass, warn, fail or na, `value`, `detail`), the seller answers and history checklist from
 `previsit`, the photo walkthrough from `inspection`, `repairs` and the saved `grade`.
 
+`fill-obd` adds these fields to a check it read (older files without them still render):
+- `range`: the good range in one short line ("Good: within ±10%. Worth a look: 10 to 15%. Bad: over 15%."), written
+  from the same limits that set the status (`autodiag.purchase.check_info`). Only on a check with a reading.
+- `gauge` (checks with a scale: fuel trims, air-fuel ratio, misfires, cam timing, cooling, charging, under load):
+  `{min, max, unit, zones: [{from, to, band}], ticks: [{at, label}], readings: [{label, value, text}]}`, the zones
+  built from those same limits. `band` is good, warn, bad or none (not judged yet).
+- `readings`: labelled readings, `[{label, value, flag}]`, such as "Cyl 3" or "Bank 1 (the side with cylinder 1)".
+  `flag` is there only when that reading is outside the good range ("misfiring").
+- `monitors` (readiness): `[{id, name, status}]`, one per monitor the car reports.
+
+The purchase report draws each gauge as a small range bar with a marker per reading, and opens each check row on
+click to show what the check is, its readings and where the reading came from. That text lives in `check_info.py`, not in the page.
+
 A check the newest scan couldn't read is never "none found":
 - never decided: it stays `pending`, and its detail says what wasn't read (for the code checks, "Not read: ...
   stopped before it read the ... codes").
