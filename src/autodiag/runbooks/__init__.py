@@ -42,6 +42,9 @@ READ_ONLY: dict[str, frozenset[str] | None] = {
     "charging": frozenset({"log", "guide", "check"}),
     "fix-check": frozenset({"status", "recipe"}),
 }
+# Options that make an allowed command write somewhere a runbook shouldn't: fix-check's saved verdict (and the
+# odometer that goes with it), and output paths of the caller's choosing.
+WRITE_OPTIONS = frozenset({"--apply", "--odometer", "--out", "--chart"})
 
 
 @dataclass(frozen=True)
@@ -184,9 +187,17 @@ def check_read_only(command: str, name: str) -> None:
             f"Runbook {name!r} has a step that runs `autodiag {cmd}`, which is not on the read-only list.",
             f"Runbook steps may only run: {', '.join(sorted(READ_ONLY))}. Run anything else by hand.",
         )
+    writes = sorted({a.split("=", 1)[0] for a in argv[1:]} & WRITE_OPTIONS)
+    if writes:
+        raise GuardRefusal(
+            "runbook_not_read_only",
+            f"Runbook {name!r} has a step that runs `autodiag {cmd}` with {', '.join(writes)}, which writes files.",
+            "Take that option out of the step, or run it by hand.",
+        )
     actions = READ_ONLY[cmd]
     if actions is not None:
-        action = next((a for a in argv[1:] if not a.startswith("-")), None)
+        # The action is the word right after the command, never a later word (an option's value could pose as one).
+        action = argv[1] if len(argv) > 1 else None
         if action not in actions:
             raise GuardRefusal(
                 "runbook_not_read_only",

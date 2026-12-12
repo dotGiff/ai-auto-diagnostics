@@ -113,12 +113,31 @@ kind = "agent"
 """
 
 
-@pytest.mark.parametrize("cmd", ["clear --yes", "raw 0100", "clear-check", "fix-check start P0420", "car new x"])
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "clear --yes",
+        "raw 0100",
+        "clear-check",
+        "fix-check start P0420",
+        "car new x",
+        # an option's value must not stand in for the action
+        "fix-check --scan status cleared",
+        "fix-check --fix status start --odometer 1",
+        "charging --log check log",
+        # write options on allowed commands
+        "fix-check status --apply --odometer 1000",
+        "fix-check status --apply=1",
+        "report demo --out car-file.md",
+        "trend --chart out.svg",
+        "log idle 60 --out x.csv",
+    ],
+)
 def test_allow_list_refuses_writes(cmd):
     with pytest.raises(GuardRefusal) as err:
         runbooks.parse(RUNBOOK.replace("{cmd}", cmd), "t")
     assert err.value.exit_code == ExitCode.GUARD
-    assert "read-only" in err.value.cause or "only" in err.value.cause
+    assert err.value.error == "runbook_not_read_only"
 
 
 def test_allow_list_refuses_clear_inside_a_choice():
@@ -311,7 +330,7 @@ def test_agent_not_found_prints_the_fix_and_exits_0(fusion, capsys, answers, ran
     answers("", "0", "", "y")
     code, out = _go(capsys, "continue", "--vehicle", "fusion")
     assert code == 0 and launched == []
-    assert "was not found. Install it, or set `command` under [agent]" in out
+    assert "was not found. It is the default: install it, or set `command` under [agent]" in out
     assert _prompt_file(fusion).is_file()
 
 
@@ -328,3 +347,138 @@ def test_prompt_never_overwrites(fusion, capsys, answers, ran, launched):
         answers("", "0", "", "n")
         _go(capsys, "continue", "--vehicle", "fusion")
     assert len(list((fusion / "runs").glob("*-continue-prompt*.md"))) == 2
+
+
+# ---- QA round 1 ----
+
+
+def test_plan_validates_the_vehicle(data_home, capsys):
+    assert main(["go", "continue", "--plan", "--vehicle", "zzz"]) == ExitCode.DATA
+    assert main(["go", "continue", "--plan", "--vehicle", "a b;c"]) == ExitCode.USAGE
+    assert "a b;c" not in capsys.readouterr().out
+
+
+def test_plan_fills_the_car_into_pause_text(fusion, capsys):
+    assert main(["go", "continue", "--plan", "--json", "--vehicle", "fusion"]) == 0
+    text = capsys.readouterr().out
+    assert "charging log 300 --vehicle fusion" in text and "<car>" not in text
+
+
+def test_charging_pause_names_the_car(fusion, capsys, answers, ran, launched):
+    answers("", "2", "s", "", "", "n")
+    _, out = _go(capsys, "continue", "--vehicle", "fusion")
+    assert "`autodiag charging log 300 --vehicle fusion` in a second terminal" in out
+
+
+def test_ctrl_c_in_a_step_stops_the_step_and_the_run_goes_on(fusion, capsys, answers, monkeypatch, launched):
+    calls = []
+
+    def fake(argv, h):
+        calls.append(argv)
+        if argv[0] == "log":
+            raise KeyboardInterrupt
+        return 0
+
+    monkeypatch.setattr(go, "run_command", fake)
+    answers("", "1", "", "", "", "n")  # key on, cold start, ready, Enter after Ctrl-C, odometer, no agent
+    code, out = _go(capsys, "continue", "--vehicle", "fusion")
+    assert code == 0
+    assert "Step stopped (Ctrl-C)" in out
+    assert [c[0] for c in calls][-3:] == ["log", "cold", "report"]  # cold and the closing report still ran
+    prompt = _prompt_file(fusion).read_text()
+    assert "stopped (Ctrl-C)" in prompt and "The run finished" in prompt
+
+
+def test_ctrl_c_in_a_step_then_quit_saves_the_prompt(fusion, capsys, answers, monkeypatch, launched):
+    def fake(argv, h):
+        if argv[0] == "scan":
+            raise KeyboardInterrupt
+        return 0
+
+    monkeypatch.setattr(go, "run_command", fake)
+    answers("", "q")
+    code, _ = _go(capsys, "continue", "--vehicle", "fusion")
+    assert code == 0 and launched == []
+    assert "stopped early" in _prompt_file(fusion).read_text()
+
+
+def test_ctrl_c_at_a_prompt_quits_and_saves_the_prompt(fusion, capsys, ran, launched, monkeypatch):
+    class CtrlC(FakeTerminal):
+        def readline(self, *a):
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr("sys.stdin", CtrlC(""))
+    code, out = _go(capsys, "continue", "--vehicle", "fusion")
+    assert code == 0 and launched == []
+    assert "stopped early" in _prompt_file(fusion).read_text()
+
+
+def test_skipped_triage_shows_a_readable_command(data_home, capsys, answers, ran, launched):
+    (data_home / "vehicles" / "bare-car").mkdir()
+    answers("", "0", "", "n")
+    _go(capsys, "continue", "--vehicle", "bare-car")
+    prompt = _prompt_file(data_home / "vehicles" / "bare-car").read_text()
+    assert "{newest_scan}" not in prompt
+    assert "`autodiag triage <newest scan>`): skipped: no scan saved" in prompt
+
+
+def test_failed_scan_says_older_scan_is_used(fusion, capsys, answers, monkeypatch, launched):
+    calls = []
+    monkeypatch.setattr(go, "run_command", lambda argv, h: calls.append(argv) or (3 if argv[0] == "scan" else 0))
+    answers("", "s", "0", "", "n")
+    _, out = _go(capsys, "continue", "--vehicle", "fusion")
+    note = "Today's scan did not run (skipped after it failed (exit 3)), so this uses the scan from 2026-12-01 17:14"
+    assert out.count(note) == 2  # fix-check and triage
+    prompt = _prompt_file(fusion).read_text()
+    assert "so the steps after it used the scan from 2026-12-01 17:14" in prompt
+
+
+def test_agent_not_found_names_the_env_var(fusion, capsys, answers, ran, monkeypatch):
+    monkeypatch.setenv("AUTODIAG_AGENT", "no-such-agent")
+    monkeypatch.setattr(go.shutil, "which", lambda name: None)
+    answers("", "0", "", "y")
+    _, out = _go(capsys, "continue", "--vehicle", "fusion")
+    assert "It comes from AUTODIAG_AGENT: install it, or change or unset AUTODIAG_AGENT." in out
+
+
+def test_agent_not_found_names_config_toml(fusion, data_home, capsys, answers, ran, monkeypatch):
+    (data_home / "config.toml").write_text('[agent]\ncommand = "no-such-agent"\n')
+    monkeypatch.setattr(go.shutil, "which", lambda name: None)
+    answers("", "0", "", "y")
+    _, out = _go(capsys, "continue", "--vehicle", "fusion")
+    assert "It comes from `command` under [agent] in" in out
+
+
+@pytest.mark.parametrize(
+    "args, want",
+    [
+        ("--plugin-dir {plugin_dir} {prompt}", ["P"]),
+        ("--keep --x={plugin_dir} {prompt}", ["--keep", "P"]),
+    ],
+)
+def test_missing_skills_drop_only_the_plugin_dir_option(data_home, monkeypatch, args, want):
+    monkeypatch.setenv("AUTODIAG_AGENT", "agent")
+    monkeypatch.setenv("AUTODIAG_AGENT_ARGS", args)
+    monkeypatch.setattr(go, "skills_dir", lambda: None)
+    assert go.agent_argv("P", data_home) == ["agent", *want]
+
+
+def test_run_command_waits_for_the_child_after_ctrl_c(data_home, monkeypatch):
+    """The child gets the Ctrl-C too; the runner lets it finish saving before it reports the stop."""
+
+    class Child:
+        waits = 0
+
+        def __init__(self, *a, **kw):
+            self.cwd = kw["cwd"]
+
+        def wait(self):
+            Child.waits += 1
+            if Child.waits == 1:
+                raise KeyboardInterrupt
+            return 130
+
+    monkeypatch.setattr(go.subprocess, "Popen", Child)
+    with pytest.raises(KeyboardInterrupt):
+        go.run_command(["log", "idle"], data_home)
+    assert Child.waits == 2

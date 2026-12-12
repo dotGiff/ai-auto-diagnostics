@@ -42,9 +42,22 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
 
 def run_command(argv: list[str], data_home: Path) -> int:
     """Run `autodiag <argv>` as a child process in the data home, its output going straight to the terminal.
-    Returns its exit code."""
+    Returns its exit code.
+
+    Ctrl-C reaches the child too (same terminal); this waits for it to finish what it saves on Ctrl-C, then raises
+    KeyboardInterrupt."""
     env = {**os.environ, home.ENV_HOME: str(data_home)}
-    return subprocess.run([sys.executable, "-m", "autodiag", *argv], env=env, cwd=data_home, check=False).returncode
+    child = subprocess.Popen([sys.executable, "-m", "autodiag", *argv], env=env, cwd=data_home)
+    try:
+        return child.wait()
+    except KeyboardInterrupt:
+        while True:
+            try:
+                child.wait()
+                break
+            except KeyboardInterrupt:
+                continue
+        raise
 
 
 def launch_agent(argv: list[str], cwd: Path) -> int:
@@ -53,9 +66,11 @@ def launch_agent(argv: list[str], cwd: Path) -> int:
 
 
 def ask(prompt: str) -> str:
+    """The person's answer. End of input or Ctrl-C at a prompt means quit (`q`)."""
     try:
         return input(prompt).strip()
-    except EOFError:
+    except (EOFError, KeyboardInterrupt):
+        say("")
         return "q"
 
 
@@ -82,7 +97,8 @@ def _shown(step: Step, vehicle: str | None) -> str | None:
 def _plan_steps(steps: tuple[Step, ...], vehicle: str | None) -> list[dict[str, Any]]:
     out = []
     for s in steps:
-        item: dict[str, Any] = {"kind": s.kind, "text": s.text, "command": _shown(s, vehicle)}
+        text = s.text.replace("{vehicle}", vehicle or "<vehicle>")
+        item: dict[str, Any] = {"kind": s.kind, "text": text, "command": _shown(s, vehicle)}
         if s.kind == "when":
             item["file"] = s.file
             item["steps"] = _plan_steps(s.steps, vehicle)
@@ -172,6 +188,15 @@ def _when(path: Path) -> str:
     return dt.datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
 
 
+def _scan_date(scan: Path) -> str:
+    """`scan_2026-12-12_0930.json` -> `2026-12-12 09:30`."""
+    stamp = scan.stem.removeprefix("scan_")
+    try:
+        return dt.datetime.strptime(stamp[:15], "%Y-%m-%d_%H%M").strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return stamp
+
+
 def _newest_scan(vdir: Path) -> Path | None:
     scans = sorted((vdir / "scans").glob("scan_*.json"))
     return scans[-1] if scans else None
@@ -185,9 +210,15 @@ class _Run:
         self.vdir = home.vehicle_dir(h, vehicle)
         self.done: list[dict[str, Any]] = []
         self.count = 0
+        self.scan_status: str | None = None  # this run's scan step: None if it hasn't come up
+
+    def text(self, step: Step) -> str:
+        return step.text.replace("{vehicle}", self.vehicle)
 
     def record(self, step: Step, status: str, command: str | None = None) -> None:
-        self.done.append({"text": step.text, "command": command, "status": status})
+        self.done.append({"text": self.text(step), "command": command, "status": status})
+        if command is not None and step.command and step.command.split()[0] == "scan":
+            self.scan_status = status
 
     def steps(self, steps: tuple[Step, ...]) -> None:
         for step in steps:
@@ -201,7 +232,7 @@ class _Run:
             self.run(step)
         elif step.kind == "pause":
             say("")
-            say(f"[{self.count}] {step.text}")
+            say(f"[{self.count}] {self.text(step)}")
             while True:
                 answer = ask("Enter to continue, s to skip, q to quit: ").lower()
                 if answer in ("", "s", "q"):
@@ -212,17 +243,17 @@ class _Run:
             self.record(step, "skipped" if answer == "s" else "done")
         elif step.kind == "show":
             say("")
-            say(f"[{self.count}] {step.text}")
+            say(f"[{self.count}] {self.text(step)}")
             self.show(step.show or "")
             self.record(step, "shown")
         elif step.kind == "when":
             if (self.vdir / (step.file or "")).is_file():
                 say("")
-                say(f"[{self.count}] {step.text}")
+                say(f"[{self.count}] {self.text(step)}")
                 self.steps(step.steps)
             else:
                 say("")
-                say(f"[{self.count}] {step.text} Not needed: no {step.file} in the vehicle folder.")
+                say(f"[{self.count}] {self.text(step)} Not needed: no {step.file} in the vehicle folder.")
                 self.record(step, f"not needed: no {step.file}")
         elif step.kind == "choose":
             self.choose(step)
@@ -232,14 +263,29 @@ class _Run:
         argv = step.argv(self.vehicle, str(scan.relative_to(self.home)) if scan else None)
         shown = "autodiag " + shlex.join(argv)
         say("")
-        say(f"[{self.count}] {step.text}")
+        say(f"[{self.count}] {self.text(step)}")
+        uses_scan = "{newest_scan}" in (step.command or "") or argv[0] == "fix-check"
         if "{newest_scan}" in (step.command or "") and scan is None:
             say("  No saved scan in scans/ yet, so this step is skipped.")
-            self.record(step, "skipped: no scan saved", shown)
+            self.record(step, "skipped: no scan saved", _shown(step, self.vehicle))
             return
+        if uses_scan and self.scan_status not in (None, "ran"):
+            say(f"  {self.old_scan_note()}")
         while True:
             say(f"$ {shown}")
-            code = run_command(argv, self.home)
+            try:
+                code = run_command(argv, self.home)
+            except KeyboardInterrupt:
+                say("")
+                say("Step stopped (Ctrl-C). Files it already wrote are kept.")
+                answer = ""
+                while answer not in ("", "q"):
+                    answer = ask("Enter to go on with the next step, q to quit: ").lower()
+                if answer == "q":
+                    self.record(step, "stopped (Ctrl-C), then quit", shown)
+                    raise _Quit from None
+                self.record(step, "stopped (Ctrl-C)", shown)
+                return
             if code == 0:
                 self.record(step, "ran", shown)
                 return
@@ -254,9 +300,14 @@ class _Run:
                 self.record(step, f"failed (exit {code}), then quit", shown)
                 raise _Quit
 
+    def old_scan_note(self) -> str:
+        scan = _newest_scan(self.vdir)
+        which = f"the scan from {_scan_date(scan)} ({scan.name})" if scan else "no scan at all"
+        return f"Today's scan did not run ({self.scan_status}), so this uses {which}."
+
     def choose(self, step: Step) -> None:
         say("")
-        say(f"[{self.count}] {step.text}")
+        say(f"[{self.count}] {self.text(step)}")
         for i, (label, _) in enumerate(step.options, 1):
             say(f"  {i}. {label}")
         say("  0. None, hand off to the agent")
@@ -329,7 +380,10 @@ def build_prompt(run: _Run, ended: str) -> str:
     """The agent prompt: what this run saw. Car name, file names, codes and verdicts only; never a VIN."""
     today = dt.date.today().isoformat()
     scan = _newest_scan(run.vdir)
-    if scan is None:
+    if run.scan_status not in (None, "ran"):
+        scan_line = run.old_scan_note().rstrip(".").replace(" so this uses ", " so the steps after it used ")
+        scan_line = scan_line[0].lower() + scan_line[1:]
+    elif scan is None:
         scan_line = "no scan saved yet"
     elif scan.name.startswith(f"scan_{today}"):
         scan_line = f"scans/{scan.name} (today)"
@@ -388,12 +442,23 @@ def agent_argv(prompt: str, h: Path) -> list[str]:
     for token in args:
         if "{plugin_dir}" in token:
             if plugin is None:
-                if out and out[-1].startswith("-"):
-                    out.pop()
+                if token == "{plugin_dir}" and out and out[-1].startswith("-"):
+                    out.pop()  # the option that takes it, like `--plugin-dir`
                 continue
             token = token.replace("{plugin_dir}", plugin)
         out.append(prompt if token == "{prompt}" else token.replace("{prompt}", prompt))
     return command + out
+
+
+def _agent_fix(h: Path) -> str:
+    """Where the agent command came from, and how to change it there."""
+    setting = config.SETTINGS["agent.command"]
+    if os.environ.get(setting.env, "").strip():
+        return f"It comes from {setting.env}: install it, or change or unset {setting.env}."
+    section = config.load_file(h).get("agent")
+    if isinstance(section, dict) and section.get("command"):
+        return f"It comes from `command` under [agent] in {home.config_path(h)}: install it, or change that line."
+    return f"It is the default: install it, or set `command` under [agent] in {home.config_path(h)}."
 
 
 def _hand_off(run: _Run, ended: str, offer: bool) -> tuple[Path, str]:
@@ -417,8 +482,8 @@ def _hand_off(run: _Run, ended: str, offer: bool) -> tuple[Path, str]:
     if not argv or shutil.which(argv[0]) is None:
         name = argv[0] if argv else "(empty)"
         say(
-            f"The agent command `{name}` was not found. Install it, or set `command` under [agent] in "
-            f"{home.config_path(run.home)}. The saved prompt still works in any agent."
+            f"The agent command `{name}` was not found. {_agent_fix(run.home)} "
+            "The saved prompt still works in any agent."
         )
         return path, "not found"
     say(f"Starting {argv[0]} in {run.home}.")
@@ -440,6 +505,8 @@ def _run(ns: argparse.Namespace) -> Result:
                 f"Run `autodiag go <runbook> --plan`. Runbooks: {', '.join(runbooks.names())}.",
             )
         vehicle = config.get("defaults.vehicle", ns.vehicle, h)
+        if vehicle:
+            home.resolve_vehicle(h, vehicle)  # the same check as a run: a known, well-formed car name
         steps = _plan_steps(rb.steps, vehicle)
         data = {"runbook": rb.name, "vehicle": vehicle, "mode": "plan", "steps": steps}
         return Result(data={**data, "prompt_file": None, "agent": None}, text=_plan_text(rb, steps, vehicle))
@@ -464,7 +531,7 @@ def _run(ns: argparse.Namespace) -> Result:
     try:
         run.steps(rb.steps)
         ended, mode = "finished", "done"
-    except _Quit:
+    except (_Quit, KeyboardInterrupt):
         ended, mode = f"stopped early (quit at step {run.count})", "quit"
     path, agent = _hand_off(run, ended, offer=mode == "done" and not ns.no_agent)
     return Result(

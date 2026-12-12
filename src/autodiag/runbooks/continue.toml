@@ -73,7 +73,7 @@ text = "Run the next test?"
 
     [[steps.options.steps]]
     kind = "pause"
-    text = "Start `autodiag charging log 300 --vehicle <car>` in a second terminal, then press Enter for the spoken guide."
+    text = "Start `autodiag charging log 300 --vehicle {vehicle}` in a second terminal, then press Enter for the spoken guide."
 
     [[steps.options.steps]]
     kind = "run"
