@@ -1,6 +1,6 @@
 # 18. `autodiag car new`: create your own car's folder and profile
 
-status: open (asked by the owner, 2026-12-11)
+status: done (2026-12-11)
 
 Today a car you own needs two manual steps (README "Your own car", steps 1 and 2): `mkdir ~/autodiag/vehicles/<name>`,
 then copy `examples/demo-car/profile.md` and edit it. No command or skill does it. (`autodiag scorecard init` and the
@@ -22,3 +22,5 @@ Done when: tests cover create, repeat (refuses), full VIN (rejects), name defaul
 "Your own car" steps 1 and 2 become one command; `docs/commands.md` is regenerated (`docs_gen`); a skill or
 `AGENTS.md` template line says to use it; the personal-data check still passes.
 Needs no adapter. Small slice.
+
+Not done: the optional `autodiag scan` offer to create a car with no folder (left for a later ticket).

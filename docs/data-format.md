@@ -20,7 +20,7 @@ like. It never goes inside a code checkout, and `autodiag init` refuses a folder
   AGENTS.md            notes for any agent working here; written once by init, then the owner's
   CLAUDE.md            one line pointing to AGENTS.md
   vehicles/
-    <year-make-model>/ one folder per car, like 2014-honda-accord
+    <year-make-model>/ one folder per car, like 2014-honda-accord, created by `autodiag car new`
       profile.md
       scans/  logs/  reports/  docs/  photos/
       repair-log.csv  maintenance.json  parts.json  fixes.json  scorecard.json  history.csv

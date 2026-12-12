@@ -26,7 +26,8 @@ the freeze-frame reading, symptom paths and escalation are in `reference.md` bes
 
 ## 1. Intake (one message, up to 5 questions)
 - **Which car?** The folders under `vehicles/`. Read `<car>/profile.md` and `reports/car-file.md` (current status,
-  open items, baselines). A new car needs its folder and a `profile.md` first (`docs/data-format.md`).
+  open items, baselines). A new car needs its folder and a `profile.md` first: `autodiag car new` makes both
+  (`--help` for its arguments).
 - **What changed since last time?** Parts, repairs, codes cleared (by whom, how many miles ago), recent fueling.
   Odometer from the owner; never guess it.
 - **Steady or flashing light?** Flashing is an active misfire that is damaging the converter. **Don't drive it,
