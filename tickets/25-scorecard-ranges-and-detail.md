@@ -2,7 +2,7 @@
 id: 25
 title: Scorecard report says what good looks like, names cylinders and monitors, and folds detail away
 release: 0.1
-status: todo (2026-12-12)
+status: done (2026-12-12, merged locally as 2f5a468 after qa and a fix round)
 depends_on: none
 ---
 ## Scope
