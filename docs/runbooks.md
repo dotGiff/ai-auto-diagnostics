@@ -95,8 +95,10 @@ car file points to).
 
 Run it: `autodiag go friend`
 
-Do this with his say-so, and tell him what gets saved on your laptop: a folder with year, make, model and the
-last 6 VIN characters only. Nothing leaves your machine except an optional VIN lookup to NHTSA.
+Do this with his say-so, and tell him what gets saved on your laptop: a folder for his car with year, make, model
+and his scans. The scans hold the full VIN the car reports; the saved answers and the agent prompt hold only the last
+6 characters. Nothing leaves your machine except an optional VIN lookup to NHTSA. Delete his folder when done if he
+wants it gone (see Leave out).
 
 ### Setup (5 minutes)
 1. `autodiag car new <friend-car> --year Y --make M --model N --vin-ending XXXXXX`

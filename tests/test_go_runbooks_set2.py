@@ -310,3 +310,30 @@ def test_drain_end_to_end(fusion, capsys, answers, in_process, launched):
     prompt = _prompt(fusion, "drain")
     assert "140" in prompt and "interior lights" in prompt
     _no_vin(prompt)
+
+
+# ---- listings reach only the reading commands ----
+
+
+@pytest.mark.parametrize("argv", [["clear", "--yes"], ["module", "info"], ["module", "read"]])
+def test_clear_and_module_never_resolve_a_listing(data_home, capsys, monkeypatch, argv):
+    """scan, log, cold and clear-check take a listing's name; clear and module stay on owned cars only."""
+    shutil.copytree(FIXTURES / "compare" / "2011-toyota-corolla", data_home / "listings" / "lot-car")
+    opened = []
+    monkeypatch.setattr("autodiag.commands._common.home.resolve_vehicle", _spy(opened))
+    code = main([*argv, "--vehicle", "lot-car"])
+    capsys.readouterr()
+    assert code != 0
+    assert opened == [False]  # asked once, never with listings on
+
+
+def _spy(calls):
+    from autodiag import home
+
+    real = home.resolve_vehicle
+
+    def resolve(h, name, *, listings=False):
+        calls.append(listings)
+        return real(h, name, listings=listings)
+
+    return resolve

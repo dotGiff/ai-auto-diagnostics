@@ -1,6 +1,7 @@
 # Runbook 3 in docs/runbooks.md. `autodiag go friend` runs it. Step kinds: see autodiag/runbooks/__init__.py.
 # The friend's car is made without --set-default, so the owner's own car stays the default. Only the last 6 VIN
-# characters are ever asked for or saved.
+# characters are asked for. His scans in his car folder hold the full VIN the car reports; prompts and saved answers
+# hold only the last 6.
 name = "friend"
 title = "Show a friend the tool on his car"
 summary = "Make his car (no default change), scan, recalls, live data, charging, a cold start or drive, his car file."
@@ -9,7 +10,7 @@ car = "new"
 
 [[steps]]
 kind = "pause"
-text = "Get his say-so first. Tell him what gets saved on your laptop: a folder with year, make, model and the last 6 VIN characters only. Nothing leaves your machine except a recall lookup to NHTSA. Press Enter when he is fine with it."
+text = "Get his say-so first. Tell him what gets saved on your laptop: a folder for his car with year, make, model and his scans. The scans hold the full VIN the car reports; the saved answers and the agent prompt hold only the last 6 characters. Nothing leaves your machine except a recall lookup to NHTSA. If he wants it gone when you are done, you delete his folder (vehicles/<name>). Press Enter when he is fine with it."
 
 [[steps]]
 kind = "ask"

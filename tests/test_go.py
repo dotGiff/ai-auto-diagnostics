@@ -205,10 +205,17 @@ def test_plan_without_a_car_shows_a_blank(data_home, capsys):
 
 def test_picker_lists_runbooks_and_picks_by_number(fusion, capsys, answers, ran, monkeypatch):
     monkeypatch.setenv("AUTODIAG_VEHICLE", "fusion")
-    answers("7", "1", "q")  # a bad number, then continue, then quit at the first pause
+    answers("11", "2", "q")  # a bad number, then continue, then quit at the first pause
     code, out = _go(capsys)
     assert code == 0
-    assert "1. continue:" in out
+    picker = re.findall(r"^\s*(\d+)\. ([a-z-]+):", out, re.M)
+    assert picker == [
+        (str(i), name)
+        for i, name in enumerate(
+            ["buy", "continue", "friend", "new-car", "light", "after-repair", "compare", "sell", "shop", "drain"],
+            start=1,
+        )
+    ]
     assert "Car: fusion (from the default vehicle)." in out
     assert _commands(ran) == ["report fusion"]
 

@@ -1,5 +1,6 @@
 # Runbook 4 in docs/runbooks.md. `autodiag go new-car` runs it. Step kinds: see autodiag/runbooks/__init__.py.
-# The owner's own car: made with --set-default. Only the last 6 VIN characters are asked for or saved.
+# The owner's own car: made with --set-default. Only the last 6 VIN characters are asked for; its scans
+# hold the full VIN the car reports.
 name = "new-car"
 title = "A car you just bought: the first day"
 summary = "Make the car, scan, cleared-codes check, recalls, what service is due, baselines, then the car file."
