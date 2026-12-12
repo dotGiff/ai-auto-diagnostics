@@ -195,29 +195,48 @@ def _plan_text(rb: Runbook, steps: list[dict[str, Any]], vehicle: str | None) ->
 # ---- cars ----
 
 
-def _car_dir(h: Path, name: str) -> Path:
-    """An existing car's folder: in the owned cars folder, else the listings folder. Unknown: an error naming both."""
+def _car_dir(h: Path, name: str, listings: bool = False) -> Path:
+    """An existing car's folder. Owned cars only, unless `listings`: then a listing too, and a name used by both an
+    owned car and a listing is refused (the purchase commands look in listings/ first and the car commands in
+    vehicles/ first, so the steps of one run would land in two folders). Unknown: an error naming the cars."""
     home.check_vehicle_name(name)
-    for d in (home.vehicles_dir(h) / name, home.listings_dir(h) / name):
-        if d.is_dir():
-            return d
-    known = _cars(h)
+    owned, listing = home.vehicles_dir(h) / name, home.listings_dir(h) / name
+    if listings and owned.is_dir() and listing.is_dir():
+        raise DataError(
+            "car_name_clash",
+            f"{name!r} is both a car you own ({owned}) and a listing ({listing}), so the steps would use two folders.",
+            f"Rename the listing's folder to another name (like {name}-listing) and use that name.",
+        )
+    if owned.is_dir():
+        return owned
+    if listing.is_dir():
+        if listings:
+            return listing
+        raise DataError(
+            "listing_not_used",
+            f"{name!r} is a listing (a car you are looking at), and this runbook works on cars you own.",
+            "Pick a car you own, or for a listing run `autodiag go buy` (part B at the car) or `autodiag go compare`.",
+        )
+    known = _cars(h, listings)
+    where = f"{home.vehicles_dir(h)} or {home.listings_dir(h)}" if listings else str(home.vehicles_dir(h))
     raise DataError(
         "no_vehicle",
-        f"There is no car named {name!r} in {home.vehicles_dir(h)} or {home.listings_dir(h)} "
-        f"(cars: {', '.join(known) if known else 'none yet'}).",
+        f"There is no car named {name!r} in {where} (cars: {', '.join(known) if known else 'none yet'}).",
         "Check the name, or make the car first (a listing: `autodiag go buy`, part A).",
     )
 
 
-def _cars(h: Path) -> list[str]:
-    """Every car name: owned cars, then listings not also owned."""
-    owned = home.list_vehicles(h)
+def _listing_names(h: Path) -> list[str]:
     root = home.listings_dir(h)
-    listed = (
-        sorted(p.name for p in root.iterdir() if p.is_dir() and home.is_vehicle_name(p.name)) if root.is_dir() else []
-    )
-    return owned + [n for n in listed if n not in owned]
+    if not root.is_dir():
+        return []
+    return sorted(p.name for p in root.iterdir() if p.is_dir() and home.is_vehicle_name(p.name))
+
+
+def _cars(h: Path, listings: bool = False) -> list[str]:
+    """Every car name: owned cars, then (with `listings`) listings not also owned."""
+    owned = home.list_vehicles(h)
+    return owned + ([n for n in _listing_names(h) if n not in owned] if listings else [])
 
 
 def _pick_runbook() -> Runbook:
@@ -236,14 +255,14 @@ def _in_range(answer: str, low: int, high: int) -> bool:
     return answer.lower() == "q" or (answer.isdigit() and low <= int(answer) <= high)
 
 
-def _pick_vehicle(h: Path, flag: str | None) -> str:
+def _pick_vehicle(h: Path, flag: str | None, listings: bool = False) -> str:
     chosen = config.get("defaults.vehicle", flag, h)
     if chosen:
-        _car_dir(h, chosen)  # an unknown name is an error that lists the cars
+        _car_dir(h, chosen, listings)  # an unknown name is an error that lists the cars
         source = "--vehicle" if flag else "the default vehicle"
         say(f"Car: {chosen} (from {source}).")
         return chosen
-    cars = _cars(h)
+    cars = _cars(h, listings)
     if not cars:
         raise UsageError(
             "no_vehicles",
@@ -251,9 +270,8 @@ def _pick_vehicle(h: Path, flag: str | None) -> str:
             "Make one with `autodiag car new <name> --year ... --make ... --model ...`, then run this again.",
         )
     say("Which car?")
-    listings = home.listings_dir(h)
     for i, name in enumerate(cars, 1):
-        mark = " (listing)" if not (home.vehicles_dir(h) / name).is_dir() and (listings / name).is_dir() else ""
+        mark = "" if (home.vehicles_dir(h) / name).is_dir() else " (listing)"
         say(f"  {i}. {name}{mark}")
     numbers = f"Type a number from 1 to {len(cars)}, or q to quit"
     answer = _until(f"Pick one [1-{len(cars)}, q to quit]: ", lambda a: _in_range(a, 1, len(cars)), numbers)
@@ -265,14 +283,15 @@ def _pick_vehicle(h: Path, flag: str | None) -> str:
 
 # ---- file times ----
 
-_NAME_TIME = re.compile(r"^(?:[a-z]+_)?(\d{4}-\d{2}-\d{2})(?:_(\d{4}))?")
-_TRAILING_TIME = re.compile(r"_(\d{4})(?:_\d+)?$")
+# The date, and the time only right after it: what autodiag writes (`scan_2026-12-05_0930.json`,
+# `enhanced_2026-12-05_0930.md`, `2026-12-05_0930_idle.csv`). Digits later in a name belong to the test's name
+# (`2026-12-05_idle_2000.csv` is the idle_2000 test on 12-05, not 20:00).
+_NAME_TIME = re.compile(r"^(?:[a-z]+_)?(\d{4}-\d{2}-\d{2})(?:_(\d{4})(?=[_.]|$))?")
 
 
 def _name_time(path: Path) -> tuple[dt.datetime, bool] | None:
-    """The date (and time, when there is one) in a file name: `scan_2026-12-05_0930.json`,
-    `2026-12-05_0930_idle.csv`, `2026-12-05_idle_0930.csv`, `enhanced_2026-12-05_0930.md`. The bool says whether
-    the name had a time. None when the name has no date."""
+    """The date (and time, when it follows the date) in a file name. The bool says whether the name had a time.
+    None when the name has no date."""
     m = _NAME_TIME.match(path.name)
     if not m:
         return None
@@ -281,28 +300,26 @@ def _name_time(path: Path) -> tuple[dt.datetime, bool] | None:
     except ValueError:
         return None
     hhmm = m.group(2)
-    if hhmm is None:
-        rest = _TRAILING_TIME.search(path.stem[m.end() :])
-        hhmm = rest.group(1) if rest else None
     if hhmm is not None and int(hhmm[:2]) < 24 and int(hhmm[2:]) < 60:
         return day.replace(hour=int(hhmm[:2]), minute=int(hhmm[2:])), True
     return day, False
 
 
 def _file_time(path: Path) -> tuple[dt.datetime, str]:
-    """When the file was made, for ordering and showing: the name's date and time, else the file time marked
-    "(file time)". A copied file's file time is the copy's, so the name wins."""
+    """When the file was made, for ordering and showing: the name's date and time, else the file time, marked
+    ", file time". A copied file's file time is the copy's, so the name wins."""
     named = _name_time(path)
     if named is not None:
         when, has_time = named
         return when, when.strftime("%Y-%m-%d %H:%M") if has_time else when.strftime("%Y-%m-%d")
     when = dt.datetime.fromtimestamp(path.stat().st_mtime)
-    return when, when.strftime("%Y-%m-%d %H:%M") + " (file time)"
+    return when, when.strftime("%Y-%m-%d %H:%M") + ", file time"
 
 
 def _newest(folder: Path, pattern: str = "*") -> Path | None:
+    """The newest file: by the name's date and time; names with the same date and no time, by file time."""
     files = [p for p in folder.glob(pattern) if p.is_file()]
-    return max(files, key=lambda p: (_file_time(p)[0], p.name)) if files else None
+    return max(files, key=lambda p: (_file_time(p)[0], p.stat().st_mtime, p.name)) if files else None
 
 
 def _scan_date(scan: Path) -> str:
@@ -344,7 +361,7 @@ class _Run:
         self.rb = rb
         self.home = h
         self.vehicle = vehicle
-        self.vdir = _car_dir(h, vehicle) if vehicle else None
+        self.vdir = _car_dir(h, vehicle, rb.listings) if vehicle else None
         self.done: list[dict[str, Any]] = []
         self.count = 0
         self.scan_status: str | None = None  # this run's scan step: None if it hasn't come up
@@ -465,7 +482,10 @@ class _Run:
         elif step.optional:
             keys.append("Enter to leave it unknown")
         keys.append("q to quit")
-        valid = f"Type {runbooks.CHECK_HELP[step.check]}; {', '.join(keys)}"
+        what = runbooks.CHECK_HELP[step.check]
+        if step.example is not None:
+            what = what.split(", like ")[0] + f", like {step.example}"
+        valid = f"Type {what}; {', '.join(keys)}"
         while True:
             raw = ask(f"Answer ({', '.join(keys)}): ")
             if raw.lower() == "q":
@@ -485,7 +505,8 @@ class _Run:
             if raw == "":
                 say(f"This one needs an answer. {valid}.")
             elif step.check != "url" and runbooks.has_full_vin(raw):
-                say("That looks like a full VIN, which autodiag never keeps. Type only the last 6 characters.")
+                fix = "Type only the last 6 characters." if step.check == "vin-ending" else "Leave the VIN out."
+                say(f"That looks like a full VIN, which autodiag never keeps. {fix}")
             else:
                 say(f"{raw!r} isn't an answer here. {valid}.")
 
@@ -553,8 +574,11 @@ class _Run:
         if not isinstance(name, str):
             return
         try:
-            vdir = _car_dir(self.home, name)
+            vdir = _car_dir(self.home, name, listings=True)  # a `car` step may name a listing
         except UserError as err:
+            if err.error == "car_name_clash" and not failed:
+                say(f"  {err.cause} {err.fix}")
+                raise _Quit from None  # every step after this would split between two folders
             if not failed:
                 say(f"  {err.cause} {err.fix}")
             return
@@ -681,7 +705,7 @@ def build_prompt(run: _Run, ended: str) -> str:
     if run.vdir is not None:
         folder = run.vdir.relative_to(run.home).as_posix()
         where = f"Car: {run.vehicle} ({folder}/ in this data home)"
-        first = f"Read {report.car_file_path(run.vdir).relative_to(run.home).as_posix()} first. "
+        first = _read_first(run)
     else:
         where, first = "Car: none chosen", ""
     answers = [
@@ -707,6 +731,15 @@ def build_prompt(run: _Run, ended: str) -> str:
         "Something not read is unknown, never none. Quote at most the last 6 characters of a VIN.",
     ]
     return runbooks.mask_vins("\n".join(lines) + "\n")
+
+
+def _read_first(run: _Run) -> str:
+    """The file the agent should read first: the car file if there is one, else a listing's scorecard."""
+    assert run.vdir is not None
+    for path in (report.car_file_path(run.vdir), run.vdir / "scorecard.json"):
+        if path.is_file():
+            return f"Read {path.relative_to(run.home).as_posix()} first. "
+    return ""
 
 
 def _answer_text(value: str | list[str] | None) -> str:
@@ -779,7 +812,9 @@ def _hand_off(run: _Run, ended: str, offer: bool) -> tuple[Path, str]:
     say(f"Saved: {path} (paste it into any agent).")
     if not offer:
         return path, "not offered"
-    answer = ask("Open the agent now? [Y/n] ").lower()
+    ok = ("", "y", "yes", "n", "no", "q")
+    keys = "Press Enter or type y to open it, n not to"
+    answer = _until("Open the agent now? [Y/n] ", lambda a: a.lower() in ok, keys).lower()
     if answer not in ("", "y", "yes"):
         return path, "declined"
     argv = agent_argv(prompt, run.home)
@@ -807,7 +842,7 @@ def _flag_vehicle(rb: Runbook, h: Path, flag: str | None) -> str | None:
             f"Run `autodiag go {rb.name}` without --vehicle.",
         )
     if flag:
-        _car_dir(h, flag)
+        _car_dir(h, flag, rb.listings)
     return flag
 
 
@@ -824,7 +859,7 @@ def _run(ns: argparse.Namespace) -> Result:
         if rb.car == "pick":
             vehicle = config.get("defaults.vehicle", ns.vehicle, h)
             if vehicle:
-                _car_dir(h, vehicle)  # the same check as a run: a known, well-formed car name
+                _car_dir(h, vehicle, rb.listings)  # the same check as a run: a known, well-formed car name
         else:
             vehicle = _flag_vehicle(rb, h, ns.vehicle)
         steps = _plan_steps(rb.steps, runbooks.values_of(vehicle, None, None))
@@ -843,7 +878,7 @@ def _run(ns: argparse.Namespace) -> Result:
         if rb is None:
             rb = _pick_runbook()
         say(f"{rb.title}. q quits at any prompt.")
-        vehicle = _pick_vehicle(h, ns.vehicle) if rb.car == "pick" else _flag_vehicle(rb, h, ns.vehicle)
+        vehicle = _pick_vehicle(h, ns.vehicle, rb.listings) if rb.car == "pick" else _flag_vehicle(rb, h, ns.vehicle)
     except _Quit:
         return Result(data=dict.fromkeys(RESULT_KEYS) | {"mode": "quit", "steps": []}, text="Stopped.")
     home.require_home(write=True)

@@ -78,15 +78,15 @@ text = "Open recalls are free to fix at a dealer (needs the internet)."
 command = "nhtsa recalls {make} {model} {year}"
 
 [[steps]]
-kind = "ask"
-key = "odometer"
-text = "Odometer from the dash (miles)"
-check = "int"
-
-[[steps]]
 kind = "when"
 file = "maintenance.json"
 text = "A service schedule is on file: what is due."
+
+  [[steps.steps]]
+  kind = "ask"
+  key = "odometer"
+  text = "Odometer from the dash (miles)"
+  check = "int"
 
   [[steps.steps]]
   kind = "run"

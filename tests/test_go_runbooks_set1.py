@@ -350,8 +350,7 @@ def test_new_car(data_home, capsys, answers, real, launched):
         VIN[-6:],
         "",  # key on
         "n",  # no module read
-        "52000",  # odometer
-        "",  # receipts
+        "",  # receipts (no odometer ask: no maintenance.json on a new car)
         "n",
         "n",
         "n",
@@ -362,6 +361,8 @@ def test_new_car(data_home, capsys, answers, real, launched):
     out = capsys.readouterr().out
     assert code == 0, out
     _no_failures(real)
+    assert "isn't an answer here" not in out  # every scripted answer met the prompt it was meant for
+    assert "Odometer from the dash" not in out
     assert _ran(real) == [
         "car new",
         "probe",
@@ -371,8 +372,6 @@ def test_new_car(data_home, capsys, answers, real, launched):
         "report my-wagon",
     ]  # no maintenance.json yet: maintenance due is left to the agent
     assert 'vehicle = "my-wagon"' in (data_home / "config.toml").read_text()
-    answered = "\n".join(p.read_text() for p in data_home.rglob("runs/answers.toml"))
-    assert "52000" not in answered  # odometer never remembered
     _no_full_vin(data_home)
     assert "my-wagon" in _prompt(data_home, "new-car")
 

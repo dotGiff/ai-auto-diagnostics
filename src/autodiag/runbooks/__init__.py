@@ -2,13 +2,15 @@
 
 A runbook has a `name`, a `title`, a one-line `summary`, an `order` (its place in the picker), a `car` mode and an
 ordered list of `steps`. `car` is `pick` (default: choose an existing car), `new` (a `car` step makes one) or
-`none` (no car until a `car` step, or never).
+`none` (no car until a `car` step, or never). `listings = true` lets the picker and `--vehicle` take a listing
+(a car you are looking at); the default is owned cars only.
 
 Step kinds:
 
 - `run`: an autodiag command line, without the leading `autodiag`. Optional `confirm`: a y/N question first.
-- `ask`: asks the person for `key` (prompt `text`, optional `check`, `default`, `optional`, `remember`). The answer
-  fills `{key}` in later steps.
+- `ask`: asks the person for `key` (prompt `text`, optional `check`, `default`, `optional`, `remember`, and
+  `example`, shown after a wrong answer in place of the check's own). The answer fills `{key}` in later steps.
+  Never remembered: a key that is or starts with odometer, mileage or price, and any `money` answer.
 - `car`: a command that makes or names a car (`car new`, `scorecard init`, or any allowed command such as
   `scorecard status {listing}`); when it succeeds, the answer to `name_key` is the run's car (one you own or a
   listing).
@@ -49,9 +51,16 @@ CHECKS = ("int", "money", "vin-ending", "name", "code", "codes", "url", "year", 
 BUILT_INS = ("vehicle", "newest_scan")
 PLACEHOLDER = re.compile(r"\{([a-z][a-z0-9_]*)\}")
 KEY = re.compile(r"^[a-z][a-z0-9_]*$")
-# Answers never remembered between runs: they change every time and must come from the car or the seller.
-NEVER_REMEMBER_KEYS = frozenset({"odometer", "mileage", "price"})
+# Answers never remembered between runs: they change every time and must come from the car or the seller. A key
+# that is or starts with one of these (`odometer_now`, `price_offer`), and any answer with one of these checks.
+NEVER_REMEMBER_KEYS = ("odometer", "mileage", "price")
 NEVER_REMEMBER_CHECKS = frozenset({"money"})
+
+
+def never_remember(key: str, check: str) -> bool:
+    """True for an answer that must be asked fresh every run."""
+    return key.startswith(NEVER_REMEMBER_KEYS) or check in NEVER_REMEMBER_CHECKS
+
 
 # Commands that only read: from the car (through the read-only guard) or from saved files. Some save their own new
 # file (a scan, a log, the car file), never changing one. For a command with an action word, the actions allowed
@@ -125,6 +134,7 @@ class Step:
     default: str | None = None
     optional: bool = False
     remember: bool = True
+    example: str | None = None
     name_key: str | None = None
     confirm: str | None = None
     task: str | None = None
@@ -184,6 +194,7 @@ class Runbook:
     steps: tuple[Step, ...]
     order: int = 0
     car: str = "pick"
+    listings: bool = False
 
 
 def names() -> list[str]:
@@ -232,12 +243,17 @@ def parse(text: str, name: str) -> Runbook:
     car = data.get("car", "pick")
     if car not in CAR_MODES:
         raise _bad(name, f"`car` must be one of {', '.join(CAR_MODES)}")
+    listings = data.get("listings", False)
+    if not isinstance(listings, bool):
+        raise _bad(name, "`listings` must be true or false")
     steps = _steps(data.get("steps"), name, top=True)
     agents = [i for i, s in enumerate(steps) if s.kind == "agent"]
     if agents != [len(steps) - 1]:
         raise _bad(name, "it needs exactly one `agent` step, and it must be the last")
     _check_keys(steps, name, car)
-    return Runbook(name=name, title=data["title"], summary=data["summary"], steps=steps, order=order, car=car)
+    return Runbook(
+        name=name, title=data["title"], summary=data["summary"], steps=steps, order=order, car=car, listings=listings
+    )
 
 
 def walk(steps: tuple[Step, ...]) -> Iterator[Step]:
@@ -365,15 +381,26 @@ def _ask(raw: dict[str, Any], name: str, text: str) -> Step:
             raise _bad(name, f"the ask {key!r}: `default` must be a string")
         if validate(check, default) is None:
             raise _bad(name, f"the ask {key!r}: `default` {default!r} doesn't pass its own check")
-    remember = raw.get("remember", True) and key not in NEVER_REMEMBER_KEYS and check not in NEVER_REMEMBER_CHECKS
+    example = raw.get("example")
+    if example is not None and (not isinstance(example, str) or validate(check, example) is None):
+        raise _bad(name, f"the ask {key!r}: `example` must be a string that passes its own check")
+    remember = raw.get("remember", True) and not never_remember(key, check)
     return Step(
-        "ask", text, key=key, check=check, default=default, optional=raw.get("optional", False), remember=remember
+        "ask",
+        text,
+        key=key,
+        check=check,
+        default=default,
+        optional=raw.get("optional", False),
+        remember=remember,
+        example=example,
     )
 
 
 # ---- answer checks ----
 
-_VIN_RUN = re.compile(r"(?<![A-Za-z0-9])[A-HJ-NPR-Za-hj-npr-z0-9]{17}(?![A-Za-z0-9])")
+# 17 or more VIN characters in a row, anywhere (inside a URL, after a letter): a VIN may hide in a longer run.
+_VIN_RUN = re.compile(r"[A-HJ-NPR-Za-hj-npr-z0-9]{17,}")
 _DTC = re.compile(r"^[PCBU][0-3][0-9A-F]{3}$")
 _VIN_ENDING = re.compile(r"^[A-HJ-NPR-Z0-9]{6}$")
 _NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -393,12 +420,12 @@ CHECK_HELP = {
 
 
 def has_full_vin(text: str) -> bool:
-    """True if `text` holds 17 characters in a row that could be a VIN."""
+    """True if `text` holds 17 or more characters in a row that could hold a VIN, check digit right or not."""
     return bool(_VIN_RUN.search(text))
 
 
 def mask_vins(text: str) -> str:
-    """`text` with every 17-character VIN-like run cut to its last 6 characters."""
+    """`text` with every run of 17 or more VIN characters cut to its last 6."""
     return _VIN_RUN.sub(lambda m: "VIN ending " + m.group(0)[-6:].upper(), text)
 
 

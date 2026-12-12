@@ -44,8 +44,9 @@ make = "Example"
 vin_ending = "A1B2C3"
 ```
 
-Never kept: the odometer, a mileage, a price or any money answer (always asked fresh), an ask with
-`remember = false`, and any answer holding a full VIN (only the last 6 characters are ever asked for). A car not
+Never kept: any ask whose key is or starts with `odometer`, `mileage` or `price` (`odometer_now` too), any money
+answer (always asked fresh), an ask with `remember = false`, and any answer holding 17 or more VIN characters in a
+row, even inside a URL (only the last 6 characters are ever asked for). A car not
 made yet has no answers file; a runbook with no car keeps its answers in the data home's `runs/`. Edit or delete it
 freely.
 

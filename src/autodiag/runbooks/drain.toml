@@ -55,6 +55,7 @@ kind = "ask"
 key = "draw_ma"
 text = "The settled reading in milliamps (0.05 A on the meter is 50 mA). Press Enter to skip"
 check = "int"
+example = "35"
 optional = true
 remember = false
 

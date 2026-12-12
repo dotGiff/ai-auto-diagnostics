@@ -12,7 +12,7 @@ import pytest
 from autodiag import runbooks
 from autodiag.cli import main
 from autodiag.commands import go
-from autodiag.contract import ExitCode, GuardRefusal
+from autodiag.contract import DataError, ExitCode, GuardRefusal
 from autodiag.skill_files import skills_dir
 from fake_adapter import REPLIES as FAKE_REPLIES
 from fake_adapter import install as install_fake_adapter
@@ -516,8 +516,9 @@ def test_run_command_waits_for_the_child_after_ctrl_c(data_home, monkeypatch):
 def book(monkeypatch):
     """Serve a runbook written in the test as `t` (`autodiag go t`)."""
 
-    def serve(body: str, car: str = "pick") -> runbooks.Runbook:
-        text = f'name = "t"\ntitle = "T"\nsummary = "S"\norder = 1\ncar = "{car}"\n{body}\n[[steps]]\nkind = "agent"\n'
+    def serve(body: str, car: str = "pick", listings: bool = False) -> runbooks.Runbook:
+        head = f'name = "t"\ntitle = "T"\nsummary = "S"\norder = 1\ncar = "{car}"\nlistings = {str(listings).lower()}\n'
+        text = f'{head}{body}\n[[steps]]\nkind = "agent"\n'
         rb = runbooks.parse(text, "t")
         real = runbooks.load
         monkeypatch.setattr(runbooks, "load", lambda name: rb if name == "t" else real(name))
@@ -879,9 +880,31 @@ def test_file_name_times_beat_file_times(tmp_path):
     _os.utime(nameless, (1_700_000_000, 1_700_000_000))  # 2023: older than the named files
     _os.utime(trailing, (2_000_000_000, 2_000_000_000))  # copied later: the file time is newest
     assert go._file_time(old)[1] == "2026-12-05 14:30"
-    assert go._file_time(trailing)[1] == "2026-12-04 09:15"
-    assert go._file_time(logs / "notes.txt")[1].endswith("(file time)")
+    assert go._file_time(trailing)[1] == "2026-12-04"  # digits after the test name are the test's, not a time
+    when = go._file_time(logs / "notes.txt")[1]
+    assert when.endswith(", file time") and "(" not in when
     assert go._newest(logs) == old  # by the name's time, not the copy's file time
+
+
+def test_date_only_names_never_read_a_test_number_as_a_time(tmp_path):
+    import os as _os
+
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    idle = logs / "2026-12-05_idle_2000.csv"  # the idle_2000 test, not 20:00
+    cruise = logs / "2026-12-05_cruise.csv"
+    for p in (idle, cruise):
+        p.write_text("x")
+    assert go._file_time(idle)[1] == "2026-12-05"
+    _os.utime(idle, (1_700_000_000, 1_700_000_000))
+    _os.utime(cruise, (1_700_000_100, 1_700_000_100))
+    assert go._newest(logs) == cruise  # same date, no time in either name: the file time decides
+    _os.utime(idle, (1_700_000_200, 1_700_000_200))
+    assert go._newest(logs) == idle
+    timed = logs / "2026-12-05_0700_lean.csv"
+    timed.write_text("x")
+    _os.utime(timed, (1_600_000_000, 1_600_000_000))
+    assert go._newest(logs) == timed  # a time in the name beats a date alone on the same day
 
 
 def test_newest_scan_by_name_and_enhanced_listed_separately(fusion, capsys, answers, ran, launched):
@@ -899,3 +922,156 @@ def test_newest_scan_by_name_and_enhanced_listed_separately(fusion, capsys, answ
     assert "Newest scan in scans/: scan_2026-12-01_1714.json (2026-12-01 17:14)" in out
     assert "Newer module report in scans/: enhanced_2026-12-05_0800.md (2026-12-05 08:00)" in out
     assert "Newest in logs/: 2026-12-01_test_drive.csv (2026-12-01)" in out
+
+
+# ---- QA round on slice-20 ----
+
+
+@pytest.mark.parametrize(
+    "key, check, kept",
+    [
+        ("odometer_now", "int", False),
+        ("mileage_at_sale", "int", False),
+        ("price_offer", "text", False),
+        ("parts", "money", False),
+        ("odometers", "int", False),  # starts with odometer
+        ("trim", "text", True),
+        ("last_odometer", "int", True),  # only a key that starts with one of them
+    ],
+)
+def test_never_remember_keys_by_prefix_and_money(key, check, kept):
+    step = runbooks._ask({"key": key, "check": check}, "t", "Q?")
+    assert step.remember is kept
+    assert runbooks._ask({"key": key, "check": check, "remember": False}, "t", "Q?").remember is False
+
+
+def test_odometer_now_is_not_remembered(fusion, capsys, answers, ran, launched, book):
+    book(_ask("odometer_now", "int") + _ask("trim") + _run_step("report {vehicle}"))
+    answers("84500", "Base", "n")
+    _go(capsys, "t", "--vehicle", "fusion")
+    saved = (fusion / "runs" / "answers.toml").read_text().split("[answers]")[1]
+    assert "odometer_now" not in saved and "84500" not in saved
+    assert 'trim = "Base"' in saved
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "https://example.test/car?vin=x" + VIN,
+        "seen at lot " + VIN + "z",
+        "a" + VIN,
+        VIN.lower(),
+    ],
+)
+def test_a_vin_inside_a_longer_run_is_found_and_masked(text):
+    assert runbooks.has_full_vin(text)
+    masked = runbooks.mask_vins(text)
+    assert VIN not in masked.upper()
+
+
+def test_a_url_with_a_vin_is_masked_in_the_prompt_and_never_remembered(data_home, capsys, answers, ran, launched, book):
+    book(_ask("url", "url") + _run_step("brief list"), car="none")
+    url = "https://example.test/listing?vin=x" + VIN
+    answers(url, "n")
+    code, _ = _go(capsys, "t")
+    assert code == 0
+    prompt = _t_prompt(data_home)
+    assert VIN not in prompt and "VIN ending" in prompt
+    saved = data_home / "runs" / "answers.toml"
+    assert not saved.exists() or VIN not in saved.read_text()
+
+
+def test_agent_offer_wrong_answer_names_y_n_and_enter(fusion, capsys, answers, ran, launched, book):
+    book(_run_step("report {vehicle}"))
+    answers("x", "n")
+    code, out = _go(capsys, "t", "--vehicle", "fusion")
+    assert code == 0 and launched == []
+    assert "'x' isn't an answer here. Press Enter or type y to open it, n not to." in out
+
+
+@pytest.mark.parametrize(
+    "check, fix",
+    [("text", "Leave the VIN out."), ("vin-ending", "Type only the last 6 characters.")],
+)
+def test_full_vin_refusal_says_what_to_do_for_the_check(fusion, capsys, answers, ran, launched, book, check, fix):
+    book(_ask("thing", check) + _run_step("report {vehicle}"))
+    answers(VIN, "q")
+    _, out = _go(capsys, "t", "--vehicle", "fusion")
+    assert f"That looks like a full VIN, which autodiag never keeps. {fix}" in out
+
+
+def test_ask_example_replaces_the_checks_own(fusion, capsys, answers, ran, launched, book):
+    book(_ask("draw_ma", "int", example="35") + _run_step("report {vehicle}"))
+    answers("lots", "q")
+    _, out = _go(capsys, "t", "--vehicle", "fusion")
+    assert "Type a whole number, like 35;" in out and "84500" not in out
+
+
+def test_ask_example_must_pass_its_check():
+    with pytest.raises(DataError):
+        runbooks._ask({"key": "n", "check": "int", "example": "abc"}, "t", "Q?")
+
+
+@pytest.fixture
+def lot_car(data_home) -> Path:
+    d = data_home / "listings" / "lot-car"
+    shutil.copytree(FIXTURES / "compare" / "2011-toyota-corolla", d)
+    return d
+
+
+def test_owned_car_runbooks_never_list_or_take_a_listing(fusion, lot_car, capsys, answers, ran, launched, book):
+    book(_run_step("report {vehicle}"))
+    answers("q")
+    _, out = _go(capsys, "t")
+    assert "1. fusion" in out and "lot-car" not in out
+    assert main(["go", "t", "--vehicle", "lot-car"]) == ExitCode.DATA
+    err = capsys.readouterr().err
+    assert "is a listing" in err and "autodiag go buy" in err
+    assert main(["go", "t", "--vehicle", "lot-car", "--plan"]) == ExitCode.DATA
+
+
+def test_listings_runbook_lists_and_takes_a_listing(fusion, lot_car, capsys, answers, ran, launched, book):
+    book(_run_step("scorecard status {vehicle}"), listings=True)
+    answers("2", "n")
+    code, out = _go(capsys, "t")
+    assert code == 0
+    assert "2. lot-car (listing)" in out
+    assert ran == [["scorecard", "status", "lot-car"]]
+
+
+def test_packaged_runbooks_take_owned_cars_only():
+    assert [rb.name for rb in runbooks.all_runbooks() if rb.listings] == []
+
+
+def test_car_step_refuses_a_listing_named_like_an_owned_car(fusion, data_home, capsys, answers, ran, launched, book):
+    shutil.copytree(FIXTURES / "compare" / "2011-toyota-corolla", data_home / "listings" / "fusion")
+    car = '[[steps]]\nkind = "car"\ncommand = "scorecard status {listing}"\nname_key = "listing"\n'
+    book(_ask("listing", "name") + car + _run_step("scan --vehicle {vehicle}"), car="none")
+    answers("fusion", "n")
+    code, out = _go(capsys, "t")
+    assert code == 0
+    assert "is both a car you own" in out and "fusion-listing" in out
+    assert ran == [["scorecard", "status", "fusion"]]  # nothing after: the scan would land in the owned car's folder
+    assert "stopped early" in _t_prompt(data_home)
+
+
+def test_scorecard_init_refuses_an_owned_cars_name(fusion, capsys):
+    code = main(["scorecard", "init", "fusion", "--year", "2015", "--make", "Ford", "--model", "Fusion", "--json"])
+    assert code == ExitCode.USAGE
+    out = json.loads(capsys.readouterr().out)
+    assert out["error"] == "name_taken" and "fusion-listing" in out["fix"]
+    assert not (fusion.parent.parent / "listings" / "fusion").exists()
+
+
+def test_prompt_points_at_the_scorecard_when_there_is_no_car_file(lot_car, data_home):
+    run = go._Run(runbooks.load("buy"), data_home, None)
+    run.vehicle, run.vdir = "lot-car", lot_car
+    prompt = go.build_prompt(run, "finished")
+    assert "Read listings/lot-car/scorecard.json first." in prompt
+    assert "car-file.md" not in prompt
+
+
+def test_prompt_points_at_the_car_file_when_there_is_one(fusion, data_home, capsys):
+    assert main(["report", "fusion"]) == 0
+    run = go._Run(runbooks.load("continue"), data_home, "fusion")
+    assert "Read vehicles/fusion/reports/car-file.md first." in go.build_prompt(run, "finished")

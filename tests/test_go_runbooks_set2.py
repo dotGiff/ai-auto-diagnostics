@@ -213,9 +213,8 @@ def test_after_repair_end_to_end(fusion, capsys, answers, in_process, launched):
     prompt = _prompt(fusion, "after-repair")
     _no_vin(prompt)
     assert "Explain the fix-check verdict" in prompt
-    remembered = fusion / "runs" / "answers.toml"
-    if remembered.exists():
-        assert "123456" not in remembered.read_text()  # odometer is never remembered
+    # every ask here is fresh each run (codes, work), an odometer or money: nothing is remembered
+    assert not (fusion / "runs" / "answers.toml").exists()
 
 
 def test_after_repair_no_to_saving_skips_the_apply(fusion, capsys, answers, in_process, launched):
@@ -264,10 +263,14 @@ def test_compare_offer_skipped_when_left_blank(data_home, capsys, answers, in_pr
 
 
 def test_shop_end_to_end(fusion, capsys, answers, in_process, launched):
-    answers("", "", "rough idle when cold", "", "n")  # key on, reminder, symptom, tell the shop, no agent
+    # key on, reminder, a symptom with a VIN in it (refused), the symptom, tell the shop, a wrong answer, no agent
+    answers("", "", "it is " + VIN, "rough idle when cold", "", "x", "n")
     code = main(["go", "shop", "--vehicle", "fusion"])
     out = capsys.readouterr().out
     assert code == 0, out
+    assert "That looks like a full VIN, which autodiag never keeps. Leave the VIN out." in out
+    assert "'x' isn't an answer here. Press Enter or type y to open it, n not to." in out
+    assert launched == []
     assert [c for _, c in in_process if c != 0] == []
     assert [a[0] for a, _ in in_process] == ["scan", "triage", "report"]
     assert out.index("details to remove") < out.index("Edit what you send")
@@ -290,6 +293,7 @@ def test_drain_end_to_end(fusion, capsys, answers, in_process, launched):
         "",  # safety
         "",  # in series
         "",  # modules asleep
+        "lots",  # a wrong answer: the example is in milliamps
         "140",  # reading in mA
         "",  # pull fuses
         "interior lights",  # the circuit
@@ -307,6 +311,7 @@ def test_drain_end_to_end(fusion, capsys, answers, in_process, launched):
     ]
     assert [c for _, c in in_process if c != 0] == []
     assert "never open a door, turn the key or crank while the meter is on 10 A" in out
+    assert "Type a whole number, like 35;" in out and "84500" not in out
     prompt = _prompt(fusion, "drain")
     assert "140" in prompt and "interior lights" in prompt
     _no_vin(prompt)
@@ -337,3 +342,17 @@ def _spy(calls):
         return real(h, name, listings=listings)
 
     return resolve
+
+
+def test_buy_part_b_refuses_a_listing_named_like_an_owned_car(fusion, data_home, capsys, answers, in_process, launched):
+    """vehicles/fusion and listings/fusion both exist: scorecard commands would use the listing and scan the owned
+    car, so the run stops before any step could split between the two folders."""
+    shutil.copytree(FIXTURES / "compare" / "2011-toyota-corolla", data_home / "listings" / "fusion")
+    scans_before = sorted((fusion / "scans").iterdir())
+    answers("2", "fusion")  # part B, the listing's name
+    code = main(["go", "buy"])
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert "is both a car you own" in out and "fusion-listing" in out
+    assert [a[:2] for a, _ in in_process] == [["scorecard", "status"]]
+    assert sorted((fusion / "scans").iterdir()) == scans_before
