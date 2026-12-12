@@ -13,6 +13,8 @@ skill runs the commands and asks for each physical step. Read-only throughout: n
 
 ## 1. A used car: is it worth a test drive, then the test drive
 
+Run it: `autodiag go buy`
+
 ### A. Worth a visit? (at home, no car needed)
 1. **Agent:** "Here's a listing: <URL or pasted text>" (skill `car-intake`). It makes the car, checks recalls and
    model problems, fills market value and drafts the seller message. By hand:
@@ -56,6 +58,8 @@ Never: clear codes on their car, scan modules, or leave the laptop running while
 
 ## 2. Continue last night's tests on your car, this morning
 
+Run it: `autodiag go continue`
+
 Overnight is useful: a cold engine and an evap soak are exactly what a few tests want.
 
 **Guided:** `autodiag go continue` runs this runbook for you: it asks which car, runs each command, pauses for the
@@ -88,6 +92,8 @@ car file points to).
 ---
 
 ## 3. Show a friend the tool on his car
+
+Run it: `autodiag go friend`
 
 Do this with his say-so, and tell him what gets saved on your laptop: a folder with year, make, model and the
 last 6 VIN characters only. Nothing leaves your machine except an optional VIN lookup to NHTSA.
@@ -127,6 +133,8 @@ last 6 VIN characters only. Nothing leaves your machine except an optional VIN l
 
 ## 4. A car you just bought: the first day
 
+Run it: `autodiag go new-car`
+
 Goal: a baseline you can compare against for years.
 1. `autodiag car new <name> --year Y --make M --model N --vin-ending XXXXXX --set-default`
 2. Adapter in, key ON, engine off: `autodiag probe`, then `autodiag scan` (add `--modules` once the adapter is
@@ -144,6 +152,8 @@ Goal: a baseline you can compare against for years.
 
 ## 5. The check engine light came on
 
+Run it: `autodiag go light`
+
 1. Do not clear it. Key ON, engine off: `autodiag scan`. Note whether the light is steady or flashing: flashing
    means a misfire that can damage the catalyst, so drive gently or not at all.
 2. `autodiag triage`: each code, the usual causes, the first test, and the safety stops. Start at the lowest rank.
@@ -157,6 +167,8 @@ Goal: a baseline you can compare against for years.
 **Agent:** "My check engine light is on" (skill `check-engine`; it picks the next test and asks for each step).
 
 ## 6. After a repair: did it work?
+
+Run it: `autodiag go after-repair`
 
 1. Before the work (or right after, with the old codes still known):
    `autodiag fix-check start <CODE...> --odometer <miles> --work "<what was done>" --parts-cost <amount>`. It
@@ -173,6 +185,8 @@ Goal: a baseline you can compare against for years.
 
 ## 7. Compare two or three used cars
 
+Run it: `autodiag go compare`
+
 1. Each car goes through runbook 1 part A, with its own name.
 2. `autodiag scorecard grade <name>` for each, so the repair estimates are in.
 3. `autodiag compare <name> <name> [<name>]`: ranks by true cost (price plus the shop repairs found).
@@ -183,6 +197,8 @@ Goal: a baseline you can compare against for years.
 **Agent:** "Compare <name> and <name>" (skill `car-grade`).
 
 ## 8. Preparing to sell
+
+Run it: `autodiag go sell`
 
 1. `autodiag scan` (key ON, engine off) and `autodiag clear-check --for buyer`. Buyers run the same check: a
    recent clear with unready monitors looks like hiding something. If you fix something, drive until the
@@ -195,6 +211,8 @@ Goal: a baseline you can compare against for years.
 
 ## 9. Bring a car to a shop
 
+Run it: `autodiag go shop`
+
 1. `autodiag scan` and `autodiag triage` so you arrive knowing what the car reported.
 2. `autodiag report`. Use the car file's open codes and repair items; the scan history shows what the tests
    already ruled out, so the shop does not start from nothing.
@@ -202,6 +220,8 @@ Goal: a baseline you can compare against for years.
 4. After the work, runbook 6.
 
 ## 10. Battery drains overnight
+
+Run it: `autodiag go drain`
 
 Needs a digital multimeter with a 10 A range and a wrench for the negative clamp. `autodiag brief charging-drain`
 lists the rest and the timing (about 1 hour, because modules take 20 to 60 minutes to sleep).

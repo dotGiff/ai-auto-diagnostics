@@ -1,0 +1,98 @@
+# Runbook 6 in docs/runbooks.md. `autodiag go after-repair` runs it. Step kinds: see autodiag/runbooks/__init__.py.
+name = "after-repair"
+title = "After a repair: did it work?"
+summary = "Record the repair and the drive that proves it, then scan and judge each code: held, didn't hold, or waiting."
+order = 6
+car = "pick"
+
+[[steps]]
+kind = "choose"
+text = "Record a repair now? Pick none if you recorded it on an earlier run and have driven since."
+
+  [[steps.options]]
+  label = "Record the repair (before the work, or right after it with the old codes still known)"
+
+    [[steps.options.steps]]
+    kind = "ask"
+    key = "codes"
+    text = "The codes the repair was for, like P0455 (a space between codes)"
+    check = "codes"
+    remember = false
+
+    [[steps.options.steps]]
+    kind = "ask"
+    key = "odometer"
+    text = "Odometer from the dash (miles)"
+    check = "int"
+
+    [[steps.options.steps]]
+    kind = "ask"
+    key = "work"
+    text = "What was done, in a few words (like: replaced the gas cap)"
+    check = "text"
+    remember = false
+
+    [[steps.options.steps]]
+    kind = "ask"
+    key = "parts_cost"
+    text = "Parts cost in dollars (0 if none)"
+    check = "money"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "Record the repair. The newest scan is the baseline."
+    command = "fix-check start {codes} --odometer {odometer} --work {work} --parts-cost {parts_cost} --vehicle {vehicle}"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "Which readiness monitor proves each code, and the drive that runs it."
+    command = "fix-check recipe {codes}"
+
+    [[steps.options.steps]]
+    kind = "pause"
+    text = "Clearing the codes is your call. This runbook never clears them. If you want them cleared, do it yourself in a guarded session (`autodiag clear --vehicle {vehicle}`), then `autodiag fix-check cleared --vehicle {vehicle}`. Press Enter."
+
+[[steps]]
+kind = "pause"
+text = "Drive the recipe over the next few days. Not driven yet? Press q to stop here; the repair is saved. Run `autodiag go after-repair` again after the drives and pick none at the first question. Driven: press Enter."
+
+[[steps]]
+kind = "pause"
+text = "Key ON, engine off. Do not start the engine. Press Enter when the key is on."
+
+[[steps]]
+kind = "run"
+text = "Scan after the drives: monitors, pending and permanent codes."
+command = "scan --vehicle {vehicle}"
+
+[[steps]]
+kind = "run"
+text = "Per code: held, didn't hold, or still waiting on a monitor (and what is missing)."
+command = "fix-check status --vehicle {vehicle}"
+
+[[steps]]
+kind = "ask"
+key = "odometer_now"
+text = "Odometer from the dash now (miles), to save the verdict. Press Enter to skip saving"
+check = "int"
+optional = true
+
+[[steps]]
+kind = "run"
+text = "Save the verdict to the repair log and the car file."
+command = "fix-check status --apply --odometer {odometer_now} --vehicle {vehicle}"
+confirm = "Save this verdict to the repair log and the car file?"
+
+[[steps]]
+kind = "pause"
+text = "Check the permanent codes in the scan above. They clear only when the car itself passes its monitors, so no scan can fake it. Press Enter."
+
+[[steps]]
+kind = "run"
+text = "Rewrite the car file."
+command = "report {vehicle}"
+
+[[steps]]
+kind = "agent"
+text = "Hand off to an agent with the verdict from this run."
+task = "Explain the fix-check verdict for each code in plain words. For a code still waiting, name the drive from the recipe that runs its monitor. For one that didn't hold, name the next test. Never clear codes; that stays the owner's call."

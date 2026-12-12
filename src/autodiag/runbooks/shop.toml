@@ -1,0 +1,51 @@
+# Runbook 9 in docs/runbooks.md. `autodiag go shop` runs it. Step kinds: see autodiag/runbooks/__init__.py.
+name = "shop"
+title = "Bring a car to a shop"
+summary = "Scan, triage and the car file, so you arrive knowing what the car reported and what tests ruled out."
+order = 9
+car = "pick"
+
+[[steps]]
+kind = "pause"
+text = "Key ON, engine off. Do not start the engine. Press Enter when the key is on."
+
+[[steps]]
+kind = "run"
+text = "Scan: codes, monitors, freeze frame."
+command = "scan --vehicle {vehicle}"
+
+[[steps]]
+kind = "run"
+text = "The codes in order, with the usual causes and first tests."
+command = "triage {newest_scan}"
+
+[[steps]]
+kind = "run"
+text = "Rewrite the car file: open codes, repair items, and what the scan history already ruled out."
+command = "report {vehicle}"
+
+[[steps]]
+kind = "pause"
+text = "Before you share the car file: it may hold details to remove first (full VIN, plate, names, an address). Edit what you send, not the file. Press Enter."
+
+[[steps]]
+kind = "show"
+text = "The car file's status line and open items."
+show = "car-file"
+
+[[steps]]
+kind = "ask"
+key = "symptom"
+text = "The symptom in your words: when it happens (cold, hot, under load, at speed). Press Enter to skip"
+check = "text"
+optional = true
+remember = false
+
+[[steps]]
+kind = "pause"
+text = "Tell the shop what you did not clear, and the symptom in your words. After the work, run `autodiag go after-repair`. Press Enter."
+
+[[steps]]
+kind = "agent"
+text = "Hand off to an agent with what this run saw."
+task = "Write a one-page note for the shop from the car file and this run: the codes, what the tests already ruled out, the symptom in the owner's words, and that nothing was cleared. Leave out the full VIN, plate, names and address."

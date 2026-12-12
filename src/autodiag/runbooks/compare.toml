@@ -1,0 +1,139 @@
+# Runbook 7 in docs/runbooks.md. `autodiag go compare` runs it. Step kinds: see autodiag/runbooks/__init__.py.
+name = "compare"
+title = "Compare two or three used cars"
+summary = "Grade each car, rank them by true cost (price plus the shop repairs found), try an offer, then an agent."
+order = 7
+car = "none"
+
+[[steps]]
+kind = "pause"
+text = "Each car needs its own scorecard first: runbook 1 part A (`autodiag go buy`), with its own name. Press Enter when they have one."
+
+[[steps]]
+kind = "choose"
+text = "How many cars?"
+
+  [[steps.options]]
+  label = "Two cars"
+
+    [[steps.options.steps]]
+    kind = "ask"
+    key = "car1"
+    text = "The first car's name"
+    check = "name"
+    remember = false
+
+    [[steps.options.steps]]
+    kind = "ask"
+    key = "car2"
+    text = "The second car's name"
+    check = "name"
+    remember = false
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "Grade the first car, so its repair estimates are in."
+    command = "scorecard grade {car1}"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "Grade the second car."
+    command = "scorecard grade {car2}"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "Rank them by true cost at the asking price."
+    command = "compare {car1} {car2}"
+
+    [[steps.options.steps]]
+    kind = "ask"
+    key = "offer_car"
+    text = "Try an offer: which car? Press Enter to skip"
+    check = "name"
+    optional = true
+    remember = false
+
+    [[steps.options.steps]]
+    kind = "ask"
+    key = "offer_price"
+    text = "Your offer for that car, in dollars. Press Enter to skip"
+    check = "money"
+    optional = true
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "The ranking at your offer."
+    command = "compare {car1} {car2} --offer {offer_car}={offer_price}"
+
+  [[steps.options]]
+  label = "Three cars"
+
+    [[steps.options.steps]]
+    kind = "ask"
+    key = "car1"
+    text = "The first car's name"
+    check = "name"
+    remember = false
+
+    [[steps.options.steps]]
+    kind = "ask"
+    key = "car2"
+    text = "The second car's name"
+    check = "name"
+    remember = false
+
+    [[steps.options.steps]]
+    kind = "ask"
+    key = "car3"
+    text = "The third car's name"
+    check = "name"
+    remember = false
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "Grade the first car, so its repair estimates are in."
+    command = "scorecard grade {car1}"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "Grade the second car."
+    command = "scorecard grade {car2}"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "Grade the third car."
+    command = "scorecard grade {car3}"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "Rank them by true cost at the asking price."
+    command = "compare {car1} {car2} {car3}"
+
+    [[steps.options.steps]]
+    kind = "ask"
+    key = "offer_car"
+    text = "Try an offer: which car? Press Enter to skip"
+    check = "name"
+    optional = true
+    remember = false
+
+    [[steps.options.steps]]
+    kind = "ask"
+    key = "offer_price"
+    text = "Your offer for that car, in dollars. Press Enter to skip"
+    check = "money"
+    optional = true
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "The ranking at your offer."
+    command = "compare {car1} {car2} {car3} --offer {offer_car}={offer_price}"
+
+[[steps]]
+kind = "pause"
+text = "Drive the best one or two only. A car that ranks first only because of an unknown still needs its test drive. Press Enter."
+
+[[steps]]
+kind = "agent"
+text = "Hand off to an agent with the ranking from this run."
+task = "Read the ranking from this run. Say which one or two cars to test drive, and point out any car that ranks high only because something is still unknown. Help plan the offer talk from the repair estimates."
