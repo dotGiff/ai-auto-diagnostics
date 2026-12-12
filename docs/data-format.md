@@ -25,6 +25,7 @@ like. It never goes inside a code checkout, and `autodiag init` refuses a folder
       scans/  logs/  reports/  docs/  photos/
       repair-log.csv  maintenance.json  parts.json  fixes.json  scorecard.json  history.csv
       reports/car-file.md
+      runs/            agent prompts saved by `autodiag go` (<date>-<runbook>-prompt.md)
   listings/            cars being considered for purchase
     <name>/            one folder per car, created by `autodiag scorecard init <name>`
       scorecard.json
@@ -154,7 +155,15 @@ enabled = true                 # speak cues out loud; env AUTODIAG_VOICE (1/0, o
 
 [adapter]
 port = "auto"                  # serial port, or auto to search; env AUTODIAG_PORT
+
+[agent]
+command = "claude"             # the agent `autodiag go` offers to open at the end; env AUTODIAG_AGENT
+args = "--plugin-dir {plugin_dir} {prompt}"  # its arguments; env AUTODIAG_AGENT_ARGS
 ```
+
+`autodiag go` fills `{plugin_dir}` (the folder that holds `skills/`) and `{prompt}` (the saved prompt's text) into
+`args` and starts the agent in the data home. For another agent, set both, for example `command = "my-agent"` and
+`args = "{prompt}"`.
 
 Precedence, first found wins: the command's flag, the `AUTODIAG_*` env var, `config.toml`, the built-in default.
 Every key is optional. Keys autodiag does not know are ignored, so a config written for a newer build still loads.

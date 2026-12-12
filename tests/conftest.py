@@ -13,7 +13,7 @@ def temp_home(tmp_path_factory, monkeypatch) -> Path:
     """Every test gets its own data home path (not created), so no test can touch the real ~/autodiag."""
     path = tmp_path_factory.mktemp("home") / "autodiag"
     monkeypatch.setenv("AUTODIAG_HOME", str(path))
-    for var in ("AUTODIAG_VEHICLE", "AUTODIAG_VOICE", "AUTODIAG_PORT"):
+    for var in ("AUTODIAG_VEHICLE", "AUTODIAG_VOICE", "AUTODIAG_PORT", "AUTODIAG_AGENT", "AUTODIAG_AGENT_ARGS"):
         monkeypatch.delenv(var, raising=False)
     return path
 

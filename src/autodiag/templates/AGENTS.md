@@ -12,6 +12,9 @@ writes it. Code lives elsewhere; nothing here is code.
 - Personal data stays here. When you quote a VIN, show only its last 6 characters. Never copy location, names or
   contact details out of this folder.
 - Never delete or overwrite files here. autodiag writes new timestamped files; keep it that way.
+- `autodiag go` is a guided runbook for a person at a terminal. Agents never run it: call the plain commands
+  instead (`autodiag go <runbook> --plan --json` lists a runbook's steps). A prompt `go` saved for you is in the
+  vehicle folder's `runs/`.
 - Unknown is never "none". A code, module or test that wasn't read is "not read" or "not run yet", never clean.
 
 ## Skills
@@ -28,6 +31,7 @@ Each command's arguments come from `autodiag <command> --help`, never from a ski
   - `scans/`, `logs/`, `reports/`, `docs/`, `photos/`: captures and write-ups, newest by file name.
   - `repair-log.csv`, `maintenance.json`, `parts.json`, `fixes.json`, `scorecard.json`, `history.csv`.
   - `reports/car-file.md`: the car's current state, rewritten by `autodiag report`.
+  - `runs/`: prompts `autodiag go` saved for an agent, one per run.
 - `listings/`: cars being considered for purchase.
 
 The full file contract is `docs/data-format.md` in the ai-auto-diagnostics project.
