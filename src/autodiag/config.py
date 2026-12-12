@@ -52,6 +52,15 @@ SETTINGS: dict[str, Setting] = {
         Setting("defaults.vehicle", "AUTODIAG_VEHICLE", str, None, _parse_str, "vehicle used when a command gets none"),
         Setting("voice.enabled", "AUTODIAG_VOICE", bool, True, _parse_bool, "speak cues out loud"),
         Setting("adapter.port", "AUTODIAG_PORT", str, "auto", _parse_str, "serial port, or `auto` to search"),
+        Setting("agent.command", "AUTODIAG_AGENT", str, "claude", _parse_str, "agent `autodiag go` opens at the end"),
+        Setting(
+            "agent.args",
+            "AUTODIAG_AGENT_ARGS",
+            str,
+            "--plugin-dir {plugin_dir} {prompt}",
+            _parse_str,
+            "arguments for that agent; {plugin_dir} and {prompt} are filled in",
+        ),
     )
 }
 

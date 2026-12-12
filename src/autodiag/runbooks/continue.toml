@@ -1,0 +1,115 @@
+# Runbook 2 in docs/runbooks.md. `autodiag go continue` runs it. Step kinds: see autodiag/runbooks/__init__.py.
+name = "continue"
+title = "Continue last night's tests on your car, this morning"
+summary = "Where you left off, the morning-after scan, what last night set up, the next test, then an agent."
+
+[[steps]]
+kind = "run"
+text = "Where did I leave off? Rewrite the car file."
+command = "report {vehicle}"
+
+[[steps]]
+kind = "show"
+text = "The car file's status line and open items."
+show = "car-file"
+
+[[steps]]
+kind = "show"
+text = "Did the last log finish? If it stopped early, rerun it under a new name (`autodiag log` never overwrites a file)."
+show = "newest"
+
+[[steps]]
+kind = "pause"
+text = "Key ON, engine off. Do not start the engine. Press Enter when the key is on."
+
+[[steps]]
+kind = "run"
+text = "The morning-after scan: monitors that ran overnight, pending and permanent codes."
+command = "scan --vehicle {vehicle}"
+
+[[steps]]
+kind = "when"
+file = "fixes.json"
+text = "A repair is tracked: did it hold?"
+
+  [[steps.steps]]
+  kind = "run"
+  text = "Judge the repair against this morning's scan."
+  command = "fix-check status --vehicle {vehicle}"
+
+[[steps]]
+kind = "run"
+text = "Moving numbers across scans."
+command = "trend --vehicle {vehicle}"
+
+[[steps]]
+kind = "run"
+text = "The order to chase this morning's codes."
+command = "triage {newest_scan}"
+
+[[steps]]
+kind = "choose"
+text = "Run the next test?"
+
+  [[steps.options]]
+  label = "Cold start (engine cold since last night)"
+
+    [[steps.options.steps]]
+    kind = "pause"
+    text = "Key OFF. Have the key ready; the log waits for the adapter and says when to start. Press Enter to begin."
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "Log the cold start. Turn the key on, then crank when it says so."
+    command = "log cold_start 600 --wait --cue \"Logging. Start the engine.\" --vehicle {vehicle}"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "Judge the cold start."
+    command = "cold --vehicle {vehicle}"
+
+  [[steps.options]]
+  label = "Charging (best after an hour parked)"
+
+    [[steps.options.steps]]
+    kind = "pause"
+    text = "Start `autodiag charging log 300 --vehicle <car>` in a second terminal, then press Enter for the spoken guide."
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "The spoken guide follows the log."
+    command = "charging guide --vehicle {vehicle}"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "The charging verdict from the log."
+    command = "charging check --vehicle {vehicle}"
+
+  [[steps.options]]
+  label = "Warm idle at 2,500 rpm"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "What to bring and how to run it."
+    command = "brief idle-2500"
+
+  [[steps.options]]
+  label = "Cruise drive for fuel trims"
+
+    [[steps.options.steps]]
+    kind = "run"
+    text = "What to bring and how to run it."
+    command = "brief cruise"
+
+[[steps]]
+kind = "run"
+text = "Close out: rewrite the car file."
+command = "report {vehicle}"
+
+[[steps]]
+kind = "pause"
+text = "Record the odometer from the car itself, not from memory. Press Enter."
+
+[[steps]]
+kind = "agent"
+text = "Hand off to an agent with what this run saw."

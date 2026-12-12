@@ -277,6 +277,23 @@ Arguments:
 
 Result keys: `command`, `format`, `files`, `action`, `details`.
 
+## `autodiag go`
+
+Guided runbook for a person at a terminal: asks, runs the steps, pauses, then hands off to an agent.
+
+```
+autodiag go [<runbook>] [--vehicle <NAME>] [--plan] [--no-agent] [--json]
+```
+
+Arguments:
+
+- `runbook` (positional, optional): which runbook (runbooks: continue).
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle).
+- `--plan` (option, optional): print the steps and run nothing.
+- `--no-agent` (option, optional): save the agent prompt but don't offer to open it.
+
+Result keys: `command`, `format`, `files`, `runbook`, `vehicle`, `mode`, `steps`, `prompt_file`, `agent`.
+
 ## `autodiag init`
 
 Create the data home (~/autodiag, or AUTODIAG_HOME). Safe to run again.

@@ -83,6 +83,11 @@ autodiag fix-check status --vehicle demo-car   # did the last repair work yet?
 3. Ignition on, engine off: `autodiag scan --vehicle my-car`. It saves a scan under `scans/`.
 4. `autodiag report my-car` writes the car file.
 
+Guided runbooks: `autodiag go` asks for what it needs and walks a runbook step by step, pausing for the physical
+steps, then hands off to an agent with a prompt filled in. The first one is `autodiag go continue` (pick up
+yesterday's tests on your car, runbook 2 in [docs/runbooks.md](docs/runbooks.md)). The agent it opens comes from
+`[agent]` in `config.toml`.
+
 Every command, its arguments and its `--json` keys: [docs/commands.md](docs/commands.md). The file formats:
 [docs/data-format.md](docs/data-format.md).
 

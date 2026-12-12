@@ -58,6 +58,10 @@ Never: clear codes on their car, scan modules, or leave the laptop running while
 
 Overnight is useful: a cold engine and an evap soak are exactly what a few tests want.
 
+**Guided:** `autodiag go continue` runs this runbook for you: it asks which car, runs each command, pauses for the
+key, offers the next test, and ends by saving a prompt for an agent (`runs/` in the vehicle folder) and offering to
+open one. `autodiag go continue --plan` prints the steps without running anything.
+
 1. **Where did I leave off?** `autodiag report` then read `reports/car-file.md` in the vehicle folder: status line,
    open codes, last scan, open repair items. Check `logs/` and `scans/` for last night's files.
 2. **Did the last log finish?** Look at the newest file in `logs/`. If it stopped early, rerun it under a new name
