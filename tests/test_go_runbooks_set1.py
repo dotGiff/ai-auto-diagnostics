@@ -113,8 +113,17 @@ def _no_failures(calls) -> None:
 
 
 def _no_full_vin(home: Path) -> None:
-    for path in home.rglob("*"):
-        if path.is_file() and path.suffix in {".md", ".toml", ".json", ".txt", ".csv"}:
+    """The run's own files (prompt, remembered answers, config, profile) never hold a full VIN. Scan files keep what
+    the car reported; that is the scan's business, not the runbook's."""
+    paths = [
+        *home.rglob("runs/*.md"),
+        *home.rglob("runs/answers.toml"),
+        home / "config.toml",
+        *home.rglob("profile.md"),
+    ]
+    assert any(p.parent.name == "runs" for p in paths)
+    for path in paths:
+        if path.is_file():
             assert FULL_VIN.findall(path.read_text(errors="replace").upper()) == [], path
 
 
@@ -386,7 +395,7 @@ def test_sell_skips_saving_on_no(fusion, data_home, capsys, answers, real, launc
     answers(
         "",  # key on
         "",  # monitors
-        "130000",  # odometer
+        "170000",  # odometer
         "n",  # don't save the verdict
         "",
         "",  # receipts, the sharing warning
@@ -404,9 +413,48 @@ def test_sell_skips_saving_on_no(fusion, data_home, capsys, answers, real, launc
         "maintenance due",
         "report fusion",
     ]
-    assert ["maintenance", "due", "--odometer", "130000", "--vehicle", "fusion"] in [a for a, _ in real]
+    assert ["maintenance", "due", "--odometer", "170000", "--vehicle", "fusion"] in [a for a, _ in real]
     assert (fusion / "fixes.json").read_text() == fixes  # nothing saved without a yes
     assert out.index("would not want shared") < out.index("status line")
     answered = "\n".join(p.read_text() for p in data_home.rglob("runs/answers.toml"))
-    assert "130000" not in answered
+    assert "170000" not in answered
     _prompt(data_home, "sell")
+
+
+# ---- a listing's name works for the commands a test drive needs (scan, log, cold, clear-check) ----
+
+
+def _listing(data_home: Path, capsys, name: str = "test-wagon") -> Path:
+    assert main(["scorecard", "init", name, "--year", "2015", "--make", "Example", "--model", "Wagon"]) == 0
+    capsys.readouterr()
+    return data_home / "listings" / name
+
+
+def test_scan_saves_into_the_listing(data_home, capsys, monkeypatch):
+    listing = _listing(data_home, capsys)
+    install_fake_adapter(monkeypatch, REPLIES, can_headers=True)
+    assert main(["scan", "--vehicle", "test-wagon"]) == 0
+    assert len(list((listing / "scans").glob("scan_*.json"))) == 1
+    assert main(["clear-check", "--vehicle", "test-wagon"]) == 0
+
+
+def test_an_owned_car_wins_over_a_listing_of_the_same_name(data_home, capsys):
+    from autodiag import home
+
+    _listing(data_home, capsys, "same-name")
+    owned = data_home / "vehicles" / "same-name"
+    owned.mkdir()
+    assert home.resolve_vehicle(data_home, "same-name", listings=True) == owned
+    assert home.resolve_vehicle(data_home, "same-name") == owned
+
+
+def test_listings_only_when_asked(data_home, capsys):
+    from autodiag import home
+    from autodiag.contract import DataError
+
+    _listing(data_home, capsys)
+    with pytest.raises(DataError):
+        home.resolve_vehicle(data_home, "test-wagon")  # other commands still see vehicles/ only
+    capsys.readouterr()
+    assert main(["clear", "--yes", "--vehicle", "test-wagon"]) != 0  # clear never finds a seller's car by name
+    assert "no vehicle named" in capsys.readouterr().err

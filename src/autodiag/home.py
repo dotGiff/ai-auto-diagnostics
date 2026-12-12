@@ -151,8 +151,12 @@ def vehicle_dir(home: Path, name: str) -> Path:
     return vehicles_dir(home) / check_vehicle_name(name)
 
 
-def resolve_vehicle(home: Path, name: str | None) -> Path:
-    """The existing folder for vehicle `name`. `None` means no vehicle was given on the command line or in config."""
+def resolve_vehicle(home: Path, name: str | None, *, listings: bool = False) -> Path:
+    """The existing folder for vehicle `name`. `None` means no vehicle was given on the command line or in config.
+
+    `listings`: a name with no folder under vehicles/ may be a car you are looking at, under listings/. Only the
+    commands that read the car (scan, log, cold, clear-check) ask for this; vehicles/ always wins.
+    """
     if not name:
         raise UsageError(
             "no_vehicle",
@@ -160,6 +164,8 @@ def resolve_vehicle(home: Path, name: str | None) -> Path:
             'Pass a vehicle name, or set `vehicle = "<name>"` under [defaults] in config.toml.',
         )
     path = vehicle_dir(home, name)
+    if not path.is_dir() and listings and (listings_dir(home) / name).is_dir():
+        return listings_dir(home) / name
     if not path.is_dir():
         known = list_vehicles(home)
         listed = ", ".join(known) if known else "none yet"

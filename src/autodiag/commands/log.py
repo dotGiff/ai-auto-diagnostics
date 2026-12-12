@@ -44,7 +44,7 @@ def _run(ns: argparse.Namespace) -> Result:
         )
     if ns.seconds <= 0:
         raise UsageError("bad_seconds", f"Seconds must be above 0, got {ns.seconds:g}.", "Pass e.g. 300.")
-    vdir = vehicle_dir(ns, write=True)
+    vdir = vehicle_dir(ns, write=True, listings=True)
     setting, lock_path = port_setting(ns)
     with live_output() as tee, old_exits("log_failed", ADAPTER_FIX):
         if ns.wait:

@@ -26,7 +26,7 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _run(ns: argparse.Namespace) -> Result:
-    vdir = vehicle_dir(ns)
+    vdir = vehicle_dir(ns, listings=True)
     argv = [existing(ns.file, vdir, "scans") if ns.file else str(vdir), "--for", ns.audience]
     if ns.speak:
         argv.append("--speak")
