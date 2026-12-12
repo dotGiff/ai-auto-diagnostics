@@ -30,6 +30,7 @@ from pathlib import Path
 from autodiag import home
 from autodiag.analysis import clear_check  # codes_not_cleared verdict and its thresholds
 from autodiag.home import resolve_dir  # the vehicle lookup moved to autodiag.home (slice 2b)
+from autodiag.purchase import check_info as info  # limits, range text and plain words per check (ticket 25)
 from autodiag.readers import (  # noqa: F401  (moved here from this module in slice 2b; callers still use S.<name>)
     KM_TO_MI,
     PARTIAL,
@@ -320,6 +321,8 @@ def setc(ch, status, value=None, detail=None, by="obd"):
     ch["status"], ch["value"], ch["detail"] = status, value, detail
     ch.pop("scan_note", None)  # a fresh result: no "couldn't read, kept" note
     ch.pop("override_write", None)  # another writer's result: a new base, not an override's hand decision
+    for k in ("range", "readings", "monitors", "gauge"):  # belong to the old result; the new one attaches its own
+        ch.pop(k, None)
     stamp(ch, by)
 
 
@@ -499,6 +502,18 @@ def apply_scan(sc, scan, banks):
             else ""
         )
         setc(ch, cc["status"], val, det)
+        info.attach(
+            ch,
+            info.range_text("codes_not_cleared"),
+            [
+                info.reading(lbl, x)
+                for lbl, x in (
+                    ("Miles since the clear", f"{round(cc['miles']):,} mi" if cc["miles"] is not None else None),
+                    ("Warm-ups since the clear", cc["warmups"]),
+                )
+                if x is not None
+            ],
+        )
     elif cc["verdict"] == "not_judged":  # old counters, but codes or monitors unread (autodiag slice 5): unknown
         if ch["status"] == "pending":
             setc(ch, "pending", cc["value"].replace(" and ", " · ") if cc["value"] else None, cc["text"]["buyer"])
@@ -511,7 +526,7 @@ def apply_scan(sc, scan, banks):
         inc = [k for k, s in scan["monitors"].items() if s == "incomplete" and not k.startswith("EVAPORATIVE")]
         tot = len(scan["monitors"])
         done = sum(1 for s in scan["monitors"].values() if s == "complete")
-        st = "pass" if not inc else ("warn" if len(inc) == 1 else "fail")
+        st = "pass" if not inc else ("warn" if len(inc) <= info.READY_WARN_MAX else "fail")
         det = (
             "All monitors complete"
             if done == tot
@@ -520,6 +535,7 @@ def apply_scan(sc, scan, banks):
             else "Incomplete: " + ", ".join(k.replace("_MONITORING", "").replace("_", " ").lower() for k in inc)
         )
         setc(C["readiness"], st, f"{done}/{tot} complete", det)
+        info.attach(C["readiness"], info.range_text("readiness"), monitors=info.monitor_list(scan["monitors"]))
     # MIL / codes
     if scan["mil"] is not None and "readiness" not in nr:
         setc(
@@ -603,7 +619,7 @@ def apply_scan(sc, scan, banks):
             mis[int(mm.group(1))] = r["val"]
     if mis:
         mx = max(mis.values())
-        st = "pass" if mx == 0 else ("warn" if mx <= 10 else "fail")
+        st = "pass" if mx == 0 else ("warn" if mx <= info.MISFIRE_WARN else "fail")
         val = " / ".join(str(int(mis[k])) for k in sorted(mis))
         det = (
             f"All {len(mis)} cylinders read 0 on the misfire counter"
@@ -611,15 +627,28 @@ def apply_scan(sc, scan, banks):
             else "Misfires counted on cylinder " + ", ".join(str(k) for k in sorted(mis) if mis[k] > 0)
         )
         setc(C["misfires"], st, val, det)
-    vvt = [abs(r["val"]) for r in m6 if r["name"].startswith("VVT Monitor") and r["val"] is not None]
+        info.attach(
+            C["misfires"],
+            info.range_text("misfires"),
+            info.misfire_readings(mis),
+            gauge=info.gauge("misfires", [(f"Cyl {k}", int(mis[k])) for k in sorted(mis)]),
+        )
+    vvt_rows = [r for r in m6 if r["name"].startswith("VVT Monitor") and r["val"] is not None]
+    vvt = [abs(r["val"]) for r in vvt_rows]
     if vvt:
         mx = max(vvt)
-        st = "pass" if mx < 3 else ("warn" if mx < 6 else "fail")
+        st = "pass" if mx < info.CAM_OK else ("warn" if mx < info.CAM_WARN else "fail")
         setc(
             C["cam_timing"],
             st,
             f"{min(vvt):.1f}–{mx:.1f}° error",
             "Cam phasers on target" if st == "pass" else "Cam timing error is high: chain stretch or phaser wear",
+        )
+        info.attach(
+            C["cam_timing"],
+            info.range_text("cam_timing"),
+            info.cam_readings(vvt_rows),
+            gauge=info.gauge("cam_timing", info.cam_pairs(vvt_rows)),
         )
     else:
         setc(C["cam_timing"], "na", None, "No VVT results in Mode 06")
@@ -642,6 +671,12 @@ def apply_scan(sc, scan, banks):
                 "Mode 06 score over the fail limit (lower is better)"
                 if r["fail"]
                 else "Mode 06 score inside the limit (lower is better)",
+            )
+            info.attach(
+                ch,
+                info.range_text(f"catalyst_b{b}", r["max"]),
+                [info.reading("Test score", f"{r['val']:.3f}", "over the limit" if r["fail"] else None)]
+                + ([info.reading("Fail limit", f"{r['max']:.3f}")] if r["max"] is not None else []),
             )
         else:
             setc(ch, "na" if b == 2 and banks == 1 else "pending", None, "No catalyst result in Mode 06")
@@ -699,10 +734,10 @@ def apply_log(sc, drive, extra, banks):
             return
         vals = [x for x in (t.get("b1"), t.get("b2")) if x is not None]
         worst = max(abs(x) for x in vals)
-        st = band(worst, 10, 15)
+        st = band(worst, info.TRIM_OK, info.TRIM_WARN)
         val = " / ".join(fmt_pct(x) for x in vals)
         if st == "pass":
-            det = f"Total trim (short + long term) within ±10% {where}"
+            det = f"Total trim (short + long term) within ±{info.TRIM_OK}% {where}"
         else:
             lean = max(vals, key=abs) > 0
             det = (
@@ -717,6 +752,12 @@ def apply_log(sc, drive, extra, banks):
             else:
                 det += ". Running rich"
         setc(C[cid], st, val, det)
+        info.attach(
+            C[cid],
+            info.range_text(cid),
+            info.trim_readings(t, banks),
+            gauge=info.gauge(cid, info.bank_pairs([t.get("b1"), t.get("b2")], banks)),
+        )
 
     trim_check("idle_trims", tr["idle"], "at warm idle")
     trim_check("cruise_trims", tr["cruise"], "at 45–75 mph")
@@ -728,7 +769,7 @@ def apply_log(sc, drive, extra, banks):
     else:
         vals = [x for x in lam if x is not None]
         dev = max(abs(x - 1) for x in vals)
-        st = "pass" if dev <= 0.03 else ("warn" if dev <= 0.05 else "fail")
+        st = "pass" if dev <= info.LAMBDA_OK else ("warn" if dev <= info.LAMBDA_WARN else "fail")
         setc(
             C["lambda_cruise"],
             st,
@@ -737,7 +778,13 @@ def apply_log(sc, drive, extra, banks):
             if st == "pass"
             else ("Lean at cruise" if max(vals, key=lambda x: abs(x - 1)) > 1 else "Rich at cruise"),
         )
-    if drive["max_rpm"] >= 3000 and C["misfires"]["status"] != "fail":
+        info.attach(
+            C["lambda_cruise"],
+            info.range_text("lambda_cruise"),
+            info.lambda_readings(lam, banks),
+            gauge=info.gauge("lambda_cruise", info.bank_pairs(lam, banks)),
+        )
+    if drive["max_rpm"] >= info.UNDER_LOAD_RPM and C["misfires"]["status"] != "fail":
         setc(
             C["under_load"],
             "pass",
@@ -749,26 +796,45 @@ def apply_log(sc, drive, extra, banks):
             C["under_load"],
             "pending",
             f"{drive['max_rpm']:,} rpm max",
-            "Rev past 3,000 rpm under load during the drive",
+            f"Rev past {info.UNDER_LOAD_RPM:,} rpm under load during the drive",
         )
+    info.attach(
+        C["under_load"],
+        info.range_text("under_load"),
+        [info.reading("Highest rpm", f"{drive['max_rpm']:,}"), info.reading("Top speed", f"{drive['max_mph']} mph")],
+        gauge=info.gauge("under_load", [("Highest", drive["max_rpm"])]),
+    )
     cmax = drive.get("coolant_max_C")
     if cmax is not None:
-        if cmax > 112:
+        if cmax > info.COOL_FAIL:
             setc(C["cooling"], "fail", f"peak {cmax} °C", "Overheated during the drive")
-        elif cmax > 108:
+        elif cmax > info.COOL_WARN:
             setc(C["cooling"], "warn", f"peak {cmax} °C", "Ran hotter than normal")
-        elif cmax >= 80:
+        elif cmax >= info.COOL_WARM:
             setc(C["cooling"], "pass", f"peak {cmax} °C", "Warmed up and held steady")
-        elif drive["minutes"] >= 10:
+        elif drive["minutes"] >= info.COOL_MIN_MINUTES:
             setc(
                 C["cooling"], "fail", f"peak {cmax} °C", "Never reached 80 °C after 10+ minutes: thermostat stuck open"
             )
         else:
             setc(C["cooling"], "pending", f"peak {cmax} °C", "Drive too short to judge warm-up")
+        info.attach(
+            C["cooling"],
+            info.range_text("cooling"),
+            [
+                info.reading("Hottest coolant", info.deg_c(cmax)),
+                info.reading("Drive length", f"{drive['minutes']} min"),
+            ],
+            gauge=info.gauge("cooling", [("Hottest", cmax)]),
+        )
     v = drive.get("volts")
     if v:
         lo, hi = v
-        st = "fail" if lo < 13.0 or hi > 15.0 else ("warn" if lo < 13.2 else "pass")
+        st = (
+            "fail"
+            if lo < info.VOLT_FAIL_LO or hi > info.VOLT_FAIL_HI
+            else ("warn" if lo < info.VOLT_WARN_LO else "pass")
+        )
         setc(
             C["charging"],
             st,
@@ -779,6 +845,15 @@ def apply_log(sc, drive, extra, banks):
                 "fail": "Outside 13.0–15.0 V with the engine running",
             }[st],
         )
+        info.attach(
+            C["charging"],
+            info.range_text("charging"),
+            [
+                info.reading("Lowest", f"{lo:.1f} V", "outside the good range" if lo < info.VOLT_WARN_LO else None),
+                info.reading("Highest", f"{hi:.1f} V", "outside the good range" if hi > info.VOLT_FAIL_HI else None),
+            ],
+            gauge=info.gauge("charging", [("Low", lo), ("High", hi)]),
+        )
     xs = drive.get("s2_crossings")
     if xs:
         for b in (1, 2):
@@ -788,6 +863,10 @@ def apply_log(sc, drive, extra, banks):
                 extra_txt = f"Downstream O2 crossed 0.45 V {n:,} times in {xs['samples']:,} cruise samples"
                 base = (ch["detail"] or "").split(". Downstream O2")[0]
                 ch["detail"] = (base + ". " if base else "") + extra_txt
+                o2 = "Downstream O2 switches at cruise"
+                ch["readings"] = [r for r in ch.get("readings") or [] if r["label"] != o2] + [
+                    info.reading(o2, f"{n:,} in {xs['samples']:,} samples")
+                ]
                 stamp(ch, "obd")
 
 
@@ -1534,7 +1613,7 @@ def cmd_render(a):
     if len(model) <= 3 and v.get("make"):  # "2015 Mazda 3", not "2015 3"
         model = f"{v['make']} {model}"
     title = " ".join(str(x) for x in (v.get("year"), model) if x) + " Buy Check"
-    data = vin_safe_copy(sc)  # a published page: VIN last 6 only, everywhere in the embedded JSON
+    data = vin_safe_copy(info.for_report(sc))  # a published page: VIN last 6 only, everywhere in the embedded JSON
     data["_render"] = {"date": dt.date.today().isoformat(), "title": title}
     blob = json.dumps(data, ensure_ascii=False).replace("</", "<\\/").replace("<!--", "<\\!--")
     html = TEMPLATE.read_text(encoding="utf-8")
