@@ -23,7 +23,7 @@ Each command's arguments come from `autodiag <command> --help`, never from a ski
 ## Layout
 - `config.toml`: settings. A command flag wins over an `AUTODIAG_*` env var, which wins over this file.
 - `.autodiag-format`: the data format version. Do not edit it.
-- `vehicles/<year-make-model>/`: one folder per car.
+- `vehicles/<year-make-model>/`: one folder per car. Make a new one with `autodiag car new`, never by hand.
   - `profile.md`: what the car is.
   - `scans/`, `logs/`, `reports/`, `docs/`, `photos/`: captures and write-ups, newest by file name.
   - `repair-log.csv`, `maintenance.json`, `parts.json`, `fixes.json`, `scorecard.json`, `history.csv`.

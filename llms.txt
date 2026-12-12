@@ -18,6 +18,7 @@ command prints `{error, cause, fix}` (stdout with `--json`, stderr otherwise) an
 ## Commands
 
 - `autodiag brief <TEST>...`: What to bring for a hands-on test: tools, time, a helper and the safety steps. Result keys: command, format, files, details.
+- `autodiag car <action> [<name>] --year <year> --make <make> --model <model> [--trim <trim>] [--vin-ending <XXXXXX>] [--set-default]`: Create a car you own: its folder in the vehicles folder and its profile.md. Never overwrites one. Result keys: command, format, files, car, name, profile, year, make, model, trim, vin_ending, default_set.
 - `autodiag cat-temp [--rounds <rounds>] [--verdict <FILE>] [--vehicle <NAME>] [--port <port>]`: Check whether the two catalyst temps are one shared PCM value (read-only capture). Result keys: command, format, files, capture, verdict, rounds, paired, singles, reason.
 - `autodiag catalyst [<file>] [--test-b <LOG>] [--vehicle <NAME>]`: Catalytic converter verdict from saved scans and logs, and the gate before replacing one. Result keys: command, format, files, details.
 - `autodiag charging <action> [<arg>] [--wait <S>] [--marks <FILE>] [--log <GLOB>] [--vehicle <NAME>] [--port <port>]`: Battery and alternator: a fast volts logger, a spoken guide, and the verdict from a saved log. Result keys: command, format, files, action, details.

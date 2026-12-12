@@ -36,6 +36,27 @@ Arguments:
 
 Result keys: `command`, `format`, `files`, `details`.
 
+## `autodiag car`
+
+Create a car you own: its folder in the vehicles folder and its profile.md. Never overwrites one.
+
+```
+autodiag car <action> [<name>] --year <year> --make <make> --model <model> [--trim <trim>] [--vin-ending <XXXXXX>] [--set-default] [--json]
+```
+
+Arguments:
+
+- `action` (positional, required): new: create the car's folder and profile.md. Choices: `new`.
+- `name` (positional, optional): folder name (default: <year>-<make>-<model>, lowercase, hyphens).
+- `--year` (option, required): model year, like 2015.
+- `--make` (option, required): maker, like Example.
+- `--model` (option, required): model, like "Demo Wagon".
+- `--trim` (option, optional): trim, like Base (default: not set).
+- `--vin-ending` (option, optional): the last 6 characters of the VIN, never the full VIN (default: not set).
+- `--set-default` (option, optional): also set [defaults] vehicle in config.toml to this car.
+
+Result keys: `command`, `format`, `files`, `car`, `name`, `profile`, `year`, `make`, `model`, `trim`, `vin_ending`, `default_set`.
+
 ## `autodiag cat-temp`
 
 Check whether the two catalyst temps are one shared PCM value (read-only capture).
