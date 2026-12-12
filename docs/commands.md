@@ -287,7 +287,7 @@ autodiag go [<runbook>] [--vehicle <NAME>] [--plan] [--no-agent] [--json]
 
 Arguments:
 
-- `runbook` (positional, optional): which runbook (runbooks: continue).
+- `runbook` (positional, optional): which runbook (runbooks: after-repair, compare, continue, drain, shop).
 - `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle).
 - `--plan` (option, optional): print the steps and run nothing.
 - `--no-agent` (option, optional): save the agent prompt but don't offer to open it.

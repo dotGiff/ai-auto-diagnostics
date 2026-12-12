@@ -182,7 +182,7 @@ def test_drain_shows_the_brief_first_and_runs_nothing_while_the_meter_is_in_seri
 def test_after_repair_end_to_end(fusion, capsys, answers, in_process, launched):
     answers(
         "1",  # record the repair
-        "P0455",  # codes
+        "P0455 P0442",  # codes: two, one argument each
         "123456",  # odometer
         "replaced the gas cap",  # what was done
         "25",  # parts cost
@@ -207,6 +207,8 @@ def test_after_repair_end_to_end(fusion, capsys, answers, in_process, launched):
     ]
     start = in_process[0][0]
     assert start[start.index("--work") + 1] == "replaced the gas cap"  # one answer stays one argument
+    assert start[2:4] == ["P0455", "P0442"]  # a {codes} answer is one argument per code
+    assert in_process[1][0] == ["fix-check", "recipe", "P0455", "P0442"]
     assert "--apply" in in_process[4][0]
     prompt = _prompt(fusion, "after-repair")
     _no_vin(prompt)
@@ -247,6 +249,9 @@ def test_compare_end_to_end(data_home, capsys, answers, in_process, launched):
         ["compare", "corolla-a", "fusion-b", "--offer", "fusion-b=2500"],
     ]
     assert "True cost" in out
+    prompt = _prompt(data_home, "compare")  # no car: the prompt goes to the data home's runs/
+    assert "- offer_price: 2500" in prompt
+    assert "Start with this: Read the ranking" in prompt
 
 
 def test_compare_offer_skipped_when_left_blank(data_home, capsys, answers, in_process, launched):

@@ -70,21 +70,21 @@ text = "How many cars?"
 
     [[steps.options.steps]]
     kind = "ask"
-    key = "car1"
+    key = "first_car"
     text = "The first car's name"
     check = "name"
     remember = false
 
     [[steps.options.steps]]
     kind = "ask"
-    key = "car2"
+    key = "second_car"
     text = "The second car's name"
     check = "name"
     remember = false
 
     [[steps.options.steps]]
     kind = "ask"
-    key = "car3"
+    key = "third_car"
     text = "The third car's name"
     check = "name"
     remember = false
@@ -92,26 +92,26 @@ text = "How many cars?"
     [[steps.options.steps]]
     kind = "run"
     text = "Grade the first car, so its repair estimates are in."
-    command = "scorecard grade {car1}"
+    command = "scorecard grade {first_car}"
 
     [[steps.options.steps]]
     kind = "run"
     text = "Grade the second car."
-    command = "scorecard grade {car2}"
+    command = "scorecard grade {second_car}"
 
     [[steps.options.steps]]
     kind = "run"
     text = "Grade the third car."
-    command = "scorecard grade {car3}"
+    command = "scorecard grade {third_car}"
 
     [[steps.options.steps]]
     kind = "run"
     text = "Rank them by true cost at the asking price."
-    command = "compare {car1} {car2} {car3}"
+    command = "compare {first_car} {second_car} {third_car}"
 
     [[steps.options.steps]]
     kind = "ask"
-    key = "offer_car"
+    key = "offer_car_of_3"
     text = "Try an offer: which car? Press Enter to skip"
     check = "name"
     optional = true
@@ -119,7 +119,7 @@ text = "How many cars?"
 
     [[steps.options.steps]]
     kind = "ask"
-    key = "offer_price"
+    key = "offer_price_of_3"
     text = "Your offer for that car, in dollars. Press Enter to skip"
     check = "money"
     optional = true
@@ -127,7 +127,7 @@ text = "How many cars?"
     [[steps.options.steps]]
     kind = "run"
     text = "The ranking at your offer."
-    command = "compare {car1} {car2} {car3} --offer {offer_car}={offer_price}"
+    command = "compare {first_car} {second_car} {third_car} --offer {offer_car_of_3}={offer_price_of_3}"
 
 [[steps]]
 kind = "pause"

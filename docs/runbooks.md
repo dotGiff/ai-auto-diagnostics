@@ -179,7 +179,7 @@ Run it: `autodiag go after-repair`
 5. `autodiag fix-check status`: per code, held, did not hold, or still waiting on a monitor. Add `--apply` to save
    the verdict into the repair log and car file.
 6. Check permanent codes too: they clear only when the car itself passes its monitors, so no scan can fake it.
-7. `autodiag report`. If inspection is coming up, `autodiag inspection status` shows what is ready.
+7. `autodiag report`. If inspection is coming up, the scan's readiness monitors show what inspection will check.
 
 **Agent:** "I replaced <part>, did it work?" (skill `fix-check`).
 
