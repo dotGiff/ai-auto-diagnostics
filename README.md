@@ -11,14 +11,19 @@ Pre-release (0.1 in progress): not on PyPI yet, so install from a clone.
 
 ## Install
 
-You need macOS or Linux, git, and Python 3.11 or newer. Check with `python3 --version`. A new Mac has an older
-Python 3: install a newer one from python.org or with Homebrew (`brew install python@3.13`), then use `python3.13`
-in place of `python3` below.
+You need macOS or Linux, git, and Python 3.11 or newer. A new Mac ships Python 3.9, which is too old. Check first:
+
+```
+python3 --version
+```
+
+If it prints less than 3.11, install a newer one from python.org or with `brew install python@3.13`, then type
+`python3.13` wherever you see `python3` below.
 
 ```
 git clone https://github.com/dotGiff/ai-auto-diagnostics.git
 cd ai-auto-diagnostics
-python3 -m venv .venv
+python3 -m venv .venv          # python3.13 here if python3 is older than 3.11
 . .venv/bin/activate
 pip install .
 autodiag --version
