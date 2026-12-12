@@ -211,7 +211,7 @@ def test_skip_and_quit(fusion, capsys, answers, ran, launched):
     assert code == 0
     assert "scan" in _commands(ran)[1]
     prompt = _prompt_file(fusion).read_text()
-    assert "Key ON, engine off. Do not start the engine. Press Enter when the key is on.: skipped" in prompt
+    assert "Key ON, engine off. Do not start the engine. Press Enter when the key is on: skipped" in prompt
     assert "stopped early" in prompt
     assert "Open the agent now?" not in out  # quitting never opens the agent
     assert launched == []

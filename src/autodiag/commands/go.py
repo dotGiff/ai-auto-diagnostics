@@ -221,6 +221,8 @@ class _Run:
                 say(f"[{self.count}] {step.text}")
                 self.steps(step.steps)
             else:
+                say("")
+                say(f"[{self.count}] {step.text} Not needed: no {step.file} in the vehicle folder.")
                 self.record(step, f"not needed: no {step.file}")
         elif step.kind == "choose":
             self.choose(step)
@@ -340,10 +342,12 @@ def build_prompt(run: _Run, ended: str) -> str:
     except UserError as err:
         status = f"the car file can't be built: {err.cause}"
         codes = ["Codes: unknown, the car file can't be built"]
+    folder = run.vdir.relative_to(run.home).as_posix()
+    car_file = report.car_file_path(run.vdir).relative_to(run.home).as_posix()
     lines = [
         f"# autodiag go {run.rb.name}: {run.rb.title}",
         "",
-        f"Car: {run.vehicle} (vehicles/{run.vehicle}/ in this data home). Date: {today}. The run {ended}.",
+        f"Car: {run.vehicle} ({folder}/ in this data home). Date: {today}. The run {ended}.",
         "",
         "## What the car file says",
         "",
@@ -361,7 +365,7 @@ def build_prompt(run: _Run, ended: str) -> str:
         "",
         "## Pick up from here",
         "",
-        f"Read vehicles/{run.vehicle}/reports/car-file.md first. Use the autodiag commands with `--json` and the "
+        f"Read {car_file} first. Use the autodiag commands with `--json` and the "
         "skills; ask before every physical step. Read only: never clear codes unless the owner asks in so many words. "
         "Something not read is unknown, never none. Quote at most the last 6 characters of a VIN.",
     ]
@@ -370,7 +374,7 @@ def build_prompt(run: _Run, ended: str) -> str:
 
 def _step_line(done: dict[str, Any]) -> str:
     command = f" (`{done['command']}`)" if done["command"] else ""
-    return f"- {done['text']}{command}: {done['status']}"
+    return f"- {done['text'].rstrip('.')}{command}: {done['status']}"
 
 
 def agent_argv(prompt: str, h: Path) -> list[str]:
