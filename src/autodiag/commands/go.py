@@ -283,24 +283,44 @@ def _pick_vehicle(h: Path, flag: str | None, listings: bool = False) -> str:
 
 # ---- file times ----
 
-# The date, and the time only right after it: what autodiag writes (`scan_2026-12-05_0930.json`,
-# `enhanced_2026-12-05_0930.md`, `2026-12-05_0930_idle.csv`). Digits later in a name belong to the test's name
-# (`2026-12-05_idle_2000.csv` is the idle_2000 test on 12-05, not 20:00).
-_NAME_TIME = re.compile(r"^(?:[a-z]+_)?(\d{4}-\d{2}-\d{2})(?:_(\d{4})(?=[_.]|$))?")
+# A file name's date, then its time as a `_HHMM` token (exactly 4 digits, a valid time) in one of two places:
+# - right after the date: what autodiag writes when the plain name is taken (`scan_2026-12-05_0930.json`,
+#   `enhanced_2026-12-05_0930.md`, `2026-12-05_0930_idle.csv`, `2026-12-05_0930_charging.csv`);
+# - the last 4-digit token of the test part, with only lowercase words after it: the old tool's names, kept by
+#   `migrate` (`2026-12-05_test_drive_1344.csv`, `2026-12-05_test_drive_1344_obd.out`).
+# Never a 6-digit run (`..._111833_...`) or a token with letters (`82on`). A test whose own name ends in 4 digits
+# (`idle_2000`) reads as a time (20:00): an accepted risk, since no autodiag test is named that way.
+_NAME_DATE = re.compile(r"^(?:[a-z]+_)?(\d{4}-\d{2}-\d{2})(?=_|\.|$)")
+_HHMM = re.compile(r"^([01]\d|2[0-3])([0-5]\d)$")
+_WORD = re.compile(r"^[a-z]+$")
+
+
+def _name_hhmm(rest: list[str]) -> str | None:
+    """The time token among the `_`-separated parts after the date, by the rule above."""
+    if rest and _HHMM.match(rest[0]):
+        return rest[0]
+    i = len(rest)
+    while i > 0 and _WORD.match(rest[i - 1]):
+        i -= 1
+    if i >= 2 and _HHMM.match(rest[i - 1]):  # a test name before it, only words after it
+        return rest[i - 1]
+    return None
 
 
 def _name_time(path: Path) -> tuple[dt.datetime, bool] | None:
-    """The date (and time, when it follows the date) in a file name. The bool says whether the name had a time.
+    """The date (and time, when the name has one) in a file name. The bool says whether the name had a time.
     None when the name has no date."""
-    m = _NAME_TIME.match(path.name)
+    base = path.name.split(".", 1)[0]
+    m = _NAME_DATE.match(base)
     if not m:
         return None
     try:
         day = dt.datetime.strptime(m.group(1), "%Y-%m-%d")
     except ValueError:
         return None
-    hhmm = m.group(2)
-    if hhmm is not None and int(hhmm[:2]) < 24 and int(hhmm[2:]) < 60:
+    rest = [x for x in base[m.end() :].split("_") if x]
+    hhmm = _name_hhmm(rest)
+    if hhmm is not None:
         return day.replace(hour=int(hhmm[:2]), minute=int(hhmm[2:])), True
     return day, False
 

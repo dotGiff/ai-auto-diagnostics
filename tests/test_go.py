@@ -880,28 +880,56 @@ def test_file_name_times_beat_file_times(tmp_path):
     _os.utime(nameless, (1_700_000_000, 1_700_000_000))  # 2023: older than the named files
     _os.utime(trailing, (2_000_000_000, 2_000_000_000))  # copied later: the file time is newest
     assert go._file_time(old)[1] == "2026-12-05 14:30"
-    assert go._file_time(trailing)[1] == "2026-12-04"  # digits after the test name are the test's, not a time
+    assert go._file_time(trailing)[1] == "2026-12-04 09:15"
     when = go._file_time(logs / "notes.txt")[1]
     assert when.endswith(", file time") and "(" not in when
     assert go._newest(logs) == old  # by the name's time, not the copy's file time
 
 
-def test_date_only_names_never_read_a_test_number_as_a_time(tmp_path):
+@pytest.mark.parametrize(
+    "name, shown",
+    [
+        # what autodiag writes today (log, charging log, leak hunt, scan, module report)
+        ("2026-01-02_cold_start.csv", "2026-01-02"),
+        ("2026-01-02_0705_cold_start.csv", "2026-01-02 07:05"),
+        ("2026-01-02_charging.csv", "2026-01-02"),
+        ("2026-01-02_0705_charging.csv", "2026-01-02 07:05"),
+        ("2026-01-02_0705_leak_hunt.csv", "2026-01-02 07:05"),
+        ("scan_2026-01-02_0705.json", "2026-01-02 07:05"),
+        ("enhanced_2026-01-02_0705.md", "2026-01-02 07:05"),
+        # the old tool's names, kept by migrate
+        ("2026-01-02_test_drive_1344.csv", "2026-01-02 13:44"),
+        ("2026-01-02_test_drive_1344_obd.out", "2026-01-02 13:44"),
+        ("2026-01-02_test_drive_1344_watch.txt", "2026-01-02 13:44"),
+        ("2026-01-02_test_drive_1344_start.json", "2026-01-02 13:44"),
+        ("2026-01-02_warm_idle_0915.csv", "2026-01-02 09:15"),
+        ("2026-01-02_warm_idle_82on.csv", "2026-01-02"),  # letters in the token: not a time
+        ("2026-01-02_slow_drive_capture_111833_new_engine_code.json", "2026-01-02"),  # 6 digits: not a time
+        ("2026-01-02_test_drive_2460.csv", "2026-01-02"),  # not a valid time
+        ("2026-01-02_test_drive_1344_2.csv", "2026-01-02"),  # a digit after it: not the rule's place
+    ],
+)
+def test_time_from_the_name_by_position(tmp_path, name, shown):
+    p = tmp_path / name
+    p.write_text("x")
+    assert go._file_time(p)[1] == shown
+
+
+def test_date_only_names_sort_by_file_time_and_lose_to_a_time_that_day(tmp_path):
     import os as _os
 
     logs = tmp_path / "logs"
     logs.mkdir()
-    idle = logs / "2026-12-05_idle_2000.csv"  # the idle_2000 test, not 20:00
+    warm = logs / "2026-12-05_warm_idle_82on.csv"
     cruise = logs / "2026-12-05_cruise.csv"
-    for p in (idle, cruise):
+    for p in (warm, cruise):
         p.write_text("x")
-    assert go._file_time(idle)[1] == "2026-12-05"
-    _os.utime(idle, (1_700_000_000, 1_700_000_000))
+    _os.utime(warm, (1_700_000_000, 1_700_000_000))
     _os.utime(cruise, (1_700_000_100, 1_700_000_100))
     assert go._newest(logs) == cruise  # same date, no time in either name: the file time decides
-    _os.utime(idle, (1_700_000_200, 1_700_000_200))
-    assert go._newest(logs) == idle
-    timed = logs / "2026-12-05_0700_lean.csv"
+    _os.utime(warm, (1_700_000_200, 1_700_000_200))
+    assert go._newest(logs) == warm
+    timed = logs / "2026-12-05_test_drive_0700_obd.out"
     timed.write_text("x")
     _os.utime(timed, (1_600_000_000, 1_600_000_000))
     assert go._newest(logs) == timed  # a time in the name beats a date alone on the same day
