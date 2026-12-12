@@ -10,8 +10,8 @@ Step kinds:
 - `ask`: asks the person for `key` (prompt `text`, optional `check`, `default`, `optional`, `remember`). The answer
   fills `{key}` in later steps.
 - `car`: a command that makes or names a car (`car new`, `scorecard init`, or any allowed command such as
-  `scorecard status {listing}`); when it succeeds, the answer to `name_key` is the run's car (in vehicles/ or
-  listings/).
+  `scorecard status {listing}`); when it succeeds, the answer to `name_key` is the run's car (one you own or a
+  listing).
 - `pause`: a physical step in plain words. Enter continues.
 - `show`: prints something from the car's folder: `car-file` (status line and open items) or `newest` (the newest
   file in `logs/` and the newest scan in `scans/`).

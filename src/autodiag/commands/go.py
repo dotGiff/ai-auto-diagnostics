@@ -196,7 +196,7 @@ def _plan_text(rb: Runbook, steps: list[dict[str, Any]], vehicle: str | None) ->
 
 
 def _car_dir(h: Path, name: str) -> Path:
-    """An existing car's folder: vehicles/<name>, else listings/<name>. Unknown: an error naming both."""
+    """An existing car's folder: in the owned cars folder, else the listings folder. Unknown: an error naming both."""
     home.check_vehicle_name(name)
     for d in (home.vehicles_dir(h) / name, home.listings_dir(h) / name):
         if d.is_dir():
