@@ -12,8 +12,21 @@ from autodiag.cli import main
 from autodiag.contract import ExitCode
 
 DEMO = ("--year", "2015", "--make", "Example", "--model", "Demo Wagon")
-# Made up, built at run time so no VIN-shaped string sits in the tree.
-FULL_VIN = "0" * 11 + "100023"
+
+
+def made_up_vin(first8: str, last8: str) -> str:
+    """A made-up VIN with a valid check digit, built at run time so no VIN-shaped string sits in the tree."""
+    vin = first8 + "0" + last8
+    return first8 + ("X" if (c := _check_sum(vin)) == 10 else str(c)) + last8
+
+
+def _check_sum(vin: str) -> int:
+    from autodiag.commands.car import VIN_VALUES, VIN_WEIGHTS
+
+    return sum(VIN_VALUES[ch] * w for ch, w in zip(vin, VIN_WEIGHTS, strict=True)) % 11
+
+
+FULL_VIN = made_up_vin("0" * 8, "00100023")
 
 
 def run_json(capsys, *argv):
@@ -89,7 +102,7 @@ def test_rejects_a_full_vin_and_never_echoes_it(data_home, capsys, vin):
     assert not (home.vehicles_dir(data_home) / "my-car").exists()
 
 
-MIXED_VIN = "1EXAMPLE" + "DEM" + "100023"  # made up, letters and digits
+MIXED_VIN = made_up_vin("1EXAMPLE", "DE100023")  # letters and digits
 SEPARATED = [
     FULL_VIN,
     "-".join([MIXED_VIN[:4], MIXED_VIN[4:8], MIXED_VIN[8:12], MIXED_VIN[12:]]),
@@ -302,3 +315,88 @@ def test_broken_config_without_set_default_still_creates_the_car(data_home, caps
     code, out = run_json(capsys, "my-car", *DEMO)
     assert code == 0
     assert (home.vehicles_dir(data_home) / "my-car" / "profile.md").is_file()
+
+
+def test_made_up_vins_pass_the_check_digit():
+    from autodiag.commands.car import vin_check_digit_ok
+
+    assert vin_check_digit_ok(FULL_VIN) and vin_check_digit_ok(MIXED_VIN)
+    bad = MIXED_VIN[:8] + ("1" if MIXED_VIN[8] != "1" else "2") + MIXED_VIN[9:]
+    assert not vin_check_digit_ok(bad)
+
+
+@pytest.mark.parametrize("sep", ["/", ",", ":", "+", "\u2013", "\u200b", "|"])
+def test_rejects_a_vin_with_any_separator_in_one_word(data_home, capsys, sep):
+    vin = sep.join([MIXED_VIN[:8], MIXED_VIN[8:]])
+    code, out = run_json(capsys, "my-car", "--year", "2015", "--make", "Example", "--model", f"Demo {vin}")
+    assert code == ExitCode.USAGE
+    assert out["error"] == "full_vin"
+
+
+@pytest.mark.parametrize("sep", [" / ", ", ", " \u2013 "])
+def test_rejects_a_checked_vin_split_into_words(data_home, capsys, sep):
+    vin = sep.join([MIXED_VIN[:4], MIXED_VIN[4:9], MIXED_VIN[9:]])
+    code, out = run_json(capsys, "my-car", "--year", "2015", "--make", "Example", "--model", f"Demo {vin}")
+    assert code == ExitCode.USAGE
+    assert out["error"] == "full_vin"
+
+
+def test_rejects_a_whole_value_that_is_a_vin_without_a_check_digit(data_home, capsys):
+    bad = MIXED_VIN[:8] + ("1" if MIXED_VIN[8] != "1" else "2") + MIXED_VIN[9:]
+    code, out = run_json(capsys, "my-car", *DEMO, "--trim", " ".join([bad[:6], bad[6:12], bad[12:]]))
+    assert code == ExitCode.USAGE
+    assert out["error"] == "full_vin"
+
+
+def test_rejects_a_vin_split_across_model_and_trim(data_home, capsys):
+    code, out = run_json(
+        capsys, "my-car", "--year", "2015", "--make", "Example", "--model", MIXED_VIN[:9], "--trim", MIXED_VIN[9:]
+    )
+    assert code == ExitCode.USAGE
+    assert out["error"] == "full_vin"
+    assert not (home.vehicles_dir(data_home) / "my-car").exists()
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "Sprinter 2500 Crew Van 170",
+        "Savana 3500 Cutaway 177",
+        "Silverado 2500HD Crew Cab 4WD 153",
+        "Grand Caravan SXT 120",
+        "Demo Wagon Super Duty Crew Cab Turbo",
+        "Demo Wagon 2500HD",
+    ],
+)
+def test_real_model_names_are_not_vins(data_home, capsys, model):
+    code, out = run_json(capsys, "--year", "2015", "--make", "Example", "--model", model, "--trim", "Base 4WD 159")
+    assert code == 0, out
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file permissions")
+def test_set_default_with_read_only_home_names_the_folder(data_home, capsys):
+    data_home.chmod(0o555)
+    try:
+        code, out = run_json(capsys, "my-car", *DEMO, "--set-default")
+    finally:
+        data_home.chmod(0o755)
+    assert code == ExitCode.DATA
+    assert out["error"] == "cannot_write_config"
+    assert f"folder {data_home} is not writable" in out["cause"]
+    assert str(data_home) in out["fix"] and "config.toml" not in out["fix"]
+    assert not (home.vehicles_dir(data_home) / "my-car").exists()
+
+
+def test_long_default_name_asks_for_a_name(data_home, capsys):
+    code, out = run_json(
+        capsys,
+        "--year",
+        "2015",
+        "--make",
+        "Example",
+        "--model",
+        "Demo Wagon Grand Touring Long Range Extended Cab Plus",
+    )
+    assert code == ExitCode.USAGE
+    assert out["error"] == "name_too_long"
+    assert out["fix"] == "Pass a name, like my-car."

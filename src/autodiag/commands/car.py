@@ -23,10 +23,20 @@ VIN_ENDING_LEN = 6
 VIN_ENDING = re.compile(r"^[A-HJ-NPR-Z0-9]{6}$")
 MAX_TEXT = 60
 MAX_NAME = 64
-# A full VIN once spaces, hyphens, dots and underscores are taken out: 17 VIN characters ending in 3 digits (the
-# serial). The digit tail keeps ordinary words, like a long model name, from reading as a VIN.
-VIN_SEPARATORS = re.compile(r"[\s\-_.]")
-FULL_VIN = re.compile(r"(?=[A-HJ-NPR-Z0-9]{14}[0-9]{3})")
+# Full-VIN detection (personal-data rule: autodiag never saves a full VIN).
+# - Inside one word (text between spaces, or between hyphens in a folder name) with its other characters taken
+#   out, any 17 VIN characters are a VIN: "1ABC-DE12/FGH..." is refused.
+# - A whole value that is 17 VIN characters once everything but letters and digits is taken out is a VIN.
+# - Across words (and across the joined year, make, model and trim) a 17-character run counts only when it ends in 3
+#   digits and its check digit (position 9, 49 CFR 565) is right. Real model names like "Savana 3500 Cutaway 177"
+#   would otherwise read as VINs. The cost: a VIN without a valid check digit (most non-North-American VINs), split
+#   across words, can get through. The owner's own care is the last check there.
+VIN_CHARS = re.compile(r"(?=([A-HJ-NPR-Z0-9]{17}))")
+NOT_ALNUM = re.compile(r"[^A-Z0-9]")
+VIN_VALUES = {**{str(d): d for d in range(10)}, **dict(zip("ABCDEFGH", range(1, 9), strict=True))}
+VIN_VALUES |= dict(zip("JKLMN", range(1, 6), strict=True)) | {"P": 7, "R": 9}
+VIN_VALUES |= dict(zip("STUVWXYZ", range(2, 10), strict=True))
+VIN_WEIGHTS = (8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2)
 EXAMPLES = {"--make": "Example", "--model": '"Demo Wagon"', "--trim": "Base"}
 YEARS = range(1900, 2101)
 DEFAULT_LINE = re.compile(r"^\s*#?\s*vehicle\s*=.*$")
@@ -48,9 +58,24 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def looks_like_vin(value: str) -> bool:
-    """Whether `value` holds a full VIN, also when it is written with spaces, hyphens, dots or underscores."""
-    return bool(FULL_VIN.search(VIN_SEPARATORS.sub("", value.upper())))
+def vin_check_digit_ok(vin: str) -> bool:
+    """Whether the 17-character `vin` has the right North American check digit in position 9."""
+    total = sum(VIN_VALUES[c] * w for c, w in zip(vin, VIN_WEIGHTS, strict=True)) % 11
+    return vin[8] == ("X" if total == 10 else str(total))
+
+
+def _checked_vin_in(compact: str) -> bool:
+    """A 17-character run in `compact` (letters and digits only) that ends in 3 digits and has a valid check digit."""
+    return any(m[-3:].isdigit() and vin_check_digit_ok(m) for m in VIN_CHARS.findall(compact))
+
+
+def looks_like_vin(value: str, word_breaks: str = r"\s+") -> bool:
+    """Whether `value` holds a full VIN, however it is split up (see the rules above VIN_CHARS)."""
+    upper = value.upper()
+    if any(VIN_CHARS.search(NOT_ALNUM.sub("", word)) for word in re.split(word_breaks, upper)):
+        return True
+    compact = NOT_ALNUM.sub("", upper)
+    return bool(re.fullmatch(r"[A-HJ-NPR-Z0-9]{17}", compact)) or _checked_vin_in(compact)
 
 
 def _text(flag: str, value: str | None, required: bool = False) -> str | None:
@@ -132,16 +157,23 @@ def _check(ns: argparse.Namespace) -> dict[str, object]:
         "trim": _text("--trim", ns.trim),
         "vin_ending": _vin_ending(ns.vin_ending),
     }
-    name = ns.name if ns.name is not None else _default_name(ns.year, make, model)
-    if looks_like_vin(name):
+    title = NOT_ALNUM.sub("", " ".join(str(v) for v in (ns.year, make, model, fields["trim"]) if v).upper())
+    if _checked_vin_in(title):  # a VIN split across fields
         raise UsageError(
-            "full_vin", "The car's name looks like a full VIN.", "Name the car by year, make and model instead."
+            "full_vin",
+            "--model and --trim together look like a full VIN. autodiag never saves a full VIN.",
+            "Pass only the last 6 characters, with --vin-ending.",
         )
+    name = ns.name if ns.name is not None else _default_name(ns.year, make, model)
     if len(name) > MAX_NAME:
         raise UsageError(
             "name_too_long",
             f"The car's name is {len(name)} characters; the most is {MAX_NAME}.",
-            "Pass a shorter name, like my-car.",
+            "Pass a shorter name, like my-car." if ns.name is not None else "Pass a name, like my-car.",
+        )
+    if looks_like_vin(name, word_breaks=r"[\s-]+"):
+        raise UsageError(
+            "full_vin", "The car's name looks like a full VIN.", "Name the car by year, make and model instead."
         )
     fields["name"] = home.check_vehicle_name(name)
     return fields
@@ -200,11 +232,17 @@ def _default_config(h: Path, name: str) -> tuple[Path, str]:
     """The config.toml path and its new text, checked to parse, to give `name` as the default vehicle and to be
     writable. Runs before anything is created, so a config problem leaves the data home as it was."""
     path = home.config_path(h)
-    if (path.exists() and not os.access(path, os.W_OK)) or not os.access(h, os.W_OK):
+    if path.exists() and not os.access(path, os.W_OK):
         raise DataError(
             "cannot_write_config",
             f"{path} is not writable, so the default vehicle can't be set. Nothing was created.",
-            f"Check the permissions of {path} and its folder, or run again without --set-default.",
+            f"Check the permissions of {path}, or run again without --set-default.",
+        )
+    if not os.access(h, os.W_OK):  # config.toml is replaced through a new file in this folder
+        raise DataError(
+            "cannot_write_config",
+            f"The data home folder {h} is not writable, so config.toml can't be updated. Nothing was created.",
+            f"Check the permissions of {h}, or run again without --set-default.",
         )
     try:
         old = path.read_bytes().decode("utf-8")  # bytes, so CRLF line endings survive
