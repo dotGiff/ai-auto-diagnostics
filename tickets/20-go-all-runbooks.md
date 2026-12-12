@@ -1,6 +1,6 @@
 # 20. `autodiag go`: the other nine runbooks, plus fixes from the first real run
 
-status: open (2026-12-12)
+status: done (2026-12-12, merged locally as 8f7c5b6 after 2 qa rounds)
 
 Ticket 19 shipped `autodiag go` with one runbook (`continue`). Add the other nine from `docs/runbooks.md` as runbook
 files, and fix what the owner hit on the first real run. Architect has not reviewed the design yet (owner's call,
