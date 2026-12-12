@@ -73,7 +73,7 @@ autodiag fix-check status --vehicle demo-car   # did the last repair work yet?
    VIN). `--set-default` makes it the car commands use when you don't pass `--vehicle`.
 
    ```
-   autodiag car new my-car --year 2016 --make Example --model "Demo Wagon" --vin-ending 100023 --set-default
+   autodiag car new my-car --year 2015 --make Example --model "Demo Wagon" --vin-ending 100023 --set-default
    ```
 
    Each session, check that the VIN ending a scan shows matches the car's `profile.md`.

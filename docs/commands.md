@@ -48,10 +48,10 @@ Arguments:
 
 - `action` (positional, required): new: create the car's folder and profile.md. Choices: `new`.
 - `name` (positional, optional): folder name (default: <year>-<make>-<model>, lowercase, hyphens).
-- `--year` (option, required): model year, like 2016.
-- `--make` (option, required): maker, like Ford.
-- `--model` (option, required): model, like Fusion.
-- `--trim` (option, optional): trim, like SE (default: not set).
+- `--year` (option, required): model year, like 2015.
+- `--make` (option, required): maker, like Example.
+- `--model` (option, required): model, like "Demo Wagon".
+- `--trim` (option, optional): trim, like Base (default: not set).
 - `--vin-ending` (option, optional): the last 6 characters of the VIN, never the full VIN (default: not set).
 - `--set-default` (option, optional): also set [defaults] vehicle in config.toml to this car.
 
