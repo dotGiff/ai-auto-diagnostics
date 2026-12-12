@@ -392,7 +392,7 @@ def test_every_standard_check_has_plain_words():
 def test_no_dashes_in_the_plain_words():
     texts = [info.range_text(c, 0.5) for c in NUMERIC] + list(info.ABOUT.values())
     texts += list(info.MONITORS.values())
-    assert not [t for t in texts if "–" in t or "—" in t]
+    assert not [t for t in texts if chr(0x2013) in t or chr(0x2014) in t]
 
 
 def test_report_copy_adds_about_and_source_and_leaves_the_file_alone(tmp_path):
