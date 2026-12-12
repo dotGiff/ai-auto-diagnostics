@@ -2,8 +2,10 @@
 command in order, pauses for the physical steps, and ends by saving a prompt for an agent and offering to open one.
 
 Interactive only: it needs a terminal, and `--json` is refused. `--plan` prints the steps and runs nothing (with
-`--json`, a list of steps). Agents call the plain commands. Runbooks are data (autodiag/runbooks/*.toml), and every
-step may only call a read-only command."""
+`--json`, a list of steps; asks show as asks). Agents call the plain commands. Runbooks are data
+(autodiag/runbooks/*.toml). A step may only call a command on the runbook allow-list: commands that read, and named
+writes to the data home (never to the car). Answers to a runbook's questions are kept per car in
+`runs/answers.toml` and offered next time, except the odometer and prices; a full VIN is never kept."""
 
 from __future__ import annotations
 
@@ -11,19 +13,24 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tomllib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from autodiag import config, home, report, runbooks
-from autodiag.contract import Command, ExitCode, Result, UsageError, UserError
+from autodiag.contract import Command, DataError, ExitCode, GuardRefusal, Result, UsageError, UserError
 from autodiag.runbooks import Runbook, Step
 from autodiag.skill_files import skills_dir
 
 RESULT_KEYS = ("runbook", "vehicle", "mode", "steps", "prompt_file", "agent")
+ANSWERS_FILE = "answers.toml"
+PAUSE_KEYS = "Press Enter (nothing typed) when done, s to skip, q to quit"
 
 
 class _Quit(Exception):
@@ -82,59 +89,135 @@ def is_terminal() -> bool:
     return sys.stdin.isatty()
 
 
+def _until(prompt: str, ok: Callable[[str], bool], valid: str) -> str:
+    """Ask until `ok(answer)`. A wrong answer says what is allowed (`valid`) and asks again."""
+    while True:
+        answer = ask(prompt)
+        if ok(answer):
+            return answer
+        say(f"{answer!r} isn't an answer here. {valid}.")
+
+
 # ---- plan ----
 
+BLANKS = {"vehicle": "<vehicle>", "newest_scan": "<newest scan>"}
 
-def _shown(step: Step, vehicle: str | None) -> str | None:
-    """The step's command line for the plan. A value not known yet shows as `<vehicle>` or `<newest scan>`."""
+
+def _blank(key: str) -> str:
+    return BLANKS.get(key, f"<{key}>")
+
+
+def _shown(step: Step, values: dict[str, Any]) -> str | None:
+    """The step's command line for the plan or the record. A value not known yet shows as `<key>`."""
     if step.command is None:
         return None
-    blanks = ("<vehicle>", "<newest scan>")
-    argv = step.argv(vehicle or blanks[0], blanks[1])
-    return "autodiag " + " ".join(a if a in blanks else shlex.quote(a) for a in argv)
+    out = []
+    for token in shlex.split(step.command):
+        whole = runbooks.PLACEHOLDER.fullmatch(token)
+        if whole:
+            value = values.get(whole.group(1))
+            if value is None:
+                out.append(_blank(whole.group(1)))
+            else:
+                out.extend(shlex.quote(v) for v in (value if isinstance(value, list) else [value]))
+            continue
+        quoted = shlex.quote(runbooks.fill(token, values))
+        out.append(runbooks.PLACEHOLDER.sub(lambda m: _blank(m.group(1)), quoted))
+    return "autodiag " + " ".join(out)
 
 
-def _plan_steps(steps: tuple[Step, ...], vehicle: str | None) -> list[dict[str, Any]]:
+def _fill_text(text: str | None, values: dict[str, Any]) -> str:
+    return runbooks.fill(text or "", values, blank="<{}>").replace("<newest_scan>", "<newest scan>")
+
+
+def _plan_steps(steps: tuple[Step, ...], values: dict[str, Any]) -> list[dict[str, Any]]:
     out = []
     for s in steps:
-        text = s.text.replace("{vehicle}", vehicle or "<vehicle>")
-        item: dict[str, Any] = {"kind": s.kind, "text": text, "command": _shown(s, vehicle)}
+        item: dict[str, Any] = {"kind": s.kind, "text": _fill_text(s.text, values), "command": _shown(s, values)}
+        if s.kind == "ask":
+            item.update(key=s.key, check=s.check, default=s.default, optional=s.optional, remember=s.remember)
+        if s.kind == "car":
+            item["name_key"] = s.name_key
+        if s.confirm:
+            item["confirm"] = _fill_text(s.confirm, values)
         if s.kind == "when":
             item["file"] = s.file
-            item["steps"] = _plan_steps(s.steps, vehicle)
+            item["key"] = s.key
+            item["steps"] = _plan_steps(s.steps, values)
         if s.kind == "choose":
-            item["options"] = [{"label": label, "steps": _plan_steps(sub, vehicle)} for label, sub in s.options]
+            item["options"] = [{"label": label, "steps": _plan_steps(sub, values)} for label, sub in s.options]
         if s.kind == "show":
             item["show"] = s.show
+        if s.kind == "agent":
+            item["task"] = _fill_text(s.task, values) if s.task else None
         out.append(item)
     return out
 
 
 def _plan_text(rb: Runbook, steps: list[dict[str, Any]], vehicle: str | None) -> str:
-    lines = [f"{rb.name}: {rb.title}", rb.summary, f"Car: {vehicle or 'asked when it runs'}", ""]
+    car = {"new": "made by the run", "none": "none needed until a step names one"}.get(rb.car, "asked when it runs")
+    lines = [f"{rb.name}: {rb.title}", rb.summary, f"Car: {vehicle or car}", ""]
 
     def add(items: list[dict[str, Any]], indent: str, numbered: bool) -> None:
         for i, item in enumerate(items, 1):
             head = f"{indent}{i}. " if numbered else f"{indent}- "
+            if item["kind"] == "ask":
+                bits = [item["check"]]
+                if item["optional"]:
+                    bits.append("optional")
+                if item["default"] is not None:
+                    bits.append(f"default {item['default']}")
+                lines.append(f"{head}[ask] {{{item['key']}}}: {item['text']} ({', '.join(bits)})")
+                continue
             body = item["command"] or item["text"]
             lines.append(f"{head}[{item['kind']}] {body}")
             if item["command"] and item["text"]:
                 lines.append(f"{indent}   {item['text']}")
+            if item.get("confirm"):
+                lines.append(f"{indent}   asks first: {item['confirm']} [y/N]")
             if item["kind"] == "when":
-                lines.append(f"{indent}   only if {item['file']} exists:")
+                cond = f"{item['file']} exists" if item["file"] else f"{{{item['key']}}} was answered"
+                lines.append(f"{indent}   only if {cond}:")
                 add(item["steps"], indent + "   ", False)
             for opt in item.get("options", []):
                 lines.append(f"{indent}   option: {opt['label']}")
                 add(opt["steps"], indent + "     ", False)
             if item["kind"] == "choose":
                 lines.append(f"{indent}   option: none, hand off to the agent")
+            if item.get("task"):
+                lines.append(f"{indent}   the agent starts with: {item['task']}")
 
     add(steps, "", True)
     lines += ["", f"Run it: autodiag go {rb.name}"]
     return "\n".join(lines)
 
 
-# ---- picking ----
+# ---- cars ----
+
+
+def _car_dir(h: Path, name: str) -> Path:
+    """An existing car's folder: in the owned cars folder, else the listings folder. Unknown: an error naming both."""
+    home.check_vehicle_name(name)
+    for d in (home.vehicles_dir(h) / name, home.listings_dir(h) / name):
+        if d.is_dir():
+            return d
+    known = _cars(h)
+    raise DataError(
+        "no_vehicle",
+        f"There is no car named {name!r} in {home.vehicles_dir(h)} or {home.listings_dir(h)} "
+        f"(cars: {', '.join(known) if known else 'none yet'}).",
+        "Check the name, or make the car first (a listing: `autodiag go buy`, part A).",
+    )
+
+
+def _cars(h: Path) -> list[str]:
+    """Every car name: owned cars, then listings not also owned."""
+    owned = home.list_vehicles(h)
+    root = home.listings_dir(h)
+    listed = (
+        sorted(p.name for p in root.iterdir() if p.is_dir() and home.is_vehicle_name(p.name)) if root.is_dir() else []
+    )
+    return owned + [n for n in listed if n not in owned]
 
 
 def _pick_runbook() -> Runbook:
@@ -142,22 +225,25 @@ def _pick_runbook() -> Runbook:
     say("Runbooks:")
     for i, rb in enumerate(books, 1):
         say(f"  {i}. {rb.name}: {rb.title}")
-    while True:
-        answer = ask(f"Pick one [1-{len(books)}, q to quit]: ")
-        if answer.lower() == "q":
-            raise _Quit
-        if answer.isdigit() and 1 <= int(answer) <= len(books):
-            return books[int(answer) - 1]
+    numbers = f"Type a number from 1 to {len(books)}, or q to quit"
+    answer = _until(f"Pick one [1-{len(books)}, q to quit]: ", lambda a: _in_range(a, 1, len(books)), numbers)
+    if answer.lower() == "q":
+        raise _Quit
+    return books[int(answer) - 1]
+
+
+def _in_range(answer: str, low: int, high: int) -> bool:
+    return answer.lower() == "q" or (answer.isdigit() and low <= int(answer) <= high)
 
 
 def _pick_vehicle(h: Path, flag: str | None) -> str:
     chosen = config.get("defaults.vehicle", flag, h)
     if chosen:
-        home.resolve_vehicle(h, chosen)  # an unknown name is an error that lists the cars
+        _car_dir(h, chosen)  # an unknown name is an error that lists the cars
         source = "--vehicle" if flag else "the default vehicle"
         say(f"Car: {chosen} (from {source}).")
         return chosen
-    cars = home.list_vehicles(h)
+    cars = _cars(h)
     if not cars:
         raise UsageError(
             "no_vehicles",
@@ -165,112 +251,269 @@ def _pick_vehicle(h: Path, flag: str | None) -> str:
             "Make one with `autodiag car new <name> --year ... --make ... --model ...`, then run this again.",
         )
     say("Which car?")
+    listings = home.listings_dir(h)
     for i, name in enumerate(cars, 1):
-        say(f"  {i}. {name}")
-    while True:
-        answer = ask(f"Pick one [1-{len(cars)}, q to quit]: ")
-        if answer.lower() == "q":
-            raise _Quit
-        if answer.isdigit() and 1 <= int(answer) <= len(cars):
-            say(f"Car: {cars[int(answer) - 1]}.")
-            return cars[int(answer) - 1]
+        mark = " (listing)" if not (home.vehicles_dir(h) / name).is_dir() and (listings / name).is_dir() else ""
+        say(f"  {i}. {name}{mark}")
+    numbers = f"Type a number from 1 to {len(cars)}, or q to quit"
+    answer = _until(f"Pick one [1-{len(cars)}, q to quit]: ", lambda a: _in_range(a, 1, len(cars)), numbers)
+    if answer.lower() == "q":
+        raise _Quit
+    say(f"Car: {cars[int(answer) - 1]}.")
+    return cars[int(answer) - 1]
+
+
+# ---- file times ----
+
+_NAME_TIME = re.compile(r"^(?:[a-z]+_)?(\d{4}-\d{2}-\d{2})(?:_(\d{4}))?")
+_TRAILING_TIME = re.compile(r"_(\d{4})(?:_\d+)?$")
+
+
+def _name_time(path: Path) -> tuple[dt.datetime, bool] | None:
+    """The date (and time, when there is one) in a file name: `scan_2026-12-05_0930.json`,
+    `2026-12-05_0930_idle.csv`, `2026-12-05_idle_0930.csv`, `enhanced_2026-12-05_0930.md`. The bool says whether
+    the name had a time. None when the name has no date."""
+    m = _NAME_TIME.match(path.name)
+    if not m:
+        return None
+    try:
+        day = dt.datetime.strptime(m.group(1), "%Y-%m-%d")
+    except ValueError:
+        return None
+    hhmm = m.group(2)
+    if hhmm is None:
+        rest = _TRAILING_TIME.search(path.stem[m.end() :])
+        hhmm = rest.group(1) if rest else None
+    if hhmm is not None and int(hhmm[:2]) < 24 and int(hhmm[2:]) < 60:
+        return day.replace(hour=int(hhmm[:2]), minute=int(hhmm[2:])), True
+    return day, False
+
+
+def _file_time(path: Path) -> tuple[dt.datetime, str]:
+    """When the file was made, for ordering and showing: the name's date and time, else the file time marked
+    "(file time)". A copied file's file time is the copy's, so the name wins."""
+    named = _name_time(path)
+    if named is not None:
+        when, has_time = named
+        return when, when.strftime("%Y-%m-%d %H:%M") if has_time else when.strftime("%Y-%m-%d")
+    when = dt.datetime.fromtimestamp(path.stat().st_mtime)
+    return when, when.strftime("%Y-%m-%d %H:%M") + " (file time)"
+
+
+def _newest(folder: Path, pattern: str = "*") -> Path | None:
+    files = [p for p in folder.glob(pattern) if p.is_file()]
+    return max(files, key=lambda p: (_file_time(p)[0], p.name)) if files else None
+
+
+def _scan_date(scan: Path) -> str:
+    """`scan_2026-12-12_0930.json` -> `2026-12-12 09:30`."""
+    return _file_time(scan)[1]
+
+
+def _newest_scan(vdir: Path | None) -> Path | None:
+    return _newest(vdir / "scans", "scan_*.json") if vdir else None
+
+
+# ---- answers ----
+
+
+def _read_answers(path: Path) -> dict[str, str]:
+    try:
+        table = tomllib.loads(path.read_text(encoding="utf-8")).get("answers")
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in table.items() if isinstance(v, str)} if isinstance(table, dict) else {}
+
+
+def _write_answers(path: Path, answers: dict[str, str]) -> None:
+    lines = [
+        "# Answers `autodiag go` remembers for this car and offers next time. Never the odometer, a price or a full",
+        "# VIN. Edit or delete freely.",
+        "[answers]",
+        *(f"{k} = {json.dumps(v, ensure_ascii=False)}" for k, v in sorted(answers.items())),
+    ]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    home.replace_text(path, "\n".join(lines) + "\n")
 
 
 # ---- the run ----
 
 
-def _newest(folder: Path, pattern: str = "*") -> Path | None:
-    files = sorted((p for p in folder.glob(pattern) if p.is_file()), key=lambda p: (p.stat().st_mtime, p.name))
-    return files[-1] if files else None
-
-
-def _when(path: Path) -> str:
-    return dt.datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
-
-
-def _scan_date(scan: Path) -> str:
-    """`scan_2026-12-12_0930.json` -> `2026-12-12 09:30`."""
-    stamp = scan.stem.removeprefix("scan_")
-    try:
-        return dt.datetime.strptime(stamp[:15], "%Y-%m-%d_%H%M").strftime("%Y-%m-%d %H:%M")
-    except ValueError:
-        return stamp
-
-
-def _newest_scan(vdir: Path) -> Path | None:
-    scans = sorted((vdir / "scans").glob("scan_*.json"))
-    return scans[-1] if scans else None
-
-
 class _Run:
-    def __init__(self, rb: Runbook, h: Path, vehicle: str) -> None:
+    def __init__(self, rb: Runbook, h: Path, vehicle: str | None) -> None:
         self.rb = rb
         self.home = h
         self.vehicle = vehicle
-        self.vdir = home.vehicle_dir(h, vehicle)
+        self.vdir = _car_dir(h, vehicle) if vehicle else None
         self.done: list[dict[str, Any]] = []
         self.count = 0
         self.scan_status: str | None = None  # this run's scan step: None if it hasn't come up
+        self.answers: dict[str, str | list[str] | None] = {}
+        self.asks: dict[str, Step] = {}  # the asks reached, in order
+        self.task: str | None = None
+
+    # where things go: the car's folder, or (no car in a `car = "none"` runbook) the data home
+    def runs_dir(self) -> Path:
+        return (self.vdir or self.home) / "runs"
+
+    def answers_path(self) -> Path | None:
+        if self.vdir is None and self.rb.car != "none":
+            return None  # a car not made yet: last time's answers were another car's
+        return self.runs_dir() / ANSWERS_FILE
+
+    def values(self) -> dict[str, Any]:
+        scan = _newest_scan(self.vdir)
+        newest = str(scan.relative_to(self.home)) if scan else None
+        return runbooks.values_of(self.vehicle, newest, self.answers)
 
     def text(self, step: Step) -> str:
-        return step.text.replace("{vehicle}", self.vehicle)
+        return _fill_text(step.text, self.values())
+
+    def missing(self, step: Step) -> str | None:
+        """Why the step can't run: a value it needs that nobody gave. None if it can run."""
+        values = self.values()
+        for p in sorted(step.placeholders()):
+            if values.get(p) is not None:
+                continue
+            if p == "vehicle":
+                return "no car chosen yet"
+            if p == "newest_scan":
+                return "no scan saved"
+            return f"{p} was left unknown"
+        return None
 
     def record(self, step: Step, status: str, command: str | None = None) -> None:
         self.done.append({"text": self.text(step), "command": command, "status": status})
         if command is not None and step.command and step.command.split()[0] == "scan":
             self.scan_status = status
 
+    def header(self, step: Step, extra: str = "") -> None:
+        say("")
+        say(f"Step {self.count}: {self.text(step)}{extra}")
+
     def steps(self, steps: tuple[Step, ...]) -> None:
         for step in steps:
             if step.kind == "agent":
+                self.task = _fill_text(step.task, self.values()) if step.task else None
                 return
             self.step(step)
 
     def step(self, step: Step) -> None:
         self.count += 1
-        if step.kind == "run":
+        why = self.missing(step) if step.kind not in ("when", "choose") else None
+        if why is not None:
+            self.header(step)
+            if why == "no scan saved":
+                say("  No saved scan in scans/ yet, so this step is skipped.")
+            else:
+                say(f"  Skipped: {why}.")
+            self.record(step, f"skipped: {why}", _shown(step, self.values()))
+            return
+        if step.kind in ("run", "car"):
             self.run(step)
+        elif step.kind == "ask":
+            self.ask(step)
         elif step.kind == "pause":
             say("")
-            say(f"[{self.count}] {self.text(step)}")
-            while True:
-                answer = ask("Enter to continue, s to skip, q to quit: ").lower()
-                if answer in ("", "s", "q"):
-                    break
+            say(f"---- Step {self.count}: DO THIS ----")
+            say(self.text(step))
+            answer = _until(f"{PAUSE_KEYS}: ", lambda a: a.lower() in ("", "s", "q"), PAUSE_KEYS).lower()
             if answer == "q":
                 self.record(step, "quit")
                 raise _Quit
             self.record(step, "skipped" if answer == "s" else "done")
         elif step.kind == "show":
-            say("")
-            say(f"[{self.count}] {self.text(step)}")
+            self.header(step)
+            if self.vdir is None:
+                say("  No car chosen yet, so there is nothing to show.")
+                self.record(step, "skipped: no car chosen yet")
+                return
             self.show(step.show or "")
             self.record(step, "shown")
         elif step.kind == "when":
-            if (self.vdir / (step.file or "")).is_file():
-                say("")
-                say(f"[{self.count}] {self.text(step)}")
-                self.steps(step.steps)
-            else:
-                say("")
-                say(f"[{self.count}] {self.text(step)} Not needed: no {step.file} in the vehicle folder.")
-                self.record(step, f"not needed: no {step.file}")
+            self.when(step)
         elif step.kind == "choose":
             self.choose(step)
 
-    def run(self, step: Step) -> None:
-        scan = _newest_scan(self.vdir)
-        argv = step.argv(self.vehicle, str(scan.relative_to(self.home)) if scan else None)
-        shown = "autodiag " + shlex.join(argv)
-        say("")
-        say(f"[{self.count}] {self.text(step)}")
-        uses_scan = "{newest_scan}" in (step.command or "") or argv[0] == "fix-check"
-        if "{newest_scan}" in (step.command or "") and scan is None:
-            say("  No saved scan in scans/ yet, so this step is skipped.")
-            self.record(step, "skipped: no scan saved", _shown(step, self.vehicle))
+    def when(self, step: Step) -> None:
+        if step.key is not None:
+            ok, why = self.answers.get(step.key) is not None, f"{step.key} was not answered"
+        elif self.vdir is None:
+            ok, why = False, "no car chosen yet"
+        else:
+            ok, why = (self.vdir / (step.file or "")).is_file(), f"no {step.file}"
+        if ok:
+            self.header(step)
+            self.steps(step.steps)
             return
+        label = f"no {step.file} in the vehicle folder" if why == f"no {step.file}" else why
+        self.header(step, f" Not needed: {label}.")
+        self.record(step, f"not needed: {why}")
+
+    def ask(self, step: Step) -> None:
+        key = step.key or ""
+        self.asks[key] = step
+        self.header(step)
+        path = self.answers_path()
+        last = _read_answers(path).get(key) if path and step.remember else None
+        default = last if last is not None and runbooks.validate(step.check, last) is not None else step.default
+        keys = []
+        if default is not None:
+            keys.append(f"Enter for {default}")
+            if step.optional:
+                keys.append("- to leave it unknown")
+        elif step.optional:
+            keys.append("Enter to leave it unknown")
+        keys.append("q to quit")
+        valid = f"Type {runbooks.CHECK_HELP[step.check]}; {', '.join(keys)}"
+        while True:
+            raw = ask(f"Answer ({', '.join(keys)}): ")
+            if raw.lower() == "q":
+                self.record(step, "quit")
+                raise _Quit
+            if raw == "" and default is not None:
+                raw = default
+            if (raw == "" and default is None and step.optional) or (raw == "-" and step.optional):
+                self.answers[key] = None
+                self.record(step, "left unknown")
+                return
+            got = runbooks.validate(step.check, raw)
+            if got is not None:
+                self.answers[key] = got
+                self.record(step, "answered")
+                return
+            if raw == "":
+                say(f"This one needs an answer. {valid}.")
+            elif step.check != "url" and runbooks.has_full_vin(raw):
+                say("That looks like a full VIN, which autodiag never keeps. Type only the last 6 characters.")
+            else:
+                say(f"{raw!r} isn't an answer here. {valid}.")
+
+    def run(self, step: Step) -> None:
+        values = self.values()
+        argv = step.argv(self.vehicle, values["newest_scan"], self.answers)
+        shown = "autodiag " + shlex.join(argv)
+        self.header(step)
+        try:  # again with the answers filled in: an answer must never widen what the step may run
+            runbooks.check_argv(argv, self.rb.name, confirmed=step.confirm is not None)
+        except GuardRefusal as err:
+            say(f"  Refused: {err.cause} {err.fix}")
+            self.record(step, "refused by the allow-list", _shown(step, values))
+            return
+        uses_scan = "{newest_scan}" in (step.command or "") or argv[0] == "fix-check"
         if uses_scan and self.scan_status not in (None, "ran"):
             say(f"  {self.old_scan_note()}")
+        if step.confirm:
+            yes = "Type y to go ahead; n or Enter to skip; q to quit"
+            ok = ("", "y", "yes", "n", "no", "q")
+            answer = _until(f"{_fill_text(step.confirm, values)} [y/N] ", lambda a: a.lower() in ok, yes).lower()
+            if answer == "q":
+                self.record(step, "quit", shown)
+                raise _Quit
+            if answer not in ("y", "yes"):
+                say("  Skipped.")
+                self.record(step, "skipped: not confirmed", shown)
+                return
         while True:
             say(f"$ {shown}")
             try:
@@ -278,28 +521,45 @@ class _Run:
             except KeyboardInterrupt:
                 say("")
                 say("Step stopped (Ctrl-C). Files it already wrote are kept.")
-                while True:
-                    answer = ask("Enter to go on with the next step, q to quit: ").lower()
-                    if answer in ("", "q"):
-                        break
-                if answer == "q":
+                keys = "Press Enter (nothing typed) to go on with the next step, q to quit"
+                answer = _until(
+                    "Enter to go on with the next step, q to quit: ", lambda a: a.lower() in ("", "q"), keys
+                )
+                if answer.lower() == "q":
                     self.record(step, "stopped (Ctrl-C), then quit", shown)
                     raise _Quit from None
                 self.record(step, "stopped (Ctrl-C)", shown)
                 return
             if code == 0:
                 self.record(step, "ran", shown)
+                if step.kind == "car":
+                    self.take_car(step)
                 return
             say(f"That step failed (exit {code}). The error above says what to fix.")
-            answer = ""
-            while answer not in ("r", "s", "q"):
-                answer = ask("r to retry, s to skip, q to quit: ").lower()
+            keys = "Type r to retry, s to skip, q to quit"
+            answer = _until("r to retry, s to skip, q to quit: ", lambda a: a.lower() in ("r", "s", "q"), keys).lower()
             if answer == "s":
                 self.record(step, f"skipped after it failed (exit {code})", shown)
+                if step.kind == "car":
+                    self.take_car(step, failed=True)
                 return
             if answer == "q":
                 self.record(step, f"failed (exit {code}), then quit", shown)
                 raise _Quit
+
+    def take_car(self, step: Step, failed: bool = False) -> None:
+        """After a `car` step: its car is the run's car from here on. After a failed one, only if it exists."""
+        name = self.answers.get(step.name_key or "")
+        if not isinstance(name, str):
+            return
+        try:
+            vdir = _car_dir(self.home, name)
+        except UserError as err:
+            if not failed:
+                say(f"  {err.cause} {err.fix}")
+            return
+        self.vehicle, self.vdir = name, vdir
+        say(f"  Car for the rest of this run: {name}" + (" (its folder already exists)." if failed else "."))
 
     def old_scan_note(self) -> str:
         scan = _newest_scan(self.vdir)
@@ -307,18 +567,16 @@ class _Run:
         return f"Today's scan did not run ({self.scan_status}), so this uses {which}."
 
     def choose(self, step: Step) -> None:
-        say("")
-        say(f"[{self.count}] {self.text(step)}")
+        self.header(step)
         for i, (label, _) in enumerate(step.options, 1):
             say(f"  {i}. {label}")
         say("  0. None, hand off to the agent")
-        while True:
-            answer = ask(f"Pick one [0-{len(step.options)}, q to quit]: ").lower()
-            if answer == "q":
-                self.record(step, "quit")
-                raise _Quit
-            if answer.isdigit() and 0 <= int(answer) <= len(step.options):
-                break
+        n = len(step.options)
+        valid = f"Type a number from 0 to {n}, or q to quit"
+        answer = _until(f"Pick one [0-{n}, q to quit]: ", lambda a: _in_range(a, 0, n), valid).lower()
+        if answer == "q":
+            self.record(step, "quit")
+            raise _Quit
         if answer == "0":
             self.record(step, "chose none")
             return
@@ -327,6 +585,7 @@ class _Run:
         self.steps(sub)
 
     def show(self, what: str) -> None:
+        assert self.vdir is not None
         if what == "car-file":
             try:
                 car = report.build(self.vdir)
@@ -339,12 +598,16 @@ class _Run:
             for line in _repair_lines(self.vdir):
                 say(f"  {line}")
             return
-        for folder in ("logs", "scans"):
-            newest = _newest(self.vdir / folder)
-            if newest is None:
-                say(f"  {folder}/: nothing saved yet.")
-            else:
-                say(f"  Newest in {folder}/: {newest.name} ({_when(newest)})")
+        newest = _newest(self.vdir / "logs")
+        say(f"  Newest in logs/: {newest.name} ({_file_time(newest)[1]})" if newest else "  logs/: nothing saved yet.")
+        scan = _newest_scan(self.vdir)
+        if scan is None:
+            say("  scans/: no scan saved yet.")
+        else:
+            say(f"  Newest scan in scans/: {scan.name} ({_file_time(scan)[1]})")
+        enhanced = _newest(self.vdir / "scans", "enhanced_*.md")
+        if enhanced and (scan is None or _file_time(enhanced)[0] > _file_time(scan)[0]):
+            say(f"  Newer module report in scans/: {enhanced.name} ({_file_time(enhanced)[1]})")
 
 
 def _code_lines(codes: dict[str, list[str] | None]) -> list[str]:
@@ -377,9 +640,9 @@ def _repair_lines(vdir: Path) -> list[str]:
 # ---- the hand-off ----
 
 
-def build_prompt(run: _Run, ended: str) -> str:
-    """The agent prompt: what this run saw. Car name, file names, codes and verdicts only; never a VIN."""
-    today = dt.date.today().isoformat()
+def _car_lines(run: _Run, today: str) -> list[str]:
+    if run.vdir is None:
+        return ["No car folder in this run.", ""]
     scan = _newest_scan(run.vdir)
     if run.scan_status not in (None, "ran"):
         scan_line = run.old_scan_note().rstrip(".").replace(" so this uses ", " so the steps after it used ")
@@ -397,13 +660,7 @@ def build_prompt(run: _Run, ended: str) -> str:
     except UserError as err:
         status = f"the car file can't be built: {err.cause}"
         codes = ["Codes: unknown, the car file can't be built"]
-    folder = run.vdir.relative_to(run.home).as_posix()
-    car_file = report.car_file_path(run.vdir).relative_to(run.home).as_posix()
-    lines = [
-        f"# autodiag go {run.rb.name}: {run.rb.title}",
-        "",
-        f"Car: {run.vehicle} ({folder}/ in this data home). Date: {today}. The run {ended}.",
-        "",
+    return [
         "## What the car file says",
         "",
         status,
@@ -414,22 +671,67 @@ def build_prompt(run: _Run, ended: str) -> str:
         "",
         *_repair_lines(run.vdir),
         "",
+    ]
+
+
+def build_prompt(run: _Run, ended: str) -> str:
+    """The agent prompt: what this run saw. Car name, file names, answers, codes and verdicts only; any VIN is cut to
+    its last 6 characters."""
+    today = dt.date.today().isoformat()
+    if run.vdir is not None:
+        folder = run.vdir.relative_to(run.home).as_posix()
+        where = f"Car: {run.vehicle} ({folder}/ in this data home)"
+        first = f"Read {report.car_file_path(run.vdir).relative_to(run.home).as_posix()} first. "
+    else:
+        where, first = "Car: none chosen", ""
+    answers = [
+        f"- {key}: " + ("unknown (left blank)" if run.answers.get(key) is None else _answer_text(run.answers[key]))
+        for key in run.asks
+    ]
+    lines = [
+        f"# autodiag go {run.rb.name}: {run.rb.title}",
+        "",
+        f"{where}. Date: {today}. The run {ended}.",
+        "",
+        *_car_lines(run, today),
         "## Steps",
         "",
         *(_step_line(d) for d in run.done),
         "",
+        *(["## Answers", "", *answers, ""] if answers else []),
         "## Pick up from here",
         "",
-        f"Read {car_file} first. Use the autodiag commands with `--json` and the "
+        *([f"Start with this: {run.task}", ""] if run.task else []),
+        f"{first}Use the autodiag commands with `--json` and the "
         "skills; ask before every physical step. Read only: never clear codes unless the owner asks in so many words. "
         "Something not read is unknown, never none. Quote at most the last 6 characters of a VIN.",
     ]
-    return "\n".join(lines) + "\n"
+    return runbooks.mask_vins("\n".join(lines) + "\n")
+
+
+def _answer_text(value: str | list[str] | None) -> str:
+    return " ".join(value) if isinstance(value, list) else str(value)
 
 
 def _step_line(done: dict[str, Any]) -> str:
     command = f" (`{done['command']}`)" if done["command"] else ""
     return f"- {done['text'].rstrip('.')}{command}: {done['status']}"
+
+
+def _remember(run: _Run) -> None:
+    """Save this run's answers worth offering next time, per car: never the odometer, a price or a full VIN."""
+    path = run.answers_path()
+    if path is None:
+        return
+    keep = {
+        key: _answer_text(run.answers[key])
+        for key, step in run.asks.items()
+        if step.remember
+        and run.answers.get(key) is not None
+        and not runbooks.has_full_vin(_answer_text(run.answers[key]))
+    }
+    if keep:
+        _write_answers(path, {**_read_answers(path), **keep})
 
 
 def agent_argv(prompt: str, h: Path) -> list[str]:
@@ -463,8 +765,9 @@ def _agent_fix(h: Path) -> str:
 
 
 def _hand_off(run: _Run, ended: str, offer: bool) -> tuple[Path, str]:
+    _remember(run)
     prompt = build_prompt(run, ended)
-    runs = run.vdir / "runs"
+    runs = run.runs_dir()
     runs.mkdir(parents=True, exist_ok=True)
     f, path = home.open_new(runs / f"{dt.date.today().isoformat()}-{run.rb.name}-prompt.md")
     with f:
@@ -495,6 +798,19 @@ def _hand_off(run: _Run, ended: str, offer: bool) -> tuple[Path, str]:
 # ---- the command ----
 
 
+def _flag_vehicle(rb: Runbook, h: Path, flag: str | None) -> str | None:
+    """The car a `new` or `none` runbook starts with: none for `new` (it makes one), --vehicle for `none`."""
+    if flag and rb.car == "new":
+        raise UsageError(
+            "vehicle_not_used",
+            f"`autodiag go {rb.name}` makes its own car, so --vehicle isn't used.",
+            f"Run `autodiag go {rb.name}` without --vehicle.",
+        )
+    if flag:
+        _car_dir(h, flag)
+    return flag
+
+
 def _run(ns: argparse.Namespace) -> Result:
     h = home.require_home()
     rb = runbooks.load(ns.runbook) if ns.runbook else None
@@ -505,10 +821,13 @@ def _run(ns: argparse.Namespace) -> Result:
                 "--plan needs a runbook.",
                 f"Run `autodiag go <runbook> --plan`. Runbooks: {', '.join(runbooks.names())}.",
             )
-        vehicle = config.get("defaults.vehicle", ns.vehicle, h)
-        if vehicle:
-            home.resolve_vehicle(h, vehicle)  # the same check as a run: a known, well-formed car name
-        steps = _plan_steps(rb.steps, vehicle)
+        if rb.car == "pick":
+            vehicle = config.get("defaults.vehicle", ns.vehicle, h)
+            if vehicle:
+                _car_dir(h, vehicle)  # the same check as a run: a known, well-formed car name
+        else:
+            vehicle = _flag_vehicle(rb, h, ns.vehicle)
+        steps = _plan_steps(rb.steps, runbooks.values_of(vehicle, None, None))
         data = {"runbook": rb.name, "vehicle": vehicle, "mode": "plan", "steps": steps}
         return Result(data={**data, "prompt_file": None, "agent": None}, text=_plan_text(rb, steps, vehicle))
     if ns.json or not is_terminal():
@@ -524,7 +843,7 @@ def _run(ns: argparse.Namespace) -> Result:
         if rb is None:
             rb = _pick_runbook()
         say(f"{rb.title}. q quits at any prompt.")
-        vehicle = _pick_vehicle(h, ns.vehicle)
+        vehicle = _pick_vehicle(h, ns.vehicle) if rb.car == "pick" else _flag_vehicle(rb, h, ns.vehicle)
     except _Quit:
         return Result(data=dict.fromkeys(RESULT_KEYS) | {"mode": "quit", "steps": []}, text="Stopped.")
     home.require_home(write=True)
@@ -538,7 +857,7 @@ def _run(ns: argparse.Namespace) -> Result:
     return Result(
         data={
             "runbook": rb.name,
-            "vehicle": vehicle,
+            "vehicle": run.vehicle,
             "mode": mode,
             "steps": run.done,
             "prompt_file": str(path),

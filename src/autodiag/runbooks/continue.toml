@@ -2,6 +2,8 @@
 name = "continue"
 title = "Continue last night's tests on your car, this morning"
 summary = "Where you left off, the morning-after scan, what last night set up, the next test, then an agent."
+order = 2
+car = "pick"
 
 [[steps]]
 kind = "run"
