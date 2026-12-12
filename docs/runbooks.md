@@ -118,3 +118,96 @@ last 6 VIN characters only. Nothing leaves your machine except an optional VIN l
   testing, spraying for leaks) unless he asks and you have the kit.
 - His full VIN, plate, name or address in any file, message or screenshot you share.
 - Delete his car when done if he wants it gone: remove `~/autodiag/vehicles/<friend-car>`.
+
+---
+
+## 4. A car you just bought: the first day
+
+Goal: a baseline you can compare against for years.
+1. `autodiag car new <name> --year Y --make M --model N --vin-ending XXXXXX --set-default`
+2. Adapter in, key ON, engine off: `autodiag probe`, then `autodiag scan` (add `--modules` once the adapter is
+   stable; it is for your own car only). The VIN must match the profile.
+3. `autodiag clear-check --for owner`: were the codes cleared just before the sale? Unready monitors are the clue.
+4. `autodiag nhtsa recalls <make> <model> <year>`: open recalls are free to fix at a dealer.
+5. Service schedule: `autodiag maintenance due --odometer <miles from the dash>`, then
+   `autodiag maintenance log <item> --odometer <miles>` for anything the seller has receipts for.
+6. Baselines while the car is healthy: a cold start (engine off 6+ hours, `autodiag log cold_start 600 --wait
+   --cue "Logging. Start the engine."`, then `autodiag cold`), then `autodiag charging guide` and
+   `autodiag charging check`.
+7. `autodiag report`: your car file. Re-run after each later test.
+
+**Agent:** "I just bought this car, set it up" (skills `car-intake`, `cold-start`, `charging`).
+
+## 5. The check engine light came on
+
+1. Do not clear it. Key ON, engine off: `autodiag scan`. Note whether the light is steady or flashing: flashing
+   means a misfire that can damage the catalyst, so drive gently or not at all.
+2. `autodiag triage`: each code, the usual causes, the first test, and the safety stops. Start at the lowest rank.
+3. One test at a time, matched to the code (use `autodiag brief list`, then `autodiag brief <test>` for what to bring):
+   - Lean or fuel trim codes: `lean`. Misfire codes: `misfire`. Evap codes: `evap`. Charging or low volts: `charging`.
+     Catalyst codes: `catalyst`.
+4. After each test, `autodiag triage` again. Stop when one cause fits the evidence, or when the next step needs a
+   shop; runbook 9 helps you brief them.
+5. After you fix something, runbook 6.
+
+**Agent:** "My check engine light is on" (skill `check-engine`; it picks the next test and asks for each step).
+
+## 6. After a repair: did it work?
+
+1. Before the work (or right after, with the old codes still known):
+   `autodiag fix-check start <CODE...> --odometer <miles> --work "<what was done>" --parts-cost <amount>`. It
+   records the baseline from the last scan.
+2. `autodiag fix-check recipe <CODE...>`: which readiness monitor proves each code and the drive that runs it.
+3. Clearing is the owner's call: `autodiag fix-check cleared`, after `autodiag clear` from a guarded session.
+4. Drive the recipe over a few days. After each drive, key ON, `autodiag scan`.
+5. `autodiag fix-check status`: per code, held, did not hold, or still waiting on a monitor. Add `--apply` to save
+   the verdict into the repair log and car file.
+6. Check permanent codes too: they clear only when the car itself passes its monitors, so no scan can fake it.
+7. `autodiag report`. If inspection is coming up, `autodiag inspection status` shows what is ready.
+
+**Agent:** "I replaced <part>, did it work?" (skill `fix-check`).
+
+## 7. Compare two or three used cars
+
+1. Each car goes through runbook 1 part A, with its own name.
+2. `autodiag scorecard grade <name>` for each, so the repair estimates are in.
+3. `autodiag compare <name> <name> [<name>]`: ranks by true cost (price plus the shop repairs found).
+4. Negotiate: `autodiag compare <names> --offer <name>=<price>` shows how an offer changes the ranking.
+   `--out <file>` also writes a phone page to carry on the lot.
+5. Drive the best one or two only. A car that ranks first only because of an unknown still needs its test drive.
+
+**Agent:** "Compare <name> and <name>" (skill `car-grade`).
+
+## 8. Preparing to sell
+
+1. `autodiag scan` (key ON, engine off) and `autodiag clear-check --for buyer`. Buyers run the same check: a
+   recent clear with unready monitors looks like hiding something. If you fix something, drive until the
+   monitors are ready before you list.
+2. `autodiag fix-check status --apply` for each recent repair, so the proof is saved.
+3. `autodiag maintenance show` and `autodiag maintenance due --odometer <miles>`: log anything done but not recorded.
+4. `autodiag report`: `reports/car-file.md` is the history to show a buyer. Check it for anything you would not
+   want shared first, and edit what you send, not the file.
+5. Do not clear codes right before showing the car.
+
+## 9. Bring a car to a shop
+
+1. `autodiag scan` and `autodiag triage` so you arrive knowing what the car reported.
+2. `autodiag report`. Use the car file's open codes and repair items; the scan history shows what the tests
+   already ruled out, so the shop does not start from nothing.
+3. Tell them what you did not clear, and the symptom in your words: when it happens (cold, hot, load, speed).
+4. After the work, runbook 6.
+
+## 10. Battery drains overnight
+
+Needs a digital multimeter with a 10 A range and a wrench for the negative clamp. `autodiag brief charging-drain`
+lists the rest and the timing (about 1 hour, because modules take 20 to 60 minutes to sleep).
+1. Rule out a weak battery first: `autodiag charging guide`, then `autodiag charging check`. A battery that fails
+   its own test will drain no matter what.
+2. Follow the drain test in the `charging` skill (`skills/charging/reference.md`, section Drain): meter in series on
+   10 A, wait for the modules to sleep.
+3. Safety: never open a door, turn the key or crank with the meter on 10 A (it can blow the meter's fuse).
+4. Under 50 mA is normal. Over 100 mA is a drain: pull fuses one at a time until the reading drops; that circuit
+   is the one to chase.
+5. `autodiag report` records what you found.
+
+**Agent:** "My battery dies overnight" (skill `charging`).
