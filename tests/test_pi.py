@@ -7,6 +7,7 @@ The update-setting cases port the old boot script's update-mode tests (`git pull
 from __future__ import annotations
 
 import json
+import os
 import stat
 from pathlib import Path
 
@@ -45,6 +46,7 @@ case "$cmd" in
     if [ -L "$wants/$1" ]; then echo enabled; elif [ -f "$units/$1" ]; then echo disabled; exit 1
     else echo not-found; exit 1; fi ;;
   is-active)
+    if [ -n "$FAKE_WATCHER_DIES" ] && [ "$1" = autodiag-drive.service ]; then echo failed; exit 3; fi
     if [ -f "$state/$1" ]; then echo active; else echo inactive; exit 3; fi ;;
   *) echo "fake systemctl: unknown $cmd" >&2; exit 1 ;;
 esac
@@ -115,9 +117,11 @@ def box(tmp_path, data_home, monkeypatch):
     monkeypatch.setenv("AUTODIAG_PI_AGENT", "agent-x --remote demo")  # the default agent isn't on the fake PATH
     for var in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "AUTODIAG_PI_UPDATE", "FAKE_LINGER"):
         monkeypatch.delenv(var, raising=False)
+    (root / "etc" / "polkit-1").mkdir(parents=True)
     monkeypatch.setattr(pi, "POLKIT_RULE", root / "etc/polkit-1/rules.d/50-autodiag-power.rules")
     monkeypatch.setattr(pi, "online", lambda *a, **k: True)
     monkeypatch.setattr(pi, "SETTLE", 0)
+    monkeypatch.setattr(pi, "WATCH_SETTLE", 0)
     (data_home / "vehicles" / "demo-wagon").mkdir(parents=True)
     (data_home / "vehicles" / "demo-wagon" / "profile.md").write_text("# Demo wagon\n")
     (data_home / "vehicles" / "test-hatch").mkdir()
@@ -169,6 +173,26 @@ def test_install_writes_enables_and_reports(box, capsys):
     assert "systemctl --user restart autodiag-drive.service" in log  # a new unit file
     assert not any("start autodiag-agent" in c for c in log)  # the agent waits for the next boot
     assert (box.units / "default.target.wants" / pi.AGENT_UNIT).is_symlink()
+
+
+def test_install_reports_a_watcher_that_died(box, capsys, monkeypatch):
+    monkeypatch.setenv("FAKE_WATCHER_DIES", "1")
+    rc, out = run(capsys, "install", "--vehicle", "demo-wagon")
+    assert rc == 0 and out["details"]["watcher"] == "failed"
+    main(["pi", "install", "--vehicle", "demo-wagon"])
+    assert "journalctl --user -u autodiag-drive.service" in capsys.readouterr().out
+
+
+def test_exec_lines_quote_spaces_and_escape_percent(box, capsys, tmp_path, monkeypatch):
+    odd = tmp_path / "my bin 50%"
+    odd.mkdir()
+    (odd / "autodiag").symlink_to(Path(pi.sys.executable))
+    monkeypatch.setenv("PATH", f"{odd}:{os.environ['PATH']}")
+    run(capsys, "install", "--vehicle", "demo-wagon")
+    drive = (box.units / pi.DRIVE_UNIT).read_text()
+    assert f'ExecStart="{odd.parent}/my bin 50%%/autodiag" drive auto run --vehicle demo-wagon' in drive
+    assert pi._systemd_word("a$b") == "a$$b"
+    assert pi._systemd_word('a "b"') == '"a \\"b\\""'
 
 
 def test_install_says_how_to_turn_on_linger(box, capsys, monkeypatch):
@@ -287,6 +311,29 @@ def test_install_then_uninstall_leaves_nothing(box, capsys):
     assert "systemctl --user disable autodiag-agent.service" in log
     # the agent session may be running uninstall: it is stopped last, after every file is gone
     assert log[-1] == "systemctl --user stop --no-block autodiag-agent.service"
+    assert log[-2] == "systemctl --user daemon-reload"  # while the unit file was still there (keeps ExecStop)
+
+
+def test_uninstall_after_a_failed_enable_leaves_nothing(box, capsys, monkeypatch):
+    before = tree(box.home)
+    monkeypatch.setenv("FAKE_SYSTEMCTL_FAIL", "enable")
+    assert main(["pi", "install", "--no-drive"]) == 2
+    assert (box.units / pi.AGENT_UNIT).exists() and not (box.units / "default.target.wants").exists()
+    monkeypatch.delenv("FAKE_SYSTEMCTL_FAIL")
+    assert main(["pi", "uninstall"]) == 0
+    assert tree(box.home) == before
+
+
+def test_uninstall_under_xdg_folders(box, capsys, monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
+    run(capsys, "install", "--no-drive")
+    run(capsys, "boot")
+    assert (tmp_path / "xdg-config" / "systemd" / "user" / pi.AGENT_UNIT).exists()
+    assert (tmp_path / "xdg-cache" / "autodiag" / "pi-boot.log").exists()
+    run(capsys, "uninstall")
+    assert not (tmp_path / "xdg-cache" / "autodiag").exists()
+    assert not (tmp_path / "xdg-config" / "systemd").exists()
 
 
 def test_uninstall_with_only_the_drive_unit(box, capsys):
@@ -332,28 +379,31 @@ def test_uninstall_when_not_installed(box, capsys):
     assert out["details"]["removed"] == []
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can look into any folder")
 def test_a_power_rule_the_user_cannot_see(box, capsys, monkeypatch, tmp_path):
     """rules.d is often root-only: status says unknown, uninstall points at power-remove, which still runs sudo."""
-    locked = tmp_path / "locked"
-    locked.mkdir()
-    monkeypatch.setattr(pi, "POLKIT_RULE", locked / "rules.d" / "50-autodiag-power.rules")
-    real_exists = Path.exists
+    locked = tmp_path / "polkit-1" / "rules.d"
+    locked.mkdir(parents=True)
+    monkeypatch.setattr(pi, "POLKIT_RULE", locked / "50-autodiag-power.rules")
+    locked.chmod(0)
+    try:
+        rc, out = run(capsys, "status")
+        assert rc == 0 and out["details"]["power_rule"] is None
+        main(["pi", "status"])
+        assert "password-free power: unknown" in capsys.readouterr().out
+        main(["pi", "uninstall"])
+        assert "autodiag pi power-remove" in capsys.readouterr().out
+        main(["pi", "power-remove"])  # the fake sudo isn't root, so rm fails here; what matters is that it ran
+        assert f"sudo rm -f {pi.POLKIT_RULE}" in calls(box)
+    finally:
+        locked.chmod(0o755)
 
-    def exists(path, *a, **k):
-        if path == pi.POLKIT_RULE:
-            raise PermissionError(13, "Permission denied")
-        return real_exists(path, *a, **k)
 
-    monkeypatch.setattr(Path, "exists", exists)
-    rc, out = run(capsys, "status")
-    assert rc == 0 and out["details"]["power_rule"] is None
-    main(["pi", "status"])
-    assert "password-free power: unknown" in capsys.readouterr().out
-    main(["pi", "uninstall"])
-    assert "autodiag pi power-remove" in capsys.readouterr().out
-    rc, _ = run(capsys, "power-remove")
-    assert rc == 0
-    assert f"sudo rm -f {pi.POLKIT_RULE}" in calls(box)
+def test_power_setup_without_polkit_names_the_fix(box, capsys, monkeypatch, tmp_path):
+    monkeypatch.setattr(pi, "POLKIT_RULE", tmp_path / "nope" / "rules.d" / "x.rules")
+    rc = main(["pi", "power-setup", "--json"])
+    err = json.loads(capsys.readouterr().out)
+    assert rc == 2 and err["error"] == "no_polkit"
 
 
 def test_uninstall_points_at_a_left_power_rule(box, capsys):

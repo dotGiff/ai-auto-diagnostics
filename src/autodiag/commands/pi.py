@@ -25,7 +25,7 @@ ACTIONS = ("install", "uninstall", "status", "boot", "update", "off", "reboot", 
 
 
 def _add_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("action", choices=ACTIONS, help="what to do (each is described above)")
+    parser.add_argument("action", choices=ACTIONS, help="what to do; `autodiag pi --help` describes each")
     parser.add_argument(
         "--vehicle", metavar="NAME", help="install: the car the key-on watcher logs (default: [defaults] vehicle)"
     )

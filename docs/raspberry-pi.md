@@ -46,7 +46,8 @@ the serial port group, turning on linger, and the optional password-free power o
    autodiag pi install --vehicle my-car
    ```
 
-   With `--set-default` above, `autodiag pi install` alone picks the same car. `--no-drive` installs the agent
+   Install starts the watcher and checks it is still running two seconds later; if not, it says so and how to see
+   why. With `--set-default` above, `autodiag pi install` alone picks the same car. `--no-drive` installs the agent
    session only, with no drive log at key on.
 8. Let your services start at boot without a login (install says so when it is still off):
 

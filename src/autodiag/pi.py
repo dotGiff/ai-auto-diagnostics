@@ -48,6 +48,7 @@ ONLINE_HOST = "pypi.org"  # any lookup that works means internet; `uv tool upgra
 ONLINE_WAIT = 180.0  # seconds boot waits for internet (no battery clock, maybe no hotspot yet)
 ONLINE_TRY = 5.0  # one lookup's limit, so a hanging DNS can't stretch the wait
 ONLINE_PAUSE = 2.0
+WATCH_SETTLE = 2.0  # seconds install waits before checking the watcher it started is still running
 SETTLE = 5.0  # seconds after the session starts before saying "ready" (remote control connects)
 UPGRADE_TIMEOUT = 600
 
@@ -245,8 +246,13 @@ def install(home: Path, vehicle: str | None) -> Report:
                 "`autodiag pi install` again.",
                 exit_code=ExitCode.USAGE,
             )
+    watcher = None
+    if vehicle:
+        time.sleep(WATCH_SETTLE)  # a watcher that can't run (bad usage, no data home) exits within a second or two
+        watcher = _first_line(_systemctl("is-active", DRIVE_UNIT).stdout) or "unknown"
     lingers = linger()
     rep.data = {
+        "watcher": watcher,
         "units": list(wanted),
         "vehicle": vehicle,
         "removed": removed,
@@ -258,6 +264,8 @@ def install(home: Path, vehicle: str | None) -> Report:
     rep.lines.append(f"  start it now: systemctl --user start {AGENT_UNIT}")
     if vehicle:
         rep.lines.append(f"Installed and started {DRIVE_UNIT}: the drive log starts at key on for {vehicle}.")
+        if watcher not in ("active", "activating"):
+            rep.lines.append(f"  but the watcher is {watcher}; see why: journalctl --user -u {DRIVE_UNIT} -n 20")
     else:
         rep.lines.append("No key-on watcher (--no-drive).")
     rep.lines += [f"Removed {p} (no vehicle this time)." for p in removed]
@@ -268,13 +276,13 @@ def install(home: Path, vehicle: str | None) -> Report:
     return rep
 
 
-def _prune(path: Path) -> list[str]:
-    """Remove `path` and then each parent below HOME, while they are empty folders. Returns what went."""
+def _prune(path: Path, root: Path) -> list[str]:
+    """Remove `path` and then each parent, while they are empty folders, stopping at HOME, or at `root` (an
+    `$XDG_*_HOME` outside HOME, which is the user's own). Returns what went."""
+    home = Path.home()
+    stop = home if home in root.parents or root == home else root
     gone = []
-    stop = Path.home()
-    first = True
-    while path.is_dir() and not path.is_symlink() and (first or (path != stop and stop in path.parents)):
-        first = False
+    while path.is_dir() and not path.is_symlink() and path != stop and stop in path.parents:
         try:
             path.rmdir()
         except OSError:
@@ -293,6 +301,9 @@ def uninstall() -> Report:
     # watcher goes first, then every file, and the agent is stopped last, without waiting for it.
     _systemctl("disable", "--now", DRIVE_UNIT)
     _systemctl("disable", AGENT_UNIT)
+    # Reload while the agent unit file is still there, so systemd keeps its ExecStop (tmux kill-session) for the
+    # stop at the end; after the files go there is no second reload.
+    _systemctl("daemon-reload")
     removed = []
     for u in UNITS:
         for path in (units / WANTS / u, units / u):
@@ -302,7 +313,10 @@ def uninstall() -> Report:
     if log_path().exists():
         log_path().unlink()
         removed.append(str(log_path()))
-    removed += _prune(units / WANTS) + _prune(cache_dir())
+    # from the deepest folder down: the wants folder may never have been made (enable failed at install)
+    config_root, cache_root = units.parent.parent, cache_dir().parent
+    for start, root in ((units / WANTS, config_root), (units, config_root), (cache_dir(), cache_root)):
+        removed += _prune(start, root)
     rule = power_rule_state()
     rep.data = {"units": present, "removed": removed, "power_rule": rule}
     rep.lines.append("Removed: " + (", ".join(removed) if removed else "nothing (not installed)") + ".")
@@ -310,17 +324,20 @@ def uninstall() -> Report:
     rep.lines.append(f"Linger left as it is; undo it with: sudo loginctl disable-linger {getpass.getuser()}")
     if rule is not False:
         rep.lines.append(f"The power rule {POLKIT_RULE} may still be there; remove it: autodiag pi power-remove")
-    _systemctl("daemon-reload")
     _systemctl("stop", "--no-block", AGENT_UNIT)  # last: this may end the session running uninstall
     return rep
 
 
 def power_rule_state() -> bool | None:
     """Whether the power rule is there; None when this user can't look (rules.d is often root-only)."""
+    # os.stat, not Path.exists: on Python 3.14 exists() turns "permission denied" into False
     try:
-        return POLKIT_RULE.exists() and POLKIT_RULE.is_file()
+        os.stat(POLKIT_RULE)
+    except FileNotFoundError:
+        return False
     except OSError:
         return None
+    return True
 
 
 def _unit_state(name: str) -> dict:
@@ -581,10 +598,16 @@ def polkit_rule(user: str) -> str:
 def power_setup() -> Report:
     _check_systemd()
     sudo = _need("sudo", "Run `autodiag pi power-setup` as a user that can use sudo.")
+    if not POLKIT_RULE.parent.parent.is_dir():
+        raise UsageError(
+            "no_polkit",
+            f"{POLKIT_RULE.parent.parent} is missing: this system has no polkit with JavaScript rules.",
+            "Use Raspberry Pi OS Bookworm or newer, or power off with sudo: sudo systemctl poweroff",
+        )
     user = getpass.getuser()
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*\$?", user):
         raise DataError("bad_user", f"The user name {user!r} can't go in a polkit rule.", "Run it as a normal user.")
-    # sudo asks for the password on the terminal, so these keep it (no captured stdin).
+    # sudo reads the password from the terminal itself, so piping the rule into tee's stdin is fine.
     steps = [
         ([sudo, "tee", str(POLKIT_RULE)], polkit_rule(user)),
         ([sudo, "chmod", "644", str(POLKIT_RULE)], None),
@@ -611,7 +634,11 @@ def power_setup() -> Report:
 def power_remove() -> Report:
     sudo = _need("sudo", "Remove the file as root: " + str(POLKIT_RULE))
     # always with sudo: a normal user often can't even see the file
-    r = subprocess.run([sudo, "rm", "-f", str(POLKIT_RULE)], stdout=subprocess.DEVNULL, timeout=120, env=_path_env())
+    argv = [sudo, "rm", "-f", str(POLKIT_RULE)]
+    try:
+        r = subprocess.run(argv, stdout=subprocess.DEVNULL, timeout=120, env=_path_env())
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        r = subprocess.CompletedProcess(argv, 1, "", str(exc))
     if r.returncode != 0:
         raise UserError(
             "sudo_failed",
