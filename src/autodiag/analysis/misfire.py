@@ -229,7 +229,7 @@ def analyse(rec):
         why = "this scan couldn't read Mode 06 (adapter/read failure)"
         perm = f"Permanent misfire code {', '.join(codes['permanent'])}; " if codes["permanent"] else ""
         if not perm and unreadable(rec):  # code lists unknown too (a stopped scan): never "no misfire codes"
-            perm = f"Misfire codes unknown ({unreadable_text(unreadable(rec))}); "
+            perm = f"Misfire codes unknown ({unreadable_text(unreadable(rec), rec)}); "
         r.update(
             verdict="unknown",
             confidence="low",
@@ -247,7 +247,7 @@ def analyse(rec):
             ruled_out_basis="permanent misfire code not yet erased",
         )
     elif unreadable(rec):  # code lists unknown: "no misfire codes" can't be said (#39)
-        why = unreadable_text(unreadable(rec))
+        why = unreadable_text(unreadable(rec), rec)
         r.update(
             verdict="codes_unreadable",
             confidence="low",

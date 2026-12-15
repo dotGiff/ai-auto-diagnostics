@@ -22,7 +22,7 @@ from pathlib import Path
 from autodiag.analysis.cold_check import COLD_MAX, SOAK_GAP
 from autodiag.home import resolve_dir
 from autodiag.readers import PARTIAL, read_scan
-from autodiag.scan_data import load_scan, m6_status, mode06_tests, not_read, scan_files
+from autodiag.scan_data import code_gaps, load_scan, m6_status, mode06_tests, not_read, scan_files, unreadable_text
 
 PA_PER_INH2O = 249.089
 FUEL_LO, FUEL_HI = 25.0, 75.0
@@ -411,6 +411,14 @@ def scan_not_read(path):
         return set()
 
 
+def scan_gaps(path):
+    """{kind: why its code list is unknown} for this scan (scan_data.code_gaps); empty for an unreadable twin."""
+    try:
+        return code_gaps(load_scan(path))
+    except (OSError, ValueError):
+        return {}
+
+
 def scan_report(d, path):
     s = read_scan(path)
     unread = scan_not_read(path)
@@ -441,6 +449,7 @@ def scan_report(d, path):
         "codes": codes,
         "all_codes": s["dtcs"],
         "codes_unreadable": list(s.get("dtcs_undecoded") or []),
+        "codes_gaps": scan_gaps(path),  # {kind: why unknown}: a silent module is named, not "couldn't decode"
         "code_meanings": {c: EVAP_CODES[c] for v in codes.values() for c in v},
         "evap_readiness": evap_mon,
         "warmups_since_clear": s["warmups"],
@@ -460,7 +469,7 @@ def print_scan(r):
     unread = set(r.get("codes_unreadable") or [])
     active = sorted(set(c["stored"]) | set(c["pending"]))
     none_txt = (
-        "codes unreadable (the scan couldn't decode the reply)"
+        unreadable_text(unread & {"stored", "pending"}, gaps=r.get("codes_gaps"))
         if unread & {"stored", "pending"}
         else "no evap codes stored/pending"
     )

@@ -231,8 +231,8 @@ def test_clear_check_unknown_names_a_bad_reply_as_a_sentence():
     rec["raw_dtc"]["03"] = ["7E8 04 43 01 04 20", "CAN ERROR"]
     rec["dtc_undecoded"] = ["03"]
     assert cc.verdict(rec)["text"]["buyer"].endswith(
-        "and this scan couldn't read the stored codes (the reply couldn't be decoded)."
-    )
+        "and this scan couldn't read the stored codes (the reply couldn't be decoded; no answer from TCM)."
+    )  # the TCM on the roster sent nothing as well: both causes named (ticket 29)
 
 
 def fill_listing(capsys, data_home, car):

@@ -156,17 +156,21 @@ def stats_text(vdir):
     codes = rec.get("codes") or {}
     raw = rec.get("raw_dtc") or {}
     stopped = {sd.DTC_MODES[m] for m in sd.DTC_MODES if m not in raw} if "codes" in nr else set()  # never asked
-    silent = sd.not_read_from(sd.code_gaps(rec))  # modules that didn't answer: the others' codes are real (ticket 16)
+    gaps = sd.code_gaps(rec)
+    silent = sd.not_read_from(gaps)  # modules that didn't answer: the others' codes are real (ticket 16)
+    garbled = {k for k, why in gaps.items() if why.startswith(sd.DECODE_GAP)}  # a bad reply too: unreadable
     for kind in ("stored", "pending", "permanent"):
         got = codes.get(kind) or []
-        if kind in silent and not got:
+        if kind in silent and kind not in garbled and not got:
             parts.append(f"No {kind} codes from the modules that answered.")
-        elif kind in silent:
+        elif kind in silent and kind not in garbled:
             parts.append(
                 f"{_n(len(got), kind + ' code')}: {', '.join(got[:3])}" + (" and more." if len(got) > 3 else ".")
             )
         elif kind in bad and kind in stopped:
             parts.append(f"{kind.capitalize()} codes not read (the scan stopped).")
+        elif kind in bad and gaps.get(kind) == "no ECU answered":
+            parts.append(f"{kind.capitalize()} codes unknown: no ECU answered.")
         elif kind in bad:
             parts.append(f"{kind.capitalize()} codes unreadable.")
         elif got:

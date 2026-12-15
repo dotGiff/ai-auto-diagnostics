@@ -43,7 +43,17 @@ from autodiag.readers import (  # noqa: F401  (moved here from this module in sl
     parse_scan,
     read_scan,
 )
-from autodiag.scan_data import NOT_READ_MARK, code_gaps, load_scan, mode0a_reply, mode06_tests, not_read, not_read_from
+from autodiag.scan_data import (
+    DECODE_GAP,
+    NOT_READ_MARK,
+    code_gaps,
+    load_scan,
+    mode0a_reply,
+    mode06_tests,
+    not_read,
+    scan_files,
+    split_gap,
+)
 
 TEMPLATE = Path(__file__).resolve().parent.parent / "templates" / "purchase-report.html"
 STATUSES = ("pending", "pass", "warn", "fail", "na")
@@ -674,12 +684,33 @@ def apply_scan(sc, scan, banks):
     # real, theirs unknown. Named instead of "couldn't decode", which is a different failure. Each list's note sits
     # on that list, so a silent pending read never casts doubt on a complete stored list.
     gaps = code_gaps(scan.get("record") or {})
-    silent = not_read_from(gaps)
-    no_answer = {k: f"no answer from {', '.join(silent[k])}" for k in ("stored", "pending") if k in silent}
+    split = {k: split_gap(gaps[k]) for k in ("stored", "pending") if k in gaps}
+    no_answer = {k: f"no answer from {', '.join(sl)}" for k, (base, sl) in split.items() if sl and not base}
+    garbled_silent = {  # a reply that broke off and a module that sent nothing: name both (ticket 29)
+        k: f"no answer from {', '.join(sl)}" for k, (base, sl) in split.items() if sl and base == DECODE_GAP
+    }
     note = {
-        k: (f" ({no_answer[k]}: more may be missing)" if k in no_answer else f" {PARTIAL}") if k in undec else ""
+        k: (
+            f" ({no_answer[k]}: more may be missing)"
+            if k in no_answer
+            else f" (couldn't decode the rest; {garbled_silent[k]}: more may be missing)"
+            if k in garbled_silent
+            else f" {PARTIAL}"
+        )
+        if k in undec
+        else ""
         for k in ("stored", "pending")
     }
+
+    def unknown_cause(k):
+        base, sl = split.get(k, (DECODE_GAP, []))
+        names = f"no answer from {', '.join(sl)}" if sl else ""
+        if base == "no ECU answered":
+            return "no ECU answered"
+        if base == DECODE_GAP or not base and not sl:
+            return "the reply couldn't be decoded" + (f"; {names}" if names else "")
+        return names or base
+
     if stored:
         if note["stored"] == note["pending"]:  # one cause for both lists (or none): one note at the end
             detail = ("; pending: " + ", ".join(pending) if pending else "") + note["stored"]
@@ -694,6 +725,15 @@ def apply_scan(sc, scan, banks):
         keep_unread_codes(
             C["stored_codes"], scan, " and ".join(k for k in ("stored", "pending") if k in undec) + " codes"
         )
+    elif "pending" in undec and "stored" not in undec:  # stored read in full and empty, pending unknown (ticket 29)
+        setc(
+            C["stored_codes"],
+            "pending",
+            ", ".join(pending) or None,
+            f"No stored codes; pending codes unknown ({unknown_cause('pending')})"
+            + (f", pending seen: {', '.join(pending)}" if pending else "")
+            + ". Read them with another scan tool",
+        )
     elif {"stored", "pending"} & undec:  # unknown codes: never pass or warn
         setc(
             C["stored_codes"],
@@ -702,10 +742,12 @@ def apply_scan(sc, scan, banks):
             (
                 f"The modules that answered sent no stored code, but {' and '.join(dict.fromkeys(no_answer.values()))}"
                 ": codes unknown"
-                if no_answer
+                if no_answer and not garbled_silent
                 else "No ECU answered the code read: codes unknown"
                 if all(gaps.get(k) == "no ECU answered" for k in ("stored", "pending") if k in undec)
-                else "The car answered, but its code reply couldn't be decoded: codes unknown"
+                else "The car answered, but its code reply couldn't be decoded"
+                + "".join(f" and {x}" for x in dict.fromkeys([*garbled_silent.values(), *no_answer.values()]))
+                + ": codes unknown"
             )
             + (f" (pending seen: {', '.join(pending)})" if pending else "")
             + ". Read them with another scan tool",
@@ -1013,8 +1055,8 @@ def cmd_fill_obd(a):
     sc = load(d)
     before = {c["id"]: (c["status"], c["value"]) for c in sc.setdefault("checks", [])}
     scan_p = (
-        Path(a.scan) if a.scan else max(sorted((d / "scans").glob("scan_*.md")), default=None, key=lambda p: p.name)
-    )
+        Path(a.scan) if a.scan else max(scan_files(d), default=None, key=lambda p: p.stem)
+    )  # the newest scan by name, .md or .json alone (the demo car ships .json only, ticket 29)
     log_p = (
         Path(a.log)
         if a.log

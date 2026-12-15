@@ -491,14 +491,26 @@ def code_gaps(rec):
             out[kind] = "no ECU answered"
         elif lines is not None and silent and not dtc_undecoded(lines):
             out[kind] = NO_ANSWER_GAP + ", ".join(silent)
+        elif silent:  # a reply that wouldn't decode and a module that sent nothing: name both (ticket 29)
+            out[kind] = f"{DECODE_GAP}; {NO_ANSWER_GAP}{', '.join(silent)}"
         else:
             out[kind] = DECODE_GAP
     return out
 
 
+def split_gap(why):
+    """One `code_gaps` cause -> (cause without the silent modules or "", [silent ECU names]).
+    "no answer from TCM" -> ("", ["TCM"]); "the scan couldn't decode the reply; no answer from TCM" ->
+    (DECODE_GAP, ["TCM"]); "no ECU answered" -> ("no ECU answered", [])."""
+    base, sep, names = why.partition(NO_ANSWER_GAP)
+    if not sep:
+        return why, []
+    return base.removesuffix("; "), names.split(", ")
+
+
 def not_read_from(gaps):
     """{kind: [ECU name]} for the kinds in `code_gaps` that some ECUs didn't answer."""
-    return {k: why.removeprefix(NO_ANSWER_GAP).split(", ") for k, why in gaps.items() if why.startswith(NO_ANSWER_GAP)}
+    return {k: split_gap(why)[1] for k, why in gaps.items() if split_gap(why)[1]}
 
 
 def gap_groups(gaps):
@@ -511,10 +523,12 @@ def gap_groups(gaps):
 
 def _gap_clause(kinds, why):
     what = " and ".join(kinds) + " codes"
-    if why.startswith(NO_ANSWER_GAP):
-        return f"{what} not read from {why.removeprefix(NO_ANSWER_GAP)} (no answer)"
-    if why == DECODE_GAP:
-        return f"{what} unreadable ({why})"
+    base, silent = split_gap(why)
+    if silent and not base:
+        return f"{what} not read from {', '.join(silent)} (no answer)"
+    if base == DECODE_GAP:
+        tail = f", and not read from {', '.join(silent)} (no answer)" if silent else ""
+        return f"{what} unreadable ({base}){tail}"
     return f"{what} not read ({why})"
 
 
@@ -535,12 +549,13 @@ def code_gaps_text(gaps, codes=None):
     return out
 
 
-def unreadable_text(kinds, rec=None):
-    """'stored and pending codes unreadable' style phrase, or '' when kinds is empty. With the scan record `rec`,
-    each kind's cause from `code_gaps`, e.g. 'stored and pending codes not read from TCM (no answer)'."""
+def unreadable_text(kinds, rec=None, gaps=None):
+    """'stored and pending codes unreadable' style phrase, or '' when kinds is empty. With the scan record `rec`
+    (or its `code_gaps` as `gaps`), each kind's cause, e.g. 'stored and pending codes not read from TCM (no
+    answer)'."""
     ks = [k for k in ("stored", "pending", "permanent") if k in kinds]
-    if rec is not None and ks:
-        gaps = code_gaps(rec)
+    if (rec is not None or gaps is not None) and ks:
+        gaps = code_gaps(rec) if gaps is None else gaps
         return "; ".join(_gap_clause(g, why) for g, why in gap_groups({k: gaps.get(k, DECODE_GAP) for k in ks}))
     return f"{' and '.join(ks)} codes unreadable (the scan couldn't decode the reply)" if ks else ""
 

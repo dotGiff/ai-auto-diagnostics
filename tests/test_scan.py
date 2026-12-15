@@ -484,7 +484,7 @@ def test_triage_and_cue_read_an_unanswered_mode_as_unknown(tmp_path, data_home, 
     assert main(["triage", str(js), "--json"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert "stored" in out["unread"] and out["no_codes"] is None
-    assert "Stored codes unreadable." in cue.stats_text(tmp_path)
+    assert "Stored codes unknown: no ECU answered." in cue.stats_text(tmp_path)  # ticket 29
 
 
 # ----------------------------------------------------------------------------- the ECU roster (who answered 0100)

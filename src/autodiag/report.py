@@ -25,7 +25,16 @@ from typing import Any
 from autodiag import plans
 from autodiag.analysis import clear_check, trend
 from autodiag.contract import DataError
-from autodiag.scan_data import code_gaps, load_scan, mode06_tests, not_read, not_read_from, scan_files, unreadable
+from autodiag.scan_data import (
+    DECODE_GAP,
+    code_gaps,
+    load_scan,
+    mode06_tests,
+    not_read,
+    scan_files,
+    split_gap,
+    unreadable,
+)
 
 CAR_FILE = "car-file.md"
 HEADER = "<!-- Written by `autodiag report`. Each run replaces this file: edit the car's own files, not this one. -->"
@@ -157,14 +166,25 @@ def _codes_known(rec: dict[str, Any]) -> dict[str, list[str] | None]:
     return {k: None if k in gone else list(codes.get(k) or []) for k in KINDS}
 
 
-def _partial(rec: dict[str, Any] | None) -> dict[str, tuple[list[str], str]]:
-    """{kind: (codes, "TCM")} for each code list some modules on the roster didn't answer (scan_data.code_gaps):
-    the codes read from the modules that answered are real, the named modules' are unknown."""
+def _partial(rec: dict[str, Any] | None) -> dict[str, tuple[list[str], str, str]]:
+    """{kind: (codes, status phrase, car-file tail)} for each code list read only in part (scan_data.code_gaps):
+    some modules on the roster didn't answer (the named ones' codes are unknown), or a reply broke off after some
+    codes decoded (ticket 29). The codes shown are real; the rest are unknown."""
     codes = (rec or {}).get("codes") or {}
-    return {k: (list(codes.get(k) or []), ", ".join(v)) for k, v in not_read_from(code_gaps(rec or {})).items()}
+    out = {}
+    for k, why in code_gaps(rec or {}).items():
+        got = list(codes.get(k) or [])
+        base, silent = split_gap(why)
+        names = ", ".join(silent)
+        if silent and not base:
+            out[k] = (got, f"no answer from {names}", f"not read from {names} (no answer): unknown, not none")
+        elif base == DECODE_GAP and got:
+            more = f"; not read from {names} (no answer)" if silent else ""
+            out[k] = (got, "the rest couldn't be decoded", f"the rest couldn't be decoded{more}: more may be missing")
+    return out
 
 
-def _codes_phrase(codes: dict[str, list[str] | None], partial: dict[str, tuple[list[str], str]]) -> str:
+def _codes_phrase(codes: dict[str, list[str] | None], partial: dict[str, tuple[list[str], str, str]]) -> str:
     if all(v is None for v in codes.values()) and not partial:
         return "codes not read"
     if all(v == [] for v in codes.values()):
@@ -173,12 +193,8 @@ def _codes_phrase(codes: dict[str, list[str] | None], partial: dict[str, tuple[l
     for k in KINDS:
         v = codes[k]
         if k in partial:
-            got, silent = partial[k]
-            parts.append(
-                f"{len(got)} {k} ({', '.join(got)}; no answer from {silent})"
-                if got
-                else f"{k} unknown (no answer from {silent})"
-            )
+            got, why, _ = partial[k]
+            parts.append(f"{len(got)} {k} ({', '.join(got)}; {why})" if got else f"{k} unknown ({why})")
         elif v is None:
             parts.append(f"{k} not read")
         elif v:
@@ -188,13 +204,10 @@ def _codes_phrase(codes: dict[str, list[str] | None], partial: dict[str, tuple[l
     return ", ".join(parts)
 
 
-def _code_line(kind: str, v: list[str] | None, partial: dict[str, tuple[list[str], str]]) -> str:
+def _code_line(kind: str, v: list[str] | None, partial: dict[str, tuple[list[str], str, str]]) -> str:
     if kind in partial:
-        got, silent = partial[kind]
-        return (
-            f"- {kind.capitalize()}: {', '.join(got) if got else 'none from the modules that answered'}; "
-            f"not read from {silent} (no answer): unknown, not none"
-        )
+        got, _, tail = partial[kind]
+        return f"- {kind.capitalize()}: {', '.join(got) if got else 'none from the modules that answered'}; {tail}"
     if v is None:
         return f"- {kind.capitalize()}: not read (unknown)"
     return f"- {kind.capitalize()}: {', '.join(v) if v else 'none'}"
