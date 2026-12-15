@@ -37,7 +37,12 @@ def car(data_home, monkeypatch, capsys):
     monkeypatch.setattr(control, "AUTODIAG", [sys.executable, str(TESTS / "fake_autodiag.py")])
     assert main(["car", "new", "--year", "2001", "--make", "Testmake", "--model", "Demo", "demo-car"]) == 0
     capsys.readouterr()
-    return data_home / "vehicles" / "demo-car"
+    vdir = data_home / "vehicles" / "demo-car"
+    yield vdir
+    st = control.load(vdir) or {}  # a failed test never leaves a logger or watcher running
+    for k in control.KEYS:
+        if control.ours(st, k):
+            control.stop_pid(st[k + "_pid"], wait=3)
 
 
 def run(capsys, *argv):
@@ -51,20 +56,41 @@ def test_replay_puts_no_summary_line_on_the_agent_stream(tmp_path):
     SUMMARY line is in logs/<drive>.summary.txt and none is on the stream."""
     log = tmp_path / "2099-01-01_test_drive_1100.csv"  # made after the watcher starts: it reads from row 1
     proc = subprocess.Popen(
-        [*control.WATCHER, str(log), "--speak", "--every", "0.3", "--watch", "poll=0.05", "end=1", "stall=0.8"],
+        [
+            *control.WATCHER,
+            str(log),
+            "--speak",
+            "--every",
+            "0.3",
+            "--watch",
+            "poll=0.05",
+            "end=1",
+            "stall=0.8",
+            "first=10",
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
         env=dict(os.environ, AUTODIAG_VOICE="0"),
     )
-    rows = fx.replay_rows(secs=120)
-    with open(log, "w", newline="", encoding="utf-8") as f:
-        csv.writer(f).writerow(fx.REPLAY_COLUMNS)
-    for i in range(0, len(rows), 60):  # in a few batches, so several summaries fall due
-        time.sleep(0.4)
-        with open(log, "a", newline="", encoding="utf-8") as f:
-            csv.writer(f).writerows(rows[i : i + 60])
-    stream = proc.communicate(timeout=30)[0]
+    try:
+        side_file = drive_watch.summary_path(log)
+        deadline = time.monotonic() + 20
+        while "waiting for file" not in (side_file.read_text(encoding="utf-8") if side_file.exists() else ""):
+            assert time.monotonic() < deadline, "the watcher never started"
+            time.sleep(0.05)
+        rows = fx.replay_rows(secs=120)
+        with open(log, "w", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerow(fx.REPLAY_COLUMNS)
+        for i in range(0, len(rows), 60):  # in a few batches, so several summaries fall due
+            time.sleep(0.4)
+            with open(log, "a", newline="", encoding="utf-8") as f:
+                csv.writer(f).writerows(rows[i : i + 60])
+        stream = proc.communicate(timeout=30)[0]
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.communicate()
     side = drive_watch.summary_path(log).read_text(encoding="utf-8")
     assert proc.returncode == 0
     assert "SUMMARY" not in stream
@@ -218,3 +244,14 @@ def test_flags_the_action_does_not_use_are_refused(car, capsys, argv, flag):
 def test_hours_under_a_second_is_a_usage_error(car, capsys):
     code, out = run(capsys, "start", "--hours", "0.0001")
     assert code == 2 and out["error"] == "bad_number"
+
+
+@pytest.mark.parametrize("argv", [("start", "--hours", "inf"), ("start", "--drive-cue", "nan")])
+def test_numbers_that_are_not_finite_are_refused(car, capsys, argv):
+    code, out = run(capsys, *argv)
+    assert code == 2 and out["error"] == "bad_number"
+
+
+def test_a_zero_flag_on_the_wrong_action_is_still_refused(car, capsys):
+    code, out = run(capsys, "status", "--hours", "0")
+    assert code == 2 and out["error"] == "bad_flag"

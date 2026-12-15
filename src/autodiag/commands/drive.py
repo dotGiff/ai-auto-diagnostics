@@ -46,6 +46,7 @@ reads. Nothing is sent anywhere.
 from __future__ import annotations
 
 import argparse
+import math
 
 from autodiag import config, home
 from autodiag.adapter import add_port_argument, port_setting
@@ -86,8 +87,8 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _positive(value, flag):
-    if value is not None and not value > 0:
-        raise UsageError("bad_number", f"{flag} must be above 0, got {value:g}.", f"Pass e.g. {flag} 4.")
+    if value is not None and not (value > 0 and math.isfinite(value)):
+        raise UsageError("bad_number", f"{flag} must be a number above 0, got {value:g}.", f"Pass e.g. {flag} 4.")
     return value
 
 
@@ -109,7 +110,7 @@ WATCH_ONLY = ("evap", "drive_cue", "no_ready_cue")
 
 def _check_flags(ns: argparse.Namespace) -> None:
     """A flag the action doesn't use is an error, never silently ignored."""
-    given = [k for k in START_ONLY if getattr(ns, k) not in (None, False)]
+    given = [k for k in START_ONLY if getattr(ns, k) is not None and getattr(ns, k) is not False]
     if ns.action != "start" and given:
         flag = START_ONLY[given[0]]
         raise UsageError(
@@ -151,7 +152,11 @@ def _start(ns: argparse.Namespace) -> Result:
     keys = ("started", "log", "watch", "summary", "memo", "mic_ok", "trigger", "start_json")
     details = {k: st.get(k) for k in keys}
     details["running"] = control.running(st)
-    return Result(data={"action": "start", "details": details}, text=text_of(tee), files=control.files_of(st))
+    return Result(
+        data={"action": "start", "details": details},
+        text=text_of(tee),
+        files=[*control.files_of(st), str(control.state_path(vdir))],
+    )
 
 
 def _run(ns: argparse.Namespace) -> Result:
@@ -166,7 +171,7 @@ def _run(ns: argparse.Namespace) -> Result:
             if not mics:
                 print("No microphones found.")
         return Result(data={"action": "mics", "details": [{"mic": v, "name": n} for v, n in mics]}, text=text_of(tee))
-    vdir = vehicle_dir(ns, write=ns.action == "stop", listings=True)
+    vdir = vehicle_dir(ns, write=True, listings=True)  # status too: it adds the drive clock to <drive>_start.json
     wrote: list[str] = []
     with live_output() as tee:
         if ns.action == "status":
@@ -174,7 +179,7 @@ def _run(ns: argparse.Namespace) -> Result:
             files = wrote
         else:
             details = control.stop(vdir)
-            files = control.files_of(details)
+            files = [*control.files_of(details), str(control.state_path(vdir))]
     return Result(data={"action": ns.action, "details": details}, text=text_of(tee), files=files)
 
 

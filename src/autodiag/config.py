@@ -6,6 +6,7 @@ Old `CAR_DIAG_*` env vars are not read. Keys this build does not know are ignore
 
 from __future__ import annotations
 
+import math
 import os
 import tomllib
 from collections.abc import Callable
@@ -38,7 +39,7 @@ def _parse_str(raw: str) -> str:
 
 def _parse_positive(raw: str) -> float:
     value = float(raw.strip())
-    if not value > 0:
+    if not (value > 0 and math.isfinite(value)):
         raise ValueError("expected a number above 0")
     return value
 
@@ -119,13 +120,15 @@ def _from_file(data: dict[str, Any], setting: Setting, path: Path) -> Any:
         return None
     if setting.kind is float and isinstance(value, int) and not isinstance(value, bool):
         value = float(value)
+    if setting.kind is str and isinstance(value, int) and not isinstance(value, bool):
+        value = str(value)  # `mic = 0`: a device index is a natural int
     if not isinstance(value, setting.kind):
         raise DataError(
             "bad_config",
             f"In {path}, [{section_name}] {name} should be a {setting.kind.__name__}, not {value!r}.",
             f"Fix `{name}` under [{section_name}] in {path}.",
         )
-    if setting.kind is float and not value > 0:
+    if setting.kind is float and not (value > 0 and math.isfinite(value)):
         raise DataError(
             "bad_config",
             f"In {path}, [{section_name}] {name} should be above 0, not {value!r}.",

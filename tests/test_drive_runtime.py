@@ -232,3 +232,74 @@ def test_drive_code_speaks_only_through_say_cue():
     for name in ("control.py", "watch.py"):
         text = (src / name).read_text(encoding="utf-8")
         assert "speak(" not in text.replace("say_cue(", ""), name
+
+
+def test_watch_stays_on_while_the_logger_is_paused(tmp_path):
+    """An adapter outage: the logger is alive and retrying (its heartbeat file), so no rows for longer than end=2 is
+    not the end of the drive; the watcher ends only once the heartbeat goes stale."""
+    import os
+    import threading
+
+    log = tmp_path / "2099-01-01_test_drive.csv"
+    log.write_text("t_s,wall,rpm,coolant_C\n", encoding="utf-8")
+    p = subprocess.Popen(
+        [*drive.WATCHER, str(log), "--watch", "stall=1", "end=2", "poll=0.2"],
+        stdout=subprocess.PIPE,
+        text=True,
+        env={**os.environ, "AUTODIAG_VOICE": "0"},
+    )
+    try:
+        time.sleep(1)  # the watcher is tailing from the end of the header
+        for i in range(3):
+            with log.open("a") as f:
+                f.write(f"{i},12:00:0{i},800,90\n")
+            time.sleep(0.4)
+        stop = threading.Event()
+
+        def beat():  # the logger's lost branch: one heartbeat per retry
+            while not stop.is_set():
+                capture.mark_paused(log, "12:00:03")
+                stop.wait(0.5)
+
+        th = threading.Thread(target=beat)
+        th.start()
+        time.sleep(5)  # the outage: no rows for well over end=2
+        capture.write_codes_off(log, "12:00:03", "couldn't read the codes after the adapter came back")
+        time.sleep(1)
+        alive = p.poll() is None
+        stop.set()
+        th.join()
+        old = time.time() - capture.PAUSED_FRESH_S - 1  # the logger died: its heartbeat goes stale
+        os.utime(capture.paused_path(log), (old, old))
+        out = p.communicate(timeout=15)[0]
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.communicate()
+    assert alive, out
+    assert "the adapter isn't answering and the logger keeps retrying" in out
+    assert "ALERT code watch off from 12:00:03" in out
+    assert out.index("code watch off") < out.index("\nENDED ")
+
+
+def test_a_bad_voice_setting_never_stops_a_cue(monkeypatch, capsys):
+    from autodiag.voice import say_cue
+
+    monkeypatch.setenv("AUTODIAG_VOICE", "maybe")
+    assert say_cue("Data back.") is False
+    assert capsys.readouterr().out.rstrip().endswith(" Data back.")
+
+
+def test_children_get_an_absolute_data_home_and_no_imports_from_the_car_folder(vdir, monkeypatch):
+    seen = {}
+
+    class FakePopen:
+        def __init__(self, argv, **kw):
+            seen.update(kw, argv=argv)
+            self.pid = 1234
+
+    monkeypatch.setenv("AUTODIAG_HOME", "rel-home")
+    monkeypatch.setattr(drive.subprocess, "Popen", FakePopen)
+    drive.spawn([*drive.WATCHER, "x.csv"], vdir / "logs" / "w.txt", vdir)
+    assert Path(seen["env"]["AUTODIAG_HOME"]).is_absolute()
+    assert seen["argv"][1] == "-P" and drive.AUTODIAG[1] == "-P"

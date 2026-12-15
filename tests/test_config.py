@@ -132,3 +132,17 @@ def test_bad_drive_env_var_is_a_usage_error(monkeypatch, raw):
     with pytest.raises(UsageError) as exc:
         config.get("drive.cue_minutes")
     assert "AUTODIAG_DRIVE_CUE" in exc.value.fix
+
+
+def test_drive_hours_inf_is_refused(data_home, monkeypatch):
+    write_config(data_home, "[drive]\nhours = inf\n")
+    with pytest.raises(DataError):
+        config.get("drive.hours", home=data_home)
+    monkeypatch.setenv("AUTODIAG_DRIVE_HOURS", "inf")
+    with pytest.raises(UsageError):
+        config.get("drive.hours")
+
+
+def test_drive_mic_takes_an_int_index(data_home):
+    write_config(data_home, "[drive]\nmic = 0\n")
+    assert config.get("drive.mic", home=data_home) == "0"

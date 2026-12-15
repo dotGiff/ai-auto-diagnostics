@@ -40,8 +40,8 @@ IS_MAC = sys.platform == "darwin"
 IS_LINUX = sys.platform.startswith("linux")
 
 # How the logger is started: `autodiag log` in a child process (tests point this at a fake adapter).
-AUTODIAG = [sys.executable, "-m", "autodiag"]
-WATCHER = [sys.executable, "-m", "autodiag.drive.watch"]
+AUTODIAG = [sys.executable, "-P", "-m", "autodiag"]
+WATCHER = [sys.executable, "-P", "-m", "autodiag.drive.watch"]
 START_WAIT_S = 40  # adapter init takes 10-15 s: the first request searches protocols
 SUMMARY_EVERY_S = 300
 
@@ -71,7 +71,19 @@ def spawn(argv, out_path, cwd):
             stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL,
             cwd=str(cwd),
-            env=dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1"),
+            # -P in AUTODIAG/WATCHER: no .py in the car's folder is ever imported; an absolute data home, since
+            # the children run in the car's folder
+            env=dict(
+                os.environ,
+                PYTHONUTF8="1",
+                PYTHONIOENCODING="utf-8",
+                PYTHONUNBUFFERED="1",
+                **(
+                    {"AUTODIAG_HOME": str(Path(os.environ["AUTODIAG_HOME"]).resolve())}
+                    if os.environ.get("AUTODIAG_HOME")
+                    else {}
+                ),
+            ),
             start_new_session=True,
             # a parent that ignores SIGINT (some background shells) would leave Python/ffmpeg ignoring it too
             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
@@ -365,7 +377,8 @@ def start(
         save(vdir, st)
     if mic is not None:
         st["memo"] = str(stem) + "_memo.mka"
-        st["mic_pid"] = spawn(mic_argv(mic, st["memo"]), str(stem) + "_mic.out", vdir)
+        st["mic_out"] = str(stem) + "_mic.out"
+        st["mic_pid"] = spawn(mic_argv(mic, st["memo"]), st["mic_out"], vdir)
         st["start_hms"] = dt.datetime.now().strftime("%H:%M:%S")  # recording starts about now
         # when the recording started, kept with the drive: lining voice notes up with the log needs it
         rec["recording_started"] = st["start_hms"]
@@ -417,8 +430,8 @@ def start(
             "mic_failed",
             f"The drive is logging to {csv_path}, but the mic recording failed: "
             + (tail_text(str(stem) + "_mic.out", 400) or "ffmpeg exited"),
-            "Find the device with `autodiag drive mics`, then `autodiag drive stop` and `autodiag drive start --mic "
-            "<DEVICE>`; or carry on without the recording.",
+            "`autodiag drive status` shows the running drive. Find the device with `autodiag drive mics`, then "
+            "`autodiag drive stop` and `autodiag drive start --mic <DEVICE>`; or carry on without the recording.",
         )
     return st
 
@@ -563,6 +576,8 @@ def stop(vdir):
         "rows": s["rows"],
         "trigger": st.get("trigger"),
         "start_json": str(start_json(st) or "") or None,
+        "out": st.get("out"),
+        "mic_out": st.get("mic_out"),
     }
     if s.get("rows"):
         c, line = drive_clock_of(st)
@@ -597,7 +612,8 @@ def stop(vdir):
 
 
 def files_of(st_or_details):
-    """The drive's files that exist, for a result's `files`."""
-    keys = ("log", "watch", "summary", "memo", "start_json", "out")
+    """The drive's files that exist, for a result's `files` (stop lists them all, written by the drive's children
+    or by stop itself; the caller adds logs/.drive.json)."""
+    keys = ("log", "watch", "summary", "memo", "start_json", "out", "mic_out")
     files = [str(st_or_details[k]) for k in keys if st_or_details.get(k) and Path(st_or_details[k]).exists()]
     return files + [str(p) for p in st_or_details.get("captures") or []]
