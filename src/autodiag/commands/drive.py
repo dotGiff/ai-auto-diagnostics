@@ -6,6 +6,8 @@ recording, in the background.
   autodiag drive status
   autodiag drive stop
   autodiag drive mics                      # list microphones for --mic
+  autodiag drive auto run|status           # the key-on watcher: starts and stops drives by itself
+  autodiag drive auto settings [KEY=VALUE ...]
 
 start  Checks an adapter port exists, then starts in the background (so they keep running if the terminal or SSH
        session drops):
@@ -33,6 +35,14 @@ stop   Stops all three cleanly (the logger saves its file), says "Drive stopped"
 status What's running, drive (moving) time since the car first moved (logging time apart), the latest log row and
        the last alerts.
 mics   The microphones this computer has, as the value to pass to --mic.
+auto   The key-on watcher (what the Pi service runs). `run` polls the battery voltage at the OBD port while parked
+       (the port opened, ATRV read, the port closed again, every 5 s, so a scan can take it between polls), starts
+       `drive start --trigger REASON` when the car turns on (key_on, engine_running, booted_running, car_on), and
+       `drive stop` after it is switched off; it logs to logs/auto_drive.log and keeps its memory in
+       logs/.auto_drive.json. `status` shows what it is doing, the possible drives it held back and why, and advice.
+       `settings` shows the thresholds, or changes them ([drive.auto] in config.toml; see docs/data-format.md).
+       The only request it sends the car is 0100, through the read-only guard, at most a few times an hour with the
+       key off (the caps in [drive.auto]).
 
 Settings ([drive] in config.toml, each with an AUTODIAG_* env var): `mic` (the device --mic records when given no
 DEVICE: a macOS AVFoundation audio index, default 0, or a Linux ALSA device, default "default"; a USB mic on a Pi is
@@ -51,15 +61,19 @@ import math
 from autodiag import config, home
 from autodiag.adapter import add_port_argument, port_setting
 from autodiag.adapter.ports import find_ports, no_port_help
+from autodiag.commands import _drive_auto
 from autodiag.commands._common import add_vehicle_argument, live_output, text_of, vehicle_dir
 from autodiag.contract import AdapterError, Command, ExitCode, Result, UsageError
 from autodiag.drive import control
 
-ACTIONS = ("start", "stop", "status", "mics")
+ACTIONS = ("start", "stop", "status", "mics", "auto")
 
 
 def _add_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("action", choices=ACTIONS, help="start, stop, status, or mics (list microphones)")
+    parser.add_argument(
+        "action", choices=ACTIONS, help="start, stop, status, mics (list microphones), or auto (the key-on watcher)"
+    )
+    parser.add_argument("args", nargs="*", metavar="ARG", help="auto: run, status, or settings [KEY=VALUE ...]")
     parser.add_argument(
         "--mic",
         nargs="?",
@@ -108,9 +122,20 @@ START_ONLY = {
 WATCH_ONLY = ("evap", "drive_cue", "no_ready_cue")
 
 
+ALSO = {"port": ("auto",)}  # START_ONLY flags another action takes too
+
+
 def _check_flags(ns: argparse.Namespace) -> None:
     """A flag the action doesn't use is an error, never silently ignored."""
-    given = [k for k in START_ONLY if getattr(ns, k) is not None and getattr(ns, k) is not False]
+    if ns.args and ns.action not in ("auto",):
+        raise UsageError(
+            "bad_usage", f"`drive {ns.action}` takes no extra arguments: {' '.join(ns.args)}.", "Run it without them."
+        )
+    given = [
+        k
+        for k in START_ONLY
+        if getattr(ns, k) is not None and getattr(ns, k) is not False and ns.action not in ALSO.get(k, ())
+    ]
     if ns.action != "start" and given:
         flag = START_ONLY[given[0]]
         raise UsageError(
@@ -163,6 +188,8 @@ def _run(ns: argparse.Namespace) -> Result:
     _check_flags(ns)
     if ns.action == "start":
         return _start(ns)
+    if ns.action == "auto":
+        return _drive_auto.run(ns)
     if ns.action == "mics":
         with live_output() as tee:
             mics = control.list_mics()

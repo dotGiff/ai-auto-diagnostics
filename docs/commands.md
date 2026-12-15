@@ -237,12 +237,13 @@ Result keys: `command`, `format`, `files`, `cues`.
 Start, stop and check a logged drive: logger, spoken alerts and an optional cabin recording.
 
 ```
-autodiag drive <action> [--mic <DEVICE>] [--hours <hours>] [--no-watch] [--evap] [--enhanced] [--drive-cue <MIN>] [--no-ready-cue] [--trigger <trigger>] [--trigger-at <TIME>] [--trigger-note <TEXT>] [--vehicle <NAME>] [--port <port>] [--json]
+autodiag drive <action> [<ARG>...] [--mic <DEVICE>] [--hours <hours>] [--no-watch] [--evap] [--enhanced] [--drive-cue <MIN>] [--no-ready-cue] [--trigger <trigger>] [--trigger-at <TIME>] [--trigger-note <TEXT>] [--vehicle <NAME>] [--port <port>] [--json]
 ```
 
 Arguments:
 
-- `action` (positional, required): start, stop, status, or mics (list microphones). Choices: `start`, `stop`, `status`, `mics`.
+- `action` (positional, required): start, stop, status, mics (list microphones), or auto (the key-on watcher). Choices: `start`, `stop`, `status`, `mics`, `auto`.
+- `args` (positional, optional): auto: run, status, or settings [KEY=VALUE ...].
 - `--mic` (option, optional): start: also record the cabin mic (default device: [drive] mic in config.toml; see `drive mics`).
 - `--hours` (option, optional): start: log at most this long (default: [drive] hours, 4).
 - `--no-watch` (option, optional): start: no watcher and no spoken alerts.
