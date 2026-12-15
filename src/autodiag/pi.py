@@ -175,6 +175,15 @@ def autodiag_exec() -> str:
 def render_unit(name: str, *, home: Path, vehicle: str | None = None) -> str:
     template = resources.files("autodiag").joinpath("templates", "pi", name).read_text(encoding="utf-8")
     tmux = which("tmux") or "/usr/bin/tmux"
+    for what, value in (("data home", str(home)), ("autodiag", which("autodiag") or sys.executable), ("tmux", tmux)):
+        if any(ord(c) < 32 or ord(c) == 127 for c in value):
+            # a newline would start a new line in the unit file: another setting, or another command
+            raise UsageError(
+                "bad_path",
+                f"The {what} path {value!r} has a control character (such as a line break) in it.",
+                f"Move or rename it to a path without one{' (or set AUTODIAG_HOME)' if what == 'data home' else ''}, "
+                "then run `autodiag pi install` again.",
+            )
     values = {
         "autodiag": autodiag_exec(),
         "home": _env_value(str(home)),
@@ -280,10 +289,17 @@ def install(home: Path, vehicle: str | None) -> Report:
 def _prune(path: Path, root: Path) -> list[str]:
     """Remove `path` and then each parent, while they are empty folders, stopping at HOME, or at `root` (an
     `$XDG_*_HOME` outside HOME, which is the user's own). Returns what went."""
-    home = Path.home()
+    # ".." is folded away first and the real paths are compared too, so a link or an XDG value like
+    # `~/../elsewhere` can never take pruning above HOME or the XDG root.
+    home, root, path = (Path(os.path.normpath(p)) for p in (Path.home(), root, path))
     stop = home if home in root.parents or root == home else root
+    real_stop = stop.resolve()
+
+    def inside(p: Path) -> bool:
+        return stop in p.parents and real_stop in p.resolve().parents
+
     gone = []
-    while path.is_dir() and not path.is_symlink() and path != stop and stop in path.parents:
+    while path.is_dir() and not path.is_symlink() and inside(path):
         try:
             path.rmdir()
         except OSError:

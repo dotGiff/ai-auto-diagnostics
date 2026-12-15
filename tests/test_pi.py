@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 from pathlib import Path
 
@@ -85,6 +86,24 @@ echo "${FAKE_NTP:-yes}"
 """
 
 
+# What the fakes run besides shell builtins (sudo runs tee, chmod and rm). Nothing that can reach the system.
+PLAIN_TOOLS = ("mkdir", "ln", "rm", "touch", "dirname", "tee", "chmod")
+# Never found outside the fake bin in these tests: each one acts on the real machine.
+REAL_SYSTEM_TOOLS = (
+    "systemctl",
+    "loginctl",
+    "tmux",
+    "uv",
+    "sudo",
+    "shutdown",
+    "reboot",
+    "poweroff",
+    "halt",
+    "timedatectl",
+    "journalctl",
+)
+
+
 def _write_exe(path: Path, text: str) -> None:
     path.write_text(text)
     path.chmod(path.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
@@ -92,8 +111,9 @@ def _write_exe(path: Path, text: str) -> None:
 
 @pytest.fixture
 def box(tmp_path, data_home, monkeypatch):
-    """A fake Pi: its own HOME, a fake bin on PATH (plus /usr/bin and /bin for sh, ln, rm, tee and chmod), one
-    made-up car, and the systemd-only programs faked."""
+    """A fake Pi: its own HOME, one made-up car, and a PATH of only two folders: the fakes, and links to the few
+    plain tools the fakes use. No folder of real programs is on it, so a test that takes a fake away (no systemd,
+    no tmux) finds nothing, never the real one (a Linux CI box or a Pi has them in /usr/bin)."""
     fhome = tmp_path / "pihome"
     fhome.mkdir()
     fbin = tmp_path / "bin"
@@ -108,9 +128,15 @@ def box(tmp_path, data_home, monkeypatch):
         "agent-x": "#!/bin/sh\nexit 0\n",
     }.items():
         _write_exe(fbin / name, text)
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for name in PLAIN_TOOLS:
+        real = shutil.which(name, path="/usr/bin:/bin")
+        assert real, f"{name} not found in /usr/bin or /bin"
+        (tools / name).symlink_to(real)
     root = tmp_path / "root"
     monkeypatch.setenv("HOME", str(fhome))
-    monkeypatch.setenv("PATH", f"{fbin}:/usr/bin:/bin")
+    monkeypatch.setenv("PATH", f"{fbin}:{tools}")
     monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
     monkeypatch.setenv("FAKE_STATE", str(tmp_path / "state"))
     monkeypatch.setenv("FAKE_POWER_RC", "0")
@@ -126,9 +152,28 @@ def box(tmp_path, data_home, monkeypatch):
     (data_home / "vehicles" / "demo-wagon" / "profile.md").write_text("# Demo wagon\n")
     (data_home / "vehicles" / "test-hatch").mkdir()
     box = type("Box", (), {})()
-    box.home, box.data, box.root, box.tmp = fhome, data_home, root, tmp_path
+    box.home, box.data, box.root, box.tmp, box.bin = fhome, data_home, root, tmp_path, fbin
     box.units = fhome / ".config" / "systemd" / "user"
     return box
+
+
+def _resolves_outside(box) -> dict[str, str]:
+    """Each real-system tool that the code (pi.which, with ~/.local/bin) or a shell would find outside the fakes."""
+    found = {}
+    for name in REAL_SYSTEM_TOOLS:
+        for hit in (pi.which(name), shutil.which(name)):
+            if hit and Path(hit).parent != box.bin:
+                found[name] = hit
+    return found
+
+
+def test_guard_no_real_system_tool_is_reachable(box):
+    assert _resolves_outside(box) == {}
+    for name in ("systemctl", "tmux", "loginctl", "uv", "sudo", "timedatectl"):
+        (box.bin / name).unlink()
+    assert _resolves_outside(box) == {}  # with the fakes gone there is nothing at all, never a real one
+    for name in REAL_SYSTEM_TOOLS:
+        assert pi.which(name) is None
 
 
 def run(capsys, *argv):
@@ -289,6 +334,39 @@ def test_paths_with_spaces_and_percent_are_escaped(box, capsys, monkeypatch, tmp
     rc, _ = run(capsys, "install", "--no-drive")
     assert rc == 0
     assert f'Environment="AUTODIAG_HOME={tmp_path}/my data 100%%"' in (box.units / pi.AGENT_UNIT).read_text()
+
+
+def test_a_line_break_in_the_data_home_is_refused(box, capsys, monkeypatch, tmp_path):
+    odd = tmp_path / "home\nExecStartPre=false"
+    odd.mkdir()
+    monkeypatch.setenv("AUTODIAG_HOME", str(odd))
+    assert main(["init"]) == 0
+    capsys.readouterr()
+    rc = main(["pi", "install", "--no-drive", "--json"])
+    err = json.loads(capsys.readouterr().out)
+    assert rc == 2 and err["error"] == "bad_path"
+    assert "without one" in err["fix"] and "AUTODIAG_HOME" in err["fix"]
+    assert not (box.units / pi.AGENT_UNIT).exists()
+
+
+def test_prune_never_climbs_out_through_dot_dot(box, capsys, monkeypatch, tmp_path):
+    """XDG_CONFIG_HOME=~/../xdg: the XDG root is outside HOME, so pruning stops there, and never goes above."""
+    above = tmp_path / "above"
+    (above / "xdg").mkdir(parents=True)
+    monkeypatch.setenv("XDG_CONFIG_HOME", f"{box.home}/../above/xdg")
+    run(capsys, "install", "--no-drive")
+    assert (above / "xdg" / "systemd" / "user" / pi.AGENT_UNIT).exists()
+    run(capsys, "uninstall")
+    assert not (above / "xdg" / "systemd").exists()
+    assert (above / "xdg").is_dir() and above.is_dir() and box.home.is_dir()
+
+
+def test_prune_stops_at_home_even_through_a_link(box, tmp_path):
+    outside = tmp_path / "outside" / "deep"
+    outside.mkdir(parents=True)
+    (box.home / "link").symlink_to(tmp_path / "outside")
+    gone = pi._prune(box.home / "link" / "deep", box.home)
+    assert gone == [] and outside.is_dir()
 
 
 def test_xdg_config_home_is_used(box, capsys, monkeypatch, tmp_path):
