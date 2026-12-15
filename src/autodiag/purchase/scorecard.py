@@ -180,6 +180,21 @@ def check_map(sc):
     return {c["id"]: c for c in sc.get("checks", [])}
 
 
+class FillChecks(dict):
+    """fill-obd's check map: a standard check the scorecard lacks (a hand-trimmed file, e.g. the demo car) is added
+    as `init` makes it the first time fill-obd looks it up, never a KeyError (ticket 26). Lookups that only read
+    use .get, so they add nothing."""
+
+    def __init__(self, sc):
+        super().__init__(check_map(sc))
+        self.sc = sc
+
+    def __missing__(self, cid):
+        ch = self[cid] = new_check({r[0]: r for r in STANDARD_CHECKS}[cid])  # not a standard id: KeyError
+        self.sc.setdefault("checks", []).append(ch)
+        return ch
+
+
 def new_check(row):
     cid, group, label, source, sev, db = row
     return {
@@ -427,7 +442,7 @@ def keep_unread_codes(ch, scan, what):
 
 
 def apply_scan(sc, scan, banks):
-    C = check_map(sc)
+    C = FillChecks(sc)
     nr = not_read(scan.get("record"))
     for ch in C.values():
         ch.pop("scan_note", None)
@@ -717,7 +732,7 @@ def apply_scan(sc, scan, banks):
 
 
 def apply_log(sc, drive, extra, banks):
-    C = check_map(sc)
+    C = FillChecks(sc)
     tr = drive["trims"]
     if banks == 1:
         for k in ("idle", "cruise"):
@@ -784,7 +799,7 @@ def apply_log(sc, drive, extra, banks):
             info.lambda_readings(lam, banks),
             gauge=info.gauge("lambda_cruise", info.bank_pairs(lam, banks)),
         )
-    if drive["max_rpm"] >= info.UNDER_LOAD_RPM and C["misfires"]["status"] != "fail":
+    if drive["max_rpm"] >= info.UNDER_LOAD_RPM and C.get("misfires", {}).get("status") != "fail":
         setc(
             C["under_load"],
             "pass",
@@ -857,9 +872,9 @@ def apply_log(sc, drive, extra, banks):
     xs = drive.get("s2_crossings")
     if xs:
         for b in (1, 2):
-            ch = C[f"catalyst_b{b}"]
             n = xs.get(f"b{b}")
-            if n is not None and ch["status"] != "na":
+            if n is not None and C.get(f"catalyst_b{b}", {}).get("status") != "na":
+                ch = C[f"catalyst_b{b}"]
                 extra_txt = f"Downstream O2 crossed 0.45 V {n:,} times in {xs['samples']:,} cruise samples"
                 base = (ch["detail"] or "").split(". Downstream O2")[0]
                 ch["detail"] = (base + ". " if base else "") + extra_txt
@@ -933,7 +948,7 @@ def cmd_fill_obd(a):
     elif scan:
         sc.setdefault("drive", {})["scan"] = rel(scan_p)
     if banks == 1 and not (m6_unread and not banks_known):
-        C = check_map(sc)
+        C = FillChecks(sc)
         setc(C["catalyst_b2"], "na", None, "Single-bank engine")
     save(d, sc)
     print(f"scan: {scan_p or 'none'}\nlog:  {log_p or 'none'}\nbanks: {banks}")
