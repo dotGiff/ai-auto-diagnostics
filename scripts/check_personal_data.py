@@ -554,6 +554,9 @@ def main(argv: list[str] | None = None) -> int:
 
     root = args.root.resolve()
     allow = Allowlist.load(args.allowlist or root / ALLOWLIST_PATH)
+    if args.blocklist is not None and not args.blocklist.is_file():
+        print(f"personal-data check: no block list at {args.blocklist}. Fix the --blocklist path or drop the flag.")
+        return 2
     block = Blocklist.load(args.blocklist or root / BLOCKLIST_PATH)
     count, findings = run(root, args.history, allow, block)
     scope = "history blobs" if args.history else "files"

@@ -773,3 +773,8 @@ def test_blocked_term_in_a_commit_message_fails(tree):
     git(tree, "commit", "-q", "--allow-empty", "-m", f"fix the {BLOCKED} scan")
     write(tree, cpd.BLOCKLIST_PATH, f'terms = ["{BLOCKED}"]\n')
     assert cpd.main(["--root", str(tree), "--history"]) == 1
+
+
+def test_missing_explicit_block_list_is_an_error(tree, capsys):
+    assert cpd.main(["--root", str(tree), "--blocklist", str(tree / "nope.toml")]) == 2
+    assert "--blocklist" in capsys.readouterr().out
