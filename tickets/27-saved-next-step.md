@@ -2,7 +2,7 @@
 id: 27
 title: Save the planned next step per car, and offer it first next time
 release: 0.1
-status: todo (2026-12-14), design settled by architect (D16, D17) 2026-12-14
+status: todo (2026-12-14), D16 and D17 settled; `next done` and agent runs wait on architect
 depends_on: 19, 20
 ---
 ## Why
@@ -34,7 +34,7 @@ One plan per car.
 - Car folder: `next` uses `go`'s `_car_dir` rules, so it works for listings too (car-grade and car-intake work on
   listings).
 
-### Commands: `autodiag next set | show | drop`
+### Commands: `autodiag next set | show | done | drop`
 `drop`, not `clear`, so it can't be mixed up with `autodiag clear`. All take `--vehicle` and `--json`; errors name
 the fix. Harness agnostic: no agent-specific code.
 - `next set --reason TEXT [--needs TEXT ...] --step "run: cold --vehicle {vehicle}" --step "pause: Key off, wait"`.
@@ -42,7 +42,22 @@ the fix. Harness agnostic: no agent-specific code.
   It replaces any saved plan, and its output (text and `--json`) shows the plan it replaced so the agent can tell
   the person.
 - `next show`: the saved plan with its age; a plan that fails the checks is shown marked refused, with why.
+- `next done`: marks the saved plan done and clears it, for an agent that ran the steps itself (Scott, 2026-12-14:
+  an agent in a session should be able to run the plan). Proposed: refuses unless every `run` step's command has a
+  matching output newer than the plan's `saved` time (for example a scan file for `scan`), and the error names
+  `next drop` for a plan you meant to abandon. Architect to settle what "ran" means here. `--json` shows the plan it
+  cleared.
 - `next drop`: deletes the saved plan.
+
+### Agents running the plan
+An agent can't drive `go` (it needs a terminal). It runs the plan itself:
+- At session start it runs `autodiag next show --json` and tells the person what was planned, how old it is and
+  what setup it needs.
+- It runs `READ_ONLY` steps directly, pausing for the person on `pause` steps.
+- A step in `DATA_HOME_WRITES` or `CAR_WRITES` needs the person's yes in chat first, showing the exact command and
+  the allow-list reason from `next show --json`; the harness's own permission prompt still applies. (The typed-yes
+  confirm in code is `go` only; architect to say whether `next show --json` should carry anything more for this.)
+- When every step ran: `autodiag next done`. Partway: leave the plan as it is.
 
 ### Safety (architect D17, 2026-12-14, supersedes D16's read-only rule)
 Scott, 2026-12-14: a plan doesn't have to be read-only; anything beyond read-only needs the user's confirmation.
@@ -80,7 +95,7 @@ No new history file; `runs/<date>-<runbook>-prompt.md` already records what ran.
 - the same runbook and option (matched on `source`) is picked from a `choose` menu and runs to the end.
 
 A quit or skip partway keeps the whole plan unchanged, not the remainder (setup like a cold soak means starting
-over). Agent-set plans (no `source`) clear only by running them or with `next drop`.
+over). Agent-set plans (no `source`) clear only by running them through `go`, `next done`, or `next drop`.
 
 ### `go continue` offers it first
 - Before the existing menu: "Last time you planned: <reason> (saved 2026-12-14, 3 days ago). Needs: <...>. Run it
@@ -95,17 +110,21 @@ over). Agent-set plans (no `source`) clear only by running them or with `next dr
 `autodiag report` adds a "Next" line to `reports/car-file.md` (reason, saved date, needs).
 
 ### Skills
-A skill calls `autodiag next set` only when the session decided a next test, and tells the person it saved it. No
-plan after a finished repair or when nothing was decided.
+- **Start:** every skill runs `autodiag next show --json` first and, when there is a plan, offers to run it (as in
+  "Agents running the plan").
+- **End:** a skill calls `autodiag next set` only when the session decided a next test, and tells the person it
+  saved it. No plan after a finished repair or when nothing was decided. When it ran the whole plan, `next done`.
 
 ## Done when
-- `autodiag next set/show/drop` work with `--json`, through `--step` flags and through `--from`; `set` shows the
+- `autodiag next set/show/done/drop` work with `--json`, through `--step` flags and through `--from`; `set` shows the
   plan it replaced.
 - A `go continue` run on the demo car with a saved plan offers it first and runs it; a full run clears it; without
   a plan, behaviour is unchanged (existing tests pass).
 - Quitting a runbook after picking a test saves that option, with its `needs`, as the plan.
 - `reports/car-file.md` shows the "Next" line.
-- Each skill that ends with a decided next test says to call `autodiag next set`; the hand-off prompt shows the plan.
+- Each skill starts with `next show` and offers the plan; each that ends with a decided next test calls
+  `autodiag next set`, and `next done` after a full run; the hand-off prompt shows the plan.
+- `next done` clears a plan whose steps ran and refuses one that didn't, with an error naming `next drop`.
 - Tests, besides the above:
   - a hand-edited plan with a command outside the three classes is refused on load and falls through to the menu
   - a placeholder other than `{vehicle}` or `{newest_scan}` is refused at set
