@@ -31,7 +31,8 @@ Each command's arguments come from `autodiag <command> --help`, never from a ski
   - `scans/`, `logs/`, `reports/`, `docs/`, `photos/`: captures and write-ups, newest by file name.
   - `repair-log.csv`, `maintenance.json`, `parts.json`, `fixes.json`, `scorecard.json`, `history.csv`.
   - `reports/car-file.md`: the car's current state, rewritten by `autodiag report`.
-  - `runs/`: prompts `autodiag go` saved for an agent, one per run.
+  - `runs/`: prompts `autodiag go` saved for an agent, one per run, and `next.json`, the car's saved next step:
+    read it with `autodiag next show --json`, change it only with `autodiag next`.
 - `listings/`: cars being considered for purchase.
 
 The full file contract is `docs/data-format.md` in the ai-auto-diagnostics project.

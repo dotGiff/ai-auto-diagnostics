@@ -1,8 +1,9 @@
 """The car file: `reports/car-file.md` in a vehicle folder, rewritten by `autodiag report`.
 
 Assembled from what is already saved: the scans (`scan_data`), the clear check and trend verdicts (`analysis`), the
-repairs tracked by `fix-check` (fixes.json), repair-log.csv and the purchase scorecard's saved grade. It makes no
-verdict of its own. Read only, except for the one file it writes.
+repairs tracked by `fix-check` (fixes.json), repair-log.csv, the purchase scorecard's saved grade and the saved next
+step (`runs/next.json`, a "Next" line under the status). It makes no verdict of its own. Read only, except for the
+one file it writes.
 
 Unknown is never none: a section a scan didn't read, a code list that wouldn't decode, a clear check that wasn't
 judged and pending scorecard checks all say so, and never read as "no codes" or "clean".
@@ -21,6 +22,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from autodiag import plans
 from autodiag.analysis import clear_check, trend
 from autodiag.contract import DataError
 from autodiag.scan_data import load_scan, mode06_tests, not_read, scan_files, unreadable
@@ -380,6 +382,9 @@ def build(vdir: Path) -> dict[str, Any]:
         status = f"**Status:** {'; '.join(bits)}. Last scan {last.get('file')} ({last.get('taken_at') or 'no date'})."
 
     out = [HEADER, f"# Car file: {vdir.name}", "", status, ""]
+    planned = plans.summary_lines(vdir, age=False)
+    if planned:
+        out += [f"**Next:** {' '.join(planned)}", ""]
 
     out += ["## Open codes", ""]
     if last is None:

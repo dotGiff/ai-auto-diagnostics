@@ -18,7 +18,9 @@ Step kinds:
 - `show`: prints something from the car's folder: `car-file` (status line and open items) or `newest` (the newest
   file in `logs/` and the newest scan in `scans/`).
 - `when`: its `steps` run only if `file` exists in the car's folder, or (with `key`) if that ask was answered.
-- `choose`: a menu of `options`, each a `label` and a list of steps (any kind but `agent` and `choose`), plus "none".
+- `choose`: a menu of `options`, each a `label`, an optional `needs` (setup the option needs, like "engine cold
+  since last night", shown in the menu and saved with the option as the car's next step) and a list of steps (any
+  kind but `agent` and `choose`), plus "none".
 - `agent`: the hand-off to an agent, with an optional `task` for it to do first. The last step.
 
 Placeholders in a command, `text`, `confirm` or `task`: `{vehicle}` (the run's car), `{newest_scan}` (its newest
@@ -30,6 +32,11 @@ Nothing a runbook runs may write to the car. A command step may only call a comm
 saved files) or a command and action in `DATA_HOME_WRITES` (changes the car's records in the data home, each with
 its reason). Anything else (`clear`, `raw`, `module`, any command that could write to the car) is refused when the
 runbook loads, and again with the answers filled in, before the step runs.
+
+A car's saved next step (`runs/next.json`, `autodiag next`) uses the same table with a third class, `CAR_WRITES`
+(only `clear` in 0.1), and its own rule: `classify_plan_argv`. A saved step never holds `--yes`, `--apply` or
+`--odometer`; `autodiag go continue` asks the person before a step that writes (y/N for the data home, a typed
+"yes" for the car) and only then adds the approval flag.
 """
 
 from __future__ import annotations
@@ -37,7 +44,7 @@ from __future__ import annotations
 import re
 import shlex
 import tomllib
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from importlib import resources
 from typing import Any
@@ -89,6 +96,30 @@ READ_ONLY: dict[str, frozenset[str] | None] = {
     "scorecard": frozenset({"status"}),
 }
 
+# Why each READ_ONLY command is safe to run without asking, in plain words. Shown when a saved plan's step runs.
+READ_REASONS: dict[str, str] = {
+    "report": "rewrites the car file from saved files",
+    "scan": "reads the car (read-only) and saves a new scan file",
+    "trend": "reads saved scans and logs",
+    "triage": "reads a saved scan",
+    "brief": "prints what to bring and how to run a test",
+    "cold": "judges a saved cold-start log",
+    "log": "reads the car (read-only) and saves a new log file",
+    "clear-check": "reads the newest saved scan",
+    "compare": "reads saved scorecards",
+    "live": "reads the car (read-only) and shows live values",
+    "probe": "reads the adapter and the battery voltage",
+    "ports": "lists the serial ports",
+    "charging": "reads the car (read-only) or a saved charging log",
+    "fix-check": "reads saved scans and fixes.json",
+    "nhtsa": "looks up public recalls and complaints",
+    "evap": "reads the car (read-only) or a saved log",
+    "maintenance": "reads the repair log and the schedule",
+    "inspection": "reads the walkthrough checklist",
+    "previsit": "suggests lines from the seller's reply",
+    "scorecard": "reads the listing's scorecard",
+}
+
 # Commands and actions that change the car's records in the data home (never the car), each with why a runbook
 # needs it.
 DATA_HOME_WRITES: dict[tuple[str, str], str] = {
@@ -107,6 +138,26 @@ DATA_HOME_WRITES: dict[tuple[str, str], str] = {
     ("maintenance", "log"): "adds a done service to the car's repair log",
     ("fix-check", "start"): "records a repair in fixes.json and the repair log",
     ("fix-check", "status"): "with --apply, saves the verdict; only in a step that asks first (`confirm`)",
+}
+
+# Commands that write to the car. Never in a runbook; a saved plan may hold one, and only `autodiag go` runs it,
+# after the person types "yes" at the terminal. Active tests join here after 0.1, one entry each.
+CAR_WRITES: dict[str, str] = {
+    "clear": "clears the car's stored and pending codes, freeze frame and readiness monitors (a buyer will see "
+    "monitors incomplete); it saves a scan first and clears only with the engine off",
+}
+# The flag `autodiag go` adds to a saved step after the person confirms it. Never written in the step itself.
+CONFIRM_FLAGS: dict[str, str] = {"clear": "--yes"}
+# What each class asks before it runs: an agent runs `none` steps, asks in chat for `yes-in-chat`, and never runs
+# `go-only` (that is `autodiag go continue`, with the person at the terminal).
+CLASS_CONFIRM = {"READ_ONLY": "none", "DATA_HOME_WRITES": "yes-in-chat", "CAR_WRITES": "go-only"}
+# Options a saved plan never holds: the approval flags (only a person's confirm adds them) and a reading saved days
+# before it is used.
+PLAN_REFUSED_OPTIONS = {
+    "--yes": "only the person's confirm at `autodiag go` adds it",
+    "--apply": "it saves a verdict, which needs an odometer reading taken when it runs, so run it by hand",
+    "--odometer": "a reading saved days earlier is wrong when the step runs",
+    "--port": "the adapter's port comes from config.toml (adapter.port) when the step runs",
 }
 
 # Options refused on every command: output paths of the caller's choosing.
@@ -130,6 +181,7 @@ class Step:
     show: str | None = None
     steps: tuple[Step, ...] = ()
     options: tuple[tuple[str, tuple[Step, ...]], ...] = ()
+    option_needs: tuple[tuple[str, ...], ...] = ()  # choose: each option's `needs`, in the order of `options`
     key: str | None = None  # ask: the answer's key; when: the ask it waits on
     check: str = "text"
     default: str | None = None
@@ -221,10 +273,18 @@ def all_runbooks() -> list[Runbook]:
     return sorted((load(n) for n in names()), key=lambda rb: (rb.order, rb.name))
 
 
+class BadSteps(DataError):
+    """A runbook (or saved plan) whose steps are malformed. `what` says what, without naming the runbook."""
+
+    def __init__(self, name: str, what: str) -> None:
+        super().__init__(
+            "bad_runbook", f"Runbook {name!r}: {what}.", f"Fix src/autodiag/runbooks/{name}.toml; this is a bug."
+        )
+        self.what = what
+
+
 def _bad(name: str, what: str) -> DataError:
-    return DataError(
-        "bad_runbook", f"Runbook {name!r}: {what}.", f"Fix src/autodiag/runbooks/{name}.toml; this is a bug."
-    )
+    return BadSteps(name, what)
 
 
 def parse(text: str, name: str) -> Runbook:
@@ -289,10 +349,23 @@ def _check_keys(steps: tuple[Step, ...], name: str, car: str) -> None:
         raise _bad(name, '`car = "new"` needs a `car` step that makes the car')
 
 
-def _steps(raw: Any, name: str, top: bool, inner: tuple[str, ...] = KINDS) -> tuple[Step, ...]:
+CommandCheck = Callable[[str, str, bool], None]
+
+
+def parse_steps(
+    raw: Any, name: str, allowed: tuple[str, ...] = ("run", "pause"), check: CommandCheck | None = None
+) -> tuple[Step, ...]:
+    """Steps outside a runbook (a car's saved plan), through the runbook parser: only the `allowed` kinds, each
+    `run` command through `check` (default: the runbook allow-list). Malformed: `BadSteps`."""
+    return _steps(raw, name, False, allowed, check or check_read_only)
+
+
+def _steps(
+    raw: Any, name: str, top: bool, inner: tuple[str, ...] = KINDS, check: CommandCheck | None = None
+) -> tuple[Step, ...]:
     if not isinstance(raw, list) or not raw:
         raise _bad(name, "`steps` must be a non-empty list of steps")
-    return tuple(_step(s, name, top, inner) for s in raw)
+    return tuple(_step(s, name, top, inner, check or check_read_only) for s in raw)
 
 
 def _opt_str(raw: dict[str, Any], key: str, name: str) -> str | None:
@@ -304,7 +377,7 @@ def _opt_str(raw: dict[str, Any], key: str, name: str) -> str | None:
     return value
 
 
-def _step(raw: Any, name: str, top: bool, allowed: tuple[str, ...]) -> Step:
+def _step(raw: Any, name: str, top: bool, allowed: tuple[str, ...], check: CommandCheck) -> Step:
     if not isinstance(raw, dict):
         raise _bad(name, "each step must be a table")
     kind = raw.get("kind")
@@ -318,7 +391,7 @@ def _step(raw: Any, name: str, top: bool, allowed: tuple[str, ...]) -> Step:
         if not isinstance(command, str) or not command.strip():
             raise _bad(name, f"a `{kind}` step needs a `command`")
         confirm = _opt_str(raw, "confirm", name)
-        check_read_only(command, name, confirmed=confirm is not None)
+        check(command, name, confirm is not None)
         if kind == "run":
             return Step(kind, text, command=command, confirm=confirm)
         name_key = raw.get("name_key")
@@ -346,19 +419,23 @@ def _step(raw: Any, name: str, top: bool, allowed: tuple[str, ...]) -> Step:
         if key is not None and (not isinstance(key, str) or not KEY.match(key)):
             raise _bad(name, "a `when` step's `key` must be an ask's key")
         inner = ("run", "ask", "car", "pause", "show")
-        return Step(kind, text, file=file, key=key, steps=_steps(raw.get("steps"), name, False, inner))
+        return Step(kind, text, file=file, key=key, steps=_steps(raw.get("steps"), name, False, inner, check))
     if kind == "choose":
         options = raw.get("options")
         if not isinstance(options, list) or not options:
             raise _bad(name, "a `choose` step needs `options`")
-        parsed = []
+        parsed, needs = [], []
         inner = tuple(k for k in KINDS if k not in ("agent", "choose"))
         for opt in options:
             label = opt.get("label") if isinstance(opt, dict) else None
             if not isinstance(label, str) or not label.strip():
                 raise _bad(name, "each option needs a `label`")
-            parsed.append((label, _steps(opt.get("steps"), name, False, inner)))
-        return Step(kind, text, options=tuple(parsed))
+            need = opt.get("needs", [])
+            if not isinstance(need, list) or not all(isinstance(n, str) and n.strip() for n in need):
+                raise _bad(name, f"the option {label!r}: `needs` must be a list of non-empty strings")
+            parsed.append((label, _steps(opt.get("steps"), name, False, inner, check)))
+            needs.append(tuple(need))
+        return Step(kind, text, options=tuple(parsed), option_needs=tuple(needs))
     if not top:
         raise _bad(name, "the `agent` step belongs at the top level")
     return Step(kind, text, task=_opt_str(raw, "task", name))
@@ -473,12 +550,17 @@ def check_read_only(command: str, name: str, confirmed: bool = False) -> None:
     check_argv(argv, name, confirmed)
 
 
+PLAN = "next"  # the `name` a saved plan's checks use: their refusals talk about the plan, not a runbook
+
+
 def _refuse(name: str, cause: str, fix: str) -> GuardRefusal:
+    if name == PLAN:
+        return GuardRefusal("plan_not_allowed", f"The saved next-step plan has a step that runs {cause}.", fix)
     return GuardRefusal("runbook_not_read_only", f"Runbook {name!r} has a step that runs {cause}.", fix)
 
 
-def allowed_commands() -> list[str]:
-    return sorted({*READ_ONLY, *(c for c, _ in DATA_HOME_WRITES)})
+def allowed_commands(plan: bool = False) -> list[str]:
+    return sorted({*READ_ONLY, *(c for c, _ in DATA_HOME_WRITES), *(CAR_WRITES if plan else ())})
 
 
 def check_argv(argv: list[str], name: str, confirmed: bool = False) -> None:
@@ -488,10 +570,11 @@ def check_argv(argv: list[str], name: str, confirmed: bool = False) -> None:
     action = argv[1] if len(argv) > 1 else None
     writes = {a for (c, a) in DATA_HOME_WRITES if c == cmd}
     if cmd not in READ_ONLY and not writes:
+        steps = "Saved steps" if name == PLAN else "Runbook steps"
         raise _refuse(
             name,
-            f"`autodiag {cmd}`, which is not on the runbook allow-list",
-            f"Runbook steps may only run: {', '.join(allowed_commands())}. Run anything else by hand.",
+            f"`autodiag {cmd}`, which is not on the {'allow-list' if name == PLAN else 'runbook allow-list'}",
+            f"{steps} may only run: {', '.join(allowed_commands(name == PLAN))}. Run anything else by hand.",
         )
     reads = READ_ONLY.get(cmd, frozenset())
     if action not in writes and reads is not None and action not in reads:
@@ -528,3 +611,40 @@ def check_argv(argv: list[str], name: str, confirmed: bool = False) -> None:
             f"`autodiag {cmd} {action or ''}` with --odometer, which saves a reading",
             "Only maintenance due/log, fix-check start and fix-check status --apply take --odometer in a runbook.",
         )
+
+
+def check_plan_command(command: str, name: str = PLAN, confirmed: bool = False) -> None:
+    """`parse_steps`'s check for a saved plan's `run` step: the command is in one of the three classes."""
+    try:
+        argv = shlex.split(command)
+    except ValueError as exc:
+        raise _bad(name, f"can't split the command {command!r} ({exc})") from None
+    if argv and argv[0] == "autodiag":
+        raise _bad(name, f"write the command {command!r} without the leading `autodiag`")
+    classify_plan_argv(argv)
+
+
+def classify_plan_argv(argv: list[str]) -> tuple[str, str]:
+    """A saved plan step's class (`READ_ONLY`, `DATA_HOME_WRITES` or `CAR_WRITES`) and its plain-words reason.
+    Refuses (`GuardRefusal`) anything outside the three classes, and every `PLAN_REFUSED_OPTIONS` flag anywhere.
+    Runs at save, at load, and again with the placeholders filled in."""
+    cmd = argv[0] if argv else ""
+    options = {a.split("=", 1)[0] for a in argv[1:] if a.startswith("--")}
+    for flag, why in PLAN_REFUSED_OPTIONS.items():
+        if flag in options:
+            raise _refuse(
+                PLAN,
+                f"`autodiag {cmd}` with {flag}, which a saved step never holds: {why}",
+                f"Take {flag} out of the step and save it again with `autodiag next set`.",
+            )
+    if cmd in CAR_WRITES:
+        bad = sorted(options & WRITE_OPTIONS)
+        if bad:
+            raise _refuse(PLAN, f"`autodiag {cmd}` with {', '.join(bad)}", "Take that option out of the step.")
+        return "CAR_WRITES", CAR_WRITES[cmd]
+    check_argv(argv, PLAN)
+    action = argv[1] if len(argv) > 1 else None
+    reads = READ_ONLY.get(cmd, frozenset())
+    if cmd in READ_ONLY and (reads is None or action in reads):
+        return "READ_ONLY", READ_REASONS[cmd]
+    return "DATA_HOME_WRITES", DATA_HOME_WRITES[(cmd, action or "")]
