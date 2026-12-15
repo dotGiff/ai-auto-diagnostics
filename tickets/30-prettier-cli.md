@@ -36,7 +36,7 @@ The owner (2026-12-15): the CLI is "ugly and not fun to use". Make it look and f
 | Textual 8.2 | full-screen apps | heaviest; no piped form | n/a | MIT | active |
 | prompt_toolkit 3.0 / questionary 2.1 | arrow-key menus, completion | ~1 MB with wcwidth | prompts only | BSD-3 / MIT | slow |
 
-Recommendation: Rich plus rich-argparse. Keep `go`'s typed answers and typed "yes" (Rich `Prompt`); no arrow-key menus.
+Recommendation: Rich plus rich-argparse. **Owner picked Rich plus rich-argparse (2026-12-15).** Keep `go`'s typed answers and typed "yes" (Rich `Prompt`); no arrow-key menus.
 
 Notes for the build:
 - `--plain`, non-TTY and NO_COLOR keep today's plain `render_text` path, not Rich with colour off (Rich still draws boxes when piped).
