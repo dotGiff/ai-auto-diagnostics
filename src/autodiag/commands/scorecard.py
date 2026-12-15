@@ -85,7 +85,7 @@ def _existing(arg: str | None, d: Path, sub: str, flag: str) -> str | None:
 def _check_set(args: list[str], d: Path) -> None:
     if len(args) != 2:
         raise UsageError("bad_usage", "set takes <check_id> <status>.", "See `autodiag scorecard --help`.")
-    ids = [c["id"] for c in scorecard.load(d)["checks"]]
+    ids = [c["id"] for c in scorecard.load(d).get("checks", [])]
     if args[0] not in ids:
         raise UsageError(
             "unknown_check",

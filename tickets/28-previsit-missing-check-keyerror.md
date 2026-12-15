@@ -2,7 +2,7 @@
 id: 28
 title: previsit answer and scorecard commands crash on a scorecard missing a check or a field
 release: 0.1
-status: todo (2026-12-14)
+status: done (2026-12-14, on branch slice-28-21-22-24)
 depends_on: 26
 ---
 ## Scope

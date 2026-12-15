@@ -888,7 +888,7 @@ def apply_log(sc, drive, extra, banks):
 def cmd_fill_obd(a):
     d = resolve_dir(a.dir)
     sc = load(d)
-    before = {c["id"]: (c["status"], c["value"]) for c in sc["checks"]}
+    before = {c["id"]: (c["status"], c["value"]) for c in sc.setdefault("checks", [])}
     scan_p = (
         Path(a.scan) if a.scan else max(sorted((d / "scans").glob("scan_*.md")), default=None, key=lambda p: p.name)
     )
@@ -1283,12 +1283,12 @@ def compute_grade(sc):
     fails = [c for c in checks if c["status"] == "fail"]
     adm = admitted_clear(sc)
     dealbreakers = [c["id"] for c in fails if c.get("dealbreaker") and c is not adm]
-    high_fail = any(c["severity"] == "high" for c in fails)
+    high_fail = any(c.get("severity") == "high" for c in fails)
     red = sorted(
         (c for c in checks if c["status"] in ("fail", "warn")),
-        key=lambda c: (c is not adm, c["status"] != "fail", SEV_RANK.get(c["severity"], 3)),
+        key=lambda c: (c is not adm, c["status"] != "fail", SEV_RANK.get(c.get("severity"), 3)),
     )
-    pending_high = [c["id"] for c in checks if c["status"] == "pending" and c["severity"] == "high"]
+    pending_high = [c["id"] for c in checks if c["status"] == "pending" and c.get("severity") == "high"]
     repairs = sc.get("repairs") or []
     diy, shop = sum_ranges(repairs, "diy"), sum_ranges(repairs, "shop")
     # as-is value and the ladder: shop prices, with DIY-only repairs counted at their DIY range (never $0)
@@ -1555,7 +1555,7 @@ def cmd_status(a):
         f"✓{cnt['pass']} pass · !{cnt['warn']} warn · ✕{cnt['fail']} fail · ?{cnt['pending']} pending · –{cnt['na']} n/a"  # noqa: E501
     )
     red = [c for c in checks if c["status"] in ("fail", "warn")]
-    red.sort(key=lambda c: (c["status"] != "fail", SEV_RANK.get(c["severity"], 3)))
+    red.sort(key=lambda c: (c["status"] != "fail", SEV_RANK.get(c.get("severity"), 3)))
     if red:
         print("Red flags:")
         for c in red:
@@ -1570,9 +1570,9 @@ def cmd_status(a):
             print(f" {mark} {FLAG_TITLES.get(c['id'], c['label'])}" + (f": {c['value']}" if c["value"] else "") + db)
             if c.get("scan_note"):
                 print(f"     ({c['scan_note']})")
-    pend = sorted((c for c in checks if c["status"] == "pending"), key=lambda c: SEV_RANK.get(c["severity"], 3))
-    high = [c for c in pend if c["severity"] == "high"]
-    rest = [c for c in pend if c["severity"] != "high"]
+    pend = sorted((c for c in checks if c["status"] == "pending"), key=lambda c: SEV_RANK.get(c.get("severity"), 3))
+    high = [c for c in pend if c.get("severity") == "high"]
+    rest = [c for c in pend if c.get("severity") != "high"]
     if high:
         print("Still to check (high):")
         for c in high:
@@ -1580,7 +1580,7 @@ def cmd_status(a):
     if rest and (a.all or len(rest) <= 6):
         print("Still to check:")
         for c in rest:
-            print(f" ? {c['label']} ({c['severity']})")
+            print(f" ? {c['label']} ({c.get('severity') or 'no severity'})")
     elif rest:
         print(f"+ {len(rest)} medium/low pending (status --all to list)")
     kept = [c for c in checks if c.get("scan_note") and c["status"] not in ("fail", "warn")]

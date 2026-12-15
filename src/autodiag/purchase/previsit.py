@@ -158,7 +158,7 @@ def set_hc(sc, hid, status, answer):
 
 def worsen(sc, cid, status, value, detail):
     """Set a check only if `status` is worse than what it has (seller or report can't improve a check this way)."""
-    c = S.check_map(sc)[cid]
+    c = S.FillChecks(sc)[cid]
     if RANK[status] > RANK.get(c["status"], 0):
         S.setc(c, status, value, detail, by="previsit")
         return True
@@ -325,7 +325,7 @@ def problem_hc(sc, hid, answer):
 def fact_title(sc, val, origin, quote):
     who = _who(origin)
     if val == "clean":
-        C = S.check_map(sc)
+        C = S.FillChecks(sc)
         if C["title_clean"]["status"] == "pending":
             S.setc(
                 C["title_clean"],
@@ -363,7 +363,7 @@ def fact_title(sc, val, origin, quote):
             "title_clean → fail (no title): DEALBREAKER",
         )
     if val == "lien":
-        if S.check_map(sc)["title_clean"]["status"] != "fail":
+        if (S.check_map(sc).get("title_clean") or {}).get("status") != "fail":
             sc.setdefault("listing", {})["title_status"] = "lien"
         problem_hc(sc, "lien", quote or val)
         return bad(
@@ -443,7 +443,7 @@ def fact_cleared_days(sc, days, origin, quote, today=None):
     elif est_mi < cc.WARN_MI or est_wu < cc.WARN_WARMUPS:
         level = "warn"
     else:
-        c = S.check_map(sc)["codes_not_cleared"]
+        c = S.FillChecks(sc)["codes_not_cleared"]
         if c["status"] == "pending":
             c["value"] = f"seller: {when} ({est})"
         return f"recorded: cleared {when} ({est}); not recent by clear_check's thresholds. The scan decides"
@@ -468,7 +468,7 @@ def fact_cleared_days(sc, days, origin, quote, today=None):
 
 
 def fact_cleared(sc, val, origin, quote):
-    c = S.check_map(sc)["codes_not_cleared"]
+    c = S.FillChecks(sc)["codes_not_cleared"]
     if val == "never" and c["status"] == "pending":
         c["value"] = "seller: never cleared"
     return f"recorded: cleared {val} ({_who(origin)}); the key-on scan shows the real counters"
@@ -553,7 +553,7 @@ def fact_odometer(sc, val, origin, quote):
         )
     if origin == "report":
         eff = report_ok(sc, "odometer", quote or "report: readings consistent")
-        c = S.check_map(sc)["mileage_consistent"]
+        c = S.FillChecks(sc)["mileage_consistent"]
         if c["status"] == "pending" and eff.endswith("→ ok (report)"):
             S.setc(c, "pass", "consistent", "History report readings consistent", by="previsit")
         return eff
