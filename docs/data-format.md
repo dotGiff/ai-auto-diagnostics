@@ -189,6 +189,9 @@ mileage), the `listing` (price, title status, the seller's claims), `checks` (on
 `status` pending, pass, warn, fail or na, `value`, `detail`), the seller answers and history checklist from
 `previsit`, the photo walkthrough from `inspection`, `repairs` and the saved `grade`.
 
+A standard check missing from `checks` (a hand-trimmed file) is added, as `init` makes it, the first time `fill-obd`
+writes a result for it; it goes at the end of the list.
+
 `fill-obd` adds these fields to a check it read (older files without them still render):
 - `range`: the good range in one short line ("Good: within ±10%. Worth a look: 10 to 15%. Bad: over 15%."), written
   from the same limits that set the status (`autodiag.purchase.check_info`). Only on a check with a reading.
