@@ -1,7 +1,8 @@
 """Spoken cues for hands-on steps: "Spray the purge hose now", "Hold 2,500", "Let go". `autodiag cue`.
 
 Ported from the old repo's `tools/cue.py`. A top-level module, not part of `capture/`: analysis (charging,
-misfire) speaks cues without touching the car. Globs are relative to the vehicle folder.
+misfire) speaks cues without touching the car. Globs are relative to the vehicle folder. A plain TEXT cue needs no
+vehicle; only --when and --stats read the vehicle folder.
 
 Wait first (all optional, in this order):
   --when GLOB          wait until a file matching GLOB exists (newest wins, never *_annotated.csv)

@@ -33,7 +33,9 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _run(ns: argparse.Namespace) -> Result:
-    vdir = vehicle_dir(ns)
+    # Only --stats and --when (which --until, --active and --confirm need) read the vehicle folder; a plain cue
+    # just speaks, so it needs no vehicle or data home.
+    vdir = vehicle_dir(ns) if ns.stats or ns.when else None
     # The CUE lines go to stderr as they happen; the module's own failure line is held back for the error.
     with live_output() as tee, contextlib.redirect_stderr(io.StringIO()) as err:
         rc = cue_mod.run(ns, vdir)
@@ -62,6 +64,7 @@ COMMAND = Command(
     run=_run,
     result_keys=("cues",),
     add_arguments=_add_arguments,
+    needs_home=False,  # a plain cue needs none; --stats and --when check it through the vehicle folder
     example_argv=("Let go", "--vehicle", "demo-car"),
     error_argv=("--stats", "--vehicle", "demo-car"),
     error_exit=ExitCode.DATA,

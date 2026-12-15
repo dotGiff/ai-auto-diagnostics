@@ -13,6 +13,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 from autodiag import cue
 from autodiag import scan_data as sd
 from autodiag.commands import cue as cue_command
@@ -259,3 +261,48 @@ def test_autodiag_cue_timeout_is_one_cause_and_fix(data_home, capsys, monkeypatc
     assert code == 2
     err = capsys.readouterr().err.strip().splitlines()
     assert len(err) == 2 and "timed out" in err[0]
+
+
+def test_autodiag_cue_text_needs_no_vehicle(data_home, capsys, monkeypatch):
+    """Ticket 23: a plain spoken cue reads no vehicle folder, so it works with no vehicle set."""
+    import json
+
+    from autodiag.cli import main
+
+    monkeypatch.delenv("AUTODIAG_VEHICLE", raising=False)
+    monkeypatch.setenv("AUTODIAG_VOICE", "0")
+    assert main(["cue", "hello", "--for", "0", "--delay", "0", "--json"]) == 0
+    assert [c["text"] for c in json.loads(capsys.readouterr().out)["cues"]] == ["hello"]
+
+
+def test_autodiag_cue_text_needs_no_data_home(capsys, monkeypatch):
+    """Ticket 23: nor a data home; the cue only speaks."""
+    from autodiag.cli import main
+
+    monkeypatch.delenv("AUTODIAG_VEHICLE", raising=False)
+    monkeypatch.setenv("AUTODIAG_VOICE", "0")
+    assert main(["cue", "hello"]) == 0
+    assert "CUE " in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv", [["--stats"], ["Go", "--when", "logs/*.csv", "--timeout", "0.01"]])
+def test_autodiag_cue_when_and_stats_still_need_a_vehicle(data_home, capsys, monkeypatch, argv):
+    """Ticket 23: --when and --stats read the vehicle folder, so they still give the vehicle error."""
+    import json
+
+    from autodiag.cli import main
+
+    monkeypatch.delenv("AUTODIAG_VEHICLE", raising=False)
+    assert main(["cue", *argv, "--json"]) == 2
+    assert json.loads(capsys.readouterr().out)["error"] == "no_vehicle"
+
+
+def test_autodiag_cue_stats_with_no_data_home_says_run_init(capsys, monkeypatch, tmp_path):
+    """Ticket 23: cue skips the CLI's data home check, so --stats must still name `autodiag init`."""
+    import json
+
+    from autodiag.cli import main
+
+    monkeypatch.setenv("AUTODIAG_HOME", str(tmp_path / "missing"))
+    assert main(["cue", "--stats", "--vehicle", "demo-car", "--json"]) == 4
+    assert json.loads(capsys.readouterr().out)["error"] == "no_data_home"

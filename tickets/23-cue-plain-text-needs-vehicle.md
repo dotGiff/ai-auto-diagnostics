@@ -1,7 +1,7 @@
 id: 23
 title: `autodiag cue "text"` fails without a vehicle
 release: 0.1
-status: todo
+status: done
 depends_on: none
 
 ## Scope
