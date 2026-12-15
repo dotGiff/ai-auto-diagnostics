@@ -43,6 +43,17 @@ Car data is personal. The repo holds logic and config only; a user's cars live i
   Commit with your GitHub noreply address.
 - `scripts/check_personal_data.py` fails CI on a full VIN not on the allow-list, an email outside it, or a lat/long
   pair. `--history` checks every commit, not just the tree. A regex is not proof, so read your own diff too.
+- Your own cars' year, make and model stay out too: fixtures and examples use made-up cars. A public repo can't
+  list those words without publishing them, so keep them in a local block list: `personal-data-blocklist.local.toml`
+  at the repo root (gitignored, never committed). When it exists, the check fails on any of its `terms` (case
+  ignored) in the tree and with `--history`, and prints only the term's number. `allow` lists longer phrases
+  that may hold a term, such as a cited source's URL. Without the file that part is skipped, as in CI.
+  `--blocklist PATH` reads a list kept elsewhere.
+
+  ```toml
+  terms = ["your model", "your-year-make-model"]
+  allow = ["github.com/someone/data-repo-named-after-it"]
+  ```
 
 Why it matters: a VIN identifies one car and, through it, its owner. Once a value is in a public commit it is in
 every clone, and rewriting history doesn't take it back.
