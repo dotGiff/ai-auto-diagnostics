@@ -445,8 +445,9 @@ def keep_unread_codes(ch, scan, what):
         ch["scan_note"] = f"{file} couldn't read the {what}; kept previous result"
 
 
-VIN_SOURCES = ("listing", "seller", "title", "scan")  # vehicle.vin_source: where vehicle.vin came from (ticket 22)
-LISTED_VIN = {"listing": "the listing", "seller": "the seller", "title": "the title"}  # vin_match passes only on these
+# vehicle.vin_source: where vehicle.vin came from, listing | seller | title | scan (ticket 22). vin_match passes only
+# against the first three.
+LISTED_VIN = {"listing": "the listing", "seller": "the seller", "title": "the title"}
 
 
 def vin_check(sc, ch, scan):

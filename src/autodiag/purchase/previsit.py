@@ -478,9 +478,10 @@ def fact_cleared_days(sc, days, origin, quote, today=None):
 
 
 def fact_cleared(sc, val, origin, quote):
-    c = S.FillChecks(sc)["codes_not_cleared"]
-    if val == "never" and c["status"] == "pending":
-        c["value"] = "seller: never cleared"
+    if val == "never":  # only "never" records a value: unknown adds nothing
+        c = S.FillChecks(sc)["codes_not_cleared"]
+        if c["status"] == "pending":
+            c["value"] = "seller: never cleared"
     return f"recorded: cleared {val} ({_who(origin)}); the key-on scan shows the real counters"
 
 

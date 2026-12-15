@@ -114,3 +114,10 @@ def test_previsit_inspection_compare_on_demo_car(data_home, tmp_path):
     for action in ("next", "status"):
         rc, text = run("inspection", action, str(a))
         assert rc != 1 and "KeyError" not in text and "fix:" in text, text
+
+
+def test_previsit_answer_that_records_nothing_adds_no_check(data_home, tmp_path):
+    d = demo(tmp_path)
+    rc, text = run("previsit", "answer", str(d), "--from", "seller", "--quote", "q", "--cleared", "unknown")
+    assert rc == 0, text
+    assert "codes_not_cleared" not in by_id(d)
