@@ -4,7 +4,6 @@ off. Ported from the old repo's auto_drive.py with its tests; thresholds, caps, 
   autodiag drive auto run --vehicle NAME                the watcher (what the Pi service runs; fine by hand too)
   autodiag drive auto status --vehicle NAME             what the watcher is doing and its last log lines
   autodiag drive auto settings [KEY=VALUE ...]          show or change thresholds ([drive.auto] in config.toml)
-  pi/autodrive.sh install <vehicle> | uninstall | status    the systemd user service (Raspberry Pi guide)
 
 Parked: every `poll_s` (5 s) it opens the port (exclusively), reads the battery voltage at the OBD port with
 ATRV (the OBDLink EX answers from the port's always-live 12 V without waking the car), and closes the port
@@ -64,6 +63,7 @@ import shlex
 import shutil
 import statistics
 import subprocess
+import sys
 import time
 from collections import deque
 from datetime import datetime, timedelta
@@ -1209,7 +1209,9 @@ class DriveControl:
     def _drive(self, *args):
         argv = [*control.AUTODIAG, "drive", *args, "--vehicle", self.vdir.name]
         return subprocess.call(
-            argv + (["--port", self.port] if self.port and args[0] == "start" else []), cwd=str(self.vdir)
+            argv + (["--port", self.port] if self.port and args[0] == "start" else []),
+            cwd=str(self.vdir),
+            stdout=sys.stderr,  # keep the watcher's own stdout for its result (`--json`)
         )
 
     def start(self, reason, at, note=""):

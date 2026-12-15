@@ -477,7 +477,7 @@ class ApplyAndMidnight(unittest.TestCase):
         shutil.rmtree(self.tmp)
 
     def run_apply(self, remarks, start_sod=10 * 3600, secs=300, statuses=None, csv_pol=None, log_arg=None):
-        log = write_log(self.tmp / "logs" / "2026-12-01_test_drive.csv", start_sod, secs)
+        log = write_log(self.tmp / "logs" / "2099-01-01_test_drive.csv", start_sod, secs)
         notes = write_notes(self.tmp / "logs" / "notes.csv", remarks, csv_pol)
         (self.tmp / "scorecard.json").write_text(json.dumps(card(statuses or {})), encoding="utf-8")
         res = quiet(dn.analyze, str(self.tmp), str(notes), log_arg, "none", True)
@@ -502,7 +502,7 @@ class ApplyAndMidnight(unittest.TestCase):
         self.assertTrue(all(n["decisions"] == {} for n in notes))
         grind = next(n for n in notes if n["text"] == "Brakes. They're grinding.")
         self.assertEqual(grind["suggested"], {"brakes": "issue"})
-        self.assertEqual(sc["drive"]["notes_report"], "reports/2026-12-01_drive-notes.md")
+        self.assertEqual(sc["drive"]["notes_report"], "reports/2099-01-01_drive-notes.md")
 
     def test_undecided_remarks_add_no_red_flag(self):
         """A complaint nobody decided yet: no warn on the check, no red flag in the grade, "not yet read" in the
@@ -511,13 +511,13 @@ class ApplyAndMidnight(unittest.TestCase):
         self.assertEqual(C["brakes"]["status"], "pending")
         g = scorecard.compute_grade(sc)
         self.assertNotIn("brakes", json.dumps(g.get("red_flags") or []))
-        rep = (self.tmp / "reports" / "2026-12-01_drive-notes.md").read_text(encoding="utf-8")
+        rep = (self.tmp / "reports" / "2099-01-01_drive-notes.md").read_text(encoding="utf-8")
         self.assertIn("brakes: not yet read (suggested: issue)", rep)
         self.assertNotIn("driver noticed", rep)
 
     def test_apply_flare_in_data_still_warns(self):
         """Data, not words: a flare in the log (RPM +500 while speed barely moves) → trans_shifts warn."""
-        log = self.tmp / "logs" / "2026-12-01_test_drive.csv"
+        log = self.tmp / "logs" / "2099-01-01_test_drive.csv"
         with open(log, "w", encoding="utf-8") as f:
             f.write("t_s,wall,rpm,speed_kph,throttle_pct\n")
             for i in range(40):
@@ -550,7 +550,7 @@ class ApplyAndMidnight(unittest.TestCase):
 
     def test_log_relative_to_vehicle_dir(self):
         """#52: --log logs/<file> from another cwd resolves against the vehicle dir."""
-        res, _, _, _ = self.run_apply([("10:01:00", "idle")], log_arg="logs/2026-12-01_test_drive.csv")
+        res, _, _, _ = self.run_apply([("10:01:00", "idle")], log_arg="logs/2099-01-01_test_drive.csv")
         self.assertTrue(res[0]["in_log"])
 
     def test_missing_log_still_exits(self):
@@ -572,7 +572,7 @@ class DecideAndPending(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         (self.tmp / "logs").mkdir()
-        self.log = write_log(self.tmp / "logs" / "2026-12-01_test_drive.csv", 10 * 3600, 300)
+        self.log = write_log(self.tmp / "logs" / "2099-01-01_test_drive.csv", 10 * 3600, 300)
         self.notes = write_notes(self.tmp / "logs" / "notes.csv", self.REMARKS)
         (self.tmp / "scorecard.json").write_text(
             json.dumps(card({c: "pending" for c in ("brakes", "trans_shifts", "electrics_ac", "steering_suspension")})),
@@ -613,7 +613,7 @@ class DecideAndPending(unittest.TestCase):
             (d["as"], d["quote"], d["reason"], d["by"]), ("warn", "They're GRINDING", "they = the brakes", "agent")
         )
         self.assertTrue(d["at"] and d["changed"])
-        rep = (self.tmp / "reports" / "2026-12-01_drive-notes.md").read_text(encoding="utf-8")
+        rep = (self.tmp / "reports" / "2099-01-01_drive-notes.md").read_text(encoding="utf-8")
         self.assertIn("10:01:00 brakes: warn (“They're GRINDING”): they = the brakes", rep)
         self.assertIn("10:03:00 trans_shifts: not yet read (suggested: neutral)", rep)
 
@@ -773,7 +773,7 @@ class FillObdKeepsNotes(unittest.TestCase):
                     "quote": "clunk",
                     "reason": None,
                     "by": "agent",
-                    "at": "2026-12-01T16:50:00",
+                    "at": "2099-01-01T16:50:00",
                     "changed": True,
                 }
             }

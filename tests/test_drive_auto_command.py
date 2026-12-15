@@ -111,7 +111,7 @@ def test_a_watcher_start_is_marked_with_its_trigger(car, capsys, monkeypatch):
     monkeypatch.setenv("AUTODIAG_PORT", FAKE_PORT)
     calls = []
 
-    def call(argv, cwd=None):
+    def call(argv, cwd=None, **kw):
         calls.append(argv)
         return main([*argv[argv.index("drive") :], "--json"])
 
@@ -134,3 +134,10 @@ def test_a_watcher_start_is_marked_with_its_trigger(car, capsys, monkeypatch):
     assert dc.stop("engine off")
     capsys.readouterr()
     assert not dc.is_running()
+
+
+def test_drive_start_output_stays_off_the_watchers_stdout(car, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(auto.subprocess, "call", lambda argv, **k: seen.update(k) or 0)
+    auto.DriveControl(car).stop("engine off")
+    assert seen["stdout"] is sys.stderr

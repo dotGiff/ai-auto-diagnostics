@@ -24,6 +24,12 @@ def run(ns: argparse.Namespace) -> Result:
         raise UsageError(
             "bad_flag", f"--port is for `drive auto run`, not `drive auto {sub}`.", "Run it without --port."
         )
+    if sub == "settings" and ns.vehicle:
+        raise UsageError(
+            "bad_flag",
+            "--vehicle is not for `drive auto settings`: they are for every car.",
+            "Run it without --vehicle.",
+        )
     if sub == "settings":
         h = home.require_home(write=bool(rest))
         with live_output() as tee:

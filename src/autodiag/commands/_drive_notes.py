@@ -90,6 +90,12 @@ def run(ns: argparse.Namespace) -> Result:
     missing = [FLAGS[k][0] for k in REQUIRED.get(sub, ()) if getattr(ns, k) is None]
     if missing:
         raise UsageError("bad_usage", f"`drive notes {sub}` needs {' '.join(missing)}.", HELP)
+    if sub == "transcribe" and ns.vehicle:
+        raise UsageError(
+            "bad_flag",
+            "--vehicle is not for `drive notes transcribe` (it writes only --out).",
+            "Run it without --vehicle.",
+        )
     model = ns.model or notes.default_model()
     align = ns.align or "auto"
     written: list[str] = []
@@ -112,7 +118,12 @@ def run(ns: argparse.Namespace) -> Result:
         else:
             vdir = vehicle_dir(ns, write=True, listings=True)
             if sub == "run":
-                path, results = notes.run(vdir, rest[0], ns.start_at, ns.log, model, align, ns.apply, written)
+                try:
+                    path, results = notes.run(vdir, rest[0], ns.start_at, ns.log, model, align, ns.apply, written)
+                except UserError as err:
+                    if written:  # transcribed, then analyze refused: the remarks are kept
+                        err.fix += f" The remarks were kept in {written[0]}: rerun `drive notes analyze --notes` on it."
+                    raise
             else:
                 path, results = ns.notes, notes.analyze(vdir, ns.notes, ns.log, align, ns.apply, written)
             details = {"notes": str(path), "applied": ns.apply, "remarks": _remarks(results)}
@@ -147,4 +158,9 @@ def after_stop(vdir: Path, details: dict, ns: argparse.Namespace, written: list[
     except UserError as err:
         print(f"  Voice notes not made: {err.cause}\n  fix: {err.fix}")
         return {"status": "failed", "error": err.error, "cause": err.cause, "fix": err.fix}
+    except Exception as ex:  # noqa: BLE001  (the drive is stopped: report it, never lose the stop's result)
+        cause = f"{type(ex).__name__}: {ex}"
+        fix = f"Retry with `autodiag drive notes run {memo} --vehicle {vdir.name}`; if it fails again, file an issue."
+        print(f"  Voice notes not made: {cause}\n  fix: {fix}")
+        return {"status": "failed", "error": "internal", "cause": cause, "fix": fix}
     return {"status": "done", "notes": str(path), "applied": ns.apply, "files": written[before:]}

@@ -481,13 +481,27 @@ def speech(audio, model="small.en"):
         raise UsageError(
             "no_ffmpeg", "ffmpeg was not found on PATH; transcribing decodes the audio with it.", FFMPEG_FIX
         )
-    m = WhisperModel(model, device="cpu", compute_type="int8")
+    try:
+        m = WhisperModel(model, device="cpu", compute_type="int8")
+    except Exception as ex:  # noqa: BLE001  (an unknown model name, or the first-run download failing offline)
+        raise UsageError(
+            "speech_model",
+            f"The speech model {model!r} could not be loaded: {ex}",
+            "Pass --model small.en or base.en; the first run downloads it, so connect to the internet once.",
+        ) from None
     # decode ourselves: faster-whisper's own decoder breaks on PyAV ≥ 15 (metadata_errors kwarg)
-    pcm = subprocess.run(
+    r = subprocess.run(
         ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(audio), "-f", "s16le", "-ac", "1", "-ar", "16000", "-"],
         capture_output=True,
-        check=True,
-    ).stdout
+    )
+    if r.returncode != 0 or not r.stdout:
+        why = (r.stderr or b"").decode(errors="replace").strip().splitlines()
+        raise DataError(
+            "audio_unreadable",
+            f"ffmpeg could not read {audio}" + (f": {why[-1]}" if why else "."),
+            "Check the file plays; a recording cut short by a power loss may need `ffmpeg -i IN -c copy OUT` first.",
+        )
+    pcm = r.stdout
     samples = np.frombuffer(pcm, np.int16).astype(np.float32) / 32768.0
     # VAD first, then transcribe each speech chunk on its own: exact start times, no remarks glued
     # together across long silences, and the minutes of road noise are skipped entirely.

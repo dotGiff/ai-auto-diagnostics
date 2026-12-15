@@ -248,3 +248,48 @@ def test_stop_without_the_voice_extra_still_stops(car, capsys, monkeypatch):
     assert code == 0, out
     n = out["details"]["notes"]
     assert (n["status"], n["error"]) == ("failed", "voice_missing") and "[voice]" in n["fix"]
+
+
+def test_audio_ffmpeg_cannot_read_names_the_fix(car, capsys, monkeypatch, tmp_path):
+    """A recording ffmpeg can't decode (cut short by a power loss) is a data error naming the fix, not a crash."""
+    import subprocess
+    import types
+
+    fw = types.ModuleType("faster_whisper")
+    fw.WhisperModel = lambda *a, **k: object()
+    vad = types.ModuleType("faster_whisper.vad")
+    vad.VadOptions = vad.get_speech_timestamps = None
+    monkeypatch.setitem(sys.modules, "faster_whisper", fw)
+    monkeypatch.setitem(sys.modules, "faster_whisper.vad", vad)
+    monkeypatch.setitem(sys.modules, "numpy", types.ModuleType("numpy"))
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(
+        subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 1, b"", b"made-up: Invalid data found")
+    )
+    code, out = run(capsys, "notes", "transcribe", str(car / "memo.m4a"), "--out", str(tmp_path / "n.csv"))
+    assert (code, out["error"]) == (4, "audio_unreadable") and "Invalid data" in out["cause"]
+
+
+def test_stop_survives_an_unexpected_notes_failure(car, capsys, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("made-up failure")
+
+    monkeypatch.setattr(dn, "run", boom)
+    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car))
+    code, out = run(capsys, "stop", "--vehicle", "demo-car")
+    assert code == 0, out
+    n = out["details"]["notes"]
+    assert (n["status"], n["error"]) == ("failed", "internal") and "drive notes run" in n["fix"]
+    assert out["details"]["rows"] == 300  # the stop's own result is kept
+
+
+def test_run_that_fails_after_transcribing_says_the_remarks_were_kept(car, speech, capsys):
+    code, out = run(capsys, "notes", "run", str(car / "memo.m4a"), "--log", "logs/nope.csv", "--vehicle", "demo-car")
+    assert (code, out["error"]) == (4, "no_drive_log")
+    assert "_notes.csv" in out["fix"] and "drive notes analyze --notes" in out["fix"]
+
+
+def test_vehicle_where_it_means_nothing_is_refused(car, capsys, tmp_path):
+    for argv in (("auto", "settings"), ("notes", "transcribe", "a.m4a", "--out", str(tmp_path / "n.csv"))):
+        code, out = run(capsys, *argv, "--vehicle", "demo-car")
+        assert (code, out["error"]) == (2, "bad_flag"), argv
