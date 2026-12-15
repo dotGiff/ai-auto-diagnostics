@@ -23,6 +23,7 @@ vins = [
   "1FAFAKE015F123456",
   "WF0FAKE0XSZ123456",
   "1FTFW1EF3EF123456",  # the made-up Ford truck VIN above with a wrong check digit: `scorecard vin` refuses it
+  "3FAFAKE01CR123456",  # made-up 2012 VIN with a valid check digit: `init --vin` checks it (ticket 29)
 ]
 
 # Extra email patterns (fnmatch, case-insensitive). Built in: *@users.noreply.github.com, noreply@github.com, example.* and git@*.

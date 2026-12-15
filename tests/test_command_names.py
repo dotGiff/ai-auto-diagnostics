@@ -150,7 +150,8 @@ def test_the_guard_catches_old_names():
 
 # ----------------------------------------------------------------------------- every `autodiag ...` is real
 # A command in backticks or single quotes, or bare ("run autodiag scan --vehicle x") when the word after "autodiag "
-# is a real command: a bare one runs to the end of its clause (a word ending in . , ; : ! or ?), see _bare_spec.
+# is a real command and the word after that an option or one of its subcommands: a bare one runs to the end of its
+# clause (a word ending in . , ; : ! or ?), see _bare_spec. Prose ("the autodiag car file") is skipped.
 COMMAND = re.compile(r"`autodiag ([^`]+)`|'autodiag ([^'\n]+)'")
 BARE = re.compile(r"(?<![`'\w/.<-])autodiag ([a-z][a-z-]*(?: [^\s`'\"]+)*)")
 
@@ -165,6 +166,10 @@ def _check(spec: str, parsers: dict[str, argparse.ArgumentParser]) -> str | None
     """Why `autodiag <spec>` isn't a real command, or None. Placeholders (<x>, [x], ..., a|b) end the check."""
     words = spec.split()
     name = words[0]
+    if name == HOLE:  # an f-string fills the command name in: some command must take every option (ticket 29)
+        flags = {w.split("=", 1)[0].rstrip(",.;:)") for w in words[1:] if w.startswith("-")}
+        takes = [n for n, p in parsers.items() if flags <= {o for a in p._actions for o in a.option_strings}]
+        return None if takes else f"no command takes {', '.join(sorted(flags))}"
     if name.startswith(("<", "-")) or name in ("<command>",):
         return None
     if name not in parsers:
@@ -195,8 +200,19 @@ def _bare_spec(spec: str) -> str:
 def _specs(line: str, parsers) -> list[str]:
     """Every `autodiag ...` command written in a line: backticked, single-quoted, or bare with a real command word."""
     specs = [m.group(1) or m.group(2) for m in COMMAND.finditer(line)]
-    specs += [_bare_spec(m.group(1)) for m in BARE.finditer(line) if m.group(1).split()[0] in parsers]
+    specs += [s for m in BARE.finditer(line) if _is_bare_command(s := _bare_spec(m.group(1)), parsers)]
     return specs
+
+
+def _is_bare_command(spec: str, parsers) -> bool:
+    """A bare `autodiag <word> <next>` is a command only when <word> is a real command and <next> an option or one of
+    its subcommands; anything else is prose."""
+    words = spec.split()
+    if len(words) < 2 or words[0] not in parsers:
+        return False
+    sub = parsers[words[0]]
+    choices = next((a.choices for a in sub._actions if not a.option_strings and a.choices), None) or ()
+    return words[1].startswith("-") or words[1] in choices
 
 
 def _bad_commands(lines, parsers) -> list[str]:
@@ -262,10 +278,10 @@ def test_the_guard_reads_whole_python_strings(source):
     "source",
     [
         "\"run 'autodiag scan --vehicel x' first\"",  # a single-quoted span
-        '"run autodiag scan --vehicel x, then triage"',  # no quotes: a real command word after "autodiag "
-        '"then autodiag lean check."',
+        '"run autodiag scan --vehicel x, then triage"',  # no quotes: a real command word, then an option
+        '"then autodiag lean trims --nope."',  # a real command and subcommand, then a bad option
     ],
-    ids=["single-quoted", "bare-option", "bare-subcommand"],
+    ids=["single-quoted", "bare-option", "bare-subcommand-option"],
 )
 def test_the_guard_reads_single_quoted_and_bare_commands(source):  # ticket 29
     assert _bad_commands(_py_strings(source), _subparsers()), source
@@ -283,10 +299,16 @@ def test_the_bare_check_skips_prose_and_unknown_words():  # ticket 29
     for ok in (
         '"autodiag scan --vehicle x, then the car file"',  # the clause ends at the comma
         '"the autodiag project reads cars"',  # not a command word
+        '"the autodiag car file lives in reports"',  # a command word, but prose after it
         '"python -m autodiag.docs_gen --check"',  # a module path, not the command
         "\"don't run 'autodiag' alone\"",
     ):
         assert not _bad_commands(_py_strings(ok), _subparsers()), ok
+
+
+def test_the_guard_checks_options_when_the_command_name_is_a_hole():  # ticket 29
+    assert _bad_commands(_py_strings('f"`autodiag {name} --vehicel x`"'), _subparsers())
+    assert not _bad_commands(_py_strings('f"`autodiag {name} --vehicle x --json`"'), _subparsers())
 
 
 def test_the_guard_passes_a_good_f_string():

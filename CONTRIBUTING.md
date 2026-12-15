@@ -46,7 +46,7 @@ Car data is personal. The repo holds logic and config only; a user's cars live i
 - Your own cars' year, make and model stay out too: fixtures and examples use made-up cars. A public repo can't
   list those words without publishing them, so keep them in a local block list: `personal-data-blocklist.local.toml`
   at the repo root (gitignored, never committed). When it exists, the check fails on any of its `terms` (case
-  and Unicode look-alikes such as full-width letters ignored) in the tree and with `--history`, and prints only the
+  and Unicode look-alikes such as full-width letters, soft hyphens and zero-width characters ignored) in the tree and with `--history`, and prints only the
   term's number. `allow` lists longer phrases
   that may hold a term, such as a cited source's URL. Without the file that part is skipped, as in CI.
   `--blocklist PATH` reads a list kept elsewhere. Printed paths and commits show a term as "term N". A list that

@@ -223,7 +223,7 @@ def test_history_checklist_asks_about_repairs_for_a_symptom():
     )
 
 
-MISMATCH_VIN = "3FAFAKE0XCR123456"  # made-up, allow-listed: position 10 'C' with a letter at 7 reads 2012
+MISMATCH_VIN = "3FAFAKE01CR123456"  # made-up, allow-listed, valid check digit: 'C' at 10 with a letter at 7 is 2012
 
 
 def test_init_vin_runs_the_year_check(data_home, capsys):
@@ -358,3 +358,112 @@ def test_inspection_plan_on_the_demo_car_has_photo_steps(demo_car, capsys):
     sc = json.loads((demo_car / "scorecard.json").read_text(encoding="utf-8"))
     assert {"oil_condition", "tires"} <= {c["id"] for c in sc["checks"]}
     assert len(sc["inspection"]["steps"]) == 15
+
+
+# ----------------------------------------------------------------------------- QA fix round (2026-12-15)
+
+
+def test_inspection_plan_names_each_check_it_adds(demo_car, capsys):
+    text = run_text(capsys, "inspection", "plan", str(demo_car))
+    added = [ln for ln in text.splitlines() if ln.startswith("added check: ")]
+    assert "added check: oil_condition (pending)" in added
+    assert "added check: tires (pending)" in added
+    sc = json.loads((demo_car / "scorecard.json").read_text(encoding="utf-8"))
+    assert all({c["id"]: c for c in sc["checks"]}[ln.split()[2]]["status"] == "pending" for ln in added)
+    again = run_json(capsys, "inspection", "plan", str(demo_car))
+    assert again["added_checks"] == []  # nothing left to add
+
+
+def test_inspection_plan_json_lists_added_checks(demo_car, capsys):
+    data = run_json(capsys, "inspection", "plan", str(demo_car))
+    assert {"oil_condition", "tires"} <= set(data["added_checks"])
+    assert run_json(capsys, "inspection", "status", str(demo_car))["added_checks"] == []
+
+
+def test_inspection_plan_help_says_it_adds_missing_checks(capsys):
+    with pytest.raises(SystemExit):
+        main(["inspection", "--help"])
+    assert "adding any standard photo check the scorecard lacks" in " ".join(capsys.readouterr().out.split())
+
+
+def test_evap_per_list_line_names_the_silent_module(vehicle, capsys):
+    scan_into(vehicle, tcm_silent("43 01 04 20"))
+    lines = run_text(capsys, "evap", "scan", "--vehicle", CAR).splitlines()
+    assert "  Stored     P0420 (no answer from TCM: more may be missing)" in lines
+    assert "  Pending    unknown (no answer from TCM)" in lines
+    assert not any("couldn't decode" in ln for ln in lines)
+
+
+def test_evap_per_list_line_with_a_broken_reply_and_a_silent_module(vehicle, capsys):
+    scan_into(vehicle, tcm_silent("43 01 04 20"))
+    rewrite_scan(vehicle, **GARBLED_AND_SILENT)
+    lines = run_text(capsys, "evap", "scan", "--vehicle", CAR).splitlines()
+    assert "  Stored     P0420 (couldn't decode the rest; no answer from TCM: more may be missing)" in lines
+
+
+@pytest.mark.parametrize(
+    ("car", "condition"),
+    [
+        (lambda: tcm_silent("43 00"), "if TCM still doesn't answer"),
+        (lambda: with_replies(SCENARIOS["can11_spark"], **{"03": {}, "07": {}}), "if no module answers again"),
+    ],
+    ids=["silent-tcm", "no-ecu"],
+)
+def test_misfire_next_step_follows_the_cause(vehicle, capsys, car, condition):
+    scan_into(vehicle, car())
+    data = run_json(capsys, "misfire", "check", "--vehicle", CAR)["details"]
+    assert data["next"] == f"Re-scan (key on, engine off); {condition}, read codes with another scan tool."
+
+
+def test_misfire_next_step_for_a_broken_reply_keeps_decode_wording():
+    from autodiag.analysis.misfire import rescan_if
+
+    rec = {"dtc_undecoded": ["03", "07"], "codes": {"stored": [], "pending": [], "permanent": []}}
+    assert rescan_if(rec) == "if the code reply still won't decode"
+
+
+def test_scorecard_set_vin_match_masks_a_full_vin(listing, capsys, data_home):  # noqa: F811
+    from golden_cars import VIN
+
+    folder = data_home / "listings" / LISTING
+    out = run_text(capsys, "scorecard", "set", LISTING, "vin_match", "pass", "--value", VIN, "--detail", f"door {VIN}")
+    data = run_json(capsys, "scorecard", "status", LISTING)
+    raw = (folder / "scorecard.json").read_text(encoding="utf-8")
+    assert f"…{VIN[-6:]}" in out and VIN not in out
+    assert VIN not in raw
+    ch = {c["id"]: c for c in data["checks"]}["vin_match"]
+    assert (ch["value"], ch["detail"]) == (f"…{VIN[-6:]}", f"door …{VIN[-6:]}")
+
+
+def test_scorecard_vin_change_says_it_differs_before_the_last_6(listing, capsys, data_home):  # noqa: F811
+    first, second = "1FAFAK102WF123456", "1FAFAKE015F123456"  # made-up, allow-listed, same last 6
+    assert main(["scorecard", "vin", LISTING, first, "--source", "listing"]) == 0
+    capsys.readouterr()
+    out = run_text(capsys, "scorecard", "vin", LISTING, second, "--source", "listing")
+    assert "(was …123456 from listing, differs before the last 6 characters)" in out
+    sc = json.loads((data_home / "listings" / LISTING / "scorecard.json").read_text(encoding="utf-8"))
+    detail = {c["id"]: c for c in sc["checks"]}["vin_match"]["detail"]
+    assert detail.startswith("VIN now …123456 (differs before the last 6 characters) from the listing")
+
+
+@pytest.mark.parametrize(
+    ("vin", "said"),
+    [
+        ("1FAFAKE0", "A VIN is 17 letters and digits"),
+        ("3FAFAKE0XCR123456", "check digit (position 9) doesn't match"),
+    ],
+    ids=["format", "check-digit"],
+)
+def test_init_vin_is_validated_like_scorecard_vin(data_home, capsys, vin, said):
+    argv = ["scorecard", "init", LISTING, "--year", "2015", "--make", "Fixture", "--model", "Car", "--vin", vin]
+    assert main([*argv, "--json"]) == 2
+    err = json.loads(capsys.readouterr().out)
+    assert err["error"] == "bad_vin" and said in err["cause"] and err["fix"]
+    assert not (data_home / "listings" / LISTING).exists()
+
+
+def test_init_vin_is_stored_upper_case_without_spaces(data_home, capsys):
+    argv = ["scorecard", "init", LISTING, "--year", "2016", "--make", "Fixture", "--model", "Car"]
+    assert main([*argv, "--vin", "9zz-fake0xga 100023"]) == 0
+    sc = json.loads((data_home / "listings" / LISTING / "scorecard.json").read_text(encoding="utf-8"))
+    assert sc["vehicle"]["vin"] == "9ZZFAKE0XGA100023"

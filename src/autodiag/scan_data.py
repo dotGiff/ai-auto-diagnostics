@@ -508,6 +508,19 @@ def split_gap(why):
     return base.removesuffix("; "), names.split(", ")
 
 
+def partial_note(why):
+    """The note after a code list some codes of which were read, from its `code_gaps` cause: "(no answer from TCM:
+    more may be missing)", "(couldn't decode the rest; no answer from TCM: more may be missing)", else "(couldn't
+    decode the rest: more may be missing)" (readers.PARTIAL)."""
+    base, silent = split_gap(why or DECODE_GAP)
+    names = ", ".join(silent)
+    if silent and not base:
+        return f"(no answer from {names}: more may be missing)"
+    if silent:
+        return f"(couldn't decode the rest; no answer from {names}: more may be missing)"
+    return "(couldn't decode the rest: more may be missing)"
+
+
 def not_read_from(gaps):
     """{kind: [ECU name]} for the kinds in `code_gaps` that some ECUs didn't answer."""
     return {k: split_gap(why)[1] for k, why in gaps.items() if split_gap(why)[1]}

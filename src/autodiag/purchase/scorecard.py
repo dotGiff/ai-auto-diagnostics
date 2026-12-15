@@ -170,17 +170,27 @@ def vin_shown(vin):
 
 
 def mask_vin_match(sc):
-    """vin_match's value and detail with any full VIN cut to its last 6: a scorecard written before ticket 29 kept
-    the scanned VIN whole there. vehicle.vin, which the compare needs, is left as it is."""
+    """Every string on the vin_match check (value, detail, overrides) with any full VIN cut to its last 6, in
+    place: a scorecard written before ticket 29 kept the scanned VIN whole there, and `scorecard set --value` may be
+    given one. vehicle.vin, which the compare needs, is left as it is."""
+
+    def cut(x):
+        if isinstance(x, str):
+            return FULL_VIN.sub(lambda m: vin_shown(m.group(0)), x)
+        if isinstance(x, list):
+            return [cut(v) for v in x]
+        if isinstance(x, dict):
+            return {k: cut(v) for k, v in x.items()}
+        return x
+
     for ch in (sc or {}).get("checks") or []:
         if isinstance(ch, dict) and ch.get("id") == "vin_match":
-            for k in ("value", "detail"):
-                if isinstance(ch.get(k), str):
-                    ch[k] = FULL_VIN.sub(lambda m: vin_shown(m.group(0)), ch[k])
+            ch.update(cut(ch))
     return sc
 
 
 def save(d, sc):
+    mask_vin_match(sc)  # a hand-typed `scorecard set vin_match --value <VIN>` is stored as the last 6 too
     sc_path(d).write_text(json.dumps(sc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
@@ -1457,11 +1467,20 @@ def cmd_vin(a):
     old, old_src = v.get("vin"), v.get("vin_source")
     v["vin"], v["vin_source"] = vin, a.source
     ch = FillChecks(sc)["vin_match"]
+    same_tail = bool(old) and str(old).upper() != vin and str(old).upper()[-6:] == vin[-6:]
+    tail = vin[-6:] + (" (differs before the last 6 characters)" if same_tail else "")
     if str(old or "").upper() != vin or old_src != a.source:
-        setc(ch, "pending", None, VIN_CHANGED.format(tail=vin[-6:], said=LISTED_VIN[a.source]), by="vin")
+        setc(ch, "pending", None, VIN_CHANGED.format(tail=tail, said=LISTED_VIN[a.source]), by="vin")
     set_year_warning(ch, vin, v.get("year"), dt.date.today().year)
     save(d, sc)
-    was = f" (was …{str(old)[-6:]}" + (f" from {old_src}" if old_src else "") + ")" if old and old != vin else ""
+    was = (
+        f" (was …{str(old)[-6:]}"
+        + (f" from {old_src}" if old_src else "")
+        + (", differs before the last 6 characters" if same_tail else "")
+        + ")"
+        if old and old != vin
+        else ""
+    )
     print(f"VIN …{vin[-6:]} from {LISTED_VIN[a.source]}{was}. Run `fill-obd` to compare it with the car's VIN")
     if scan_warn:
         print(f"  warning: {scan_warn}")

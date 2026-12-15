@@ -274,10 +274,13 @@ def standard_rows(sc):
 
 def add_missing_checks(sc):
     """Add each standard check a standard step answers that the scorecard lacks, as `init` makes it: a hand-trimmed
-    scorecard (the demo car) gets its photo steps, as fill-obd adds a missing check (tickets 26, 29)."""
+    scorecard (the demo car) gets its photo steps, as fill-obd adds a missing check (tickets 26, 29).
+    -> the ids added, in step order."""
     fc = scorecard.FillChecks(sc)
+    had = set(fc)
     for row in standard_rows(sc):
         fc[row[2]]  # noqa: B018  (the lookup adds it)
+    return [cid for cid in dict.fromkeys(row[2] for row in standard_rows(sc)) if cid not in had]
 
 
 def build_steps(sc):
@@ -574,7 +577,7 @@ def cmd_plan(a):
     ins = sc.get("inspection") or {}
     olds = ins.get("steps", [])
     old = {s["id"]: s for s in olds}
-    add_missing_checks(sc)
+    added = add_missing_checks(sc)
     new, invalid = build_steps(sc)
     by_id = {s["id"]: s for s in new}  # planned ids before any old step is matched
     # Each planned step takes over the old step for the same (issue, check), keeping that step's id and answers:
@@ -639,6 +642,8 @@ def cmd_plan(a):
     print(
         f"{name}: {len(steps)} photo steps" + (f", {len(weak)} known weak spot{'s' * (len(weak) != 1)}" if weak else "")
     )
+    for cid in added:  # never silent: the scorecard gained a check (ticket 29)
+        print(f"added check: {cid} (pending)")
     zone = None
     for n, s in enumerate(steps, 1):
         if s["zone"] != zone:
@@ -815,7 +820,9 @@ def cmd_status(a):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest="cmd", required=True)
-    p = sp.add_parser("plan", help="build or refresh the ordered checklist (keeps answers)")
+    p = sp.add_parser(
+        "plan", help="build or refresh the ordered checklist (keeps answers; adds missing standard photo checks)"
+    )
     p.add_argument("dir")
     p.set_defaults(fn=cmd_plan)
     p = sp.add_parser("next", help="the next unanswered step")

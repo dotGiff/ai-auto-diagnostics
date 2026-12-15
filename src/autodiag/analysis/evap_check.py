@@ -22,7 +22,17 @@ from pathlib import Path
 from autodiag.analysis.cold_check import COLD_MAX, SOAK_GAP
 from autodiag.home import resolve_dir
 from autodiag.readers import PARTIAL, read_scan
-from autodiag.scan_data import code_gaps, load_scan, m6_status, mode06_tests, not_read, scan_files, unreadable_text
+from autodiag.scan_data import (
+    code_gaps,
+    load_scan,
+    m6_status,
+    mode06_tests,
+    not_read,
+    partial_note,
+    scan_files,
+    split_gap,
+    unreadable_text,
+)
 
 PA_PER_INH2O = 249.089
 FUEL_LO, FUEL_HI = 25.0, 75.0
@@ -474,11 +484,16 @@ def print_scan(r):
         else "no evap codes stored/pending"
     )
     print(f"EVAP from {Path(r['scan']).name}")
-    part = f" {PARTIAL}"
+    gaps = r.get("codes_gaps") or {}
+
+    def part(k):  # names a silent module, not "couldn't decode" (ticket 29)
+        return f" {partial_note(gaps.get(k))}" if gaps else f" {PARTIAL}"
+
+    first = next((k for k in ("stored", "pending") if k in unread), None)
     print(
-        f"• Codes: {(', '.join(active) + (part if unread & {'stored', 'pending'} else '')) if active else none_txt}"
+        f"• Codes: {(', '.join(active) + (part(first) if first else '')) if active else none_txt}"
         + (
-            f"; permanent {', '.join(c['permanent'])}" + (part if "permanent" in unread else "")
+            f"; permanent {', '.join(c['permanent'])}" + (part("permanent") if "permanent" in unread else "")
             if c["permanent"]
             else ""
         )
@@ -500,8 +515,10 @@ def print_scan(r):
     print("\nDetails")
     for k, label in (("stored", "Stored"), ("pending", "Pending"), ("permanent", "Permanent")):
         got = ", ".join(r["all_codes"][k])
+        base, silent = split_gap(gaps.get(k) or "")
+        empty = f"unknown (no answer from {', '.join(silent)})" if silent and not base else "unreadable"
         print(
-            f"  {label:10s} {(got + (part if k in unread else '')) if got else ('unreadable' if k in unread else 'none')}"  # noqa: E501
+            f"  {label:10s} {(got + (part(k) if k in unread else '')) if got else (empty if k in unread else 'none')}"
         )
     for code, m in r["code_meanings"].items():
         print(f"  {code}  {m}")

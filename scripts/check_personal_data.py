@@ -195,10 +195,17 @@ def _string_list(data: dict, key: str, shown: str) -> list[str]:
     return value
 
 
+INVISIBLE = dict.fromkeys(map(ord, "\u00ad\u180e\u200b\u200c\u200d\u2060\ufeff"))  # soft hyphen, zero-width
+
+
 def fold(text: str) -> str:
-    """Text as block-list terms are compared: Unicode NFKC (full-width and other compatibility look-alikes become
-    the plain letters) then case folded."""
-    return unicodedata.normalize("NFKC", text).casefold()
+    """Text as block-list terms are compared: soft hyphens and zero-width characters dropped, Unicode NFKC
+    (full-width and other compatibility look-alikes become the plain letters), then case folded. Confusables from
+    other scripts (a Cyrillic "о" for a Latin "o") are not folded."""
+    return unicodedata.normalize("NFKC", text.translate(INVISIBLE)).casefold()
+
+
+_MARK = 0xF0000  # private-use code points stand in for "term N" while masking, so no term matches inside one
 
 
 def _toml_line(e: Exception) -> str:
@@ -234,10 +241,11 @@ class Blocklist:
         except UnicodeDecodeError:
             raise BlocklistError(f"{shown}: not UTF-8 text. Fix: save it as UTF-8.") from None
         raw = _string_list(data, "terms", shown)
+        said = cls(tuple(fold(t) for t in raw if fold(t).strip())).mask(shown)  # a path can hold a term too
         for i, t in enumerate(raw, start=1):
-            if not t.strip():
+            if not fold(t).strip():
                 raise BlocklistError(
-                    f"{shown}: term {i} is empty or only spaces, so it would match everything or nothing. "
+                    f"{said}: term {i} is empty or only spaces, so it would match everything or nothing. "
                     "Fix: remove it or write the word."
                 )
         terms = tuple(fold(t) for t in raw)
@@ -247,14 +255,14 @@ class Blocklist:
             if t in first:
                 warnings.append(f"{shown}: term {i} repeats term {first[t]}. Fix: drop the copy.")
             first.setdefault(t, i)
-        allow = [fold(a) for a in _string_list(data, "allow", shown) if a.strip()]
+        allow = [fold(a) for a in _string_list(data, "allow", said) if a.strip()]
         for i, phrase in enumerate(allow, start=1):
             rest = phrase
             for term in terms:
                 rest = rest.replace(term, "")
             if any(phrase in term for term in terms) or not any(c.isalnum() for c in rest):
                 raise BlocklistError(
-                    f"{shown}: allow entry {i} covers a whole term, so it would switch that term off. "
+                    f"{said}: allow entry {i} covers a whole term, so it would switch that term off. "
                     "Fix: allow only a longer phrase that holds the term, such as a cited URL, or drop the entry."
                 )
         return cls(terms, tuple(sorted(allow, key=len, reverse=True)), shown, tuple(warnings))
@@ -269,15 +277,24 @@ class Blocklist:
         return [i for i, term in enumerate(self.terms, start=1) if term in low]
 
     def mask(self, text: str) -> str:
-        """`text` with every term, allowed or not, replaced by "term N", for anything printed. A term written as a
+        """`text` with every term, allowed or not, replaced by "term N" (its first number), for anything printed.
+        One pass, longest term first, so a term never matches inside another's "term N". A term written as a
         look-alike prints from the folded text, so it is masked too."""
-        for i, term in enumerate(self.terms, start=1):
-            text = re.sub(re.escape(term), f"term {i}", text, flags=re.IGNORECASE)
-        if any(term in fold(text) for term in self.terms):
-            text = fold(text)
-            for i, term in enumerate(self.terms, start=1):
-                text = text.replace(term, f"term {i}")
-        return text
+        terms = [t for t in self.terms if t]
+        if not terms:
+            return text
+        num: dict[str, int] = {}
+        for i, t in enumerate(self.terms, start=1):
+            num.setdefault(t, i)
+        rx = re.compile("|".join(re.escape(t) for t in sorted(num, key=len, reverse=True) if t), re.IGNORECASE)
+
+        def mark(m: re.Match) -> str:
+            return chr(_MARK + num.get(fold(m.group(0)), num.get(m.group(0).lower(), 1)))
+
+        text = rx.sub(mark, text)
+        if any(t in fold(text) for t in terms):
+            text = rx.sub(mark, fold(text))
+        return re.sub(f"[{chr(_MARK + 1)}-{chr(_MARK + 0xFFFD)}]", lambda m: f"term {ord(m.group(0)) - _MARK}", text)
 
 
 def _looks_like_vin(token: str) -> bool:
@@ -387,7 +404,7 @@ def scan_text(
     )
     for lineno, line in enumerate(text.splitlines(), start=1):
         for n in block.hits(line) if block else ():
-            findings.append(Finding(where, lineno, "blocked term", f"term {n} of {block.source}"))
+            findings.append(Finding(where, lineno, "blocked term", f"term {n} of {block.mask(block.source)}"))
         for m in VIN_RE.finditer(line):
             token = m.group(1)
             if _looks_like_vin(token) and not (token.islower() and _is_hex(token)) and not allow.vin_ok(token):
@@ -638,17 +655,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"personal-data check: {e}")
         return 2
     for w in block.warnings:
-        print(f"personal-data check: warning: {w}")
+        print(f"personal-data check: warning: {block.mask(w)}")
     count, findings = run(root, args.history, allow, block)
     scope = "history blobs" if args.history else "files"
     for f in findings:
-        print(block.mask(str(f)))  # a path or commit can hold a term too
+        # a path, commit or found value can hold a term too; the fixed words ("blocked term N") are never masked
+        shown = f.shown if f.kind == "blocked term" else block.mask(f.shown)
+        print(f"{block.mask(f.where)}:{f.line}: {f.kind}: {shown}")
     if findings:
         print(f"personal-data check: FAIL, {len(findings)} finding(s) in {count} {scope}.")
         print(
             "Fix: remove the value, mask a VIN to its last 6 characters, or add a fake VIN "
             f"or a non-personal email pattern to {ALLOWLIST_PATH}. For a blocked term, reword it, or add the "
-            f"longer phrase that holds it (a cited source) to `allow` in {block.source}."
+            f"longer phrase that holds it (a cited source) to `allow` in {block.mask(block.source)}."
         )
         return 1
     print(f"personal-data check: OK, {count} {scope} scanned.")

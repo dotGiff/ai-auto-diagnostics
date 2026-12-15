@@ -1,6 +1,7 @@
 """`autodiag inspection`: the photo walkthrough at the car. `plan` builds the ordered checklist from the scorecard
 (keeping answers), `next` names the next photo to take and what to look for, `record` saves one step's result (the
-photo is copied with its location and camera data removed), `status` lists every step. A step not checked never
+photo is copied with its location and camera data removed), `status` lists every step. `plan` adds any standard
+photo check the scorecard lacks, as pending, and names each one. A step not checked never
 reads as a pass. See autodiag.purchase.inspection."""
 
 from __future__ import annotations
@@ -18,7 +19,8 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "action",
         choices=ACTIONS,
-        help="plan: build or refresh the checklist. next: the next "
+        help="plan: build or refresh the checklist, adding any standard photo check the scorecard lacks (pending). "
+        "next: the next "
         "unanswered step. record <step>: save one step's result. status: every step",
     )
     parser.add_argument("car", help="the car: a name in the listings or vehicles folder, or its folder")
@@ -38,7 +40,9 @@ def _run(ns: argparse.Namespace) -> Result:
         )
     d = P.car_dir(ns.car, write=ns.action in ("plan", "record"))
     argv = [ns.action, str(d)]
-    steps = [x["id"] for x in (inspection.scorecard.load(d).get("inspection") or {}).get("steps") or []]
+    before = inspection.scorecard.load(d)
+    had = {c.get("id") for c in before.get("checks") or []}
+    steps = [x["id"] for x in (before.get("inspection") or {}).get("steps") or []]
     if ns.action == "record" and steps and ns.step not in steps:
         raise UsageError(
             "unknown_step",
@@ -65,6 +69,7 @@ def _run(ns: argparse.Namespace) -> Result:
         "summary": inspection.scorecard.inspection_summary(sc),
         "steps": steps,
         "next": next((s for s in steps if not s.get("recorded_at")), None),
+        "added_checks": [c["id"] for c in sc.get("checks") or [] if c.get("id") not in had],  # plan only (ticket 29)
     }
     return Result(data=P.jsonable(data), text=run.text, files=run.files)
 
@@ -73,7 +78,7 @@ COMMAND = Command(
     name="inspection",
     summary="Photo walkthrough at the car: the next photo to take, record each result, see what is still unchecked.",
     run=_run,
-    result_keys=("action", "car", "summary", "steps", "next"),
+    result_keys=("action", "car", "summary", "steps", "next", "added_checks"),
     add_arguments=_add_arguments,
     example_argv=("plan", "kestrel"),
     error_argv=("status", "no-such-car"),

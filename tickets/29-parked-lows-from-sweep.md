@@ -59,8 +59,8 @@ Tests are in `tests/test_parked_lows.py` unless named otherwise.
   `test_the_guard_reads_a_backtick_span_wrapped_across_markdown_lines`, `test_the_bare_check_skips_prose_and_unknown_words`).
 - `"".join([...])` and `+=` across statements: closed. Following them means data flow through the code, not reading
   one string expression; no hint is built that way today.
-- f-string whose command name is `{}`: closed. The name is only known at run time; the guard checks the rest of
-  the command's words and `test_command_contract.py` runs every command.
+- f-string whose command name is `{}`: fixed (QA round). The guard passes it only if some command takes every option
+  in it (`test_the_guard_checks_options_when_the_command_name_is_a_hole`).
 
 **Purchase (tickets 22, 24)**
 - History checklist for a symptom issue: fixed, "Any repair for <area>"
@@ -80,5 +80,26 @@ Tests are in `tests/test_parked_lows.py` unless named otherwise.
   blank term is an error (`test_a_blank_term_is_a_usage_error`); repeated term warns
   (`test_a_repeated_term_warns_by_number_and_still_checks`); TOML errors print only the line
   (`test_a_toml_error_never_echoes_a_table_name`).
+- Soft hyphens and zero-width characters are dropped before matching (QA round,
+  `test_soft_hyphens_and_zero_width_characters_are_ignored`); masking is one pass, so a term never rewrites another's
+  "term N" (`test_masking_never_rewrites_its_own_term_n`); a `--blocklist` path holding a term prints masked
+  (`test_a_blocklist_path_holding_a_term_prints_masked`).
+- Confusables from other scripts (a Cyrillic "о" for a Latin "o"): closed. NFKC leaves them as they are, and folding
+  them needs the Unicode confusables table, a new data file to keep current; the block list is a backstop for the
+  owner's own words, which are typed, not crafted to slip past it.
 - Terms split across a path separator: closed. Terms match as written; add the separated form ("make/model") as its
   own term if a folder layout could split one. Joining path parts would flag ordinary folder pairs.
+
+**QA round (2026-12-15)**
+- `inspection plan` names each check it adds ("added check: <id> (pending)"), lists them as `added_checks` in
+  --json, and its help says so (`test_inspection_plan_names_each_check_it_adds`,
+  `test_inspection_plan_json_lists_added_checks`, `test_inspection_plan_help_says_it_adds_missing_checks`).
+- evap's per-list line names the silent module (`test_evap_per_list_line_names_the_silent_module`,
+  `test_evap_per_list_line_with_a_broken_reply_and_a_silent_module`); misfire's next step follows the cause
+  (`test_misfire_next_step_follows_the_cause`, `test_misfire_next_step_for_a_broken_reply_keeps_decode_wording`).
+- Bare `autodiag <cmd>` is checked only when the next word is an option or a subcommand
+  (`test_the_bare_check_skips_prose_and_unknown_words`, prose case added).
+- VIN: `scorecard set vin_match --value <VIN>` is masked in output and storage
+  (`test_scorecard_set_vin_match_masks_a_full_vin`); a new VIN with the same last 6 says it differs before them
+  (`test_scorecard_vin_change_says_it_differs_before_the_last_6`); `init --vin` is validated like `scorecard vin`
+  (`test_init_vin_is_validated_like_scorecard_vin`, `test_init_vin_is_stored_upper_case_without_spaces`).

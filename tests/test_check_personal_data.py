@@ -893,3 +893,32 @@ def test_a_toml_error_never_echoes_a_table_name(tree, capsys):
     assert out.strip() == (
         f"personal-data check: {cpd.BLOCKLIST_PATH}: not valid TOML (line 4). Fix: see the example in CONTRIBUTING.md."
     )
+
+
+@pytest.mark.parametrize("hidden", ["­", "​", "‍", "﻿"], ids=["soft-hyphen", "zwsp", "zwj", "bom"])
+def test_soft_hyphens_and_zero_width_characters_are_ignored(tree, capsys, hidden):
+    write(tree, cpd.BLOCKLIST_PATH, f'terms = ["{BLOCKED}"]\n')
+    write(tree, "notes.md", f"My {BLOCKED[:5]}{hidden}{BLOCKED[5:]} needs brakes.\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+    assert "notes.md:1: blocked term" in capsys.readouterr().out
+
+
+def test_masking_never_rewrites_its_own_term_n(tree, capsys):
+    write(tree, cpd.BLOCKLIST_PATH, f'terms = ["{BLOCKED}", "erm"]\n')  # "erm" sits inside every "term N"
+    write(tree, f"{BLOCKED}-notes.md", f"{BLOCKED}\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+    out = capsys.readouterr().out
+    assert "term 1-notes.md:1: blocked term" in out
+    assert "tterm" not in out and "tterm 2" not in out
+
+
+def test_a_blocklist_path_holding_a_term_prints_masked(tree, tmp_path_factory, capsys):
+    outside = tmp_path_factory.mktemp("private") / BLOCKED.lower() / "list.toml"
+    outside.parent.mkdir()
+    outside.write_text(f'terms = ["{BLOCKED}", "{BLOCKED}"]\n', encoding="utf-8")
+    write(tree, "notes.md", f"{BLOCKED}\n")
+    assert cpd.main(["--root", str(tree), "--blocklist", str(outside)]) == 1
+    out = capsys.readouterr().out
+    assert "Fix:" in out and "/term 1/list.toml" in out.split("Fix:")[-1]
+    assert "warning:" in out
+    assert BLOCKED.lower() not in out.lower()
