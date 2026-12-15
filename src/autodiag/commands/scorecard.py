@@ -153,8 +153,10 @@ def _run(ns: argparse.Namespace) -> Result:
         ns.log = _existing(ns.log, d, "logs", "--log")
     if ns.action == "set":
         _check_set(ns.args, d)
+    vin_warning = None
     if ns.action == "vin":
         _check_vin(ns)
+        vin_warning = scorecard.vin_from_scan_warning(d, scorecard.load(d), ns.args[0])
     run = P.run(
         scorecard,
         _argv(ns, d),
@@ -165,7 +167,7 @@ def _run(ns: argparse.Namespace) -> Result:
     )
     data = {"action": ns.action, "car": str(d), **P.scorecard_data(d)}
     if ns.action == "vin":  # the last 6 only, never the full VIN
-        data.update(vin_ending=ns.args[0][-6:], vin_source=ns.source)
+        data.update(vin_ending=ns.args[0][-6:], vin_source=ns.source, warning=vin_warning)
     return Result(data=data, text=run.text, files=run.files)
 
 

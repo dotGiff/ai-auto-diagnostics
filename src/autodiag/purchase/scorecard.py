@@ -329,7 +329,8 @@ def analyze_log(path):
 # ----------------------------------------------------------------------------- fill-obd rules
 def stamp(ch, by):
     """Who last wrote this check, and when (`set_by`, `set_at`). `source` is taken: it is the check's category.
-    Writers: obd (fill-obd), manual (scorecard set), listing (init), previsit, drive_notes, walkthrough."""
+    Writers: obd (fill-obd), manual (scorecard set), listing (init), vin (scorecard vin), previsit, drive_notes,
+    walkthrough."""
     ch["set_by"], ch["set_at"] = by, dt.datetime.now().isoformat(timespec="seconds")
 
 
@@ -529,14 +530,19 @@ PERM_NO_REPLY = "No Mode 0A reply; if this car is 2010 or later, rescan (it may 
 PERM_TIMEOUT = "No Mode 0A reply, but a {year} car has permanent codes: the read likely timed out. Rescan"
 
 
-def permanent_unanswered(C, scan, state):
+def permanent_unanswered(sc, C, scan, state):
     """permanent_codes when no ECU gave a code list for Mode 0A. ECUs that refused it (7F 0A 11/12/31): na. Silence
-    (NO DATA, a timeout): pending on a car the VIN says is 2010 or later, which must answer; else na, and the detail
-    says to rescan if the car is 2010 or later."""
+    (NO DATA, a timeout): pending on a 2010 or later car, which must answer (the VIN's year, else vehicle.year); na
+    on an earlier one; with no year at all na, and the detail says to rescan if the car is 2010 or later."""
     if state == "refused":
         setc(C["permanent_codes"], "na", "not supported", PERM_UNSUPPORTED)
         return
     year = vin_year(scan.get("vin"), scan_year(scan))
+    if not year:  # no sure year in the VIN: the card's own year
+        try:
+            year = int((sc.get("vehicle") or {}).get("year"))
+        except (TypeError, ValueError):
+            year = None
     if year and year >= 2010:
         setc(C["permanent_codes"], "pending", None, PERM_TIMEOUT.format(year=year))
     elif year:
@@ -707,7 +713,7 @@ def apply_scan(sc, scan, banks):
     elif "permanent" in (scan.get("dtcs_undecoded") or []) or m0a == "unknown":
         setc(C["permanent_codes"], "pending", None, "The permanent-code reply couldn't be decoded: codes unknown")
     elif m0a in ("refused", "silent"):  # no code list from Mode 0A: unknown, never "none" (ticket 21)
-        permanent_unanswered(C, scan, m0a)
+        permanent_unanswered(sc, C, scan, m0a)
     else:
         setc(C["permanent_codes"], "pass", "none", "No permanent codes")
     # calibration
@@ -1318,22 +1324,54 @@ def cmd_set(a):
 VIN_RE = re.compile(r"[A-HJ-NPR-Z0-9]{17}")
 
 
+VIN_CHANGED = "VIN now …{tail} from {said}: run `autodiag scorecard fill-obd` to compare it with the car's VIN"
+VIN_FROM_SCAN_WARNING = "this matches the scanned VIN; enter it from the listing, title or door sticker"
+
+
+def newest_scan_vin(d):
+    """The VIN in the car's newest scan (scan_*.md or .json, by name), or None."""
+    scans = sorted((d / "scans").glob("scan_*.md")) + sorted((d / "scans").glob("scan_*.json"))
+    if not scans:
+        return None
+    try:
+        got = read_scan(max(scans, key=lambda p: p.stem))["vin"]
+    except (OSError, ValueError, KeyError):
+        return None
+    return str(got).upper() if got and VIN_RE.fullmatch(str(got).upper()) else None
+
+
+def vin_from_scan_warning(d, sc, vin):
+    """The warning line when a typed VIN equals one that came from a scan (vehicle.vin_source scan, or the newest
+    scan's VIN): it may have been copied from the scan, not read off the listing, title or door sticker. Else None."""
+    v = sc.get("vehicle") or {}
+    vin = (vin or "").upper()
+    copied = v.get("vin_source") == "scan" and str(v.get("vin") or "").upper() == vin
+    return VIN_FROM_SCAN_WARNING if copied or newest_scan_vin(d) == vin else None
+
+
 def cmd_vin(a):
     """Record the car's VIN and where it came from (listing, seller or title): the VIN vin_match compares the scan
-    with. Prints only the last 6 characters. Warns when the VIN's model year disagrees with vehicle.year."""
+    with. A new VIN or source sets vin_match back to pending until fill-obd compares again; a hand-set result stays
+    only when nothing changed. Prints only the last 6 characters. Warns when the VIN's model year disagrees with
+    vehicle.year, and when it equals a scanned VIN (recorded anyway)."""
     vin = re.sub(r"[\s-]", "", a.vin or "").upper()
     if not VIN_RE.fullmatch(vin):
         sys.exit("a VIN is 17 letters and digits (no I, O or Q): pass the full VIN from the title or the door sticker")
     d = resolve_dir(a.dir)
     sc = load(d)
+    scan_warn = vin_from_scan_warning(d, sc, vin)
     v = sc.setdefault("vehicle", {})
     old, old_src = v.get("vin"), v.get("vin_source")
     v["vin"], v["vin_source"] = vin, a.source
     ch = FillChecks(sc)["vin_match"]
+    if str(old or "").upper() != vin or old_src != a.source:
+        setc(ch, "pending", None, VIN_CHANGED.format(tail=vin[-6:], said=LISTED_VIN[a.source]), by="vin")
     set_year_warning(ch, vin, v.get("year"), dt.date.today().year)
     save(d, sc)
     was = f" (was …{str(old)[-6:]}" + (f" from {old_src}" if old_src else "") + ")" if old and old != vin else ""
     print(f"VIN …{vin[-6:]} from {LISTED_VIN[a.source]}{was}. Run `fill-obd` to compare it with the car's VIN")
+    if scan_warn:
+        print(f"  warning: {scan_warn}")
     if ch.get("year_warning"):
         print(f"  warning: {ch['year_warning']}")
 

@@ -36,9 +36,13 @@ def perm(d):
     return c["status"], c["value"], c["detail"]
 
 
-def car(tmp_path):
+def car(tmp_path, year="keep"):
     d = tmp_path / "car"
     shutil.copytree(purchase_kestrel.kestrel(), d)
+    if year != "keep":
+        sc = json.loads((d / "scorecard.json").read_text())
+        sc["vehicle"]["year"] = year
+        (d / "scorecard.json").write_text(json.dumps(sc))
     return d
 
 
@@ -101,7 +105,7 @@ def test_silence_on_a_pre_2010_car_is_na(data_home, tmp_path, raw):
 
 @pytest.mark.parametrize("vin", [None, VIN_NON_US], ids=["no-vin", "non-us-vin"])
 def test_silence_without_a_vin_year_is_na_and_says_rescan(data_home, tmp_path, vin):
-    d = car(tmp_path)
+    d = car(tmp_path, year=None)  # no year on the card either
     assert fill_obd(d, json_scan(d, ["NO DATA"], vin))[0] == 0
     assert perm(d) == ("na", "not supported", S.PERM_NO_REPLY)
     assert "if this car is 2010 or later, rescan" in S.PERM_NO_REPLY
@@ -117,7 +121,7 @@ def test_na_stays_na_on_a_second_fill(data_home, tmp_path):
 
 def test_md_scans_use_their_raw_reply(data_home, tmp_path):
     """The .md alone: its raw 0A line decides as the .json's does (the diesel scan has no VIN, the ISO one a 2014)."""
-    d = car(tmp_path)
+    d = car(tmp_path, year=None)
     assert fill_obd(d, place(d, "scan_can11_diesel", ".md"))[0] == 0
     assert perm(d) == ("na", "not supported", S.PERM_NO_REPLY)
     assert fill_obd(d, place(d, "scan_iso9141", ".md"))[0] == 0
@@ -132,3 +136,21 @@ def test_car_that_answers_0a_with_no_codes_still_passes(data_home, tmp_path, ext
     rc, text = fill_obd(d, place(d, "scan_can29", ext))  # PCM and TCM answer 0A with no codes
     assert rc == 0, text
     assert perm(d) == ("pass", "none", "No permanent codes")
+
+
+@pytest.mark.parametrize("vin", [None, VIN_NON_US], ids=["no-vin", "non-us-vin"])
+@pytest.mark.parametrize(
+    "year,want",
+    [(2014, "pending"), (2010, "pending"), (2009, "na"), (2005, "na"), (None, "na")],
+)
+def test_silence_without_a_vin_year_falls_back_to_the_card_year(data_home, tmp_path, vin, year, want):
+    d = car(tmp_path, year=year)
+    assert fill_obd(d, json_scan(d, ["NO DATA"], vin))[0] == 0
+    st, val, detail = perm(d)
+    assert st == want
+    if want == "pending":
+        assert detail == S.PERM_TIMEOUT.format(year=year) and "likely timed out" in detail and "Rescan" in detail
+    elif year:
+        assert detail == S.PERM_UNSUPPORTED
+    else:
+        assert detail == S.PERM_NO_REPLY

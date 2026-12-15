@@ -238,3 +238,77 @@ def test_year_warning_rules(vin, listed, warn):
 
     got = scorecard.vin_year_warning(vin, listed, 2026)
     assert (got is None) if warn is None else got.startswith(warn)
+
+
+# ----------------------------------------------------------------------------- fix round 2
+def set_vin_match(d, **kw):
+    from autodiag.purchase import scorecard
+
+    sc = json.loads((d / "scorecard.json").read_text())
+    scorecard.FillChecks(sc)["vin_match"].update(kw)  # the demo car lacks it: added as init makes it
+    (d / "scorecard.json").write_text(json.dumps(sc))
+
+
+def status_text(d):
+    rc, out = run("scorecard", "status", str(d), "--json")
+    assert rc == 0, out
+    return json.loads(out)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [[NA_VIN, "--source", "seller"], [DEMO_VIN, "--source", "title"]],
+    ids=["new-vin", "new-source"],
+)
+def test_vin_change_resets_a_pass_to_pending(data_home, tmp_path, args):
+    d = demo(tmp_path)
+    demo_fill(d)
+    assert vin_match(d)["status"] == "pass"
+    rc, out = run("scorecard", "vin", str(d), *args)
+    assert rc == 0, out
+    vm = vin_match(d)
+    assert vm["status"] == "pending" and vm["value"] is None
+    assert "autodiag scorecard fill-obd" in vm["detail"]
+    st = next(c for c in status_text(d)["checks"] if c["id"] == "vin_match")
+    assert st["status"] == "pending"
+    rc, out = run("scorecard", "grade", str(d), "--json")
+    assert rc == 0
+    assert json.loads((d / "scorecard.json").read_text())["grade"].get("provisional") is True
+
+
+def test_vin_unchanged_keeps_a_hand_set_result(data_home, tmp_path):
+    d = demo(tmp_path)
+    set_vin_match(d, status="pass", detail="title VIN compared by eye", set_by="manual")
+    rc, out = run("scorecard", "vin", str(d), DEMO_VIN, "--source", "listing")
+    assert rc == 0, out
+    assert (vin_match(d)["status"], vin_match(d)["detail"]) == ("pass", "title VIN compared by eye")
+
+
+WARN = "this matches the scanned VIN; enter it from the listing, title or door sticker"
+
+
+def test_vin_equal_to_the_newest_scan_warns_and_records(data_home, tmp_path):
+    d = demo(tmp_path)  # its newest scan reads DEMO_VIN
+    rc, out = run("scorecard", "vin", str(d), DEMO_VIN, "--source", "seller")
+    assert rc == 0, out
+    assert out.count(WARN) == 1
+    rc, out = run("scorecard", "vin", str(d), DEMO_VIN, "--source", "title", "--json")
+    assert rc == 0, out
+    assert json.loads(out)["warning"] == WARN
+    assert json.loads((d / "scorecard.json").read_text())["vehicle"]["vin_source"] == "title"  # still recorded
+
+
+def test_vin_equal_to_a_scan_copy_warns(data_home, tmp_path):
+    d = car(tmp_path, vin=NA_VIN, vin_source="scan")  # the Kestrel scans read a masked VIN: only the copy matches
+    rc, out = run("scorecard", "vin", str(d), NA_VIN, "--source", "listing", "--json")
+    assert rc == 0, out
+    assert json.loads(out)["warning"] == WARN
+
+
+def test_vin_from_the_paper_does_not_warn(data_home, tmp_path):
+    d = demo(tmp_path)
+    rc, out = run("scorecard", "vin", str(d), NA_VIN, "--source", "title", "--json")
+    assert rc == 0, out
+    assert json.loads(out)["warning"] is None
+    rc, out = run("scorecard", "vin", str(d), NA_VIN, "--source", "title")
+    assert "scanned VIN" not in out
