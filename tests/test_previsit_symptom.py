@@ -59,3 +59,37 @@ def test_long_message_keeps_required_questions_and_limit():
     text, qs = message(card(long_part, SYMPTOM))
     assert len(text) <= pv.MAX_MESSAGE_CHARS
     assert qs[1] == "Do you have service records? Especially for the CVT transmission."
+
+
+def main_questions(sc):
+    """The questions the message held before ticket 24 (no symptom issue): what the symptom must not push out."""
+    plain = json.loads(json.dumps(sc))
+    plain["model_issues"] = [mi for mi in plain["model_issues"] if mi.get("kind") != "symptom"]
+    return message(plain)[1]
+
+
+def fixture_with_symptom(vin):
+    sc = json.loads(FIXTURE.read_text(encoding="utf-8"))  # issue 0 has a seller_question, the listing a claim
+    sc["vehicle"]["vin"] = vin
+    sc["model_issues"].append(dict(SYMPTOM))
+    return sc
+
+
+def test_symptom_keeps_what_main_kept_vin_known():
+    sc = fixture_with_symptom("1FTFW1EF2EF123456")
+    before = main_questions(sc)
+    assert any("transmission fluid" in q for q in before) and any("receipt" in q for q in before)
+    text, qs = message(sc)
+    assert qs[: len(before)] == before  # the model question and the claim's receipt question stay
+    assert qs[-1] == "Have you noticed any vibration when accelerating?"
+    assert len(qs) <= pv.MAX_QUESTIONS and len(text) <= pv.MAX_MESSAGE_CHARS
+
+
+def test_symptom_keeps_what_main_kept_vin_missing():
+    sc = fixture_with_symptom(None)
+    before = main_questions(sc)
+    assert "Could you send me the VIN?" in before and any("transmission fluid" in q for q in before)
+    text, qs = message(sc)
+    assert qs[: len(before)] == before
+    assert qs[-1] == "Have you noticed any vibration when accelerating?"
+    assert len(qs) <= pv.MAX_QUESTIONS and len(text) <= pv.MAX_MESSAGE_CHARS

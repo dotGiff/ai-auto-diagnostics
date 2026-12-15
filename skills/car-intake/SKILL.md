@@ -109,6 +109,8 @@ Don't recommend buying parts or paying for anything yet.
 **You read the reply; the command only takes facts.** Never paste the reply into a command to be applied.
 1. Map each fact to one `autodiag previsit answer` field (title, accidents, days since codes were cleared, light on
    or off, price, an admitted model issue, records, odometer). `autodiag previsit draft` printed each issue's id.
+   - A VIN the seller sends, or one off the title, goes in with `autodiag scorecard vin`, saying where it came
+     from. The scan's VIN is compared with it; a VIN read only from the car is never a match.
    - A light that "came on" is light on, not a clear. Ask when codes were cleared if they don't say.
    - Price is only what the seller asks or will accept, never what a repair cost.
    - An admitted issue is "admitted, not priced yet". Price it from the issue's repair only when the seller's words

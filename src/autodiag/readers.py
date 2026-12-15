@@ -20,7 +20,7 @@ import csv
 import re
 from pathlib import Path
 
-from autodiag.scan_data import NOT_READ_MARK, load_scan, unreadable, unsupported
+from autodiag.scan_data import NOT_READ_MARK, load_scan, mode0a_reply, unreadable
 
 KM_TO_MI = 0.621371
 
@@ -123,11 +123,13 @@ def read_scan(path):
     codes = rec.get("codes") or {}
     since = rec.get("since_clear") or {}
     m = re.search(r"scan_(\d{4}-\d{2}-\d{2})", p.name)
+    m0a = mode0a_reply(rec)  # the raw 0A reply decides: an error reply is unknown, never "not supported"
+    undec = unreadable(rec) | ({"permanent"} if m0a == "unknown" else set())
     return {
         "vin": rec.get("vin"),
         "dtcs": {k: list(codes.get(k) or []) for k in ("stored", "pending", "permanent")},
-        "dtcs_undecoded": [k for k in ("stored", "pending", "permanent") if k in unreadable(rec)],
-        "dtcs_unsupported": sorted(unsupported(rec)),
+        "dtcs_undecoded": [k for k in ("stored", "pending", "permanent") if k in undec],
+        "dtcs_unsupported": ["permanent"] if m0a in ("refused", "silent") else [],
         "mil": rec.get("mil"),
         "monitors": {k: v for k, v in (rec.get("readiness") or {}).items() if v != "not_supported"},  # as the .md
         "distance_km": since.get("distance_km"),

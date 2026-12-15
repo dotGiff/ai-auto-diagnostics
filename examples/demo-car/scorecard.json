@@ -5,6 +5,7 @@
   "make": "Example",
   "model": "Demo Wagon",
   "vin": "9ZZFAKE0XGA100023",
+  "vin_source": "listing",
   "mileage": 64000
  },
  "listing": {

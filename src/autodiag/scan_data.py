@@ -432,14 +432,24 @@ def unreadable(rec):
     return {DTC_MODES[m] for m in (rec or {}).get("dtc_undecoded") or [] if m in DTC_MODES}
 
 
-def unsupported(rec):
-    """{"permanent"} when no ECU answered this scan's Mode 0A read (cars before about 2010 don't have it): the
-    permanent codes are not supported, which is unknown, never "no codes". Empty when the scan kept no 0A reply."""
+def mode0a_reply(rec):
+    """How this scan's Mode 0A (permanent codes) read went, from its raw reply, never from flags alone:
+    None       no raw 0A reply kept: can't tell
+    "unknown"  a reply that can't be trusted (CAN ERROR, STOPPED, ?, UNABLE TO CONNECT, a negative reply other than
+               not-supported such as 7F 0A 22 or 7F 0A 78, a cut-short frame) or one the scan flagged undecoded
+    "answered" an ECU answered with a code list (maybe empty)
+    "refused"  only not-supported negative replies (7F 0A 11/12/31): the ECUs said no
+    "silent"   nobody answered (NO DATA, SEARCHING then NO DATA, nothing): no Mode 0A, or a timeout"""
     rec = rec or {}
     raw = (rec.get("raw_dtc") or {}).get("0A")
-    if raw is None or "0A" in (rec.get("dtc_undecoded") or []):
-        return set()
-    return set() if decode_dtcs(raw) else {"permanent"}
+    if raw is None:
+        return None
+    raw = [str(x) for x in raw]
+    if "0A" in (rec.get("dtc_undecoded") or []) or dtc_undecoded(raw):
+        return "unknown"
+    if decode_dtcs(raw):
+        return "answered"
+    return "refused" if any(ecu_messages(raw).values()) else "silent"
 
 
 def unreadable_text(kinds):

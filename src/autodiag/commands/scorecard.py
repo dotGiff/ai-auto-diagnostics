@@ -7,14 +7,18 @@ car's reports/ as new files, never replacing one. See autodiag.purchase.scorecar
 from __future__ import annotations
 
 import argparse
+import re
 from pathlib import Path
 
 from autodiag.commands import _purchase as P
+from autodiag.commands.car import vin_check_digit_ok
+from autodiag.commands.nhtsa import VIN
 from autodiag.contract import Command, DataError, ExitCode, Result, UsageError
 from autodiag.purchase import scorecard
 
-ACTIONS = ("init", "fill-obd", "set", "status", "grade", "render", "sheet", "handoff")
-WRITES = {"init", "fill-obd", "set", "grade", "render", "sheet", "handoff"}
+ACTIONS = ("init", "fill-obd", "set", "vin", "status", "grade", "render", "sheet", "handoff")
+WRITES = {"init", "fill-obd", "set", "vin", "grade", "render", "sheet", "handoff"}
+VIN_SOURCES = ("listing", "seller", "title")
 INIT_TEXT = ("trim", "engine", "transmission", "drivetrain", "vin", "url", "source", "location")
 
 
@@ -23,18 +27,22 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
         "action",
         choices=ACTIONS,
         help="init: create the scorecard (all checks pending). fill-obd: fill the OBD checks from a scan (default: "
-        "the newest) and a drive log. set <check_id> <status>: record one check by hand. status: what is still "
+        "the newest) and a drive log. set <check_id> <status>: record one check by hand. vin <VIN> --source "
+        "listing|seller|title: record the VIN the scan is compared with and where it came from. status: what is still "
         "unknown. grade: compute and save the grade. render: the full HTML report. sheet: the phone offer sheet. "
         "handoff: the one-page mechanic handoff (.html + .txt).",
     )
     parser.add_argument("car", help="the car: a name in the listings or vehicles folder, or its folder")
-    parser.add_argument("args", nargs="*", metavar="ARG", help="set: <check_id> <status>")
+    parser.add_argument("args", nargs="*", metavar="ARG", help="set: <check_id> <status>. vin: <VIN>")
     g = parser.add_argument_group("init")
     g.add_argument("--year", type=int)
     g.add_argument("--make")
     g.add_argument("--model")
     for f in INIT_TEXT:
-        g.add_argument(f"--{f}")
+        if f == "source":
+            g.add_argument("--source", help="init: where the listing is from. vin: listing, seller or title")
+        else:
+            g.add_argument(f"--{f}")
     g.add_argument("--title-status", choices=["clean", "salvage", "rebuilt", "lien", "unknown"])
     g.add_argument("--mileage", type=int)
     g.add_argument("--price", type=int, help="asking price")
@@ -61,6 +69,7 @@ def _argv(ns: argparse.Namespace, d) -> list[str]:
     if a == "set":
         for f in ("value", "detail", "supersede"):
             P.opt(argv, f"--{f}", getattr(ns, f))
+    P.opt(argv, "--source", ns.source if a == "vin" else None)
     P.opt(argv, "--all", a == "status" and ns.all)
     P.opt(argv, "--out", ns.out if a in ("render", "sheet", "handoff") else None)
     return argv
@@ -94,8 +103,36 @@ def _check_set(args: list[str], d: Path) -> None:
         )
 
 
+def _check_vin(ns: argparse.Namespace) -> None:
+    if len(ns.args) != 1:
+        raise UsageError(
+            "bad_usage", "vin takes one VIN.", "Run `autodiag scorecard vin <car> <VIN> --source listing|seller|title`."
+        )
+    vin = re.sub(r"[\s-]", "", ns.args[0]).upper()
+    if not VIN.fullmatch(vin):
+        raise UsageError(
+            "bad_vin",
+            "A VIN is 17 letters and digits (no I, O or Q).",
+            "Pass the full VIN from the listing, the title or the door sticker.",
+        )
+    if vin[0] in "12345" and not vin_check_digit_ok(vin):
+        raise UsageError(
+            "bad_vin",
+            "The VIN's check digit (position 9) doesn't match: a character is likely mistyped.",
+            "Compare each character with the title or the door sticker and pass it again.",
+        )
+    if ns.source not in VIN_SOURCES:
+        raise UsageError(
+            "bad_source",
+            "vin needs --source listing, seller or title: where the VIN came from"
+            + (f" (got {ns.source!r})." if ns.source else "."),
+            "Add --source listing, --source seller or --source title.",
+        )
+    ns.args = [vin]
+
+
 def _run(ns: argparse.Namespace) -> Result:
-    if ns.args and ns.action != "set":
+    if ns.args and ns.action not in ("set", "vin"):
         raise UsageError(
             "bad_usage",
             f"{ns.action} takes no extra arguments: {' '.join(ns.args)}",
@@ -116,6 +153,8 @@ def _run(ns: argparse.Namespace) -> Result:
         ns.log = _existing(ns.log, d, "logs", "--log")
     if ns.action == "set":
         _check_set(ns.args, d)
+    if ns.action == "vin":
+        _check_vin(ns)
     run = P.run(
         scorecard,
         _argv(ns, d),
@@ -124,7 +163,10 @@ def _run(ns: argparse.Namespace) -> Result:
         error="scorecard_" + ns.action.replace("-", "_"),
         fix="Check the car's files and the arguments (`autodiag scorecard --help`).",
     )
-    return Result(data={"action": ns.action, "car": str(d), **P.scorecard_data(d)}, text=run.text, files=run.files)
+    data = {"action": ns.action, "car": str(d), **P.scorecard_data(d)}
+    if ns.action == "vin":  # the last 6 only, never the full VIN
+        data.update(vin_ending=ns.args[0][-6:], vin_source=ns.source)
+    return Result(data=data, text=run.text, files=run.files)
 
 
 COMMAND = Command(

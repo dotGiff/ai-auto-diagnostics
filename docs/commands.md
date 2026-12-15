@@ -671,9 +671,9 @@ autodiag scorecard <action> <car> [<ARG>...] [--year <year>] [--make <make>] [--
 
 Arguments:
 
-- `action` (positional, required): init: create the scorecard (all checks pending). fill-obd: fill the OBD checks from a scan (default: the newest) and a drive log. set <check_id> <status>: record one check by hand. status: what is still unknown. grade: compute and save the grade. render: the full HTML report. sheet: the phone offer sheet. handoff: the one-page mechanic handoff (.html + .txt). Choices: `init`, `fill-obd`, `set`, `status`, `grade`, `render`, `sheet`, `handoff`.
+- `action` (positional, required): init: create the scorecard (all checks pending). fill-obd: fill the OBD checks from a scan (default: the newest) and a drive log. set <check_id> <status>: record one check by hand. vin <VIN> --source listing|seller|title: record the VIN the scan is compared with and where it came from. status: what is still unknown. grade: compute and save the grade. render: the full HTML report. sheet: the phone offer sheet. handoff: the one-page mechanic handoff (.html + .txt). Choices: `init`, `fill-obd`, `set`, `vin`, `status`, `grade`, `render`, `sheet`, `handoff`.
 - `car` (positional, required): the car: a name in the listings or vehicles folder, or its folder.
-- `args` (positional, optional): set: <check_id> <status>.
+- `args` (positional, optional): set: <check_id> <status>. vin: <VIN>.
 - `--year` (option, optional).
 - `--make` (option, optional).
 - `--model` (option, optional).
@@ -683,7 +683,7 @@ Arguments:
 - `--drivetrain` (option, optional).
 - `--vin` (option, optional).
 - `--url` (option, optional).
-- `--source` (option, optional).
+- `--source` (option, optional): init: where the listing is from. vin: listing, seller or title.
 - `--location` (option, optional).
 - `--title-status` (option, optional). Choices: `clean`, `salvage`, `rebuilt`, `lien`, `unknown`.
 - `--mileage` (option, optional).

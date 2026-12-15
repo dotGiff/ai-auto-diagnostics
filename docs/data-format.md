@@ -193,14 +193,21 @@ A standard check missing from `checks` (a hand-trimmed file) is added, as `init`
 or `previsit answer` writes a result for it; it goes at the end of the list.
 
 `vehicle.vin_source` says where `vehicle.vin` came from: `listing` (`init --vin`), `seller`, `title` or `scan` (copied
-by `fill-obd` when the scorecard had no VIN). Set it to `seller` or `title` when you enter a VIN from them by hand.
+by `fill-obd` when the scorecard had no VIN). `autodiag scorecard vin <car> <VIN> --source listing|seller|title`
+records a VIN with its source (17 letters and digits, no I, O or Q; a North American VIN's check digit must match).
 `vin_match` passes only when the scan's VIN equals a `listing`, `seller` or `title` VIN; against a scan copy it stays
 pending (compare the title and dash plate). A file without the field counts as a scan copy when its VIN equals the
-scan's, and as the listing's otherwise. When the scan's VIN gives a model year (position 10) other than
-`vehicle.year`, `fill-obd` warns and stores the line as `vin_match.year_warning`.
+scan's (pending, and the detail names the `scorecard vin` command), and as the listing's otherwise.
 
-`permanent_codes` is `na` ("not supported on this car: no Mode 0A") when the scan records that no ECU answered Mode
-0A; it is never a pass on such a car.
+When the VIN's model year (position 10) disagrees with `vehicle.year`, `fill-obd` and `scorecard vin` warn and store
+the line as `vin_match.year_warning`. Position 10 repeats every 30 years: no warning when any of its years fits the
+listing, or when the VIN names only a year later than the one after the scan.
+
+`permanent_codes` comes from the scan's raw Mode 0A reply, never "none" without one:
+- an error or cut-short reply (CAN ERROR, STOPPED, ?, a negative reply such as 7F 0A 22 or 7F 0A 78): pending, unknown;
+- ECUs that refuse it (7F 0A 11, 12 or 31): `na`, not supported;
+- no reply (NO DATA, a timeout): pending when the VIN says the car is 2010 or later (it must answer: rescan), `na`
+  when the VIN says earlier, and `na` with "if this car is 2010 or later, rescan" when the VIN gives no sure year.
 
 `fill-obd` adds these fields to a check it read (older files without them still render):
 - `range`: the good range in one short line ("Good: within ±10%. Worth a look: 10 to 15%. Bad: over 15%."), written

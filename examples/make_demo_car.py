@@ -172,7 +172,7 @@ def check(cid, label, severity, status, value=None):
 
 SCORECARD = {
     "schema": 1,
-    "vehicle": {**VEHICLE, "vin": VIN, "mileage": 64000},
+    "vehicle": {**VEHICLE, "vin": VIN, "vin_source": "listing", "mileage": 64000},
     "listing": {"asking_price": None},
     "checks": [
         check("stored_codes", "No stored codes", "high", "fail", "P0171"),

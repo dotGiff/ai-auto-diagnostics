@@ -54,7 +54,7 @@ from autodiag.purchase import scorecard as S
 DEFAULT_MI_PER_DAY = 30  # when the car's own average can't be worked out (age or mileage unknown)
 WARMUPS_PER_DAY = 1  # a car driven daily gets about one cold start that fully warms up per day
 MAX_MESSAGE_CHARS = 700  # one phone screen in a messaging app
-MAX_QUESTIONS = 6  # the four required ones + VIN, one model-specific or a listing claim
+MAX_QUESTIONS = 7  # the four required ones + VIN, one model-specific or a listing claim, then one symptom
 
 SRC = {
     "nmvtis": {
@@ -200,15 +200,16 @@ def seller_questions(sc):
     if not v.get("vin"):
         qs.append("Could you send me the VIN?")
     symptom = next((mi for mi in issues if is_symptom(mi) and mi.get("area")), None)
-    if symptom:  # asked as its own plain question
-        qs.append(symptom.get("seller_question") or f"Have you noticed any {lc_first(symptom['area'])}?")
     specific = next((mi["seller_question"] for mi in issues if mi.get("seller_question") and mi is not symptom), None)
     if specific:
         qs.append(specific)
     claim = next((c for c in lst.get("claims") or [] if re.search(DONE_RE, c.lower())), None)
     if claim:
         qs.append(f'You mentioned "{claim}": do you have a receipt?')
-    return qs[:MAX_QUESTIONS]
+    qs = qs[: MAX_QUESTIONS - 1]
+    if symptom:  # its own plain question, after the ones above: it never pushes one of them out (ticket 24)
+        qs.append(symptom.get("seller_question") or f"Have you noticed any {lc_first(symptom['area'])}?")
+    return qs
 
 
 def seller_message(sc):
