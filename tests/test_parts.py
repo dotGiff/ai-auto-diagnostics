@@ -894,7 +894,7 @@ class Privacy(unittest.TestCase):
         "Fel-Pro MS 97194 replaces the old set",
         "recheck after 100000 miles",
         "2 Dr sedan only; 3 way valve stays",
-        "Kestrel SE, 4 door",
+        "Kestrel Base, 4 door",
         "Dorman 615-187 superseded by 615-188",
         "torque to 10 Nm in 3 passes",
         "replace at 60,000 miles",
@@ -910,7 +910,7 @@ class Privacy(unittest.TestCase):
         "Fits 2010-2012 Front Wheel Drive only",
         "Fits 2012 models. Place order before 3pm",
         "Order by 2 PM CT for same day; 2012 Kestrel. Drive belt sold separately",
-        "Fits 2012 Kestrel SE. Pair with gasket kit",
+        "Fits 2012 Kestrel Base. Pair with gasket kit",
         "Includes 12 Point Socket Head Bolts",
         "Fits 3.0L V6, 2010 Kestrel Sport Rd test",
         "Engine built at Lima Engine Plant",
@@ -919,7 +919,7 @@ class Privacy(unittest.TestCase):
         "Interchange Part Number 12345; Item 54321",
         "Victor Reinz 15-10777-01 alt; Beck Arnley 039-6538",
         "Mfr part 26258 (Fel-Pro). Weight 0.45 lbs",
-        "Fits 2010 2011 2012 Ford Kestrel SE SEL Sport 3.0L",
+        "Fits 2010 2011 2012 Ford Kestrel Base 3.0L",
         "Front Wheel Drive and All Wheel Drive (AWD)",
         "Replaces OE 7T4Z-9E936-A; Interchange 12345-67890",
         "Fits models built after 10/2010; 2 required; 4.2 oz",
@@ -927,7 +927,7 @@ class Privacy(unittest.TestCase):
         "Limited stock at nearby stores",
         "Ships in 2-3 business days from warehouse",
         "Ford Parts Center: ships from Michigan warehouse",
-        "Fits Ford Kestrel SE, Mercury Milan Premier, Lincoln MKZ",
+        "Fits Ford Kestrel Base, Mercury Milan Premier, Lincoln MKZ",
     ]
 
     def test_location_in_any_string_refused(self):

@@ -3,7 +3,7 @@
  "date": "2026-12-02",
  "oem": [
   {"number": "9L8Z-9H486-B", "description": "Ford gasket, intake manifold upper (fuel injection plenum gasket)",
-   "fits": "2010-2012 Kestrel SE/SEL 3.0L FLEX; 2009-2012 Escape 3.0L; 2010-2011 Milan 3.0L FLEX",
+   "fits": "2010-2012 Kestrel 3.0L FLEX; 2009-2012 Escape 3.0L; 2010-2011 Milan 3.0L FLEX",
    "price_usd": 20.56, "note": "dealer-site sale price, MSRP $29.17; the seller asks for the VIN to verify",
    "source_url": "https://www.fordpartsdeal.com/oem/ford~gasket~9l8z-9h486-b", "checked": "2026-12-02"}
  ],

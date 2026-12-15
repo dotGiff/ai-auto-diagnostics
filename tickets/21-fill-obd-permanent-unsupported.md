@@ -5,7 +5,7 @@ status: todo
 depends_on: none
 
 ## Scope
-Found on a test drive of an owned SUV (2026-12-12). The scan says `permanent codes not supported (no ECU
+Found on a test drive of an SUV (2026-12-12). The scan says `permanent codes not supported (no ECU
 answered Mode 0A; cars before about 2010 don't have it)` (`capture/scan.py`, `NOT_SUPPORTED_0A`), but
 `scorecard fill-obd` falls through to the last branch in `purchase/scorecard.py` (about line 583) and sets
 `permanent_codes` to pass, "none". A hand fix to n/a is overwritten on the next `fill-obd`. Unknown is never "none".

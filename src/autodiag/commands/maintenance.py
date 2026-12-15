@@ -72,8 +72,8 @@ COMMAND = Command(
     run=_run,
     result_keys=("action", "details"),
     add_arguments=_add_arguments,
-    example_argv=("due", "--odometer", "162500", "--date", "2026-12-08", "--vehicle", "kestrel"),
-    error_argv=("due", "--odometer", "162500", "--vehicle", "no-such-car"),
+    example_argv=("due", "--odometer", "200000", "--date", "2026-12-08", "--vehicle", "kestrel"),
+    error_argv=("due", "--odometer", "200000", "--vehicle", "no-such-car"),
     error_exit=ExitCode.DATA,
     description=__doc__,
 )

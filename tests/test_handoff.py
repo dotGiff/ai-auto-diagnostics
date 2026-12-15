@@ -368,7 +368,7 @@ class Privacy(unittest.TestCase):
         sc["listing"].update(seller_name="Smith Ford Lincoln", seller_type="dealer")
         sc["model_issues"][0].update(this_car="not_checked", area="Ford 6F35 halfshaft seal")
         h, out = build(sc)
-        self.assertEqual(h["name"], "2012 Ford Kestrel SE")
+        self.assertEqual(h["name"], "2012 Ford Kestrel Base")
         self.assertIn("Ford 6F35 halfshaft seal · check:", out)  # an area keeps the make too
         self.assertNotIn("Smith", out)
 
@@ -671,17 +671,17 @@ class RoundThree(unittest.TestCase):
     def test_vehicle_name_fields_in_shape_only(self):
         sc = kestrel()
         sc["vehicle"].update(
-            model="Kestrel SE asking $2,860 OBO call Dwight 801-555-0100",
+            model="Kestrel Base asking $2,860 OBO call Dwight 801-555-0100",
             make="Ford (jdoe@example.net)",
             year="2012 at 123 Main Street",
         )
         h, out = build(sc)
-        self.assertEqual(h["name"], "SE")  # year, make and model failed their shapes; the trim alone is left
+        self.assertEqual(h["name"], "Base")  # year, make and model failed their shapes; the trim alone is left
         for s in ("2,860", "Dwight", "555-0100", "jdoe", "Main Street"):
             self.assertNotIn(s, out, s)
         sc = kestrel()
         sc["vehicle"]["model"] = "Kestrel 3FA FAK E0X CR1 23456"  # spaced VIN in the model
-        self.assertEqual(build(sc)[0]["name"], "2012 Ford SE")
+        self.assertEqual(build(sc)[0]["name"], "2012 Ford Base")
         sc = kestrel()
         sc["vehicle"]["trim"] = "Dwight Schrute Edition"
         self.assertEqual(build(sc)[0]["name"], "2012 Ford Kestrel")
@@ -702,7 +702,7 @@ class RoundThree(unittest.TestCase):
         (d / "scorecard.json").write_text(json.dumps(sc), encoding="utf-8")
         run(["handoff", str(d), "--out", str(tmp / "h.html")])
         title = re.search(r"<title>(.*?)</title>", (tmp / "h.html").read_text(encoding="utf-8")).group(1)
-        self.assertEqual(title, "Ford SE Mechanic Handoff")
+        self.assertEqual(title, "Ford Base Mechanic Handoff")
 
     def test_name_shape(self):
         for ok in (
@@ -1072,7 +1072,7 @@ class RoundFour(unittest.TestCase):
             sc["model_issues"].append({"area": f"Transmission {tok}", "this_car": "not_checked"})
             h, out = build(sc)
             self.assertNotIn(tok, out, tok)
-            self.assertEqual(h["name"], "2012 Ford SE")
+            self.assertEqual(h["name"], "2012 Ford Base")
         for ok in ("6F35", "4T65E", "F-150", "4R100", "3.0L", "16-0043", "TSB 16-0043", "Evap:"):
             self.assertTrue(handoff.name_ok(ok), ok)
 
@@ -1213,7 +1213,7 @@ class RoundFive(unittest.TestCase):
             (d / "scorecard.json").write_text(json.dumps(sc), encoding="utf-8")
             run(["handoff", str(d), "--out", str(tmp / f"h{n}.html")])
             page = (tmp / f"h{n}.html").read_text(encoding="utf-8")
-            self.assertEqual(re.search(r"<title>(.*?)</title>", page).group(1), "2012 Ford SE Mechanic Handoff")
+            self.assertEqual(re.search(r"<title>(.*?)</title>", page).group(1), "2012 Ford Base Mechanic Handoff")
             self.assertNotIn("1FAFA", page)
 
     def test_vin_masker_allows_separators(self):
@@ -1234,7 +1234,7 @@ class RoundFive(unittest.TestCase):
         sc["vehicle"]["vin"] = vin
         sc["vehicle"]["model"] = "Kestrel 1FAFA KE0XCW"
         h, out = build(sc)
-        self.assertEqual(h["name"], "2012 Ford SE")
+        self.assertEqual(h["name"], "2012 Ford Base")
         self.assertNotIn("KE0XCW", out)
         # p14: real names on file still print with a VIN on file (the Kestrel's own and a random one)
         for v in (kestrel()["vehicle"]["vin"], vin, "3FAFAKE0XCR654321"):

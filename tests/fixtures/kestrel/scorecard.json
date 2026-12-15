@@ -4,7 +4,7 @@
     "year": 2012,
     "make": "Ford",
     "model": "Kestrel",
-    "trim": "SE",
+    "trim": "Base",
     "engine": "3.0L V6 Duratec (flex fuel)",
     "transmission": "6-speed automatic (6F35)",
     "drivetrain": "FWD",
@@ -53,8 +53,8 @@
     "approximate": true,
     "sources": [
       {
-        "label": "Kelley Blue Book: 2012 Kestrel SE sedan values",
-        "url": "https://www.kbb.com/ford/kestrel/2012/se-sedan-4d/"
+        "label": "Kelley Blue Book: 2012 Kestrel Base sedan values",
+        "url": "https://www.kbb.com/ford/kestrel/2012/base-sedan-4d/"
       },
       {
         "label": "CarMax: 2012 Kestrel offer history",

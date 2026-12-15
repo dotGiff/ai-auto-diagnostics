@@ -5,7 +5,7 @@ status: todo
 depends_on: none
 
 ## Scope
-Found on an owned SUV's intake (2026-12-12). `previsit draft` (`purchase/previsit.py`, about line 189) writes:
+Found on an SUV's intake (2026-12-12). `previsit draft` (`purchase/previsit.py`, about line 189) writes:
 "Do you have service records? Especially the CVT transmission and the vibration when accelerating." A symptom
 ("the vibration when accelerating") isn't a service record, and the sentence reads oddly to a seller.
 

@@ -1,7 +1,7 @@
 """Maintenance due list: what's due, overdue or unknown for this car's engine at the owner's odometer.
 `due` and `show` are read-only; `log` appends one row to repair-log.csv. No adapter, stdlib only, offline.
 
-    ./diag <vehicle> maintenance due --odometer 162205 [--date YYYY-MM-DD] [--severe] [--explain] [--json]
+    ./diag <vehicle> maintenance due --odometer 100000 [--date YYYY-MM-DD] [--severe] [--explain] [--json]
     ./diag <vehicle> maintenance show                       # the schedule with its sources
     ./diag <vehicle> maintenance log <item> --odometer N [--date D] [--note TEXT]   # log done work exactly
     ./diag run maintenance due <dir> --odometer N [--log repair-log.csv] [--schedule maintenance.json]
@@ -696,7 +696,7 @@ def main(argv=None):
         return 2
     odo = parse_miles(a.odometer)
     if odo is None or odo <= 0:
-        print(f"--odometer must be a mileage like 162205, got {a.odometer!r}. " + ASK, file=sys.stderr)
+        print(f"--odometer must be a mileage like 100000, got {a.odometer!r}. " + ASK, file=sys.stderr)
         return 2
     path = Path(a.schedule or Path(a.dir) / "maintenance.json")
     if not path.exists():

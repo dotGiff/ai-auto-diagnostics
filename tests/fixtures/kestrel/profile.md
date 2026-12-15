@@ -1,7 +1,7 @@
-# 2012 Ford Kestrel SE: vehicle profile
+# 2012 Ford Kestrel Base: vehicle profile
 
 ## Identity
-- **2012 Ford Kestrel SE, 3.0L V6 Duratec (flex fuel), automatic**
+- **2012 Ford Kestrel Base, 3.0L V6 Duratec (flex fuel), automatic**
 - **VIN `3FA**************`** (verified over OBD 2026-11-28)
 - Protocol: ISO 15765-4 CAN, 11-bit, 500 kbps. Engine ECU replies at `7E8`.
 - Altitude: high (barometric pressure about 86 kPa). CARB-certified parts not required.
