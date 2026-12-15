@@ -17,6 +17,8 @@ import pytest
 from autodiag import pi
 from autodiag.cli import main
 
+REAL_WHICH = pi.which  # taken at import, before conftest's no_real_system_tools swaps it out
+
 # systemctl --user: enable/disable make and remove the link in default.target.wants like the real one; start,
 # restart and stop keep an "active" marker; every call is logged.
 FAKE_SYSTEMCTL = r"""#!/bin/sh
@@ -148,6 +150,7 @@ def box(tmp_path, data_home, monkeypatch):
     monkeypatch.setattr(pi, "online", lambda *a, **k: True)
     monkeypatch.setattr(pi, "SETTLE", 0)
     monkeypatch.setattr(pi, "WATCH_SETTLE", 0)
+    monkeypatch.setattr(pi, "which", REAL_WHICH)  # safe here: PATH holds only the fakes
     (data_home / "vehicles" / "demo-wagon").mkdir(parents=True)
     (data_home / "vehicles" / "demo-wagon" / "profile.md").write_text("# Demo wagon\n")
     (data_home / "vehicles" / "test-hatch").mkdir()
@@ -367,6 +370,15 @@ def test_prune_stops_at_home_even_through_a_link(box, tmp_path):
     (box.home / "link").symlink_to(tmp_path / "outside")
     gone = pi._prune(box.home / "link" / "deep", box.home)
     assert gone == [] and outside.is_dir()
+
+
+def test_a_line_break_in_a_vehicle_name_is_refused(box, capsys):
+    (box.data / "vehicles" / "demo-wagon\n").mkdir()
+    rc = main(["pi", "install", "--vehicle", "demo-wagon\n"])
+    assert rc == 2
+    with pytest.raises(pi.UsageError) as exc:
+        pi.render_unit(pi.DRIVE_UNIT, home=box.data, vehicle="demo-wagon\n")
+    assert exc.value.error == "bad_path"
 
 
 def test_xdg_config_home_is_used(box, capsys, monkeypatch, tmp_path):

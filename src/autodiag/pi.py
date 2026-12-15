@@ -175,7 +175,8 @@ def autodiag_exec() -> str:
 def render_unit(name: str, *, home: Path, vehicle: str | None = None) -> str:
     template = resources.files("autodiag").joinpath("templates", "pi", name).read_text(encoding="utf-8")
     tmux = which("tmux") or "/usr/bin/tmux"
-    for what, value in (("data home", str(home)), ("autodiag", which("autodiag") or sys.executable), ("tmux", tmux)):
+    checks = (("data home", str(home)), ("autodiag", which("autodiag") or sys.executable), ("tmux", tmux))
+    for what, value in (*checks, ("vehicle", vehicle or "")):
         if any(ord(c) < 32 or ord(c) == 127 for c in value):
             # a newline would start a new line in the unit file: another setting, or another command
             raise UsageError(

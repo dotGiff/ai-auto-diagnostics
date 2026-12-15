@@ -189,3 +189,15 @@ def test_missing_data_home_says_run_init(command, capsys, tmp_path, monkeypatch)
     payload = json.loads(capsys.readouterr().out)
     assert payload["error"] == "no_data_home"
     assert "autodiag init" in payload["fix"]
+
+
+def test_pi_status_reaches_no_real_system_tool(tmp_path_factory):
+    """`pi status` is a contract example: it must find no real systemctl, tmux, loginctl, uv or sudo, and read
+    units and logs only under a temp folder (conftest's no_real_system_tools)."""
+    from autodiag import pi
+    from conftest import SYSTEM_EXES
+
+    for exe in SYSTEM_EXES:
+        assert pi.which(exe) is None, exe
+    temp_root = tmp_path_factory.getbasetemp()
+    assert temp_root in pi.unit_dir().parents and temp_root in pi.cache_dir().parents
