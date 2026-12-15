@@ -155,7 +155,7 @@ CLASS_CONFIRM = {"READ_ONLY": "none", "DATA_HOME_WRITES": "yes-in-chat", "CAR_WR
 # before it is used.
 PLAN_REFUSED_OPTIONS = {
     "--yes": "only the person's confirm at `autodiag go` adds it",
-    "--apply": "only the person's confirm adds it",
+    "--apply": "it saves a verdict, which needs an odometer reading taken when it runs, so run it by hand",
     "--odometer": "a reading saved days earlier is wrong when the step runs",
 }
 

@@ -13,7 +13,8 @@ plan per car, a car you own or a listing).
 - `drop`: deletes the saved plan.
 
 Steps are `run` (an autodiag command without the leading `autodiag`) and `pause` (a physical step in plain words).
-Only `{vehicle}` and `{newest_scan}` may appear, filled when the step runs. A step never holds `--yes`, `--apply` or
+Only `{vehicle}` and `{newest_scan}` may appear, filled when the step runs. Each `run` step works on the plan's car:
+`--vehicle {vehicle}` is added when missing, and another car is refused. A step never holds `--yes`, `--apply` or
 `--odometer`, or a command outside the allow-list (`raw`, `module`). No full VIN anywhere."""
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from autodiag import config, home, plans
+from autodiag import config, home, plans, runbooks
 from autodiag.commands.go import _car_dir, _newest_scan
 from autodiag.contract import Command, ExitCode, GuardRefusal, Result, UsageError, UserError
 
@@ -104,8 +105,9 @@ def _shown(data: dict[str, Any], plan: plans.Plan, vdir: Path, vehicle: str) -> 
 
 def _plan_text(plan: plans.Plan, steps: list[dict[str, Any]]) -> list[str]:
     lines = [f"Next: {plan.reason} ({plans.age_text(plan)}, by {plan.saved_by})."]
-    if plan.stale():
-        lines.append(f"Over {plans.STALE_DAYS} days old: it may be out of date.")
+    note = plan.stale_note()
+    if note:
+        lines.append(note)
     if plan.needs:
         lines.append(f"Needs: {'; '.join(plan.needs)}.")
     for s in steps:
@@ -143,8 +145,14 @@ def _run(ns: argparse.Namespace) -> Result:
                 _shown(data, plan, vdir, vehicle)  # each step filled in for this car and checked again
         except UserError as err:
             data.update({k: None for k in ("saved", "age_days", "stale")}, steps=[])
-            data.update(plan=plans.read_raw(vdir), refused=[{"why": f"{err.cause} {err.fix}"}])
-            return Result(data=data, text=f"Refused: {err.cause}\nfix: {err.fix}")
+            refused = getattr(err, "refusals", None) or [
+                {"step": None, "why": runbooks.mask_vins(err.cause), "fix": err.fix}
+            ]
+            data.update(plan=plans.read_raw(vdir), refused=refused)
+            lines = [f"Refused: the saved plan for {vehicle} can't run."]
+            lines += [f"  {'step ' + str(r['step']) if r['step'] else 'plan'}: {r['why']}" for r in refused]
+            lines.append(f"fix: {err.fix}")
+            return Result(data=data, text="\n".join(lines))
         if plan is None:
             return Result(data=data, text=f"No saved plan for {vehicle}. Save one with `autodiag next set`.")
         return Result(data=data, text="\n".join(_plan_text(plan, data["steps"])))

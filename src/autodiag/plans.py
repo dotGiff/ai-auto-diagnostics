@@ -28,7 +28,20 @@ VERSION = 1
 MAX_STEPS = 20
 STALE_DAYS = 30
 TOP_KEYS = ("version", "reason", "needs", "steps", "saved", "saved_by", "source")
-STEP_KEYS = ("kind", "text", "command")
+STEP_KEYS = {"run": ("kind", "text", "command"), "pause": ("kind", "text")}
+# How each command names its car, so a saved step can only ever touch the plan's own car (`{vehicle}`):
+# `option` takes --vehicle; `report` and `triage` take one positional (added when missing); `action-car` takes the
+# car right after its action word; `cars` (compare) must list `{vehicle}`. A command not listed names no car (brief,
+# nhtsa, ports, probe). `car` is refused: a plan never makes another car.
+CAR_ARGS = {
+    **dict.fromkeys(("charging", "clear", "clear-check", "cold", "evap", "fix-check", "live", "log"), "option"),
+    **dict.fromkeys(("maintenance", "scan", "trend"), "option"),
+    "report": "{vehicle}",
+    "triage": "{newest_scan}",
+    **dict.fromkeys(("scorecard", "inspection", "previsit"), "action-car"),
+    "compare": "cars",
+    "car": "refused",
+}
 SOURCE_KEYS = ("runbook", "option")
 SAVED_BY = re.compile(r"^(agent|runbook:[a-z][a-z0-9-]*)$")
 FIX = "Fix the plan and save it with `autodiag next set`, or delete the saved one with `autodiag next drop`."
@@ -43,7 +56,18 @@ def now_stamp() -> str:
 
 
 def _bad(what: str) -> DataError:
-    return DataError("bad_plan", f"The next-step plan is refused: {what}.", FIX)
+    return DataError("bad_plan", runbooks.mask_vins(f"The next-step plan is refused: {what}."), FIX)
+
+
+def masked(value: Any) -> Any:
+    """`value` (a plan's JSON, as saved) with every run of VIN characters in its text cut to the last 6."""
+    if isinstance(value, str):
+        return runbooks.mask_vins(value)
+    if isinstance(value, list):
+        return [masked(v) for v in value]
+    if isinstance(value, dict):
+        return {masked(k): masked(v) for k, v in value.items()}
+    return value
 
 
 @dataclass(frozen=True)
@@ -71,8 +95,17 @@ class Plan:
         return None if saved is None else ((today or dt.date.today()) - saved).days
 
     def stale(self, today: dt.date | None = None) -> bool:
+        """Over 30 days old, or dated in the future (its age is unknown): offered with the default no."""
         age = self.age_days(today)
-        return age is not None and age > STALE_DAYS
+        return age is not None and (age > STALE_DAYS or age < 0)
+
+    def stale_note(self) -> str | None:
+        age = self.age_days()
+        if age is not None and age < 0:
+            return f"Its saved date {self.saved[:10]} is in the future: its age is unknown and it may be out of date."
+        if self.stale():
+            return f"Over {STALE_DAYS} days old: it may be out of date."
+        return None
 
     def car_writes(self) -> bool:
         return any(step_class(s)[0] == "CAR_WRITES" for s in self.steps if s.kind == "run")
@@ -118,7 +151,8 @@ def check(data: Any) -> Plan:
     unknown = sorted(set(data) - set(TOP_KEYS))
     if unknown:
         raise _bad(f"unknown keys {', '.join(unknown)} (known: {', '.join(TOP_KEYS)})")
-    if data.get("version") != VERSION:
+    version = data.get("version")
+    if type(version) is not int or version != VERSION:
         raise _bad(f"version {data.get('version')!r}, and this autodiag reads version {VERSION}")
     reason = _free_text(data.get("reason"), "reason")
     if not reason.strip():
@@ -132,7 +166,7 @@ def check(data: Any) -> Plan:
         raise _bad("it has no steps")
     if len(raw_steps) > MAX_STEPS:
         raise _bad(f"{len(raw_steps)} steps, and a plan holds at most {MAX_STEPS}")
-    steps = tuple(_check_step(i, raw) for i, raw in enumerate(raw_steps, 1))
+    steps = _check_steps(raw_steps)
     saved = data.get("saved")
     if not isinstance(saved, str) or _saved_date(saved) is None:
         raise _bad("no `saved` date (YYYY-MM-DDTHH:MM:SS)")
@@ -149,25 +183,97 @@ def check(data: Any) -> Plan:
     return Plan(reason, tuple(needs), steps, saved, saved_by, source)
 
 
+def _check_steps(raw_steps: list[Any]) -> tuple[Step, ...]:
+    """Every step checked. Refused steps: one `UserError` (the first one's kind) whose cause names each refused step,
+    with `refusals`, one `{"step", "why", "fix"}` per refused step."""
+    steps, refusals, first = [], [], None
+    for i, raw in enumerate(raw_steps, 1):
+        try:
+            steps.append(_check_step(i, raw))
+        except UserError as err:
+            first = first or err
+            refusals.append({"step": i, "why": runbooks.mask_vins(err.cause), "fix": err.fix})
+    if first is None:
+        return tuple(steps)
+    cause = " ".join(f"Step {r['step']}: {r['why']}" for r in refusals)
+    combined = type(first)(first.error, cause, first.fix)
+    combined.refusals = refusals  # type: ignore[attr-defined]
+    raise combined
+
+
 def _check_step(i: int, raw: Any) -> Step:
     if not isinstance(raw, dict):
-        raise _bad(f"step {i} is not a JSON object")
-    unknown = sorted(set(raw) - set(STEP_KEYS))
+        raise _bad("it is not a JSON object")
+    known = STEP_KEYS.get(raw.get("kind"), STEP_KEYS["run"])
+    unknown = sorted(set(raw) - set(known))
     if unknown:
-        raise _bad(f"step {i} has unknown keys {', '.join(unknown)} (known: {', '.join(STEP_KEYS)})")
+        raise _bad(f"unknown keys {', '.join(unknown)} for a `{raw.get('kind')}` step (known: {', '.join(known)})")
     for key in ("text", "command"):
         if key in raw:
-            _free_text(raw[key], f"step {i} {key}")
+            _free_text(raw[key], key)
     for key in ("text", "command"):
         others = set(runbooks.PLACEHOLDER.findall(raw.get(key) or "")) - set(runbooks.BUILT_INS)
         if others:
             names = ", ".join("{" + p + "}" for p in sorted(others))
-            raise _bad(f"step {i} uses {names}; a saved step may only use {{vehicle}} and {{newest_scan}}")
+            raise _bad(f"it uses {names}; a saved step may only use {{vehicle}} and {{newest_scan}}")
+    if raw.get("kind") == "run" and isinstance(raw.get("command"), str):
+        raw = {**raw, "command": tie_to_car(raw["command"])}
     try:
         (step,) = runbooks.parse_steps([raw], runbooks.PLAN, check=runbooks.check_plan_command)
     except runbooks.BadSteps as err:
-        raise _bad(f"step {i}: {err.what}") from None
+        raise _bad(err.what) from None
     return step
+
+
+def _not_its_car(cmd: str, what: str, fix: str) -> GuardRefusal:
+    return GuardRefusal(
+        "plan_other_car",
+        runbooks.mask_vins(f"The saved step `autodiag {cmd}` {what}, and a plan only works on its own car."),
+        fix,
+    )
+
+
+def tie_to_car(command: str) -> str:
+    """`command` tied to the plan's car: `--vehicle {vehicle}` added where the command takes --vehicle and it is
+    missing (or the car positional, for `report` and `triage`). Any other car is refused."""
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return command  # the parser names the split error
+    cmd = argv[0] if argv else ""
+    how = CAR_ARGS.get(cmd)
+    if how is None:
+        return command
+    if how == "refused":
+        raise _not_its_car(cmd, "makes or names another car", "Make a car by hand with `autodiag car new`.")
+    if how == "option":
+        values = [a.split("=", 1)[1] for a in argv if a.startswith("--vehicle=")]
+        values += [argv[i + 1] if i + 1 < len(argv) else "" for i, a in enumerate(argv) if a == "--vehicle"]
+        if any(v != "{vehicle}" for v in values):
+            raise _not_its_car(
+                cmd,
+                f"names --vehicle {', '.join(v for v in values if v != '{vehicle}') or '(no value)'}",
+                "Write --vehicle {vehicle} (filled with the plan's car when it runs), or leave --vehicle out.",
+            )
+        return command if values else f"{command} --vehicle {{vehicle}}"
+    positional = [a for a in argv[1:] if not a.startswith("-")]
+    if how in ("{vehicle}", "{newest_scan}"):
+        if not positional:
+            return f"{command} {how}"
+        if positional != [how]:
+            raise _not_its_car(cmd, f"names {positional[0]}", f"Write `{cmd} {how}`, filled in when it runs.")
+        return command
+    if how == "action-car":
+        if len(positional) < 2:
+            return f"{command} {{vehicle}}"
+        if positional[1] != "{vehicle}":
+            raise _not_its_car(
+                cmd, f"names {positional[1]}", f"Write `{cmd} {positional[0]} {{vehicle}}`, filled in when it runs."
+            )
+        return command
+    if "{vehicle}" not in positional:  # compare
+        raise _not_its_car(cmd, "doesn't include the plan's car", "Add {vehicle} to the cars it compares.")
+    return command
 
 
 def read(vdir: Path) -> Plan | None:
@@ -186,7 +292,7 @@ def read_raw(vdir: Path) -> Any:
     """The saved plan's JSON as it is, unchecked (to show or report a refused plan). None when there is none."""
     path = plan_path(vdir)
     try:
-        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+        return masked(json.loads(path.read_text(encoding="utf-8"))) if path.is_file() else None
     except (OSError, ValueError):
         return {"unreadable": PLAN_FILE}
 
@@ -305,7 +411,9 @@ def age_text(plan: Plan) -> str:
     day = plan.saved[:10]
     if age is None:
         return f"saved {day}"
-    when = "today" if age <= 0 else ("1 day ago" if age == 1 else f"{age} days ago")
+    if age < 0:
+        return f"saved {day}, a date in the future"
+    when = "today" if age == 0 else ("1 day ago" if age == 1 else f"{age} days ago")
     return f"saved {day}, {when}"
 
 
@@ -319,8 +427,9 @@ def summary_lines(vdir: Path, age: bool = True) -> list[str]:
     if plan is None:
         return []
     lines = [f"{plan.reason} ({age_text(plan) if age else 'saved ' + plan.saved[:10]})."]
-    if age and plan.stale():
-        lines.append(f"Over {STALE_DAYS} days old: it may be out of date.")
+    note = plan.stale_note() if age else None
+    if note:
+        lines.append(note)
     if plan.needs:
         lines.append(f"Needs: {'; '.join(plan.needs)}.")
     lines.append(f"Asks first: {asks_line(plan)}.")

@@ -248,7 +248,7 @@ def test_a_placeholder_other_than_vehicle_or_newest_scan_is_refused_at_set(demo,
         "run: maintenance due --odometer 90000 --vehicle {vehicle}",
         "run: raw 0100",
         "run: module read pcm",
-        "run: compare a b --out page.html",
+        "run: compare {vehicle} b --out page.html",
     ],
 )
 def test_refused_at_set(demo, capsys, step):
@@ -488,3 +488,107 @@ def test_show_marks_a_plan_refused_when_a_filled_step_fails(demo, capsys, monkey
     monkeypatch.setattr(plans, "fill", changes_class)
     code, out = _next(capsys, "show", "--vehicle", "demo-car", "--json")
     assert code == 0 and out["refused"] and out["steps"] == [] and out["saved"] is None
+
+
+# ---- QA fix round ----
+
+
+@pytest.mark.parametrize(
+    ("step", "saved"),
+    [
+        ("run:clear", "clear --vehicle {vehicle}"),
+        ("run: scan", "scan --vehicle {vehicle}"),
+        ("run: cold --vehicle={vehicle}", "cold --vehicle={vehicle}"),
+        ("run: report", "report {vehicle}"),
+        ("run: triage", "triage {newest_scan}"),
+        ("run: scorecard grade", "scorecard grade {vehicle}"),
+        ("run: brief cruise", "brief cruise"),
+    ],
+)
+def test_a_run_step_is_tied_to_the_plans_car(demo, capsys, step, saved):
+    code, out = _set(capsys, step)
+    assert code == 0, out
+    assert out["plan"]["steps"][0]["command"] == saved
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        "run: clear --vehicle other-car",
+        "run: scan --vehicle={vehicle} --vehicle other-car",
+        "run: report other-car",
+        "run: scorecard grade other-car",
+        "run: triage scans/other.json",
+        "run: compare corolla other",
+        "run: car new other-car",
+    ],
+)
+def test_another_car_is_refused_at_set_and_load(demo, capsys, step):
+    code, out = _set(capsys, step)
+    assert code == ExitCode.GUARD and out["error"] == "plan_other_car", out
+    assert "own car" in out["cause"] and out["fix"]
+    _write_plan(demo, [{"kind": "run", "command": step.removeprefix("run: ")}])
+    code, out = _next(capsys, "show", "--vehicle", "demo-car", "--json")
+    assert out["refused"][0]["step"] == 1 and "own car" in out["refused"][0]["why"]
+
+
+def test_show_and_drop_never_print_a_full_vin_from_a_hand_edited_file(demo, capsys):
+    _write_plan(demo, [{"kind": "pause", "text": f"check {VIN}"}], reason=f"VIN {VIN}", extra_key=VIN)
+    for argv in (("show", "--json"), ("show",), ("drop", "--json")):
+        main(["next", *argv, "--vehicle", "demo-car"])
+        out = capsys.readouterr().out
+        assert VIN not in out, argv
+        assert "--json" not in argv or VIN[-6:] in out, argv  # the JSON shows the plan, cut to the last 6
+    _write_plan(demo, [{"kind": "pause", "text": "fine"}], version=VIN)
+    main(["next", "show", "--vehicle", "demo-car"])
+    out = capsys.readouterr().out
+    assert VIN not in out and "Refused" in out
+
+
+@pytest.mark.parametrize("version", [True, 1.0, "1"])
+def test_version_must_be_the_integer_1(demo, capsys, version):
+    _write_plan(demo, [{"kind": "run", "command": "trend --vehicle {vehicle}"}], version=version)
+    code, out = _next(capsys, "show", "--vehicle", "demo-car", "--json")
+    assert out["refused"] and "version" in out["refused"][0]["why"]
+
+
+def test_a_pause_step_with_a_command_is_an_unknown_key(demo, capsys, tmp_path):
+    plan = {"version": 1, "reason": "r", "steps": [{"kind": "pause", "text": "wait", "command": "clear"}]}
+    f = tmp_path / "plan.json"
+    f.write_text(json.dumps(plan))
+    code, out = _next(capsys, "set", "--vehicle", "demo-car", "--from", str(f), "--json")
+    assert code == ExitCode.DATA and "unknown keys command for a `pause` step" in out["cause"]
+
+
+def test_a_refused_plan_names_each_bad_step(demo, capsys):
+    _write_plan(
+        demo,
+        [
+            {"kind": "run", "command": "trend --vehicle {vehicle}"},
+            {"kind": "run", "command": "raw 0100"},
+            {"kind": "pause", "text": "ok"},
+            {"kind": "run", "command": "clear --yes"},
+        ],
+    )
+    code, out = _next(capsys, "show", "--vehicle", "demo-car", "--json")
+    assert [r["step"] for r in out["refused"]] == [2, 4]
+    assert "`autodiag raw`" in out["refused"][0]["why"] and "--yes" in out["refused"][1]["why"]
+    main(["next", "show", "--vehicle", "demo-car"])
+    text = capsys.readouterr().out
+    assert "step 2: " in text and "step 4: " in text
+
+
+def test_a_plan_dated_in_the_future_is_flagged_and_defaults_to_no(demo, capsys, answers, ran):
+    _write_plan(demo, [{"kind": "run", "command": "cold --vehicle {vehicle}"}], saved=_today_stamp(-5))
+    code, out = _next(capsys, "show", "--vehicle", "demo-car", "--json")
+    assert out["stale"] is True and out["age_days"] < 0
+    answers(*TO_MENU, "", "0", *AFTER_MENU)
+    main(["go", "continue", "--vehicle", "demo-car"])
+    out = capsys.readouterr().out
+    assert "a date in the future" in out and "is in the future" in out and "Run it now? [y/N]" in out
+    assert ["cold", "--vehicle", "demo-car"] not in ran
+
+
+def test_the_apply_refusal_does_not_promise_a_confirm_adds_it(demo, capsys):
+    code, out = _set(capsys, "run: fix-check status --apply")
+    assert code == ExitCode.GUARD and "confirm" not in out["cause"] and "by hand" in out["cause"]

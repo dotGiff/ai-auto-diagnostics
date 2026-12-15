@@ -696,7 +696,7 @@ class _Run:
                 plans.describe(plan, self.vehicle or "", self.values()["newest_scan"])  # each step filled, checked
         except UserError as err:
             say("")
-            say(f"Refused: the saved next step can't run. {err.cause} {err.fix}")
+            say(runbooks.mask_vins(f"Refused: the saved next step can't run. {err.cause} {err.fix}"))
             return False
         if plan is None:
             return False
@@ -707,7 +707,7 @@ class _Run:
         say(f"Asks first: {plans.asks_line(plan)}.")
         ok = ("", "y", "yes", "n", "no", "q")
         if plan.stale():
-            say(f"It is over {plans.STALE_DAYS} days old, so it may be out of date.")
+            say(plan.stale_note() or "")
             prompt, yes = "Run it now? [y/N] ", ("y", "yes")
         else:
             prompt, yes = "Run it now? [Y/n] ", ("", "y", "yes")
