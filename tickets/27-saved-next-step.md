@@ -2,7 +2,7 @@
 id: 27
 title: Save the planned next step per car, and offer it first next time
 release: 0.1
-status: todo (2026-12-14), architect review before a coder starts
+status: todo (2026-12-14), design settled by architect 2026-12-14
 depends_on: 19, 20
 ---
 ## Why
@@ -12,43 +12,93 @@ next. Next time the car is connected he doesn't always remember which tests were
 decision made in the last chat.
 
 ## Scope
-- **One saved next step per car**, in the vehicle folder (proposed `next.json`; architect picks the name and
-  schema). Holds:
-  - the planned steps, as runbook-shaped steps: `run` (an `autodiag` command line) and `pause` (a physical step in
-    plain words)
-  - a one-line reason
-  - setup it needs, in plain words (for example "engine cold since last night", "fuel under 1/4")
-  - when it was saved and what saved it (a runbook name, or `agent`)
-- **Write it with a command any agent can call:** `autodiag next set`, plus `autodiag next show` and
-  `autodiag next clear` (clears the saved plan, not the car's codes; pick a name that can't be confused with
-  `autodiag clear`). Each has `--json` and errors that name the fix. Harness agnostic: no agent-specific code.
-- **Skills save it.** Every skill under `skills/` ends a session by calling `autodiag next set` with what was
-  decided, and says so to the user. The `go` hand-off prompt asks the agent to do the same.
-- **Runbooks save it.** When a `go` runbook reaches a `choose` step and the user picks a test but quits or skips
-  before it runs, save that test as the next step. A test that ran to the end clears the matching plan
-  (architect decides whether it clears it or marks it done).
-- **`go continue` offers it first.** Before the existing menu: "Last time you planned: <reason> (saved <date>).
-  Needs: <setup>. Run it now? [Y/n]". Yes runs those steps through the existing runner; no falls through to the
-  usual menu. With no saved plan, nothing changes.
-- **The car file shows it.** `autodiag report` adds a "Next" line to `reports/car-file.md` (reason, date, setup).
-- **Read-only holds.** A saved plan may only name commands on the runbook allow-list
-  (`src/autodiag/runbooks/__init__.py`). `next set` refuses anything else and `go` checks again when it loads the
-  plan, so a hand-edited file can't queue `clear`, `raw` or any write to the car.
-- **No personal data.** The reason and setup are free text in the data home, never in the repo. No VIN in the file;
-  the personal-data check covers any fixtures added.
 
-## Questions for architect
-1. File name and schema, and whether it reuses the runbook step format as is.
-2. One plan per car, or a short list (newest first)?
-3. Clear on completion, or keep a history (for example `runs/`)?
-4. Does a stale plan (older than N days) still get offered first, or only listed?
+### The file: `runs/next.json` in the car's folder
+Next to `answers.toml`, where `go`'s state already lives. JSON (agents write it, `--json` prints it, no TOML writer).
+One plan per car.
+```json
+{"version": 1,
+ "reason": "one line",
+ "needs": ["engine cold since last night"],
+ "steps": [{"kind": "run", "text": "...", "command": "cold --vehicle {vehicle}"},
+           {"kind": "pause", "text": "..."}],
+ "saved": "2026-12-14T21:05",
+ "saved_by": "agent",
+ "source": null}
+```
+- `saved_by` is `agent` or `runbook:<name>`. `source` is `{"runbook": "continue", "option": "Cold start"}` or null.
+- Steps reuse the runbook step format as is, but only kinds `run` and `pause`. Parse through the same code: expose
+  `runbooks.parse_steps(raw, name, allowed=("run", "pause"))` around `_steps`.
+- Placeholders: only `{vehicle}` and `{newest_scan}` stay in the file and are filled when it runs. Any `ask` answer
+  is filled in at save. A step with any other placeholder is refused at save.
+- Car folder: `next` uses `go`'s `_car_dir` rules, so it works for listings too (car-grade and car-intake work on
+  listings).
+
+### Commands: `autodiag next set | show | drop`
+`drop`, not `clear`, so it can't be mixed up with `autodiag clear`. All take `--vehicle` and `--json`; errors name
+the fix. Harness agnostic: no agent-specific code.
+- `next set --reason TEXT [--needs TEXT ...] --step "run: cold --vehicle {vehicle}" --step "pause: Key off, wait"`.
+  `--step` is one repeatable flag so order is kept. Or `next set --from FILE|-` with the JSON above.
+  It replaces any saved plan, and its output (text and `--json`) shows the plan it replaced so the agent can tell
+  the person.
+- `next show`: the saved plan with its age; a plan that fails the checks is shown marked refused, with why.
+- `next drop`: deletes the saved plan.
+
+### Safety
+- **Allow-list: `READ_ONLY` only, no `DATA_HOME_WRITES`.** A plan is "the next test"; data-home writes in runbooks
+  rely on a confirm or a car step a saved plan doesn't have. So `--odometer` and `--apply` are refused too.
+- `check_argv` runs at set, at load, and again with placeholders filled, the same as runbook steps. A hand-edited
+  file with `clear`, `raw` or any write is refused.
+- Free text (reason, needs, step text) is refused if `runbooks.has_full_vin` hits, the same as answers. No VIN or
+  personal data in the file; the personal-data check covers any fixtures added.
+
+### Runbooks save it
+- Trigger: an option was picked from a `choose` menu and any of its `run` steps didn't end "ran" (quit, skip,
+  Ctrl-C, or failed then skipped). Save the whole option, with `source` set.
+- Add an optional `needs` field to `choose` options in the TOML so setup travels into the plan instead of sitting in
+  the label. Fill it in for the `continue` options (for example cold start: "engine cold since last night").
+
+### Clearing ("done")
+No new history file; `runs/<date>-<runbook>-prompt.md` already records what ran. The plan is cleared only when:
+- `go continue` runs the saved plan and every `run` step ends "ran", or
+- the same runbook and option (matched on `source`) is picked from a `choose` menu and runs to the end.
+
+A quit or skip partway keeps the whole plan unchanged, not the remainder (setup like a cold soak means starting
+over). Agent-set plans (no `source`) clear only by running them or with `next drop`.
+
+### `go continue` offers it first
+- Before the existing menu: "Last time you planned: <reason> (saved 2026-12-14, 3 days ago). Needs: <...>. Run it
+  now? [Y/n]". Yes runs the steps through the existing runner; no falls through to the usual menu. No saved plan:
+  nothing changes.
+- Over 30 days old: the default flips to [y/N] and it says the plan may be out of date. Nothing is hidden or
+  deleted automatically.
+- A plan that fails the checks on load prints "Refused: <why>" and falls through to the usual menu, never a crash.
+- The agent hand-off prompt includes the saved plan (reason, steps, age).
+
+### Car file
+`autodiag report` adds a "Next" line to `reports/car-file.md` (reason, saved date, needs).
+
+### Skills
+A skill calls `autodiag next set` only when the session decided a next test, and tells the person it saved it. No
+plan after a finished repair or when nothing was decided.
 
 ## Done when
-- `autodiag next set/show/clear` work with `--json`; a command outside the allow-list is refused with an error
-  that says why.
-- A `go continue` run on the demo car with a saved plan offers it first and runs it; without one, behaviour is
-  unchanged (existing tests pass).
-- Quitting a runbook after picking a test leaves that test as the saved plan.
+- `autodiag next set/show/drop` work with `--json`, through `--step` flags and through `--from`; `set` shows the
+  plan it replaced.
+- A `go continue` run on the demo car with a saved plan offers it first and runs it; a full run clears it; without
+  a plan, behaviour is unchanged (existing tests pass).
+- Quitting a runbook after picking a test saves that option, with its `needs`, as the plan.
 - `reports/car-file.md` shows the "Next" line.
-- Every skill's closing section calls `autodiag next set`.
-- Tests cover a hand-edited plan with `clear` in it (refused on load).
+- Each skill that ends with a decided next test says to call `autodiag next set`; the hand-off prompt shows the plan.
+- Tests, besides the above:
+  - a hand-edited plan with `clear` in it is refused on load and falls through to the menu
+  - a placeholder other than `{vehicle}` or `{newest_scan}` is refused at set
+  - `--odometer` and `--apply` are refused at set
+  - a full VIN in reason, needs or step text is refused
+  - a plan over 30 days old flips the default to [y/N]
+  - a partial run keeps the whole plan
+  - `next` works on a listing folder
+
+## Out of scope
+The full architect review of tickets 19 and 20 (still open). This ticket only adds `parse_steps` and the `choose`
+`needs` field to the engine.
