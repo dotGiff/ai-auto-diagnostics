@@ -119,11 +119,13 @@ commands find both.
 | `logs/<date>_<HHMM>_leak_hunt.csv` | `autodiag leak-hunt` |
 | `logs/<date>_test_drive_<HHMM>.csv`, then `_2`, `_3` on a same-minute restart | `autodiag drive start` (the logger, `autodiag log --out`) |
 | `logs/<drive>_watch.txt` | `autodiag drive start`: the watcher's agent stream (ALERT, WATCH, CUE, RESUMED, ENDED) |
+| `logs/<drive>_watch.err` | `autodiag drive start`: the watcher's own notes and errors, kept off the agent stream |
 | `logs/<drive>.summary.txt` | `autodiag drive start`: the watcher's WATCHING, MOVING and 5-minute SUMMARY lines, only here |
 | `logs/<drive>_start.json` | `autodiag drive start` (why and when it started); `drive status` and `stop` add the drive clock |
 | `logs/<drive>_memo.mka` | `autodiag drive start --mic` (Matroska audio, readable if power is cut) |
 | `logs/<drive>_obd.out`, `logs/<drive>_mic.out` | `autodiag drive start`: the logger's and ffmpeg's own output |
-| `logs/.drive.json` | `autodiag drive`: what is running now, replaced by the next drive |
+| `logs/.drive.json` | `autodiag drive`: what is running now, replaced by the next drive (written whole, never half) |
+| `logs/.auto_drive.json`, `logs/auto_drive.log` | `autodiag drive auto run`: the key-on watcher's memory and its log |
 | `photos/<name>.jpg` | `autodiag photo` (no EXIF, GPS, XMP or comments) |
 | `scorecard.json` | `autodiag scorecard`, `previsit` and `inspection` (the one file they update in place) |
 | `reports/<date>_purchase-report.html` | `autodiag scorecard render` |
