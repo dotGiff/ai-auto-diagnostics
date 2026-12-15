@@ -293,3 +293,42 @@ def test_vehicle_where_it_means_nothing_is_refused(car, capsys, tmp_path):
     for argv in (("auto", "settings"), ("notes", "transcribe", "a.m4a", "--out", str(tmp_path / "n.csv"))):
         code, out = run(capsys, *argv, "--vehicle", "demo-car")
         assert (code, out["error"]) == (2, "bad_flag"), argv
+
+
+def test_the_transcript_is_never_taken_for_the_drive_log(car, tmp_path):
+    notes_csv = car / "logs" / "2099-01-01_test_drive_1000_memo_notes.csv"
+    notes_csv.write_text("wall,text,label,checks,polarity,kind\n10:02:00,AC works great,,,ok,remark\n")
+    assert dn.newest(car / "logs", "*test_drive*.csv").name == "2099-01-01_test_drive_1000.csv"
+
+
+def test_applied_is_false_when_there_is_no_scorecard(car, capsys, tmp_path):
+    (car / "scorecard.json").unlink()
+    notes_csv = tmp_path / "n.csv"
+    notes_csv.write_text("wall,text,label,checks,polarity,kind\n10:02:00,AC works great,,,ok,remark\n")
+    code, out = run(capsys, "notes", "analyze", "--notes", str(notes_csv), "--apply", "--vehicle", "demo-car")
+    assert code == 0 and out["details"]["applied"] is False
+
+
+def test_a_corrupt_scorecard_names_the_fix(car, capsys, tmp_path):
+    (car / "scorecard.json").write_text("{")
+    notes_csv = tmp_path / "n.csv"
+    notes_csv.write_text("wall,text,label,checks,polarity,kind\n10:02:00,AC works great,,,ok,remark\n")
+    code, out = run(capsys, "notes", "analyze", "--notes", str(notes_csv), "--vehicle", "demo-car")
+    assert (code, out["error"]) == (4, "bad_scorecard")
+
+
+def test_stop_flags_that_would_do_nothing(car, speech, capsys, monkeypatch):
+    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car))
+    code, out = run(capsys, "stop", "--no-notes", "--apply", "--vehicle", "demo-car")
+    assert (code, out["error"]) == (2, "bad_flag")
+    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car, memo=False))
+    code, out = run(capsys, "stop", "--apply", "--vehicle", "demo-car")
+    assert code == 0 and out["details"]["notes"] == {"status": "no_recording"} and speech == []
+
+
+def test_unexpected_failure_hint_keeps_the_log_and_start(car, capsys, monkeypatch):
+    monkeypatch.setattr(dn, "run", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("made-up")))
+    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car))
+    code, out = run(capsys, "stop", "--vehicle", "demo-car")
+    fix = out["details"]["notes"]["fix"]
+    assert "--log " + str(car / "logs" / "2099-01-01_test_drive_1000.csv") in fix and "--start 10:00:00" in fix

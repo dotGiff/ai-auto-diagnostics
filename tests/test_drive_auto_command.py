@@ -141,3 +141,13 @@ def test_drive_start_output_stays_off_the_watchers_stdout(car, monkeypatch):
     monkeypatch.setattr(auto.subprocess, "call", lambda argv, **k: seen.update(k) or 0)
     auto.DriveControl(car).stop("engine off")
     assert seen["stdout"] is sys.stderr
+
+
+def test_drive_start_gets_an_absolute_data_home(car, monkeypatch, tmp_path):
+    """The child runs in the car's folder: a relative AUTODIAG_HOME must not resolve there."""
+    monkeypatch.chdir(car.parent.parent.parent)
+    monkeypatch.setenv("AUTODIAG_HOME", car.parent.parent.name)
+    seen = {}
+    monkeypatch.setattr(auto.subprocess, "call", lambda argv, **k: seen.update(k) or 0)
+    auto.DriveControl(car).stop("engine off")
+    assert seen["env"]["AUTODIAG_HOME"] == str(car.parent.parent.resolve())

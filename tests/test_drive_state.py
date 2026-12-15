@@ -11,6 +11,7 @@ import pytest
 
 from autodiag.cli import main
 from autodiag.drive import auto, control
+from fake_adapter import FAKE_PORT
 
 TESTS = Path(__file__).resolve().parent
 
@@ -77,7 +78,8 @@ def test_start_sends_the_watchers_stderr_to_its_own_file(car, monkeypatch, capsy
 
 
 @pytest.mark.parametrize("body", ["{", "", "[1]", "null"])
-def test_a_corrupt_state_file_is_refused_not_read_as_no_drive(car, capsys, body):
+def test_a_corrupt_state_file_is_refused_not_read_as_no_drive(car, capsys, body, monkeypatch):
+    monkeypatch.setenv("AUTODIAG_PORT", FAKE_PORT)  # a port exists: start gets past its adapter check
     path = control.state_path(car)
     path.write_text(body)
     for action in ("start", "stop", "status"):

@@ -63,6 +63,15 @@ def state_path(vdir):
 
 
 # ---------------------------------------------------------------------------- process helpers
+def child_env():
+    """The environment for an autodiag child run in the car's folder: UTF-8, unbuffered, and an absolute data home
+    (a relative AUTODIAG_HOME would resolve inside the car's folder)."""
+    env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+    if os.environ.get("AUTODIAG_HOME"):
+        env["AUTODIAG_HOME"] = str(Path(os.environ["AUTODIAG_HOME"]).resolve())
+    return env
+
+
 def spawn(argv, out_path, cwd, err_path=None):
     """Start a background process that survives this one; stdout goes to out_path, stderr there too or to
     err_path."""
@@ -75,17 +84,7 @@ def spawn(argv, out_path, cwd, err_path=None):
             cwd=str(cwd),
             # -P in AUTODIAG/WATCHER: no .py in the car's folder is ever imported; an absolute data home, since
             # the children run in the car's folder
-            env=dict(
-                os.environ,
-                PYTHONUTF8="1",
-                PYTHONIOENCODING="utf-8",
-                PYTHONUNBUFFERED="1",
-                **(
-                    {"AUTODIAG_HOME": str(Path(os.environ["AUTODIAG_HOME"]).resolve())}
-                    if os.environ.get("AUTODIAG_HOME")
-                    else {}
-                ),
-            ),
+            env=child_env(),
             start_new_session=True,
             # a parent that ignores SIGINT (some background shells) would leave Python/ffmpeg ignoring it too
             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),

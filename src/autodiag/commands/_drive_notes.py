@@ -72,6 +72,12 @@ def _given(ns: argparse.Namespace, dest: str) -> bool:
 
 def check_flags(ns: argparse.Namespace) -> None:
     """A notes flag on an action or sub that doesn't take it is an error, never silently ignored."""
+    if ns.action == "stop" and ns.no_notes and (ns.apply or ns.model):
+        raise UsageError(
+            "bad_flag",
+            "--no-notes skips the voice notes, so --apply and --model do nothing.",
+            "Drop --no-notes, or drop --apply and --model.",
+        )
     where = ns.args[0] if ns.action == "notes" and ns.args else ns.action
     for dest, (flag, subs) in FLAGS.items():
         if _given(ns, dest) and where not in subs:
@@ -122,11 +128,15 @@ def run(ns: argparse.Namespace) -> Result:
                     path, results = notes.run(vdir, rest[0], ns.start_at, ns.log, model, align, ns.apply, written)
                 except UserError as err:
                     if written:  # transcribed, then analyze refused: the remarks are kept
-                        err.fix += f" The remarks were kept in {written[0]}: rerun `drive notes analyze --notes` on it."
+                        err.fix += (
+                            f" The remarks were kept in {written[0]}: rerun `drive notes analyze --notes` on it, "
+                            "with --log for the drive's CSV."
+                        )
                     raise
             else:
                 path, results = ns.notes, notes.analyze(vdir, ns.notes, ns.log, align, ns.apply, written)
-            details = {"notes": str(path), "applied": ns.apply, "remarks": _remarks(results)}
+            applied = any(Path(f).name == "scorecard.json" for f in written)  # analyze skips --apply with no scorecard
+            details = {"notes": str(path), "applied": applied, "remarks": _remarks(results)}
     return Result(data={"action": "notes", "details": {"sub": sub, **details}}, text=text_of(tee), files=written)
 
 
@@ -141,6 +151,9 @@ def after_stop(vdir: Path, details: dict, ns: argparse.Namespace, written: list[
     The drive is already stopped, so a failure here is reported in the result, not raised."""
     memo = details.get("memo")
     if not memo:
+        if ns.apply or ns.model:
+            print("  No recording kept, so --apply and --model were not used.")
+            return {"status": "no_recording"}
         return None
     if ns.no_notes:
         print(f"  Recording {memo}: skipped (--no-notes)")
@@ -160,7 +173,12 @@ def after_stop(vdir: Path, details: dict, ns: argparse.Namespace, written: list[
         return {"status": "failed", "error": err.error, "cause": err.cause, "fix": err.fix}
     except Exception as ex:  # noqa: BLE001  (the drive is stopped: report it, never lose the stop's result)
         cause = f"{type(ex).__name__}: {ex}"
-        fix = f"Retry with `autodiag drive notes run {memo} --vehicle {vdir.name}`; if it fails again, file an issue."
+        fix = (
+            f"Retry with `autodiag drive notes run {memo} --vehicle {vdir.name} --log {details['log']}"
+            + (f" --start {details['recording_started']}" if details.get("recording_started") else "")
+            + "`; if it fails again, file an issue."
+        )
         print(f"  Voice notes not made: {cause}\n  fix: {fix}")
         return {"status": "failed", "error": "internal", "cause": cause, "fix": fix}
-    return {"status": "done", "notes": str(path), "applied": ns.apply, "files": written[before:]}
+    applied = any(Path(f).name == "scorecard.json" for f in written[before:])
+    return {"status": "done", "notes": str(path), "applied": applied, "files": written[before:]}

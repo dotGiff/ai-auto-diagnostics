@@ -1211,6 +1211,7 @@ class DriveControl:
         return subprocess.call(
             argv + (["--port", self.port] if self.port and args[0] == "start" else []),
             cwd=str(self.vdir),
+            env=control.child_env(),
             stdout=sys.stderr,  # keep the watcher's own stdout for its result (`--json`)
         )
 

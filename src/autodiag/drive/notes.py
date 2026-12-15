@@ -778,7 +778,9 @@ def vehicle_folder(p):
 
 
 def newest(d, pattern):
-    files = sorted((x for x in d.glob(pattern) if not x.stem.endswith("_annotated")), key=lambda x: x.stat().st_mtime)
+    files = sorted(
+        (x for x in d.glob(pattern) if not x.stem.endswith(("_annotated", "_notes"))), key=lambda x: x.stat().st_mtime
+    )
     return files[-1] if files else None
 
 
@@ -857,7 +859,13 @@ def _old_notes(vdir):
     p = vdir / "scorecard.json"
     if not p.exists():
         return None
-    return ((json.loads(p.read_text(encoding="utf-8")).get("drive") or {}).get("notes")) or []
+    try:
+        sc = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as ex:
+        raise DataError(
+            "bad_scorecard", f"{p} can't be read ({ex}).", "Fix or restore scorecard.json, then retry."
+        ) from None
+    return ((sc.get("drive") or {}).get("notes")) or []
 
 
 def analyze(vdir, notes_path, log_path=None, align="auto", apply=False, written=None):
@@ -982,7 +990,7 @@ def analyze(vdir, notes_path, log_path=None, align="auto", apply=False, written=
         if old is None:
             print("No scorecard.json; skipped --apply.")
             return results
-        sc = json.loads(sc_path.read_text(encoding="utf-8"))
+        sc = S.load(vdir)  # read whole above (_old_notes), so it parses
         d = sc.setdefault("drive", {})
         d["notes"], d["notes_file"] = saved, str(Path(notes_path).name)
         d["notes_report"] = out.relative_to(vdir).as_posix()
@@ -1001,7 +1009,7 @@ def analyze(vdir, notes_path, log_path=None, align="auto", apply=False, written=
                     )
                     changed.append("trans_shifts → warn (data)")
                     c["set_by"], c["set_at"] = "drive_notes", dt.datetime.now().isoformat(timespec="seconds")
-        sc_path.write_text(json.dumps(sc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        S.save(vdir, sc)
         written.append(str(sc_path))
         todo = sum(1 for n in saved for cid in n.get("suggested") or {} if cid not in (n.get("decisions") or {}))
         print(
