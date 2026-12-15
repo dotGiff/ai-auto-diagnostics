@@ -16,6 +16,7 @@ import sys
 import time
 
 from autodiag import config, home
+from autodiag.contract import UserError
 
 _voice = None  # cached argv builder, or False when there's no speech engine
 
@@ -61,7 +62,11 @@ def say_cue(msg: str, wait: bool = False, stamp: str | None = None) -> bool:
     """Print `CUE HH:MM:SS msg` first, always, then speak it only when voice is on. stamp: the HH:MM:SS to print
     (default now)."""
     print(f"CUE {stamp or time.strftime('%H:%M:%S')} {msg}", flush=True)
-    if not voice_enabled():
+    try:
+        if not voice_enabled():
+            return False
+    except UserError as ex:  # a bad voice setting never stops a cue (the background watcher lives on them)
+        print(f"(not spoken: {ex.cause} {ex.fix})", file=sys.stderr, flush=True)
         return False
     try:
         return speak(msg, wait=True) if wait else speak(msg)

@@ -154,9 +154,11 @@ def test_unreadable_settings_file_is_a_note(temp_home, tmp_path, capsys):
 def test_prints_new_names_for_old_env_vars(old_checkout, monkeypatch, capsys):
     monkeypatch.setenv("CAR_DIAG_VOICE", "0")
     monkeypatch.setenv("CAR_DIAG_SYNC_KEY", "a-secret-value")
+    monkeypatch.setenv("CAR_DIAG_MIC", "plughw:2,0")
     code, out = run(capsys, old_checkout)
     assert code == 0
     assert {e["old"]: e["new"] for e in out["env_vars"]} == {
+        "CAR_DIAG_MIC": "AUTODIAG_DRIVE_MIC",
         "CAR_DIAG_VOICE": "AUTODIAG_VOICE",
         "CAR_DIAG_SYNC_KEY": None,
     }

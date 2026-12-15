@@ -6,6 +6,7 @@ Old `CAR_DIAG_*` env vars are not read. Keys this build does not know are ignore
 
 from __future__ import annotations
 
+import math
 import os
 import tomllib
 from collections.abc import Callable
@@ -36,6 +37,13 @@ def _parse_str(raw: str) -> str:
     return value
 
 
+def _parse_positive(raw: str) -> float:
+    value = float(raw.strip())
+    if not (value > 0 and math.isfinite(value)):
+        raise ValueError("expected a number above 0")
+    return value
+
+
 @dataclass(frozen=True)
 class Setting:
     key: str  # `section.name`, as in config.toml
@@ -61,8 +69,20 @@ SETTINGS: dict[str, Setting] = {
             _parse_str,
             "arguments for that agent; {plugin_dir} and {prompt} are filled in",
         ),
+        Setting("drive.mic", "AUTODIAG_DRIVE_MIC", str, None, _parse_str, "microphone `drive start --mic` records"),
+        Setting("drive.hours", "AUTODIAG_DRIVE_HOURS", float, 4.0, _parse_positive, "longest a drive log runs"),
+        Setting(
+            "drive.cue_minutes",
+            "AUTODIAG_DRIVE_CUE",
+            float,
+            None,
+            _parse_positive,
+            'say once "MIN minutes driven. Park when safe." (unset: never)',
+        ),
     )
 }
+
+EXAMPLES = {"defaults.vehicle": '"2014-honda-accord"', "drive.mic": '"0"', "drive.cue_minutes": "15"}
 
 
 def load_file(home: Path) -> dict[str, Any]:
@@ -98,10 +118,20 @@ def _from_file(data: dict[str, Any], setting: Setting, path: Path) -> Any:
     value = section.get(name)
     if value is None:
         return None
+    if setting.kind is float and isinstance(value, int) and not isinstance(value, bool):
+        value = float(value)
+    if setting.kind is str and isinstance(value, int) and not isinstance(value, bool):
+        value = str(value)  # `mic = 0`: a device index is a natural int
     if not isinstance(value, setting.kind):
         raise DataError(
             "bad_config",
             f"In {path}, [{section_name}] {name} should be a {setting.kind.__name__}, not {value!r}.",
+            f"Fix `{name}` under [{section_name}] in {path}.",
+        )
+    if setting.kind is float and not (value > 0 and math.isfinite(value)):
+        raise DataError(
+            "bad_config",
+            f"In {path}, [{section_name}] {name} should be above 0, not {value!r}.",
             f"Fix `{name}` under [{section_name}] in {path}.",
         )
     return value
@@ -146,7 +176,7 @@ def template(values: dict[str, Any] | None = None) -> str:
         if section_name != section:
             lines += ["", f"[{section_name}]"]
             section = section_name
-        example = {"defaults.vehicle": '"2014-honda-accord"'}.get(setting.key) or _toml_value(setting.default)
+        example = EXAMPLES.get(setting.key) or _toml_value(setting.default)
         if setting.key in values:
             lines.append(f"{name} = {_toml_value(values[setting.key])}   # {setting.help}; env {setting.env}")
         else:
@@ -157,4 +187,6 @@ def template(values: dict[str, Any] | None = None) -> str:
 def _toml_value(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return f"{value:g}"
     return f'"{value}"'

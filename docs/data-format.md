@@ -117,6 +117,13 @@ commands find both.
 | `logs/<date>_<test>.csv`, then `logs/<date>_<HHMM>_<test>.csv` if taken | `autodiag log` (`--out` writes exactly the path given) |
 | `logs/<log stem>_capture_<HHMMSS>_<trigger>.json` | `autodiag log`, when a trigger fires during the log |
 | `logs/<date>_<HHMM>_leak_hunt.csv` | `autodiag leak-hunt` |
+| `logs/<date>_test_drive_<HHMM>.csv`, then `_2`, `_3` on a same-minute restart | `autodiag drive start` (the logger, `autodiag log --out`) |
+| `logs/<drive>_watch.txt` | `autodiag drive start`: the watcher's agent stream (ALERT, WATCH, CUE, RESUMED, ENDED) |
+| `logs/<drive>.summary.txt` | `autodiag drive start`: the watcher's WATCHING, MOVING and 5-minute SUMMARY lines, only here |
+| `logs/<drive>_start.json` | `autodiag drive start` (why and when it started); `drive status` and `stop` add the drive clock |
+| `logs/<drive>_memo.mka` | `autodiag drive start --mic` (Matroska audio, readable if power is cut) |
+| `logs/<drive>_obd.out`, `logs/<drive>_mic.out` | `autodiag drive start`: the logger's and ffmpeg's own output |
+| `logs/.drive.json` | `autodiag drive`: what is running now, replaced by the next drive |
 | `photos/<name>.jpg` | `autodiag photo` (no EXIF, GPS, XMP or comments) |
 | `scorecard.json` | `autodiag scorecard`, `previsit` and `inspection` (the one file they update in place) |
 | `reports/<date>_purchase-report.html` | `autodiag scorecard render` |
@@ -248,7 +255,16 @@ port = "auto"                  # serial port, or auto to search; env AUTODIAG_PO
 [agent]
 command = "claude"             # the agent `autodiag go` offers to open at the end; env AUTODIAG_AGENT
 args = "--plugin-dir {plugin_dir} {prompt}"  # its arguments; env AUTODIAG_AGENT_ARGS
+
+[drive]
+mic = "0"                      # the device `drive start --mic` records when given none; env AUTODIAG_DRIVE_MIC
+hours = 4                      # the longest a drive log runs; env AUTODIAG_DRIVE_HOURS
+cue_minutes = 15               # say once "15 minutes driven. Park when safe."; unset: never; env AUTODIAG_DRIVE_CUE
 ```
+
+`[drive] mic` is a macOS AVFoundation audio index (default `0`) or a Linux ALSA device (default `default`; a USB mic
+on a Pi is usually `plughw:<card>,0`). `autodiag drive mics` lists them. `hours` and `cue_minutes` are numbers above
+0; the flags `--hours` and `--drive-cue` win over them.
 
 `autodiag go` fills `{plugin_dir}` (the folder that holds `skills/`) and `{prompt}` (the saved prompt's text) into
 `args` and starts the agent in the data home. For another agent, set both, for example `command = "my-agent"` and
@@ -275,6 +291,20 @@ it is missing. It only reads the old checkout.
   from the data home or a folder could not be read. Run it again after fixing the cause; it copies only what is missing.
 - For each `CAR_DIAG_*` env var that is set it prints the `AUTODIAG_*` name to use instead, or that there is none.
   It never prints their values.
+
+The old env vars, one for one:
+
+| Old env var | New setting | Its env var |
+| --- | --- | --- |
+| `CAR_DIAG_VOICE` | `[voice] enabled` | `AUTODIAG_VOICE` |
+| `CAR_DIAG_VEHICLES` | the data home | `AUTODIAG_HOME` |
+| `CAR_DIAG_MIC` | `[drive] mic` | `AUTODIAG_DRIVE_MIC` |
+| `OBD_PORT` | `[adapter] port` | `AUTODIAG_PORT` |
+| `CAR_DIAG_CONFIG` | none: settings live in `config.toml` in the data home | |
+
+The old drive flags `--hours` and `--drive-cue` also have settings now: `[drive] hours` and `[drive] cue_minutes`.
+The Pi's own env vars (`CAR_DIAG_RC_NAME`, `CAR_DIAG_UPDATE`, `CAR_DIAG_NO_PULL`) belong to the Pi service and are
+not settings yet.
 
 ## Personal data
 
