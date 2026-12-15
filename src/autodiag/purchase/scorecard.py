@@ -408,6 +408,9 @@ SCAN_CHECKS = (
 )
 
 
+PERM_UNSUPPORTED = "Not supported on this car: no Mode 0A (cars before about 2010 don't have permanent codes)"
+
+
 def keep_unread(C, scan, sections):
     """Mark each check fed by a section the scan couldn't read: its result is kept as it was, with a note (never
     downgraded to pending/na because the data is missing). -> {check id: note}."""
@@ -610,6 +613,8 @@ def apply_scan(sc, scan, banks):
         keep_unread_codes(C["permanent_codes"], scan, "permanent codes")
     elif "permanent" in (scan.get("dtcs_undecoded") or []):
         setc(C["permanent_codes"], "pending", None, "The permanent-code reply couldn't be decoded: codes unknown")
+    elif "permanent" in (scan.get("dtcs_unsupported") or []):  # no Mode 0A: unknown, never "none" (ticket 21)
+        setc(C["permanent_codes"], "na", "not supported", PERM_UNSUPPORTED)
     else:
         setc(C["permanent_codes"], "pass", "none", "No permanent codes")
     # calibration

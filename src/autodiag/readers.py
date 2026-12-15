@@ -20,7 +20,7 @@ import csv
 import re
 from pathlib import Path
 
-from autodiag.scan_data import NOT_READ_MARK, load_scan, unreadable
+from autodiag.scan_data import NOT_READ_MARK, load_scan, unreadable, unsupported
 
 KM_TO_MI = 0.621371
 
@@ -34,6 +34,7 @@ def parse_scan(path):
         "vin": None,
         "dtcs": {"stored": [], "pending": [], "permanent": []},
         "dtcs_undecoded": [],
+        "dtcs_unsupported": [],  # code reads no ECU supports (Mode 0A on cars before about 2010): unknown, not none
         "mil": None,
         "monitors": {},
         "distance_km": None,
@@ -65,6 +66,8 @@ def parse_scan(path):
             if "couldn't decode" in s or NOT_READ_MARK in s:  # codes unknown, never "none": a reply that
                 # wouldn't decode, or a scan that stopped before this read (autodiag scan, ticket 4d)
                 out["dtcs_undecoded"].append(key)
+            elif key == "permanent" and "not supported" in s:
+                out["dtcs_unsupported"].append(key)
         elif s.startswith("MIL"):
             mm = re.search(r":\s*(ON|OFF)", s, re.I)
             if mm:
@@ -124,6 +127,7 @@ def read_scan(path):
         "vin": rec.get("vin"),
         "dtcs": {k: list(codes.get(k) or []) for k in ("stored", "pending", "permanent")},
         "dtcs_undecoded": [k for k in ("stored", "pending", "permanent") if k in unreadable(rec)],
+        "dtcs_unsupported": sorted(unsupported(rec)),
         "mil": rec.get("mil"),
         "monitors": {k: v for k, v in (rec.get("readiness") or {}).items() if v != "not_supported"},  # as the .md
         "distance_km": since.get("distance_km"),

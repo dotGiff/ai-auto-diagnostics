@@ -432,6 +432,16 @@ def unreadable(rec):
     return {DTC_MODES[m] for m in (rec or {}).get("dtc_undecoded") or [] if m in DTC_MODES}
 
 
+def unsupported(rec):
+    """{"permanent"} when no ECU answered this scan's Mode 0A read (cars before about 2010 don't have it): the
+    permanent codes are not supported, which is unknown, never "no codes". Empty when the scan kept no 0A reply."""
+    rec = rec or {}
+    raw = (rec.get("raw_dtc") or {}).get("0A")
+    if raw is None or "0A" in (rec.get("dtc_undecoded") or []):
+        return set()
+    return set() if decode_dtcs(raw) else {"permanent"}
+
+
 def unreadable_text(kinds):
     """'stored and pending codes unreadable' style phrase, or '' when kinds is empty."""
     ks = [k for k in ("stored", "pending", "permanent") if k in kinds]
