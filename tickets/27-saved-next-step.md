@@ -2,7 +2,7 @@
 id: 27
 title: Save the planned next step per car, and offer it first next time
 release: 0.1
-status: todo (2026-12-14), design settled by architect 2026-12-14
+status: todo (2026-12-14), design settled by architect (D16, D17) 2026-12-14
 depends_on: 19, 20
 ---
 ## Why
@@ -44,11 +44,27 @@ the fix. Harness agnostic: no agent-specific code.
 - `next show`: the saved plan with its age; a plan that fails the checks is shown marked refused, with why.
 - `next drop`: deletes the saved plan.
 
-### Safety
-- **Allow-list: `READ_ONLY` only, no `DATA_HOME_WRITES`.** A plan is "the next test"; data-home writes in runbooks
-  rely on a confirm or a car step a saved plan doesn't have. So `--odometer` and `--apply` are refused too.
-- `check_argv` runs at set, at load, and again with placeholders filled, the same as runbook steps. A hand-edited
-  file with `clear`, `raw` or any write is refused.
+### Safety (architect D17, 2026-12-14, supersedes D16's read-only rule)
+Scott, 2026-12-14: a plan doesn't have to be read-only; anything beyond read-only needs the user's confirmation.
+- **Three classes in a shared allow-list table**, each entry with a plain-words reason:
+  - `READ_ONLY`: runs without asking.
+  - `DATA_HOME_WRITES`: asks y/N.
+  - `CAR_WRITES`: asks for a typed "yes", default no. In 0.1 only `clear`. Active tests join here after 0.1, one
+    entry each.
+  - Anything else is refused at set and at load. `raw` and `module` stay refused (they send bytes no confirm line
+    can describe).
+- **The confirm is the approval.** A saved step may never contain `--yes` or `--apply` (refused at set and load).
+  `go` adds them only after the person confirms at the terminal. An agent can save a step but never confirm it.
+  Each command's own guards still run (clear: fresh scan, RPM 0, 9 to 13 V).
+- **What the confirm shows:** the exact command and the allow-list's reason, never the step's free `text` (an agent
+  writes that and could undersell the step). Declined: the step is "skipped: not confirmed" and the plan stays.
+- **`--odometer` is refused** in saved plans (a reading saved days earlier is wrong when it runs).
+- `check_argv` runs at set, at load, and again with placeholders filled, the same as runbook steps.
+- **`--from` JSON** goes through the same parser and checks as `--step`, plus: unknown keys refused, `version` must
+  be 1, at most 20 steps, no field can mark a step confirmed.
+- `next show`, the car file's Next line and "Run it now?" list which steps will ask.
+- Runbooks from tickets 19 and 20 keep their own rule (architect; Scott can ask for confirms there later, the table
+  is shared).
 - Free text (reason, needs, step text) is refused if `runbooks.has_full_vin` hits, the same as answers. No VIN or
   personal data in the file; the personal-data check covers any fixtures added.
 
@@ -91,9 +107,14 @@ plan after a finished repair or when nothing was decided.
 - `reports/car-file.md` shows the "Next" line.
 - Each skill that ends with a decided next test says to call `autodiag next set`; the hand-off prompt shows the plan.
 - Tests, besides the above:
-  - a hand-edited plan with `clear` in it is refused on load and falls through to the menu
+  - a hand-edited plan with a command outside the three classes is refused on load and falls through to the menu
   - a placeholder other than `{vehicle}` or `{newest_scan}` is refused at set
-  - `--odometer` and `--apply` are refused at set
+  - `--yes` or `--apply` in a saved step is refused at set and at load
+  - `--odometer` is refused; `raw` and `module` are refused
+  - `clear` saved, then declined at the confirm: plan kept, nothing sent to the car
+  - a data-home write asks y/N; `clear` needs a typed "yes"
+  - the confirm text comes from the allow-list reason, not the step text
+  - `--from` with an unknown key, a wrong version or over 20 steps is refused
   - a full VIN in reason, needs or step text is refused
   - a plan over 30 days old flips the default to [y/N]
   - a partial run keeps the whole plan
