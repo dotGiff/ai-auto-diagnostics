@@ -1,7 +1,7 @@
 id: 15
 title: Remove the owner's car year, make and model from tracked files
 release: 0.1 (before public)
-status: todo
+status: done (2026-12-14, merged locally after qa and a fix round; history rewrite is the owner's call)
 depends_on: none
 
 ## Scope
