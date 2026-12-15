@@ -1,7 +1,7 @@
 id: 12
 title: Release workflow
 release: 0.1
-status: built; Test PyPI upload waits on owner setup
+status: done (0.1.0 published to PyPI 2026-12-15; Test PyPI dry run skipped, owner)
 depends_on: 2
 
 ## Scope
