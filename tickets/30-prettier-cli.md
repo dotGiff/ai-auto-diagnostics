@@ -27,3 +27,21 @@ The owner (2026-12-15): the CLI is "ugly and not fun to use". Make it look and f
 - Every command's text output uses it, with the plain fallback tested.
 - `--json` is byte-identical to before (golden tests).
 - The owner tries it on a real car and likes it.
+
+## Library comparison (research, 2026-12-15)
+| Library | Gives us | Size / deps | Piped, NO_COLOR | Licence | Maintained |
+|---|---|---|---|---|---|
+| Rich 15.0 | colour, tables, panels, progress, live status, styled typed prompts | ~1.6 MB wheels, 3 deps (markdown-it-py, mdurl, pygments) | colour off when piped or NO_COLOR | MIT | active |
+| rich-argparse 1.8 | coloured `--help`, drop-in for argparse | 25 KB, needs Rich | as Rich | MIT | active |
+| Textual 8.2 | full-screen apps | heaviest; no piped form | n/a | MIT | active |
+| prompt_toolkit 3.0 / questionary 2.1 | arrow-key menus, completion | ~1 MB with wcwidth | prompts only | BSD-3 / MIT | slow |
+
+Recommendation: Rich plus rich-argparse. Keep `go`'s typed answers and typed "yes" (Rich `Prompt`); no arrow-key menus.
+
+Notes for the build:
+- `--plain`, non-TTY and NO_COLOR keep today's plain `render_text` path, not Rich with colour off (Rich still draws boxes when piped).
+- Commands hand over structured rows or an optional renderable that `cli.py` uses only on a terminal; `--json` reads only `Result.data` and is untouched.
+- `docs_gen` keeps the plain help formatter.
+- Measure Rich's import time on the Pi; import it lazily on the terminal path if slow.
+- Biggest gains: scan (spinner, codes table), log (live panel), triage, scorecard status and grade, errors (cause red, fix green), go runbook steps, next, help.
+- Build after tickets 31 to 33 merge: it touches every command's output.
