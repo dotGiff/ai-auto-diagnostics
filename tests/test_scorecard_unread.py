@@ -29,7 +29,7 @@ NONE_CLAIMS = ("none found", "None found", "No stored or pending codes", "codes:
 
 def card(**listing):
     return {
-        "vehicle": {"year": 2014, "make": "Ford", "model": "Fusion"},
+        "vehicle": {"year": 2014, "make": "Ford", "model": "Kestrel"},
         "listing": {"asking_price": 5000, **listing},
         "checks": [scorecard.new_check(r) for r in scorecard.STANDARD_CHECKS],
     }
@@ -256,7 +256,7 @@ class NotJudged(unittest.TestCase):
     """Slice 5's clear-check verdict not_judged (old counters, but codes or monitors unread) is unknown, never clean."""
 
     def scan(self):
-        rec = load_scan(Path(__file__).parent / "fixtures" / "fusion" / "scans" / "scan_2026-12-01_1714.json")
+        rec = load_scan(Path(__file__).parent / "fixtures" / "kestrel" / "scans" / "scan_2026-12-01_1714.json")
         rec.update(
             file=STEM,
             dtc_undecoded=["03", "07"],

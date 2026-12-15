@@ -1,7 +1,7 @@
 """tools/misfire.py: per-cylinder misfire verdicts, swap plans and the after-swap verdict.
 
-Fixtures in tests/fixtures/misfire/ are SYNTHETIC counts on the Fusion's real scan shape (see make_fixtures.py
-there): no logged car has had misfire counts yet. The clean case reads the real Fusion scan in examples/.
+Fixtures in tests/fixtures/misfire/ are SYNTHETIC counts on the Kestrel's real scan shape (see make_fixtures.py
+there): no logged car has had misfire counts yet. The clean case reads the real Kestrel scan in examples/.
 """
 
 import contextlib
@@ -19,7 +19,7 @@ from autodiag.scan_data import load_scan
 ROOT = Path(__file__).resolve().parent.parent
 
 FIX = ROOT / "tests" / "fixtures" / "misfire"
-FUSION = ROOT / "tests" / "fixtures" / "fusion"
+KESTREL = ROOT / "tests" / "fixtures" / "kestrel"
 BEFORE = "scan_2026-12-05_0900.json"
 
 
@@ -35,15 +35,15 @@ def run(*argv):
 
 
 class Check(unittest.TestCase):
-    def test_fusion_clean_is_ruled_out(self):
-        r = misfire.analyse(load_scan(FUSION / "scans" / "scan_2026-12-01_1714.json"))
+    def test_kestrel_clean_is_ruled_out(self):
+        r = misfire.analyse(load_scan(KESTREL / "scans" / "scan_2026-12-01_1714.json"))
         self.assertEqual(r["verdict"], "none")
         self.assertTrue(r["misfires_ruled_out"])
         self.assertEqual(len(r["cylinders"]), 6)
         self.assertEqual(r["worst_cylinders"], [])
 
-    def test_fusion_markdown_scan_reads_the_same(self):
-        r = misfire.analyse(misfire.load_scan(FUSION / "scans" / "scan_2026-11-28_1127.md"))
+    def test_kestrel_markdown_scan_reads_the_same(self):
+        r = misfire.analyse(misfire.load_scan(KESTREL / "scans" / "scan_2026-11-28_1127.md"))
         self.assertEqual(r["verdict"], "none")
         self.assertEqual(len(r["cylinders"]), 6)
 
@@ -65,19 +65,19 @@ class Check(unittest.TestCase):
         self.assertFalse(r["misfires_ruled_out"])
 
     def test_code_without_counts(self):
-        rec = load_scan(FUSION / "scans" / "scan_2026-12-01_1714.json")
+        rec = load_scan(KESTREL / "scans" / "scan_2026-12-01_1714.json")
         rec["codes"]["pending"] = ["P0304"]
         r = misfire.analyse(rec)
         self.assertEqual((r["verdict"], r["worst_cylinders"], r["misfires_ruled_out"]), ("code_only", [4], False))
 
     def test_permanent_only_is_not_ruled_out(self):
-        rec = load_scan(FUSION / "scans" / "scan_2026-12-01_1714.json")
+        rec = load_scan(KESTREL / "scans" / "scan_2026-12-01_1714.json")
         rec["codes"]["permanent"] = ["P0300"]
         r = misfire.analyse(rec)
         self.assertEqual((r["verdict"], r["misfires_ruled_out"]), ("clearing", False))
 
     def test_no_per_cylinder_data(self):
-        rec = load_scan(FUSION / "scans" / "scan_2026-12-01_1714.json")
+        rec = load_scan(KESTREL / "scans" / "scan_2026-12-01_1714.json")
         rec["mode06"] = [r for r in rec["mode06"] if not 0xA1 <= (r["mid"] or 0) <= 0xAD]
         r = misfire.analyse(rec)
         self.assertEqual((r["verdict"], r["misfires_ruled_out"], r["confidence"]), ("no_data", True, "low"))
@@ -88,7 +88,7 @@ class Check(unittest.TestCase):
 
     def test_monitor_missing_or_not_supported_is_not_ruled_out(self):
         for state in (None, "not_supported"):
-            rec = load_scan(FUSION / "scans" / "scan_2026-12-01_1714.json")
+            rec = load_scan(KESTREL / "scans" / "scan_2026-12-01_1714.json")
             if state is None:
                 del rec["readiness"]["MISFIRE_MONITORING"]
             else:
@@ -104,8 +104,8 @@ class Check(unittest.TestCase):
         self.assertEqual((r["verdict"], r["misfires_ruled_out"]), ("recently_cleared", False))
         self.assertIn("cleared recently", r["ruled_out_basis"])
 
-    def test_fusion_scan_just_cleared(self):
-        rec = load_scan(FUSION / "scans" / "scan_2026-12-01_1714.json")
+    def test_kestrel_scan_just_cleared(self):
+        rec = load_scan(KESTREL / "scans" / "scan_2026-12-01_1714.json")
         rec["codes"] = {"stored": [], "pending": [], "permanent": []}
         rec["since_clear"] = {"distance_km": 0.0, "warmups": 0, "minutes": 1.0}
         r = misfire.analyse(rec)
@@ -114,7 +114,7 @@ class Check(unittest.TestCase):
     def test_uses_clear_check_thresholds(self):
         from autodiag.analysis import clear_check
 
-        rec = load_scan(FUSION / "scans" / "scan_2026-12-01_1714.json")
+        rec = load_scan(KESTREL / "scans" / "scan_2026-12-01_1714.json")
         rec["since_clear"] = {
             "distance_km": (clear_check.FAIL_MI + 50) / clear_check.MI_PER_KM,
             "warmups": clear_check.FAIL_WARMUPS + 5,
@@ -125,14 +125,14 @@ class Check(unittest.TestCase):
         self.assertEqual(misfire.analyse(rec)["verdict"], "recently_cleared")
 
     def test_cylinder_rows_without_count_tids_are_no_data(self):
-        rec = load_scan(FUSION / "scans" / "scan_2026-12-01_1714.json")
+        rec = load_scan(KESTREL / "scans" / "scan_2026-12-01_1714.json")
         rec["mode06"] = [x for x in rec["mode06"] if not (x.get("cylinder") and x["tid"] in (0x0B, 0x0C))]
         self.assertTrue(any(x.get("cylinder") for x in rec["mode06"]))
         r = misfire.analyse(rec)
         self.assertEqual((r["verdict"], r["confidence"]), ("no_data", "low"))
 
     def test_monitor_incomplete_has_its_own_verdict(self):
-        rec = load_scan(FUSION / "scans" / "scan_2026-12-01_1714.json")
+        rec = load_scan(KESTREL / "scans" / "scan_2026-12-01_1714.json")
         rec["readiness"]["MISFIRE_MONITORING"] = "incomplete"
         r = misfire.analyse(rec)
         self.assertEqual((r["verdict"], r["misfires_ruled_out"]), ("monitor_incomplete", False))
@@ -156,7 +156,7 @@ class Check(unittest.TestCase):
 
 class Layout(unittest.TestCase):
     def test_profile_banks(self):
-        self.assertEqual(misfire.profile_banks(FUSION), [[1, 2, 3], [4, 5, 6]])
+        self.assertEqual(misfire.profile_banks(KESTREL), [[1, 2, 3], [4, 5, 6]])
 
     def test_banks_flag(self):
         self.assertEqual(misfire.parse_banks("1,3,5/2,4,6"), [[1, 3, 5], [2, 4, 6]])
@@ -249,7 +249,7 @@ class Swap(unittest.TestCase):
         plan = misfire.make_plan(d, d / "scans" / BEFORE)
         self.assertEqual(
             misfire.swap_verdict(
-                plan, load_scan(FUSION / "scans" / "scan_2026-12-01_1714.json") | {"file": "scan_2026-12-06_0000"}
+                plan, load_scan(KESTREL / "scans" / "scan_2026-12-01_1714.json") | {"file": "scan_2026-12-06_0000"}
             )["verdict"],
             "gone",
         )
@@ -294,9 +294,9 @@ class Swap(unittest.TestCase):
         self.assertIn(f"./diag {d.resolve().as_posix()} misfire verdict", last)
         from autodiag import home  # the vehicle's name under the data home's cars folder (was examples/<car>)
 
-        car = home.vehicles_dir(home.home_dir()) / "2012-ford-fusion"
+        car = home.vehicles_dir(home.home_dir()) / "2012-ford-kestrel"
         car.mkdir(parents=True)
-        self.assertEqual(misfire.vehicle_arg(car), "2012-ford-fusion")
+        self.assertEqual(misfire.vehicle_arg(car), "2012-ford-kestrel")
 
     def test_coil_type_unknown_does_not_claim_cop(self):
         d = self.copy("one_cylinder")

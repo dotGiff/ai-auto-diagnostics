@@ -1,6 +1,6 @@
 """cat_check: catalyst verdict per bank, O2 switching, and the misfire / lean gate, offline.
 
-Real data: examples/2012-ford-fusion (scans with Mode 06 0x21/0x22, test B log with the known vacuum leak,
+Real data: examples/2012-ford-kestrel (scans with Mode 06 0x21/0x22, test B log with the known vacuum leak,
 cruise and test-drive logs with wideband upstream and narrowband downstream O2).
 Synthetic data: lean_check's test B fixtures (normal, rich), misfire's scan fixtures, and small cruise CSVs
 written by this file (narrowband upstream and downstream, made up to hit each O2 verdict).
@@ -21,17 +21,17 @@ from autodiag.analysis import parts
 
 ROOT = Path(__file__).resolve().parent.parent
 
-FUSION = ROOT / "tests" / "fixtures" / "fusion"
+KESTREL = ROOT / "tests" / "fixtures" / "kestrel"
 LEAN_FIX = ROOT / "tests" / "fixtures" / "lean_check"
 MIS_FIX = ROOT / "tests" / "fixtures" / "misfire"
 
 
-def fusion_copy(tmp, name="2012-ford-fusion", test_b="normal.csv", test_b_name="2026-11-01_0900_warm_idle_2500.csv"):
-    """The Fusion in a temp vehicle dir with its test B log swapped for a lean_check fixture, under a dated name
-    (before both Fusion scans, so both catalyst fails count). Returns (dir, test B path). The .md scan twins
+def kestrel_copy(tmp, name="2012-ford-kestrel", test_b="normal.csv", test_b_name="2026-11-01_0900_warm_idle_2500.csv"):
+    """The Kestrel in a temp vehicle dir with its test B log swapped for a lean_check fixture, under a dated name
+    (before both Kestrel scans, so both catalyst fails count). Returns (dir, test B path). The .md scan twins
     are dropped so tests can edit the JSONs."""
     d = Path(tmp) / name
-    shutil.copytree(FUSION, d)
+    shutil.copytree(KESTREL, d)
     for f in (d / "logs").glob("*2500*.csv"):
         f.unlink()
     for f in (d / "scans").glob("scan_*.md"):
@@ -40,7 +40,7 @@ def fusion_copy(tmp, name="2012-ford-fusion", test_b="normal.csv", test_b_name="
     shutil.copy(LEAN_FIX / test_b, tb)
     # A key-on scan from before test B, bank 2 at another value: the 11-28 and 12-01 fails are then provably new
     # runs (a first fail with nothing earlier to compare is only the baseline).
-    rec = json.loads((FUSION / "scans" / "scan_2026-11-28_1127.json").read_text(encoding="utf-8"))
+    rec = json.loads((KESTREL / "scans" / "scan_2026-11-28_1127.json").read_text(encoding="utf-8"))
     rec.update(file="scan_2026-10-20_0900", taken_at="2026-10-20T09:00")
     for x in rec["mode06"]:
         if x.get("mid") == 0x22:
@@ -60,12 +60,12 @@ def bank(r, b, key="banks"):
     return next(x for x in r[key] if x["bank"] == b)
 
 
-class FusionAcceptance(unittest.TestCase):
+class KestrelAcceptance(unittest.TestCase):
     """Issue #7: bank 2 failing, converter blocked by the known vacuum leak."""
 
     @classmethod
     def setUpClass(cls):
-        cls.r = cc.analyse(FUSION)
+        cls.r = cc.analyse(KESTREL)
 
     def test_bank2_failing_bank1_ok(self):
         self.assertEqual(bank(self.r, 2)["verdict"], "failing")
@@ -134,7 +134,7 @@ class FusionAcceptance(unittest.TestCase):
             self.assertIn(s, txt)
 
     def test_cruise_log_2026_11_28_agrees(self):
-        o2 = cc.o2_switching(FUSION / "logs" / "2026-11-28_cruise.csv")
+        o2 = cc.o2_switching(KESTREL / "logs" / "2026-11-28_cruise.csv")
         self.assertEqual(bank(o2, 2)["verdict"], "not_storing")
         self.assertEqual(bank(o2, 1)["verdict"], "ok")
         # passenger marks: steady from 12:04:29 to 12:12:19 (7.8 min)
@@ -149,7 +149,7 @@ class GateClear(unittest.TestCase):
         shutil.rmtree(self.tmp)
 
     def test_normal_test_b_clears_gate_and_names_location(self):
-        d, tb = fusion_copy(self.tmp)
+        d, tb = kestrel_copy(self.tmp)
         r = cc.analyse(d)  # the newest *2500* log: the dated normal copy
         self.assertEqual(r["gate"]["test_b"], str(tb))
         self.assertEqual(r["gate"]["since"], "2026-11-01T09:00")
@@ -167,7 +167,7 @@ class GateClear(unittest.TestCase):
         self.assertIn("Where: The front catalytic converters are built into the exhaust manifolds.", txt)
 
     def test_rich_blocks_and_routes_to_check_engine(self):
-        r = cc.analyse(FUSION, test_b=LEAN_FIX / "rich.csv")
+        r = cc.analyse(KESTREL, test_b=LEAN_FIX / "rich.csv")
         self.assertFalse(r["gate"]["clear"])
         self.assertEqual(r["gate"]["fix_first"], "/check-engine")
         self.assertFalse(r["converter"]["recommend"])
@@ -195,7 +195,7 @@ class GateLambdaLean(unittest.TestCase):
 
     def test_bank2_lean_on_lambda_blocks_converter(self):
         tb = self.edited(lambda row: row.update(b2s1_lambda=1.09))
-        d, _ = fusion_copy(self.tmp / "car", test_b=tb)  # dated: only lean can block
+        d, _ = kestrel_copy(self.tmp / "car", test_b=tb)  # dated: only lean can block
         r = cc.analyse(d)
         self.assertFalse(r["gate"]["clear"])
         self.assertEqual(r["gate"]["fix_first"], "/lean-vacuum")
@@ -206,7 +206,7 @@ class GateLambdaLean(unittest.TestCase):
     def test_commanded_enrichment_blind_lambda_blocks_converter_and_parts(self):
         # review r2: every λ row filtered (commanded λ 0.95) must not read as a clean normal
         tb = self.edited_extra(lambda row: row.update(fuel_sys=2, cmd_lambda=0.95, b2s1_lambda=1.09))
-        d, tbd = fusion_copy(self.tmp / "car", test_b=tb)
+        d, tbd = kestrel_copy(self.tmp / "car", test_b=tb)
         r = cc.analyse(d)
         self.assertFalse(r["gate"]["clear"])
         self.assertEqual(r["gate"]["fix_first"], "/lean-vacuum")
@@ -214,7 +214,7 @@ class GateLambdaLean(unittest.TestCase):
 
     def test_open_loop_inconclusive_blocks_converter_and_parts(self):
         tb = self.edited_extra(lambda row: row.update(fuel_sys=4))
-        d, tbd = fusion_copy(self.tmp / "car", test_b=tb)
+        d, tbd = kestrel_copy(self.tmp / "car", test_b=tb)
         r = cc.analyse(d)
         self.assertEqual(r["gate"]["lean"]["pattern"], "inconclusive")
         self.assertFalse(r["gate"]["clear"])
@@ -239,7 +239,7 @@ class GateLambdaLean(unittest.TestCase):
 
     def test_bank2_dead_wideband_whole_hold_blocks_converter(self):
         tb = self.edited(lambda row: row.update(b2s1_lambda=0.0) if 120 <= float(row["t_s"]) < 180 else None)
-        d, _ = fusion_copy(self.tmp / "car", test_b=tb)  # dated: only lean can block
+        d, _ = kestrel_copy(self.tmp / "car", test_b=tb)  # dated: only lean can block
         r = cc.analyse(d)  # used to crash in lean_check (#41)
         self.assertFalse(r["gate"]["clear"])
         self.assertFalse(r["converter"]["recommend"])
@@ -262,7 +262,7 @@ class GateExtraBlocks(unittest.TestCase):
         return r, g
 
     def test_undated_test_b_blocks(self):
-        d, _ = fusion_copy(self.tmp)
+        d, _ = kestrel_copy(self.tmp)
         r, g = self.both(d, LEAN_FIX / "normal.csv")  # no date in the name
         self.assertEqual(r["gate"]["lean"]["pattern"], "normal")
         self.assertFalse(r["gate"]["clear"])
@@ -277,7 +277,7 @@ class GateExtraBlocks(unittest.TestCase):
         self.assertIn("dated log name", r["next"])
 
     def test_lean_codes_on_newest_scan_block_despite_normal_test_b(self):
-        d, _ = fusion_copy(self.tmp)
+        d, _ = kestrel_copy(self.tmp)
         edit_newest_scan(d, lambda rec: rec["codes"]["stored"].extend(["P0171", "P0174"]))
         r, g = self.both(d)
         self.assertEqual(r["gate"]["lean"]["pattern"], "normal")
@@ -288,7 +288,7 @@ class GateExtraBlocks(unittest.TestCase):
         self.assertFalse(g["open"])
 
     def test_rich_code_routes_to_check_engine(self):
-        d, _ = fusion_copy(self.tmp)
+        d, _ = kestrel_copy(self.tmp)
         edit_newest_scan(d, lambda rec: rec["codes"]["pending"].append("P0172"))
         r, g = self.both(d)
         self.assertEqual(r["gate"]["fix_first"], "/check-engine")
@@ -298,7 +298,7 @@ class GateExtraBlocks(unittest.TestCase):
 
     def test_split_tids_any_failing_fails_the_bank(self):
         """MID 0x22 with two TIDs: 0x81 passes, 0x82 fails -> bank 2 fails, readout shows TID 0x82."""
-        d, _ = fusion_copy(self.tmp)
+        d, _ = kestrel_copy(self.tmp)
 
         def split(rec):
             rows = [x for x in rec["mode06"] if x.get("mid") != 0x22]
@@ -319,7 +319,7 @@ class GateExtraBlocks(unittest.TestCase):
     def test_split_tids_one_trend_row_per_bank_with_status_now(self):
         """Review PR #31 (4773177014): MID 0x22 reporting two TIDs (rows index 0 and 1) gave two bank 2 trend rows,
         and the trend lines hid the newest scan's FAIL. One row per bank (the TID mid_result picks), status shown."""
-        d, _ = fusion_copy(self.tmp)
+        d, _ = kestrel_copy(self.tmp)
 
         def split(rec):
             rows = [x for x in rec["mode06"] if x.get("mid") != 0x22]
@@ -341,7 +341,7 @@ class GateExtraBlocks(unittest.TestCase):
 
     def test_trend_without_limit_has_no_none_percent(self):
         """Review PR #31 (4773177005): a trend row with no active limit printed '= None% of the limit'."""
-        r = cc.analyse(FUSION)
+        r = cc.analyse(KESTREL)
         for t in r["trend"]:
             t.update(limit=None, used_pct=None, headroom=None)
         txt = cc.render(r)
@@ -382,7 +382,7 @@ class RepeatFails(unittest.TestCase):
             }
             for tag, rows in cases.items():
                 d = tmp / tag
-                shutil.copytree(FUSION, d)
+                shutil.copytree(KESTREL, d)
                 (d / "logs" / "2026-11-28_warm_idle_2500.csv").unlink()
                 shutil.copy(LEAN_FIX / "normal.csv", d / "logs" / "2026-11-29_1200_warm_idle_2500.csv")
                 old = json.loads((d / "scans" / "scan_2026-11-28_1127.json").read_text(encoding="utf-8"))
@@ -413,8 +413,8 @@ class RepeatFails(unittest.TestCase):
 
         tmp = Path(tempfile.mkdtemp())
         try:
-            d = tmp / "2012-ford-fusion"
-            shutil.copytree(FUSION, d)
+            d = tmp / "2012-ford-kestrel"
+            shutil.copytree(KESTREL, d)
             for f in (d / "logs").glob("*2500*.csv"):
                 f.unlink()
             tb = d / "logs" / "2026-11-28_1100_warm_idle_2500.csv"
@@ -433,7 +433,7 @@ class RepeatFails(unittest.TestCase):
         try:
             tb = tmp / "2026-11-30_1200_warm_idle_2500.csv"
             shutil.copy(LEAN_FIX / "normal.csv", tb)
-            r = cc.analyse(FUSION, test_b=tb)
+            r = cc.analyse(KESTREL, test_b=tb)
             self.assertTrue(r["gate"]["clear"])
             cv = r["converter"]
             self.assertFalse(cv["recommend"])
@@ -584,8 +584,8 @@ class Verdicts(unittest.TestCase):
 
 
 class Profile(unittest.TestCase):
-    def test_fusion_positions_and_location(self):
-        text = (FUSION / "profile.md").read_text(encoding="utf-8")
+    def test_kestrel_positions_and_location(self):
+        text = (KESTREL / "profile.md").read_text(encoding="utf-8")
         pos = cc.bank_positions(text)
         self.assertTrue(pos[2].startswith("front bank"))
         self.assertTrue(pos[1].startswith("rear bank"))
@@ -605,10 +605,10 @@ class Profile(unittest.TestCase):
 
 
 def no_data_car(tmp):
-    """The Fusion with its per-cylinder misfire rows removed: /misfire says no_data (ruled out, low
+    """The Kestrel with its per-cylinder misfire rows removed: /misfire says no_data (ruled out, low
     confidence), which a converter must not accept."""
-    d = tmp / "2012-ford-fusion"
-    shutil.copytree(FUSION, d)
+    d = tmp / "2012-ford-kestrel"
+    shutil.copytree(KESTREL, d)
     for f in (d / "scans").glob("scan_*.json"):
         rec = json.loads(f.read_text(encoding="utf-8"))
         rec["mode06"] = [r for r in rec["mode06"] if not (r.get("mid") or 0) >= 0xA1]
@@ -626,13 +626,13 @@ class AgreesWithParts(unittest.TestCase):
 
         tmp = Path(tempfile.mkdtemp())
         try:
-            dated, dated_tb = fusion_copy(tmp, "dated")
+            dated, dated_tb = kestrel_copy(tmp, "dated")
             nd = no_data_car(tmp)
             nd_tb = nd / "logs" / "2026-11-01_0900_warm_idle_2500.csv"
             shutil.copy(LEAN_FIX / "normal.csv", nd_tb)
             cases = [  # (name, vehicle dir, test B log or None, expected open)
-                ("fusion: vacuum leak", FUSION, None, False),
-                ("rich test B", FUSION, LEAN_FIX / "rich.csv", False),
+                ("kestrel: vacuum leak", KESTREL, None, False),
+                ("rich test B", KESTREL, LEAN_FIX / "rich.csv", False),
                 ("normal test B, dated", dated, dated_tb, True),
                 ("normal test B, undated", dated, LEAN_FIX / "normal.csv", False),
                 ("no_data misfire", nd, nd_tb, False),
@@ -657,7 +657,7 @@ SHARED_NOTE = (
 
 
 class CatTempNote(unittest.TestCase):
-    """#83: the Fusion logs cat_b1_C = cat_b2_C in every row. Until the car shows why, and after a profile note
+    """#83: the Kestrel logs cat_b1_C = cat_b2_C in every row. Until the car shows why, and after a profile note
     says it's one shared PCM value, cat_check never treats a bank difference (or none) as evidence."""
 
     def setUp(self):
@@ -670,7 +670,7 @@ class CatTempNote(unittest.TestCase):
         d = self.tmp / "car"
         if d.exists():
             shutil.rmtree(d)
-        shutil.copytree(FUSION, d)
+        shutil.copytree(KESTREL, d)
         prof = d / "profile.md"
         txt = prof.read_text(encoding="utf-8").replace("## Engine facts\n", "## Engine facts\n" + line + "\n", 1)
         prof.write_text(txt, encoding="utf-8")
@@ -690,7 +690,7 @@ class CatTempNote(unittest.TestCase):
         self.assertIn("one shared PCM value", out)
         # the note is not a converter location line
         self.assertFalse(any("3C/3D" in s for s in cc.converter_lines(txt)))
-        self.assertEqual(r["converter"]["location_kind"], cc.analyse(FUSION)["converter"]["location_kind"])
+        self.assertEqual(r["converter"]["location_kind"], cc.analyse(KESTREL)["converter"]["location_kind"])
 
     def test_marker_kept_intact_in_profile_line(self):
         d, _ = self.with_line(SHARED_NOTE)
@@ -752,7 +752,7 @@ class CatTempNote(unittest.TestCase):
         self.assertIsNone(cc.analyse(d, d / "logs" / "2026-11-28_cruise.csv")["cat_temp"]["shared"])
 
     def test_identical_columns_without_note_are_unexplained_not_evidence(self):
-        r = cc.analyse(FUSION, FUSION / "logs" / "2026-11-28_cruise.csv")
+        r = cc.analyse(KESTREL, KESTREL / "logs" / "2026-11-28_cruise.csv")
         ct = r["cat_temp"]
         self.assertIsNone(ct["shared"])  # not checked on the car: no answer either way
         self.assertEqual(ct["source"], "log")
@@ -761,7 +761,7 @@ class CatTempNote(unittest.TestCase):
         self.assertIn("Catalyst temp: ", cc.render(r))
 
     def test_differing_columns_and_no_columns(self):
-        src = FUSION / "logs" / "2026-11-28_cruise.csv"
+        src = KESTREL / "logs" / "2026-11-28_cruise.csv"
         with src.open(newline="", encoding="utf-8") as f:
             rows = list(csv.DictReader(f))
         cols = list(rows[0].keys())
@@ -773,7 +773,7 @@ class CatTempNote(unittest.TestCase):
             w = csv.DictWriter(f, fieldnames=cols)
             w.writeheader()
             w.writerows(rows)
-        ct = cc.analyse(FUSION, diff)["cat_temp"]
+        ct = cc.analyse(KESTREL, diff)["cat_temp"]
         self.assertIs(ct["shared"], False)
         self.assertIsNone(ct["note"])
         nocat = self.tmp / "2026-11-28_cruise_nocat.csv"
@@ -782,7 +782,7 @@ class CatTempNote(unittest.TestCase):
             w = csv.DictWriter(f, fieldnames=keep, extrasaction="ignore")
             w.writeheader()
             w.writerows(rows)
-        r = cc.analyse(FUSION, nocat)
+        r = cc.analyse(KESTREL, nocat)
         self.assertIsNone(r["cat_temp"])
         self.assertNotIn("Catalyst temp: ", cc.render(r))
 
@@ -791,7 +791,7 @@ class Cli(unittest.TestCase):
     def test_json_cli(self):
         env = dict(os.environ, AUTODIAG_VOICE="0")
         p = subprocess.run(
-            [sys.executable, "-m", "autodiag.analysis.cat_check", str(FUSION), "--json"],
+            [sys.executable, "-m", "autodiag.analysis.cat_check", str(KESTREL), "--json"],
             capture_output=True,
             text=True,
             env=env,

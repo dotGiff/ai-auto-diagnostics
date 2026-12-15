@@ -1,8 +1,8 @@
 """Phone negotiation sheet (scorecard.py sheet): same numbers as the full report, fits a 390 px phone, no personal
 data.
 
-Ported from the old repo's tests/test_sheet.py; changes: imports, fixture path; the Fusion fixture VIN filled to a
-made-up 3FAFAKE0XCR tail (tests/purchase_fusion.py).
+Ported from the old repo's tests/test_sheet.py; changes: imports, fixture path; the Kestrel fixture VIN filled to a
+made-up 3FAFAKE0XCR tail (tests/purchase_kestrel.py).
 
 Run: python -m unittest discover -s tests
 """
@@ -18,10 +18,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-import purchase_fusion  # noqa: E402
+import purchase_kestrel  # noqa: E402
 from autodiag.purchase import scorecard  # noqa: E402
 
-FUSION = purchase_fusion.fusion()  # tests/fixtures/fusion with a masked VIN that keeps a known part
+KESTREL = purchase_kestrel.kestrel()  # tests/fixtures/kestrel with a masked VIN that keeps a known part
 PHONE_PX = 390
 
 
@@ -100,15 +100,15 @@ def checks(sc, **status):
     return sc
 
 
-class FusionMatchesReport(unittest.TestCase):
+class KestrelMatchesReport(unittest.TestCase):
     """The sheet and the full report come from one compute_grade: every number must be equal."""
 
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp())
-        cls.d = cls.tmp / "fusion"
+        cls.d = cls.tmp / "kestrel"
         cls.d.mkdir()
-        shutil.copy(FUSION / "scorecard.json", cls.d / "scorecard.json")
+        shutil.copy(KESTREL / "scorecard.json", cls.d / "scorecard.json")
         run(["render", str(cls.d), "--out", str(cls.tmp / "report.html")])
         cls.out = run(["sheet", str(cls.d), "--out", str(cls.tmp / "sheet.html")])
         report = (cls.tmp / "report.html").read_text(encoding="utf-8")
@@ -125,7 +125,7 @@ class FusionMatchesReport(unittest.TestCase):
         lad = {r["grade"]: r["max"] for r in self.report["grade"]["ladder"]}
         n = self.s["negotiation"]
         self.assertEqual((n["opening"], n["target"], n["walk_away"]), (lad["B+"], lad["B-"], lad["C-"]))
-        self.assertEqual((n["opening"], n["target"], n["walk_away"]), (1200, 2200, 2900))  # spec's Fusion acceptance
+        self.assertEqual((n["opening"], n["target"], n["walk_away"]), (1200, 2200, 2900))  # spec's Kestrel acceptance
         for v in (1200, 2200, 2900):
             self.assertIn(scorecard.money(v), self.html)
         self.assertIn("Open $1,200 · Target $2,200 · Walk away above $2,900", self.out)
@@ -176,7 +176,7 @@ class DiyOnlyGrade(unittest.TestCase):
     """#44: a repair priced DIY only is never $0 in the grade, the as-is value or the ladder."""
 
     def setUp(self):
-        self.sc = json.loads((FUSION / "scorecard.json").read_text(encoding="utf-8"))
+        self.sc = json.loads((KESTREL / "scorecard.json").read_text(encoding="utf-8"))
         self.before = scorecard.compute_grade(self.sc)
 
     def test_diy_only_counts_at_diy_price_and_is_provisional(self):
@@ -243,8 +243,8 @@ class SharedPagesVinLastSix(unittest.TestCase):
             run(["render", str(d), "--out", str(out)])
             return out.read_text(encoding="utf-8")
 
-    def test_fusion_example_report_has_no_vin(self):
-        sc = json.loads((FUSION / "scorecard.json").read_text(encoding="utf-8"))
+    def test_kestrel_example_report_has_no_vin(self):
+        sc = json.loads((KESTREL / "scorecard.json").read_text(encoding="utf-8"))
         html = self.render(sc)
         self.assertNotIn(sc["vehicle"]["vin"], html)
         self.assertNotIn("3FAFAKE0XCR", html)  # its known part (the last 6 aren't known, so no VIN at all)
@@ -252,7 +252,7 @@ class SharedPagesVinLastSix(unittest.TestCase):
     def test_full_vin_and_mismatch_masked_in_report_sheet_and_compare(self):
         from autodiag.purchase import compare
 
-        sc = json.loads((FUSION / "scorecard.json").read_text(encoding="utf-8"))
+        sc = json.loads((KESTREL / "scorecard.json").read_text(encoding="utf-8"))
         sc["vehicle"]["vin"] = "1HGFAKE0X3A004352"  # synthetic test VINs
         sc["listing"]["url"] = "https://example.com/listing/1HGFAKE0X3A004352"
         sc["repairs"].append(
@@ -270,7 +270,7 @@ class SharedPagesVinLastSix(unittest.TestCase):
         self.assertIn("…654321", html)
         s = scorecard.sheet_data(sc)
         cmp = compare.compare(
-            [("a", sc, None, "a"), ("b", json.loads((FUSION / "scorecard.json").read_text()), None, "b")]
+            [("a", sc, None, "a"), ("b", json.loads((KESTREL / "scorecard.json").read_text()), None, "b")]
         )
         for out in (
             html,
@@ -318,7 +318,7 @@ class WidthChecker(unittest.TestCase):
 
 class EdgeCases(unittest.TestCase):
     def setUp(self):
-        self.sc = json.loads((FUSION / "scorecard.json").read_text(encoding="utf-8"))
+        self.sc = json.loads((KESTREL / "scorecard.json").read_text(encoding="utf-8"))
 
     def test_dealbreaker_means_walk_away_at_any_price(self):
         checks(self.sc, rust="fail")

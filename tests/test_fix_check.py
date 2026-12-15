@@ -2,7 +2,7 @@
 
 Run: python -m unittest discover -s tests
 
-Fixtures in tests/fixtures/fix_check/ come from make_fixtures.py there: the "before" scan is the real Fusion scan
+Fixtures in tests/fixtures/fix_check/ come from make_fixtures.py there: the "before" scan is the real Kestrel scan
 of 2026-12-01 (trimmed); every scan after it is synthetic (a pretend evap repair, codes cleared at the repair).
 held/ = evap monitor complete, codes gone; not_held/ = P0457 back as pending; waiting/ = monitor not run yet.
 Other cases are built in a temp dir by editing those scans.
@@ -23,7 +23,7 @@ from autodiag.analysis import fix_check
 ROOT = Path(__file__).resolve().parents[1]
 
 FIX = ROOT / "tests" / "fixtures" / "fix_check"
-FUSION = ROOT / "tests" / "fixtures" / "fusion"
+KESTREL = ROOT / "tests" / "fixtures" / "kestrel"
 
 
 def run(*argv):
@@ -254,15 +254,15 @@ class Judging(Temp):
 
 
 class SplitLimitMid(unittest.TestCase):
-    """Review round 2: the Fusion reports the 0.090" evap test (0x3A) as two rows with the same value and limits
+    """Review round 2: the Kestrel reports the 0.090" evap test (0x3A) as two rows with the same value and limits
     [-1992.5, 8191.75] / [-8192, -1992.5]; one of them always reads FAIL. The pair is one test, passing at or
     below -1,992.5 Pa (vacuum reached, per the evap-leak reference)."""
 
-    def test_real_fusion_rows_are_one_failing_test(self):
+    def test_real_kestrel_rows_are_one_failing_test(self):
         from autodiag.scan_data import load_scan, mode06_tests
 
         for stem, value in (("scan_2026-11-28_1127", -522.25), ("scan_2026-12-01_1714", -519.0)):
-            rec = load_scan(FUSION / "scans" / f"{stem}.json")
+            rec = load_scan(KESTREL / "scans" / f"{stem}.json")
             tests = [t for t in mode06_tests(rec) if t["mid"] == 0x3A]
             self.assertEqual(len(tests), 2, stem)  # the split pair + the all-zero row
             split = next(t for t in tests if t["split"])
@@ -299,7 +299,7 @@ class SplitLimitMid(unittest.TestCase):
         split = next(t for t in mode06_tests({"mode06": rows}) if t["split"])
         self.assertEqual(split["status"], "PASS")
 
-    def test_fusion_split_pass_is_held(self):
+    def test_kestrel_split_pass_is_held(self):
         res = evaluate(FIX / "split_pass")
         self.assertEqual(res["verdict"], "held")
         for code in ("P0455", "P0457"):
@@ -307,7 +307,7 @@ class SplitLimitMid(unittest.TestCase):
             self.assertEqual(r["verdict"], "held")
             self.assertEqual(r["mode06"], "partial")  # pair passed; the all-zero row is still NOT RUN
 
-    def test_fusion_split_fail_is_not_held(self):
+    def test_kestrel_split_fail_is_not_held(self):
         r = by_code(evaluate(FIX / "split_fail"))["P0455"]
         self.assertEqual((r["verdict"], r["reason"], r["mode06"]), ("not_held", "mode06_fail", "fail"))
         self.assertIn("passes at or below -1,992.5", r["text"])
@@ -478,13 +478,13 @@ class Writing(Temp):
         self.assertEqual(res["post_scans"], ["scan_2026-12-06_0800"])
 
 
-class FusionReference(Temp):
-    """The real Fusion clear (2026-12-01, no repair): nothing since, so every code waits on its monitor and all three
+class KestrelReference(Temp):
+    """The real Kestrel clear (2026-12-01, no repair): nothing since, so every code waits on its monitor and all three
     permanent codes stay with the reason."""
 
-    def test_fusion_clear(self):
-        d = self.tmp / "fusion"
-        shutil.copytree(FUSION / "scans", d / "scans")
+    def test_kestrel_clear(self):
+        d = self.tmp / "kestrel"
+        shutil.copytree(KESTREL / "scans", d / "scans")
         run(
             "start",
             str(d),

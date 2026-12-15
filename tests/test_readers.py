@@ -32,11 +32,11 @@ def write(tmp_path, name, text):
 def test_read_scan_falls_back_to_the_json(tmp_path):
     """A scan whose .md is gone reads from its .json: the same codes, monitors and counters; unread codes stay
     unknown."""
-    fusion = ROOT / "tests" / "fixtures" / "fusion" / "scans" / "scan_2026-12-01_1714"
-    want = parse_scan(fusion.with_suffix(".md"))
-    assert readers.read_scan(fusion.with_suffix(".json")) == want  # the .md twin wins when it is there
+    kestrel = ROOT / "tests" / "fixtures" / "kestrel" / "scans" / "scan_2026-12-01_1714"
+    want = parse_scan(kestrel.with_suffix(".md"))
+    assert readers.read_scan(kestrel.with_suffix(".json")) == want  # the .md twin wins when it is there
     js = tmp_path / "scan_2026-12-01_1714.json"
-    rec = load_scan(fusion.with_suffix(".json"))
+    rec = load_scan(kestrel.with_suffix(".json"))
     js.write_text(json.dumps(rec), encoding="utf-8")
     got = readers.read_scan(js)
     for key in ("dtcs", "dtcs_undecoded", "mil", "monitors", "distance_km", "warmups", "date"):

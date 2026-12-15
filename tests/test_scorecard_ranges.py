@@ -24,7 +24,7 @@ import pytest
 from autodiag.analysis import clear_check
 from autodiag.purchase import check_info as info
 from autodiag.purchase import scorecard
-from purchase_fusion import fusion
+from purchase_kestrel import kestrel
 
 ROOT = Path(__file__).resolve().parents[1]
 NUMERIC = (
@@ -115,9 +115,9 @@ def readiness(n_incomplete):
     return mons
 
 
-def filled_fusion(tmp_path):
-    d = tmp_path / "fusion"
-    shutil.copytree(fusion(), d)
+def filled_kestrel(tmp_path):
+    d = tmp_path / "kestrel"
+    shutil.copytree(kestrel(), d)
     with contextlib.redirect_stdout(io.StringIO()):
         scorecard.cmd_fill_obd(mock.Mock(dir=str(d), scan=None, log=None))
     return d
@@ -320,7 +320,7 @@ def test_gauge_zones_are_the_grading_limits():
 
 
 def test_fill_obd_writes_a_gauge_per_scaled_check(tmp_path):
-    C = scorecard.check_map(json.loads((filled_fusion(tmp_path) / "scorecard.json").read_text(encoding="utf-8")))
+    C = scorecard.check_map(json.loads((filled_kestrel(tmp_path) / "scorecard.json").read_text(encoding="utf-8")))
     for cid in GAUGED:
         assert C[cid]["gauge"]["readings"], cid
     for cid in ("codes_not_cleared", "catalyst_b1", "readiness"):
@@ -337,7 +337,7 @@ def test_fill_obd_writes_a_gauge_per_scaled_check(tmp_path):
 
 # ----------------------------------------------------------------------------- the JSON fields
 def test_fill_obd_writes_ranges_readings_and_monitors(tmp_path):
-    sc = json.loads((filled_fusion(tmp_path) / "scorecard.json").read_text(encoding="utf-8"))
+    sc = json.loads((filled_kestrel(tmp_path) / "scorecard.json").read_text(encoding="utf-8"))
     C = scorecard.check_map(sc)
     for cid in NUMERIC:
         assert C[cid]["range"] == info.range_text(cid, 0.449 if cid.startswith("catalyst") else None), cid
@@ -396,7 +396,7 @@ def test_no_dashes_in_the_plain_words():
 
 
 def test_report_copy_adds_about_and_source_and_leaves_the_file_alone(tmp_path):
-    d = filled_fusion(tmp_path)
+    d = filled_kestrel(tmp_path)
     before = (d / "scorecard.json").read_text(encoding="utf-8")
     _, data = render(d, tmp_path / "r.html")
     C = scorecard.check_map(data)
@@ -412,7 +412,7 @@ def test_report_copy_adds_about_and_source_and_leaves_the_file_alone(tmp_path):
 
 def test_old_scorecard_without_the_new_fields_still_renders(tmp_path):
     d = tmp_path / "old"
-    shutil.copytree(fusion(), d)
+    shutil.copytree(kestrel(), d)
     _, data = render(d, tmp_path / "old.html")
     assert not any("range" in c or "readings" in c or "monitors" in c for c in data["checks"])
     assert scorecard.check_map(data)["misfires"]["about"]
@@ -453,7 +453,7 @@ def run_rows(checks):
 
 
 def test_each_row_is_a_details_with_range_and_labelled_readings(tmp_path):
-    _, data = render(filled_fusion(tmp_path), tmp_path / "r.html")
+    _, data = render(filled_kestrel(tmp_path), tmp_path / "r.html")
     C = scorecard.check_map(data)
     rows = dict(zip(NUMERIC, run_rows([C[c] for c in NUMERIC]), strict=True))
     for cid, html in rows.items():
@@ -551,9 +551,9 @@ def dom(html_path):
     return r.stdout
 
 
-def test_whole_fusion_page_every_row_expands_with_ranges(tmp_path):
+def test_whole_kestrel_page_every_row_expands_with_ranges(tmp_path):
     out = tmp_path / "r.html"
-    _, data = render(filled_fusion(tmp_path), out)
+    _, data = render(filled_kestrel(tmp_path), out)
     page = dom(out)
     shown = [c for c in data["checks"] if c["status"] in ("pass", "warn", "fail", "pending")]
     shown = [
@@ -604,7 +604,7 @@ def phone_probe(tmp_path):
     exe = chrome()
     if not exe:
         pytest.skip("Chrome not installed")
-    html, _ = render(filled_fusion(tmp_path), tmp_path / "r.html")
+    html, _ = render(filled_kestrel(tmp_path), tmp_path / "r.html")
     inner = html.replace("</body>", PHONE_PROBE + "</body>")
     outer = tmp_path / "phone.html"
     outer.write_text(

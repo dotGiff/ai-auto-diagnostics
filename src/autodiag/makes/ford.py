@@ -8,17 +8,17 @@ work in the default session: this profile never asks for service 10.
 Services: 22 (read by identifier), 19 01 / 19 02 (DTC count / DTCs by status mask, for #80) and 3E 00
 (tester present, for #79's presence check).
 
-DID table: adapted from OBDb Ford-Fusion (https://github.com/OBDb/Ford-Fusion): signalsets/v3/default.json
-for the formulas and tests/test_cases/2010 for which ones a 2010 Fusion V6 answered. OBDb data is licensed
+DID table: adapted from OBDb (https://github.com/OBDb/Ford-Fusion): signalsets/v3/default.json
+for the formulas and tests/test_cases/2010 for which ones OBDb's 2010 V6 test car answered. OBDb data is licensed
 CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/); the DIDS table below is shared under the same
 licence, with credit to OBDb. OBDb marks 2011 and 2012 unverified for these, so each one is "seen on a 2010"
 until it answers on the car (`autodiag module-probe` records that in module_support.json).
 
-HS-CAN module table (#79), 2010-2012 Fusion (CD338). Which modules sit on HS-CAN: Ford workshop manual, 2011
-Fusion FWD V6-3.0L, Module Communications Network, Principles of Operation (via charm.li): ABS, APIM (if
+HS-CAN module table (#79), CD338 platform, 2010-2012. Which modules sit on HS-CAN: Ford workshop manual, 2011
+CD338 FWD V6-3.0L, Module Communications Network, Principles of Operation (via charm.li): ABS, APIM (if
 equipped), HCM (if equipped), IPC (the only gateway, on both buses), OCSM, PCM, PSCM (if equipped), RCM, TCM (if
 equipped). Addresses and confidence per module below: checked = answered on the owner's car; seen = answered on
-a 2010 Fusion in OBDb test data; reported = a Ford module chart for a related model or a community list;
+OBDb's 2010 test car; reported = a Ford module chart for a related model or a community list;
 unknown = find by scan. Every module's presence check is 22 F188 (Ford software part number, reported for Ford
 modules), then 3E 00 once (`autodiag discover`). Modules on both buses get a name per bus
 (IPC-HS / IPC-MS, APIM-HS / APIM-MS). Those are added here, not in core.
@@ -46,7 +46,7 @@ def _d(did, name, nbytes, unit, column, **kw):
     )
 
 
-DIDS = (  # CC BY-SA 4.0, from OBDb Ford-Fusion (see module docstring)
+DIDS = (  # CC BY-SA 4.0, from OBDb (see module docstring)
     _d("1E1C", "Transmission fluid temp", 2, "°C", "tft_C", div=16, signed=True),
     _d("0345", "Misfire events, latest cycle", 4, "count", "misf_events"),
     _d("0382", "Misfire acceleration, cylinder 1", 1, "", "misf_c1", div=64, signed=True),
@@ -81,8 +81,8 @@ FFGUIDE = (
     "Ford Focus module chart https://www.ffguide.net/module_configuration_diagnosis_and_testing-687.html; "
     "https://carcoding.app/en/ecu/brand/ford/"
 )
-FOFUSION2 = (
-    "2013+ Fusion chart https://www.fofusion2.com/ford_fusion_module_configuration_system_operation_and_"
+CD4_CHART = (
+    "2013+ CD4 platform chart https://www.fofusion2.com/ford_fusion_module_configuration_system_operation_and_"
     "component_description_description_and_operation-2618.html"
 )
 
@@ -136,7 +136,7 @@ MODULES = (  # HS-CAN candidates, in the issue's order; discovery addresses only
     ),
     _m("RCM", "737", "73F", "reported", FFGUIDE, "airbag (restraints control)"),
     _m("OCSM", "765", "76D", "reported", FFGUIDE, "occupant classification (seat weight)"),
-    _m("PSCM", "730", "738", "reported", FOFUSION2, "power steering, if equipped"),
+    _m("PSCM", "730", "738", "reported", CD4_CHART, "power steering, if equipped"),
     _m(
         "TCM",
         "7E1",
@@ -145,15 +145,15 @@ MODULES = (  # HS-CAN candidates, in the issue's order; discovery addresses only
         "OBDb lists 7E1 DIDs as unverified; on this car the transmission may be run from the PCM",
         "transmission, if equipped",
     ),
-    _m("APIM-HS", "7D0", "7D8", "reported", f"{FFGUIDE}; {FOFUSION2}; on both buses", "SYNC, HS-CAN side, if equipped"),
-    _m("HCM", "734", "73C", "reported", FOFUSION2, "headlamps, if equipped"),
+    _m("APIM-HS", "7D0", "7D8", "reported", f"{FFGUIDE}; {CD4_CHART}; on both buses", "SYNC, HS-CAN side, if equipped"),
+    _m("HCM", "734", "73C", "reported", CD4_CHART, "headlamps, if equipped"),
     # MS-CAN candidates (#81), read after STP 53 with the car parked, key on
     _ms(
         "SJB",
         "726",
         "72E",
         "reported",
-        f"{FFGUIDE} (SJB 726); {FOFUSION2} (BCM 726); OBDb 2010: no answer at 726 on HS-CAN",
+        f"{FFGUIDE} (SJB 726); {CD4_CHART} (BCM 726); OBDb 2010: no answer at 726 on HS-CAN",
         "body module (smart junction box, also called BCM or GEM)",
     ),
     _ms("ACM", "727", "72F", "reported", DET_ACM, "audio"),
@@ -166,12 +166,12 @@ MODULES = (  # HS-CAN candidates, in the issue's order; discovery addresses only
         "instrument cluster, MS-CAN side (gateway)",
     ),
     _ms(
-        "APIM-MS", "7D0", "7D8", "reported", f"{FFGUIDE}; {FOFUSION2}; on both buses", "SYNC, MS-CAN side, if equipped"
+        "APIM-MS", "7D0", "7D8", "reported", f"{FFGUIDE}; {CD4_CHART}; on both buses", "SYNC, MS-CAN side, if equipped"
     ),
     _ms("FCIM", "7A7", "7AF", "reported", FFGUIDE, "front controls (radio / climate buttons)"),
     _ms("FDIM", "7A6", "7AE", "reported", FFGUIDE, "front display"),
     _ms("HVAC", "733", "73B", "reported", FFGUIDE, "climate control, if equipped"),
-    _ms("PAM", "736", "73E", "reported", FOFUSION2, "parking aid, if equipped"),
+    _ms("PAM", "736", "73E", "reported", CD4_CHART, "parking aid, if equipped"),
 )
 
 
@@ -214,7 +214,7 @@ PROFILE = MakeProfile(
     modules=MODULES,
     dids=DIDS,
     services=("22", "1901", "1902", "3E00"),
-    attribution="DID table adapted from OBDb Ford-Fusion (github.com/OBDb/Ford-Fusion), CC BY-SA 4.0",
+    attribution="DID table adapted from OBDb (github.com/OBDb/Ford-Fusion), CC BY-SA 4.0",
     log_dids=LOG_DIDS,
     dtc_mask="8F",
     dtc_form="{code}:{ft}",  # B1A89:13, as Ford tools print it

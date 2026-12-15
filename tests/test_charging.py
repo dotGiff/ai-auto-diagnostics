@@ -1,8 +1,8 @@
 """tools/charging.py: offline verdicts from charging logs, marks parsing, and the guided sequence.
 
 Fixtures in tests/fixtures/charging/ are SYNTHETIC (see make_fixtures.py there): no weak battery, weak
-alternator or overcharging car has been logged yet. The healthy case reuses the Fusion's real running volts,
-and one test reads the real Fusion test-drive log in examples/.
+alternator or overcharging car has been logged yet. The healthy case reuses the Kestrel's real running volts,
+and one test reads the real Kestrel test-drive log in examples/.
 """
 
 import contextlib
@@ -20,7 +20,7 @@ from autodiag.capture import charging_log
 ROOT = Path(__file__).resolve().parent.parent
 
 FIX = ROOT / "tests" / "fixtures" / "charging"
-FUSION_DRIVE = ROOT / "tests" / "fixtures" / "fusion" / "logs" / "2026-12-01_test_drive.csv"
+KESTREL_DRIVE = ROOT / "tests" / "fixtures" / "kestrel" / "logs" / "2026-12-01_test_drive.csv"
 
 
 def check(case, marks=True):
@@ -78,9 +78,9 @@ class Verdicts(unittest.TestCase):
         a = check("weak_alternator", marks=False)
         self.assertEqual(a["verdicts"]["alternator"]["status"], "bad")
 
-    @unittest.skipUnless(FUSION_DRIVE.exists(), "examples/ log missing")
-    def test_real_fusion_drive_is_healthy_running(self):
-        r = charging.analyse(FUSION_DRIVE)
+    @unittest.skipUnless(KESTREL_DRIVE.exists(), "examples/ log missing")
+    def test_real_kestrel_drive_is_healthy_running(self):
+        r = charging.analyse(KESTREL_DRIVE)
         self.assertEqual(r["volts_column"], "module_V")
         self.assertEqual(r["verdicts"]["overcharging"]["status"], "ok")
         self.assertEqual(r["verdicts"]["alternator"]["status"], "ok")
@@ -285,9 +285,9 @@ class ReviewRound3(unittest.TestCase):
             r = charging.analyse(write_log(d, rows))
         self.assertIn("NOT CHARGING", r["verdicts"]["alternator"]["text"])
 
-    @unittest.skipUnless((ROOT / "tests/fixtures/fusion/logs/2026-11-28_smoketest.csv").exists(), "example")
+    @unittest.skipUnless((ROOT / "tests/fixtures/kestrel/logs/2026-11-28_smoketest.csv").exists(), "example")
     def test_short_running_log_says_under_10_s(self):
-        r = charging.analyse(ROOT / "tests/fixtures/fusion/logs/2026-11-28_smoketest.csv")
+        r = charging.analyse(ROOT / "tests/fixtures/kestrel/logs/2026-11-28_smoketest.csv")
         self.assertIn("under 10 s of running data", r["verdicts"]["alternator"]["text"])
         self.assertNotIn("never ran", " ".join(r["verdict"]))
 

@@ -3,16 +3,16 @@
  "date": "2026-12-02",
  "oem": [
   {"number": "AE5Z-5G232-B", "description": "Ford exhaust manifold and catalyst assembly (preconverter)",
-   "fits": "2010-2012 Fusion 3.0L OHC Duratec, 2010-2012 MKZ 3.0L, 2010-2011 Milan 3.0L",
+   "fits": "2010-2012 Kestrel 3.0L OHC Duratec, 2010-2012 MKZ 3.0L, 2010-2011 Milan 3.0L",
    "price_usd": 773.09, "note": "dealer-site sale price, MSRP $990.00, plus a $250 core charge; the page labels it Driver Side",
    "source_url": "https://www.fordpartsgiant.com/parts/ford-exhaust-manifold-and-catalyst-assy_ae5z-5g232-b.html", "checked": "2026-12-02"},
   {"number": "9E5Z-5G232-A", "description": "Ford exhaust manifold and catalyst assembly (other listed number, same position)",
-   "fits": "2010-2012 Fusion 3.0L OHC Duratec, Driver Side", "price_usd": 841.79, "note": "MSRP $1,078.57",
-   "source_url": "https://www.fordpartsgiant.com/oem-2012-ford-fusion-catalytic_converter.html", "checked": "2026-12-02"}
+   "fits": "2010-2012 Kestrel 3.0L OHC Duratec, Driver Side", "price_usd": 841.79, "note": "MSRP $1,078.57",
+   "source_url": "https://www.fordpartsgiant.com/oem-2012-ford-kestrel-catalytic_converter.html", "checked": "2026-12-02"}
  ],
  "aftermarket": [
   {"brand": "Dorman", "number": "673-991", "description": "Catalytic converter with integrated exhaust manifold, front",
-   "fits": "2012 Fusion 3.0L V6, position Front; interchanges AE5Z5G232B and 9E5Z5G232A", "price_usd": 906.98,
+   "fits": "2012 Kestrel 3.0L V6, position Front; interchanges AE5Z5G232B and 9E5Z5G232A", "price_usd": 906.98,
    "note": "CARB EO D-798-9, so also legal in CARB states",
    "source_url": "https://www.koskowskiautoparts.com/products/dorman-673-991-catalytic-converter-with-integrated-exhaust-manifold", "checked": "2026-12-02"}
  ],

@@ -1,6 +1,6 @@
 {
-  "_about": "Factory maintenance schedule for this car's engine, read by `./diag <vehicle> maintenance due --odometer N`. Every item cites the page it came from (sources). Intervals: miles and/or months, whichever comes first; `first` = a different first interval (counted from 0 mi and the in-service date); `at` = one-time services at those odometers. `severe` = the special operating conditions schedule (used with --severe). Matching repair-log.csv's work_done needs positive evidence the work was done: `done_forms` = regexes that count on their own (\"oil change\", \"coolant flush\", \"LOF\"); `nouns` = the part (a regex, or {rx, prev} where prev must match the word right before it), which counts only as the head of its phrase (\"coolant degas bottle\" is not coolant) and only with a done verb (replaced, changed, installed, flushed, rotated, new, done, performed, serviced, R&R...) within a few words in the same clause; `verbs` = extra done verbs for this item (an inspection item accepts inspected/checked); `exclude` = regexes that veto a row. Best: log done work with `maintenance log <item> --odometer N`, which writes a `[maint:<item>]` tag that is read exactly. Free text: log ONE done job per row: a row that says declined, recommended, needed, scheduled, next, bought, not done and the like counts for no item at all. Every phrasing they must accept or reject is in tests/test_maintenance.py PHRASINGS: add a row there before changing a regex. Built 2026-12-02 from the 2012 Fusion Owner's Guide (Scheduled Maintenance chapter).",
-  "vehicle": "2012 Ford Fusion SE",
+  "_about": "Factory maintenance schedule for this car's engine, read by `./diag <vehicle> maintenance due --odometer N`. Every item cites the page it came from (sources). Intervals: miles and/or months, whichever comes first; `first` = a different first interval (counted from 0 mi and the in-service date); `at` = one-time services at those odometers. `severe` = the special operating conditions schedule (used with --severe). Matching repair-log.csv's work_done needs positive evidence the work was done: `done_forms` = regexes that count on their own (\"oil change\", \"coolant flush\", \"LOF\"); `nouns` = the part (a regex, or {rx, prev} where prev must match the word right before it), which counts only as the head of its phrase (\"coolant degas bottle\" is not coolant) and only with a done verb (replaced, changed, installed, flushed, rotated, new, done, performed, serviced, R&R...) within a few words in the same clause; `verbs` = extra done verbs for this item (an inspection item accepts inspected/checked); `exclude` = regexes that veto a row. Best: log done work with `maintenance log <item> --odometer N`, which writes a `[maint:<item>]` tag that is read exactly. Free text: log ONE done job per row: a row that says declined, recommended, needed, scheduled, next, bought, not done and the like counts for no item at all. Every phrasing they must accept or reject is in tests/test_maintenance.py PHRASINGS: add a row there before changing a regex. Built 2026-12-02 from the 2012 Kestrel Owner's Guide (Scheduled Maintenance chapter).",
+  "vehicle": "2012 Ford Kestrel SE",
   "engine": "3.0L V6 Duratec 30 (flex fuel), timing chain",
   "transmission": "6F35 6-speed automatic",
   "in_service_date": null,
@@ -10,32 +10,32 @@
   },
   "sources": {
     "om-p355": {
-      "title": "2012 Fusion Owner's Guide, Scheduled Maintenance p.355: Intelligent Oil Life Monitor, normal 7,500–10,000 mi, severe 5,000–7,499 mi, extreme 3,000–4,999 mi",
-      "url": "https://www.manualsdir.com/manuals/602113/ford-2012-fusion-v2.html?page=355"
+      "title": "2012 Kestrel Owner's Guide, Scheduled Maintenance p.355: Intelligent Oil Life Monitor, normal 7,500–10,000 mi, severe 5,000–7,499 mi, extreme 3,000–4,999 mi",
+      "url": "https://www.manualsdir.com/manuals/602113/ford-2012-kestrel-v2.html?page=355"
     },
     "om-p356": {
-      "title": "2012 Fusion Owner's Guide p.356: Normal Scheduled Maintenance at every oil change; do not exceed one year or 10,000 mi between service intervals",
-      "url": "https://www.manualsdir.com/manuals/602113/ford-2012-fusion-v2.html?page=356"
+      "title": "2012 Kestrel Owner's Guide p.356: Normal Scheduled Maintenance at every oil change; do not exceed one year or 10,000 mi between service intervals",
+      "url": "https://www.manualsdir.com/manuals/602113/ford-2012-kestrel-v2.html?page=356"
     },
     "om-p357": {
-      "title": "2012 Fusion Owner's Guide p.357: additional maintenance items chart (20k–150k mi) and coolant footnote",
-      "url": "https://www.manualsdir.com/manuals/602113/ford-2012-fusion-v2.html?page=357"
+      "title": "2012 Kestrel Owner's Guide p.357: additional maintenance items chart (20k–150k mi) and coolant footnote",
+      "url": "https://www.manualsdir.com/manuals/602113/ford-2012-kestrel-v2.html?page=357"
     },
     "om2011-p354": {
-      "title": "2011 Fusion Owner's Guide p.354: the same chart written out as text (cross-check for p.357, whose web copy loses the column layout); 6F35 needs no filter",
-      "url": "https://www.manualsdir.com/manuals/602156/ford-2011-fusion-v2.html?page=354"
+      "title": "2011 Kestrel Owner's Guide p.354: the same chart written out as text (cross-check for p.357, whose web copy loses the column layout); 6F35 needs no filter",
+      "url": "https://www.manualsdir.com/manuals/602156/ford-2011-kestrel-v2.html?page=354"
     },
     "om-p361": {
-      "title": "2012 Fusion Owner's Guide p.361: special operating conditions (towing; extensive idling / low-speed driving)",
-      "url": "https://www.manualsdir.com/manuals/602113/ford-2012-fusion-v2.html?page=361"
+      "title": "2012 Kestrel Owner's Guide p.361: special operating conditions (towing; extensive idling / low-speed driving)",
+      "url": "https://www.manualsdir.com/manuals/602113/ford-2012-kestrel-v2.html?page=361"
     },
     "om-p362": {
-      "title": "2012 Fusion Owner's Guide p.362: special operating conditions (dusty or unpaved roads; E85)",
-      "url": "https://www.manualsdir.com/manuals/602113/ford-2012-fusion-v2.html?page=362"
+      "title": "2012 Kestrel Owner's Guide p.362: special operating conditions (dusty or unpaved roads; E85)",
+      "url": "https://www.manualsdir.com/manuals/602113/ford-2012-kestrel-v2.html?page=362"
     },
     "autopadre": {
-      "title": "Belt or chain table: 2010–2012 Fusion 3.0L V6 (Duratec 30) = timing chain, interference, lifetime",
-      "url": "https://autopadre.com/belt-or-chain/ford-fusion"
+      "title": "Belt or chain table: 2010–2012 Kestrel 3.0L V6 (Duratec 30) = timing chain, interference, lifetime",
+      "url": "https://autopadre.com/belt-or-chain/ford-kestrel"
     }
   },
   "items": [

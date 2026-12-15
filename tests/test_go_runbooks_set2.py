@@ -50,9 +50,9 @@ def answers(monkeypatch):
 
 
 @pytest.fixture
-def fusion(data_home) -> Path:
-    vdir = data_home / "vehicles" / "fusion"
-    shutil.copytree(FIXTURES / "fusion", vdir)
+def kestrel(data_home) -> Path:
+    vdir = data_home / "vehicles" / "kestrel"
+    shutil.copytree(FIXTURES / "kestrel", vdir)
     return vdir
 
 
@@ -128,10 +128,10 @@ def test_runbook_loads_passes_the_allow_list_and_ends_with_an_agent(name):
 
 
 @pytest.mark.parametrize("name", SET2)
-def test_plan_json_runs_nothing(name, fusion, capsys, monkeypatch):
+def test_plan_json_runs_nothing(name, kestrel, capsys, monkeypatch):
     calls = []
     monkeypatch.setattr(go, "run_command", lambda argv, h: calls.append(argv) or 0)
-    argv = ["go", name, "--plan", "--json"] + ([] if name == "compare" else ["--vehicle", "fusion"])
+    argv = ["go", name, "--plan", "--json"] + ([] if name == "compare" else ["--vehicle", "kestrel"])
     assert main(argv) == 0
     out = json.loads(capsys.readouterr().out)
     assert calls == []
@@ -142,7 +142,7 @@ def test_plan_json_runs_nothing(name, fusion, capsys, monkeypatch):
     for s in steps:
         if s.get("command"):
             assert s["command"].startswith("autodiag ")
-    assert not (fusion / "runs").exists()
+    assert not (kestrel / "runs").exists()
 
 
 def test_after_repair_never_clears_and_saves_only_after_a_yes():
@@ -179,7 +179,7 @@ def test_drain_shows_the_brief_first_and_runs_nothing_while_the_meter_is_in_seri
 # ---- end to end on the fake adapter ----
 
 
-def test_after_repair_end_to_end(fusion, capsys, answers, in_process, launched):
+def test_after_repair_end_to_end(kestrel, capsys, answers, in_process, launched):
     answers(
         "1",  # record the repair
         "P0455 P0442",  # codes: two, one argument each
@@ -194,7 +194,7 @@ def test_after_repair_end_to_end(fusion, capsys, answers, in_process, launched):
         "",  # permanent codes
         "n",  # no agent
     )
-    assert main(["go", "after-repair", "--vehicle", "fusion"]) == 0, capsys.readouterr().out
+    assert main(["go", "after-repair", "--vehicle", "kestrel"]) == 0, capsys.readouterr().out
     ran = [(a[:2], c) for a, c in in_process]
     assert [c for _, c in ran if c != 0] == []
     assert [a for a, _ in ran] == [
@@ -203,36 +203,36 @@ def test_after_repair_end_to_end(fusion, capsys, answers, in_process, launched):
         ["scan", "--vehicle"],
         ["fix-check", "status"],
         ["fix-check", "status"],
-        ["report", "fusion"],
+        ["report", "kestrel"],
     ]
     start = in_process[0][0]
     assert start[start.index("--work") + 1] == "replaced the gas cap"  # one answer stays one argument
     assert start[2:4] == ["P0455", "P0442"]  # a {codes} answer is one argument per code
     assert in_process[1][0] == ["fix-check", "recipe", "P0455", "P0442"]
     assert "--apply" in in_process[4][0]
-    prompt = _prompt(fusion, "after-repair")
+    prompt = _prompt(kestrel, "after-repair")
     _no_vin(prompt)
     assert "Explain the fix-check verdict" in prompt
     # every ask here is fresh each run (codes, work), an odometer or money: nothing is remembered
-    assert not (fusion / "runs" / "answers.toml").exists()
+    assert not (kestrel / "runs" / "answers.toml").exists()
 
 
-def test_after_repair_no_to_saving_skips_the_apply(fusion, capsys, answers, in_process, launched):
+def test_after_repair_no_to_saving_skips_the_apply(kestrel, capsys, answers, in_process, launched):
     answers("0", "", "", "123500", "n", "", "n")  # none, driven, key on, odometer, don't save, permanent, no agent
-    assert main(["go", "after-repair", "--vehicle", "fusion"]) == 0
+    assert main(["go", "after-repair", "--vehicle", "kestrel"]) == 0
     assert not any("--apply" in a for a, _ in in_process)
 
 
 def test_compare_end_to_end(data_home, capsys, answers, in_process, launched):
     listings = data_home / "listings"
     shutil.copytree(FIXTURES / "compare" / "2011-toyota-corolla", listings / "corolla-a")
-    shutil.copytree(FIXTURES / "fusion", listings / "fusion-b")
+    shutil.copytree(FIXTURES / "kestrel", listings / "kestrel-b")
     answers(
         "",  # each car has a scorecard
         "1",  # two cars
         "corolla-a",
-        "fusion-b",
-        "fusion-b",  # offer on
+        "kestrel-b",
+        "kestrel-b",  # offer on
         "2500",  # offer
         "",  # drive the best one or two
         "n",  # no agent
@@ -243,9 +243,9 @@ def test_compare_end_to_end(data_home, capsys, answers, in_process, launched):
     assert [c for _, c in in_process if c != 0] == []
     assert [a for a, _ in in_process] == [
         ["scorecard", "grade", "corolla-a"],
-        ["scorecard", "grade", "fusion-b"],
-        ["compare", "corolla-a", "fusion-b"],
-        ["compare", "corolla-a", "fusion-b", "--offer", "fusion-b=2500"],
+        ["scorecard", "grade", "kestrel-b"],
+        ["compare", "corolla-a", "kestrel-b"],
+        ["compare", "corolla-a", "kestrel-b", "--offer", "kestrel-b=2500"],
     ]
     assert "True cost" in out
     prompt = _prompt(data_home, "compare")  # no car: the prompt goes to the data home's runs/
@@ -256,16 +256,16 @@ def test_compare_end_to_end(data_home, capsys, answers, in_process, launched):
 def test_compare_offer_skipped_when_left_blank(data_home, capsys, answers, in_process, launched):
     listings = data_home / "listings"
     shutil.copytree(FIXTURES / "compare" / "2011-toyota-corolla", listings / "corolla-a")
-    shutil.copytree(FIXTURES / "fusion", listings / "fusion-b")
-    answers("", "1", "corolla-a", "fusion-b", "", "", "", "n")
+    shutil.copytree(FIXTURES / "kestrel", listings / "kestrel-b")
+    answers("", "1", "corolla-a", "kestrel-b", "", "", "", "n")
     assert main(["go", "compare"]) == 0
     assert [a[0] for a, _ in in_process] == ["scorecard", "scorecard", "compare"]
 
 
-def test_shop_end_to_end(fusion, capsys, answers, in_process, launched):
+def test_shop_end_to_end(kestrel, capsys, answers, in_process, launched):
     # key on, reminder, a symptom with a VIN in it (refused), the symptom, tell the shop, a wrong answer, no agent
     answers("", "", "it is " + VIN, "rough idle when cold", "", "x", "n")
-    code = main(["go", "shop", "--vehicle", "fusion"])
+    code = main(["go", "shop", "--vehicle", "kestrel"])
     out = capsys.readouterr().out
     assert code == 0, out
     assert "That looks like a full VIN, which autodiag never keeps. Leave the VIN out." in out
@@ -274,16 +274,16 @@ def test_shop_end_to_end(fusion, capsys, answers, in_process, launched):
     assert [c for _, c in in_process if c != 0] == []
     assert [a[0] for a, _ in in_process] == ["scan", "triage", "report"]
     assert out.index("details to remove") < out.index("Edit what you send")
-    prompt = _prompt(fusion, "shop")
+    prompt = _prompt(kestrel, "shop")
     _no_vin(prompt)
     assert "rough idle when cold" in prompt
     assert "one-page note for the shop" in prompt
 
 
-def test_drain_end_to_end(fusion, capsys, answers, in_process, launched):
-    shutil.copy(FIXTURES / "charging" / "synthetic_healthy.csv", fusion / "logs" / "2026-12-10_charging_0800.csv")
+def test_drain_end_to_end(kestrel, capsys, answers, in_process, launched):
+    shutil.copy(FIXTURES / "charging" / "synthetic_healthy.csv", kestrel / "logs" / "2026-12-10_charging_0800.csv")
     shutil.copy(
-        FIXTURES / "charging" / "synthetic_healthy_marks.txt", fusion / "logs" / "2026-12-10_charging_0800_marks.txt"
+        FIXTURES / "charging" / "synthetic_healthy_marks.txt", kestrel / "logs" / "2026-12-10_charging_0800_marks.txt"
     )
     answers(
         "",  # charging log started, guide
@@ -300,19 +300,19 @@ def test_drain_end_to_end(fusion, capsys, answers, in_process, launched):
         "",  # meter off
         "n",  # no agent
     )
-    code = main(["go", "drain", "--vehicle", "fusion"])
+    code = main(["go", "drain", "--vehicle", "kestrel"])
     out = capsys.readouterr().out
     assert code == 0, out
     assert [a[:2] for a, _ in in_process] == [
         ["brief", "charging-drain"],
         ["charging", "guide"],
         ["charging", "check"],
-        ["report", "fusion"],
+        ["report", "kestrel"],
     ]
     assert [c for _, c in in_process if c != 0] == []
     assert "never open a door, turn the key or crank while the meter is on 10 A" in out
     assert "Type a whole number, like 35;" in out and "84500" not in out
-    prompt = _prompt(fusion, "drain")
+    prompt = _prompt(kestrel, "drain")
     assert "140" in prompt and "interior lights" in prompt
     _no_vin(prompt)
 
@@ -344,33 +344,35 @@ def _spy(calls):
     return resolve
 
 
-def test_buy_part_b_refuses_a_listing_named_like_an_owned_car(fusion, data_home, capsys, answers, in_process, launched):
-    """vehicles/fusion and listings/fusion both exist: scorecard commands would use the listing and scan the owned
+def test_buy_part_b_refuses_a_listing_named_like_an_owned_car(
+    kestrel, data_home, capsys, answers, in_process, launched
+):
+    """vehicles/kestrel and listings/kestrel both exist: scorecard commands would use the listing and scan the owned
     car, so the run stops before any step could split between the two folders."""
-    shutil.copytree(FIXTURES / "compare" / "2011-toyota-corolla", data_home / "listings" / "fusion")
-    scans_before = sorted((fusion / "scans").iterdir())
-    answers("2", "fusion")  # part B, the listing's name
+    shutil.copytree(FIXTURES / "compare" / "2011-toyota-corolla", data_home / "listings" / "kestrel")
+    scans_before = sorted((kestrel / "scans").iterdir())
+    answers("2", "kestrel")  # part B, the listing's name
     code = main(["go", "buy"])
     out = capsys.readouterr().out
     assert code == 0, out
-    assert "is both a car you own" in out and "fusion-listing" in out
+    assert "is both a car you own" in out and "kestrel-listing" in out
     assert [a[:2] for a, _ in in_process] == [["scorecard", "status"]]
-    assert sorted((fusion / "scans").iterdir()) == scans_before
+    assert sorted((kestrel / "scans").iterdir()) == scans_before
 
 
 def test_buy_part_a_with_an_owned_cars_name_stops_after_the_refused_init(
-    fusion, data_home, capsys, answers, in_process, launched
+    kestrel, data_home, capsys, answers, in_process, launched
 ):
-    """vehicles/fusion exists. Part A's scorecard init refuses the name; skipping it must not carry part A on in the
+    """vehicles/kestrel exists. Part A's scorecard init refuses the name; skipping it must not carry part A on in the
     owned car's folder."""
-    files_before = sorted(p.name for p in fusion.rglob("*"))
-    answers("1", "fusion", "2015", "Example", "Wagon", "9000", "120000", "s")
+    files_before = sorted(p.name for p in kestrel.rglob("*"))
+    answers("1", "kestrel", "2015", "Example", "Wagon", "9000", "120000", "s")
     code = main(["go", "buy"])
     out = capsys.readouterr().out
     assert code == 0, out
     assert [a[:2] for a, _ in in_process] == [["scorecard", "init"]]
     assert in_process[0][1] != 0  # refused: name_taken
-    assert "'fusion' is a car you own, and this step needs a listing." in out
-    assert "like fusion-listing" in out
-    assert sorted(p.name for p in fusion.rglob("*")) == files_before  # nothing written in the owned car
+    assert "'kestrel' is a car you own, and this step needs a listing." in out
+    assert "like kestrel-listing" in out
+    assert sorted(p.name for p in kestrel.rglob("*")) == files_before  # nothing written in the owned car
     assert "stopped early" in _prompt(data_home, "buy")

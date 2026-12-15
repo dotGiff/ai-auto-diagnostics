@@ -1,4 +1,4 @@
-"""Maintenance due list (tools/maintenance.py) on the Fusion schedule and a fixture repair log.
+"""Maintenance due list (tools/maintenance.py) on the Kestrel schedule and a fixture repair log.
 
 Run: python -m unittest discover -s tests
 """
@@ -15,8 +15,8 @@ from autodiag.analysis import maintenance as mt
 
 ROOT = Path(__file__).resolve().parents[1]
 
-FUSION = ROOT / "tests" / "fixtures" / "fusion"
-SCHEDULE = FUSION / "maintenance.json"
+KESTREL = ROOT / "tests" / "fixtures" / "kestrel"
+SCHEDULE = KESTREL / "maintenance.json"
 LOG = ROOT / "tests" / "fixtures" / "maintenance" / "repair-log.csv"  # synthetic history
 TODAY = dt.date(2026, 12, 2)
 
@@ -131,7 +131,7 @@ PHRASINGS = [
     ("Replaced front brake rotors", set()),
     # timing
     ("Timing chain and guides replaced", {"timing"}),
-    # diagnostic rows like the real Fusion log
+    # diagnostic rows like the real Kestrel log
     ("Diagnostic only: OBDLink EX scan, warm idle/2500 test, cruise log", set()),
     ("Codes cleared (Mode 04) at owner request, no repair done", set()),
     ("Purge valve replaced", set()),
@@ -346,7 +346,7 @@ class Phrasings(unittest.TestCase):
 
 class DueList(unittest.TestCase):
     def setUp(self):
-        self.res = mt.due_list(FUSION, 162205, TODAY, schedule=SCHEDULE, log=LOG)
+        self.res = mt.due_list(KESTREL, 162205, TODAY, schedule=SCHEDULE, log=LOG)
         self.items = by_id(self.res)
 
     def test_overdue_by_miles(self):
@@ -361,7 +361,7 @@ class DueList(unittest.TestCase):
 
     def test_time_alone_makes_it_overdue(self):
         res = mt.due_list(
-            FUSION, 120000, TODAY, schedule=SCHEDULE, log=_log_with(self, "2020-01-01,100000,Coolant flush")
+            KESTREL, 120000, TODAY, schedule=SCHEDULE, log=_log_with(self, "2020-01-01,100000,Coolant flush")
         )
         self.assertEqual(by_id(res)["coolant"]["status"], "overdue")  # 20k mi of 50k, but 6+ years
 
@@ -392,7 +392,7 @@ class DueList(unittest.TestCase):
         self.assertEqual(self.items["timing"]["status"], "no interval")
 
     def test_diagnostic_rows_match_nothing(self):
-        diag_rows = mt.load_repair_log(FUSION / "repair-log.csv")
+        diag_rows = mt.load_repair_log(KESTREL / "repair-log.csv")
         sched = mt.load_schedule(SCHEDULE)
         for it in sched["items"]:
             self.assertIsNone(mt.last_record(it, diag_rows), it["id"])
@@ -402,14 +402,14 @@ class DueList(unittest.TestCase):
         self.assertEqual(order, sorted(order))
 
     def test_severe_shortens_intervals(self):
-        res = mt.due_list(FUSION, 162205, TODAY, severe=True, schedule=SCHEDULE, log=LOG)
+        res = mt.due_list(KESTREL, 162205, TODAY, severe=True, schedule=SCHEDULE, log=LOG)
         oil = by_id(res)["oil"]
         self.assertEqual(oil["next_miles"], 165400)
         self.assertEqual(oil["next_date"], "2027-04-10")
         self.assertEqual(by_id(res)["spark_plugs"]["next_miles"], 220500)
 
     def test_first_interval_before_first_service(self):
-        res = mt.due_list(FUSION, 40000, TODAY, schedule=SCHEDULE, log=_log_with(self))
+        res = mt.due_list(KESTREL, 40000, TODAY, schedule=SCHEDULE, log=_log_with(self))
         self.assertEqual(by_id(res)["atf"]["status"], "ok")  # miles only, far from 150k
         self.assertEqual(by_id(res)["coolant"]["status"], "unknown")  # has a time limit, age unknown
 
@@ -417,18 +417,18 @@ class DueList(unittest.TestCase):
 class LastRecord(unittest.TestCase):
     def test_higher_odometer_beats_a_dated_row(self):
         log = _log_with(self, "2020-05-01,100000,Replaced spark plugs", ",150000,Replaced spark plugs")
-        a = by_id(mt.due_list(FUSION, 162205, TODAY, schedule=SCHEDULE, log=log))["spark_plugs"]
+        a = by_id(mt.due_list(KESTREL, 162205, TODAY, schedule=SCHEDULE, log=log))["spark_plugs"]
         self.assertEqual(a["last"]["odometer"], 150000)
         self.assertEqual(a["next_miles"], 250000)
 
     def test_dates_decide_when_an_odometer_is_missing(self):
         log = _log_with(self, "2020-05-01,,Oil change", "2026-10-01,,Oil change")
-        a = by_id(mt.due_list(FUSION, 162205, TODAY, schedule=SCHEDULE, log=log))["oil"]
+        a = by_id(mt.due_list(KESTREL, 162205, TODAY, schedule=SCHEDULE, log=log))["oil"]
         self.assertEqual(a["last"]["date"], "2026-10-01")
 
     def test_odometer_without_date_is_judged_by_miles(self):
         log = _log_with(self, ",160000,Oil change")
-        a = by_id(mt.due_list(FUSION, 162205, TODAY, schedule=SCHEDULE, log=log))["oil"]
+        a = by_id(mt.due_list(KESTREL, 162205, TODAY, schedule=SCHEDULE, log=log))["oil"]
         self.assertEqual((a["status"], a["next_miles"], a["next_date"]), ("ok", 170000, None))
         self.assertEqual(a["why"], "judged by miles only (no date)")
 
@@ -437,20 +437,20 @@ class MissingOdometer(unittest.TestCase):
     def test_undated_miles_far_past_the_interval_is_unknown(self):
         # oil logged with a date but no odometer; the car was already at 140,000 by then
         log = _log_with(self, "2026-09-01,140000,Tire rotation", "2026-10-10,,Oil change")
-        a = by_id(mt.due_list(FUSION, 162205, TODAY, schedule=SCHEDULE, log=log))["oil"]
+        a = by_id(mt.due_list(KESTREL, 162205, TODAY, schedule=SCHEDULE, log=log))["oil"]
         self.assertEqual(a["status"], "unknown")
         self.assertIn("140,000 mi by then, 22,205 mi ago, more than the 10,000 mi interval", a["why"])
 
     def test_close_odometer_is_still_judged_by_date(self):
         log = _log_with(self, "2026-09-01,158000,Tire rotation", "2026-10-10,,Oil change")
-        a = by_id(mt.due_list(FUSION, 162205, TODAY, schedule=SCHEDULE, log=log))["oil"]
+        a = by_id(mt.due_list(KESTREL, 162205, TODAY, schedule=SCHEDULE, log=log))["oil"]
         self.assertEqual(a["status"], "ok")
         self.assertEqual(a["why"], "last record has no odometer: judged by date only")
 
     def test_one_time_item_with_record_but_no_odometer_is_unknown(self):
         # review 4773176232: a dated record with no odometer used to read as overdue with no reason
         log = _log_with(self, "2024-01-01,,Inspected serpentine belt")
-        a = by_id(mt.due_list(FUSION, 125000, TODAY, schedule=SCHEDULE, log=log))["belt_inspect"]
+        a = by_id(mt.due_list(KESTREL, 125000, TODAY, schedule=SCHEDULE, log=log))["belt_inspect"]
         self.assertEqual(a["status"], "unknown")
         self.assertEqual(a["why"], "last record has no odometer: add it to repair-log.csv")
 
@@ -527,7 +527,7 @@ class LogCommand(unittest.TestCase):
 
     def test_output_recommends_log_and_explain_marks_free_text(self):
         code, out, _ = run(
-            "due", str(FUSION), "--odometer", "162205", "--date", "2026-12-02", "--log", str(LOG), "--explain"
+            "due", str(KESTREL), "--odometer", "162205", "--date", "2026-12-02", "--log", str(LOG), "--explain"
         )
         self.assertEqual(code, 0)
         self.assertIn("maintenance log <item> --odometer N", out)
@@ -537,7 +537,7 @@ class LogCommand(unittest.TestCase):
 class Explain(unittest.TestCase):
     def test_explain_names_the_rows(self):
         code, out, _ = run(
-            "due", str(FUSION), "--odometer", "162205", "--date", "2026-12-02", "--log", str(LOG), "--explain"
+            "due", str(KESTREL), "--odometer", "162205", "--date", "2026-12-02", "--log", str(LOG), "--explain"
         )
         self.assertEqual(code, 0)
         self.assertIn('matched* line 8: 2026-10-15, 160,500 mi, "New spark plugs (Motorcraft SP-515)"', out)
@@ -548,7 +548,7 @@ class Explain(unittest.TestCase):
     def test_explain_shows_vetoed_rows(self):
         log = _log_with(self, "2026-10-10,160400,Oil change; declined coolant flush")
         code, out, _ = run(
-            "due", str(FUSION), "--odometer", "162205", "--date", "2026-12-02", "--log", log, "--explain"
+            "due", str(KESTREL), "--odometer", "162205", "--date", "2026-12-02", "--log", log, "--explain"
         )
         self.assertEqual(code, 0)
         self.assertIn(
@@ -559,7 +559,7 @@ class Explain(unittest.TestCase):
     def test_explain_hints_at_not_clearly_done_rows(self):  # review of #47
         log = _log_with(self, "2026-10-10,160400,Replace spark plugs", "2026-11-01,161000,Diagnostic only scan")
         code, out, _ = run(
-            "due", str(FUSION), "--odometer", "162205", "--date", "2026-12-02", "--log", log, "--explain"
+            "due", str(KESTREL), "--odometer", "162205", "--date", "2026-12-02", "--log", log, "--explain"
         )
         self.assertEqual(code, 0)
         self.assertIn('"Replace spark plugs"\n    (not clearly done: log it with `maintenance log spark_plugs`', out)
@@ -568,52 +568,52 @@ class Explain(unittest.TestCase):
         self.assertNotIn("not clearly done", after_diag)  # a row naming no item gets no hint
 
     def test_plain_output_has_no_rows(self):
-        _, out, _ = run("due", str(FUSION), "--odometer", "162205", "--date", "2026-12-02", "--log", str(LOG))
+        _, out, _ = run("due", str(KESTREL), "--odometer", "162205", "--date", "2026-12-02", "--log", str(LOG))
         self.assertNotIn("matched", out)
 
 
 class Odometer(unittest.TestCase):
     def test_refuses_without_odometer(self):
-        code, out, err = run("due", str(FUSION))
+        code, out, err = run("due", str(KESTREL))
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
         self.assertIn("Ask the owner", err)
 
     def test_rejects_garbage(self):
-        code, _, err = run("due", str(FUSION), "--odometer", "lots")
+        code, _, err = run("due", str(KESTREL), "--odometer", "lots")
         self.assertEqual(code, 2)
         self.assertIn("Ask the owner", err)
 
     def test_odometer_below_log_is_refused(self):
-        code, _, err = run("due", str(FUSION), "--odometer", "150000", "--log", str(LOG))
+        code, _, err = run("due", str(KESTREL), "--odometer", "150000", "--log", str(LOG))
         self.assertEqual(code, 2)
         self.assertIn("check the reading with the owner", err)
 
     def test_says_where_the_odometer_came_from(self):
-        code, out, _ = run("due", str(FUSION), "--odometer", "162,205", "--date", "2026-12-02", "--log", str(LOG))
+        code, out, _ = run("due", str(KESTREL), "--odometer", "162,205", "--date", "2026-12-02", "--log", str(LOG))
         self.assertEqual(code, 0)
         self.assertIn("162,205 mi (owner's reading)", out)
         self.assertRegex(out, re.compile(r"^OVERDUE\s+Cabin air filter", re.M))
 
     def test_json(self):
         code, out, _ = run(
-            "due", str(FUSION), "--odometer", "162205", "--date", "2026-12-02", "--log", str(LOG), "--json"
+            "due", str(KESTREL), "--odometer", "162205", "--date", "2026-12-02", "--log", str(LOG), "--json"
         )
         self.assertEqual(code, 0)
         res = json.loads(out)
         self.assertEqual(res["odometer_source"], "owner (--odometer)")
         self.assertTrue(all(a["sources"] for a in res["items"]))
 
-    def test_real_fusion_log_is_all_unknown(self):
-        code, out, _ = run("due", str(FUSION), "--odometer", "162205", "--date", "2026-12-02")
+    def test_real_kestrel_log_is_all_unknown(self):
+        code, out, _ = run("due", str(KESTREL), "--odometer", "162205", "--date", "2026-12-02")
         self.assertEqual(code, 0)
         self.assertNotIn("OVERDUE", out)
         self.assertIn("UNKNOWN", out)
 
     def test_show(self):
-        code, out, _ = run("show", str(FUSION))
+        code, out, _ = run("show", str(KESTREL))
         self.assertEqual(code, 0)
-        self.assertIn("https://www.manualsdir.com/manuals/602113/ford-2012-fusion-v2.html?page=357", out)
+        self.assertIn("https://www.manualsdir.com/manuals/602113/ford-2012-kestrel-v2.html?page=357", out)
 
 
 def _log_with(test, *rows):

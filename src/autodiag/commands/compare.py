@@ -74,8 +74,8 @@ COMMAND = Command(
     run=_run,
     result_keys=("comparison",),
     add_arguments=_add_arguments,
-    example_argv=("fusion", "corolla"),
-    error_argv=("fusion", "no-such-car"),
+    example_argv=("kestrel", "corolla"),
+    error_argv=("kestrel", "no-such-car"),
     error_exit=ExitCode.DATA,
     description=__doc__,
 )

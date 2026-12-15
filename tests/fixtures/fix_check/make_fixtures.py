@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Build the fix_check fixtures. Run: python tests/fixtures/fix_check/make_fixtures.py
 
-The "before" scan is the real Fusion scan of 2026-12-01 17:14 (examples/), trimmed to the PCM and the evap and
-catalyst Mode 06 rows. Everything after it is SYNTHETIC (the Fusion has no scan after its clear): a pretend
+The "before" scan is the real Kestrel scan of 2026-12-01 17:14 (examples/), trimmed to the PCM and the evap and
+catalyst Mode 06 rows. Everything after it is SYNTHETIC (the Kestrel has no scan after its clear): a pretend
 evap repair (filler neck) recorded on 2026-12-02 at 162,300 mi, codes cleared at the repair, then:
   held/       2026-12-06: evap monitor complete, evap Mode 06 passing, P0455/P0457 gone; permanent P0455 still
               there (needs another passing drive); P0430 back (the catalyst was never fixed: not a target)
   not_held/   2026-12-04: P0457 back as pending after 2 warm-ups, evap monitor still incomplete
   waiting/    2026-12-03: no codes, evap monitor incomplete, evap Mode 06 NOT RUN (1 warm-up since the clear)
-  split_pass/ 2026-12-06: the real Fusion split-limit 0x3A rows at -2,400 Pa (vacuum reached), evap complete
-  split_fail/ same, at -519 Pa (the Fusion's real failing value): the 0.090" test failed after the repair
+  split_pass/ 2026-12-06: the real Kestrel split-limit 0x3A rows at -2,400 Pa (vacuum reached), evap complete
+  split_fail/ same, at -519 Pa (the Kestrel's real failing value): the 0.090" test failed after the repair
 """
 
 import copy
@@ -17,7 +17,7 @@ import json
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-FUSION = HERE.parents[2] / "examples" / "2012-ford-fusion" / "scans" / "scan_2026-12-01_1714.json"
+KESTREL = HERE.parents[2] / "examples" / "2012-ford-kestrel" / "scans" / "scan_2026-12-01_1714.json"
 KEEP_MIDS = {0x21, 0x22, 0x3A, 0x3C, 0x3D}
 
 
@@ -68,7 +68,7 @@ def write(dirname, scans, fix):
 
 
 def main():
-    base = trim(json.loads(FUSION.read_text()))
+    base = trim(json.loads(KESTREL.read_text()))
     fix = {
         "id": "2026-12-02_1",
         "date": "2026-12-02",
@@ -103,7 +103,7 @@ def main():
         [base, after(base, "2026-12-03_0800", 1, 15.0, [], [], ["P0455", "P0430", "P0457"], "incomplete", "not_run")],
         fix,
     )
-    # The Fusion's real 0x3A rows: one test reported as two rows with complementary limits ([-1992.5, 8191.75]
+    # The Kestrel's real 0x3A rows: one test reported as two rows with complementary limits ([-1992.5, 8191.75]
     # and [-8192, -1992.5]) plus an all-zero row. Only the value changes; each row's status is recomputed the way
     # scan_data does, so one of the pair always reads FAIL. Passing = vacuum reached: -2,400 Pa (pass), -519 (fail).
     for name, value in (("split_pass", -2400.0), ("split_fail", -519.0)):

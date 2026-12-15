@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Regenerate the cooling_check fixtures. Run from the repo root: python tests/fixtures/cooling/make_fixtures.py
 
-healthy_drive_fusion.csv          REAL: examples/2012-ford-fusion/logs/2026-12-01_test_drive.csv, trimmed to the
+healthy_drive_kestrel.csv          REAL: examples/2012-ford-kestrel/logs/2026-12-01_test_drive.csv, trimmed to the
                                   columns cooling_check reads and one row every ~2 s (slow PIDs forward-filled).
                                   Engine already running at 71 °C, 87 °C after ~2 min, held 97–101, peak 103.
 SYNTHETIC (no real car data for these faults yet; shapes follow the /cooling reference thresholds):
@@ -119,19 +119,19 @@ def bad_sensor():
     write("bad_sensor_synthetic.csv", s.rows)
 
 
-def fusion():
-    src = ROOT / "examples/2012-ford-fusion/logs/2026-12-01_test_drive.csv"
+def kestrel():
+    src = ROOT / "examples/2012-ford-kestrel/logs/2026-12-01_test_drive.csv"
     _, rows = load_rows(src)
     out, nxt = [], 0.0
     for r in rows:
         if r["t_s"] >= nxt:
             out.append({c: r.get(c, "") for c in COLS})
             nxt = r["t_s"] + DT
-    write("healthy_drive_fusion.csv", out)
+    write("healthy_drive_kestrel.csv", out)
 
 
 if __name__ == "__main__":
-    fusion()
+    kestrel()
     healthy_cold_fan()
     stuck_open()
     dead_fan()

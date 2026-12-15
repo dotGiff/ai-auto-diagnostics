@@ -4,7 +4,7 @@ old #101 (enhanced logs lost rows to a broadcast flood after ATSH). `drive start
 
 Every run is capture.log.run() on a fake car (tests/test_capture.py's FakeCar, CAN 11-bit, fake clock) that also
 models the adapter's header state (ATSH, ATCRA, ATH0/1) and answers Mode 22 from the PCM (7E8) only while the
-header is 7E0. Mode 22 replies are OBDb's Ford-Fusion 2010 samples (https://github.com/OBDb/Ford-Fusion,
+header is 7E0. Mode 22 replies are OBDb's 2010 samples (https://github.com/OBDb/Ford-Fusion,
 CC BY-SA 4.0) where OBDb has one, else zero bytes of the profile's size. No serial port, no voice. Verified only on
 these fakes, not on the car.
 

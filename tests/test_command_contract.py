@@ -31,7 +31,7 @@ NO_HOME_OK = {"init", "migrate", "commands"}
 def _initialized_home(data_home, old_checkout, monkeypatch):
     """Run every contract test against an initialized temp data home, from a folder that holds a sample old
     car-diag checkout named `car-diag` (for `migrate`'s example), and one vehicle `demo-car` (a Ford, nothing
-    saved yet) for the capture commands' examples, `scanned-car` (one saved scan) for `clear`, and `fusion` (the old
+    saved yet) for the capture commands' examples, `scanned-car` (one saved scan) for `clear`, and `kestrel` (the old
     repo's example car: scans, logs, repair log, maintenance schedule, purchase scorecard) for the analysis and
     purchase commands, and `corolla` under listings/ (a second scorecard) for `compare`."""
     (old_checkout.parent / "photo.jpg").write_bytes((FIXTURES / "photo" / "towel.jpg").read_bytes())
@@ -41,7 +41,7 @@ def _initialized_home(data_home, old_checkout, monkeypatch):
     scanned = data_home / "vehicles" / "scanned-car" / "scans"  # `clear` needs a saved scan of the car
     scanned.mkdir(parents=True)
     (scanned / "scan_2026-01-01_0900.md").write_text("# Scan\n", encoding="utf-8")
-    shutil.copytree(FIXTURES / "fusion", data_home / "vehicles" / "fusion")  # the analysis commands' examples
+    shutil.copytree(FIXTURES / "kestrel", data_home / "vehicles" / "kestrel")  # the analysis commands' examples
     # a second car you are looking at, for `compare` (purchase cars live under listings/)
     shutil.copytree(FIXTURES / "compare" / "2011-toyota-corolla", data_home / "listings" / "corolla")
     monkeypatch.chdir(old_checkout.parent)

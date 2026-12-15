@@ -1,7 +1,7 @@
 """Compare prospects (autodiag.purchase.compare, `autodiag compare`): rank by true cost, never recommend on missing
 data.
 
-Fixtures: the Fusion example (provisional: title and mileage history not checked) and a synthetic, fully checked
+Fixtures: the Kestrel example (provisional: title and mileage history not checked) and a synthetic, fully checked
 2011 Corolla (tests/fixtures/compare/, placeholder VIN). Ranking cases build variants of the Corolla in memory.
 
 Ported from the old repo's tests/test_compare.py; changes: imports, fixture paths.
@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 from autodiag.purchase import compare, scorecard  # noqa: E402
 from test_sheet import too_wide  # noqa: E402
 
-FUSION = ROOT / "tests" / "fixtures" / "fusion"
+KESTREL = ROOT / "tests" / "fixtures" / "kestrel"
 COROLLA = ROOT / "tests" / "fixtures" / "compare" / "2011-toyota-corolla"
 
 
@@ -59,10 +59,10 @@ def run_cli(argv):
     return buf.getvalue()
 
 
-class TestFusionVsFixture(unittest.TestCase):
+class TestKestrelVsFixture(unittest.TestCase):
     def setUp(self):
-        self.fusion, self.corolla = load(FUSION), load(COROLLA)
-        self.cmp = compare.compare([(FUSION, self.fusion, None, "fusion"), (COROLLA, self.corolla, None, "corolla")])
+        self.kestrel, self.corolla = load(KESTREL), load(COROLLA)
+        self.cmp = compare.compare([(KESTREL, self.kestrel, None, "kestrel"), (COROLLA, self.corolla, None, "corolla")])
         self.by = {c["name"]: c for c in self.cmp["cars"]}
 
     def test_fixture_is_synthetic(self):
@@ -70,32 +70,32 @@ class TestFusionVsFixture(unittest.TestCase):
         self.assertIn("Synthetic", self.corolla["_fixture"])
 
     def test_numbers_come_from_compute_grade(self):
-        for sc, name in ((self.fusion, "2012 Ford Fusion"), (self.corolla, "2011 Toyota Corolla")):
+        for sc, name in ((self.kestrel, "2012 Ford Kestrel"), (self.corolla, "2011 Toyota Corolla")):
             g, c = scorecard.compute_grade(sc), self.by[name]
             self.assertEqual(c["letter"], g["letter"])
             self.assertEqual(c["price"], g["price"])
             self.assertEqual(c["repairs"], g["repairs"])
             shop = g["repairs"]["shop"]
             self.assertEqual(c["true_cost"], [g["price"] + shop[0], g["price"] + shop[1]])
-        f = self.by["2012 Ford Fusion"]
+        f = self.by["2012 Ford Kestrel"]
         self.assertEqual((f["letter"], f["price"], f["basis"], f["true_cost"]), ("C-", 2860, "assumed", [3910, 4910]))
 
     def test_ranked_by_true_cost_and_verdict(self):
         names = [c["name"] for c in self.cmp["cars"]]
-        self.assertEqual(names, ["2011 Toyota Corolla", "2012 Ford Fusion"])
+        self.assertEqual(names, ["2011 Toyota Corolla", "2012 Ford Kestrel"])
         v = self.cmp["verdict"]
         self.assertEqual((v["kind"], v["pick"]), ("win", "2011 Toyota Corolla"))
         self.assertIn("$185 less", v["line"])
-        self.assertEqual(self.by["2012 Ford Fusion"]["status"], "provisional")
-        self.assertIn("no asking price (assumed $2,860)", self.by["2012 Ford Fusion"]["pending"])
+        self.assertEqual(self.by["2012 Ford Kestrel"]["status"], "provisional")
+        self.assertIn("no asking price (assumed $2,860)", self.by["2012 Ford Kestrel"]["pending"])
         self.assertEqual(sum_errors(v["line"]), [])
-        self.assertEqual(len(self.by["2012 Ford Fusion"]["flags"]), 3)
+        self.assertEqual(len(self.by["2012 Ford Kestrel"]["flags"]), 3)
 
-    def test_fusion_codes_and_issues_are_priced(self):
+    def test_kestrel_codes_and_issues_are_priced(self):
         # its repairs name P0430 / P0455 / P0457, and its confirmed model issues link to them by check_ids
-        f = self.by["2012 Ford Fusion"]
-        self.assertEqual(compare.uncovered_codes(self.fusion), ([], []))
-        self.assertEqual(compare.admitted_unpriced(self.fusion), [])
+        f = self.by["2012 Ford Kestrel"]
+        self.assertEqual(compare.uncovered_codes(self.kestrel), ([], []))
+        self.assertEqual(compare.admitted_unpriced(self.kestrel), [])
         self.assertFalse([p for p in f["pending"] if "admitted" in p or "not priced" in p or "no repair priced" in p])
         self.assertEqual(
             f["pending"],
@@ -109,9 +109,9 @@ class TestFusionVsFixture(unittest.TestCase):
     def test_cli_table_and_html(self):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp)
-        before = (FUSION / "scorecard.json").read_bytes()
-        out = run_cli(["compare", str(FUSION), str(COROLLA), "--out", str(tmp / "c.html")])
-        self.assertEqual((FUSION / "scorecard.json").read_bytes(), before, "compare must not write scorecards")
+        before = (KESTREL / "scorecard.json").read_bytes()
+        out = run_cli(["compare", str(KESTREL), str(COROLLA), "--out", str(tmp / "c.html")])
+        self.assertEqual((KESTREL / "scorecard.json").read_bytes(), before, "compare must not write scorecards")
         for want in (
             "True cost",
             "Flag 3",
@@ -376,8 +376,8 @@ class TestRanking(unittest.TestCase):
             self.assertIn("Transmission: admitted by seller, not priced", c["pending"])
 
     def filled(self, sc, stored, pending, perm):
-        """Run fill-obd's real scan rules (scorecard.apply_scan) with these codes on a parsed Fusion scan."""
-        scan = scorecard.parse_scan(FUSION / "scans" / "scan_2026-12-01_1714.md")
+        """Run fill-obd's real scan rules (scorecard.apply_scan) with these codes on a parsed Kestrel scan."""
+        scan = scorecard.parse_scan(KESTREL / "scans" / "scan_2026-12-01_1714.md")
         scan["vin"] = None
         scan["dtcs"] = {"stored": stored, "pending": pending, "permanent": perm}
         scorecard.apply_scan(sc, scan, 2)
@@ -404,7 +404,7 @@ class TestRanking(unittest.TestCase):
         self.assertIn("codes with no repair priced: P0300", self.code_reasons(sc))
 
     def test_permanent_only_code_needs_a_repair(self):
-        fus = load(FUSION)
+        fus = load(KESTREL)
         ev = next(r for r in fus["repairs"] if "evap" in r["check_ids"])
         ev["item"], ev["fixes"] = "Evap filler neck", "P0457"  # P0455 is now in no repair (it's permanent only)
         sc = self.filled(fus, ["P0430", "P0457"], ["P0430", "P0457"], ["P0455", "P0430", "P0457"])
@@ -455,7 +455,7 @@ class TestRanking(unittest.TestCase):
         # fill-obd wrote the lists; the owner then records a new code with `scorecard set` (value only)
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp)
-        shutil.copy(FUSION / "scorecard.json", tmp / "scorecard.json")
+        shutil.copy(KESTREL / "scorecard.json", tmp / "scorecard.json")
         self.assertEqual(self.code_reasons(load(tmp)), [])
         run_cli(["set", str(tmp), "stored_codes", "fail", "--value", "P0430, P0457, P0302"])
         sc = load(tmp)
@@ -537,10 +537,10 @@ class TestRanking(unittest.TestCase):
         a = next(c for c in self.cmp(variant(self.base, "Checked"), sc)["cars"] if c["name"] == "2011 Toyota Adm")
         self.assertFalse([p for p in a["pending"] if "Transmission" in p])
 
-    def test_fusion_example_code_lists_match_its_scan(self):
-        fus = load(FUSION)
+    def test_kestrel_example_code_lists_match_its_scan(self):
+        fus = load(KESTREL)
         C = scorecard.check_map(fus)
-        d = scorecard.parse_scan(FUSION / "scans" / "scan_2026-12-01_1714.md")["dtcs"]
+        d = scorecard.parse_scan(KESTREL / "scans" / "scan_2026-12-01_1714.md")["dtcs"]
         self.assertEqual(C["stored_codes"]["codes"], d["stored"])
         self.assertEqual(C["stored_codes"]["pending_codes"], d["pending"])
         self.assertEqual(C["permanent_codes"]["codes"], d["permanent"])
@@ -642,15 +642,15 @@ class TestRanking(unittest.TestCase):
         sc["repairs"].append(
             {"item": "Timing chain (seller mentioned rattle)", "diy": None, "shop": None, "check_ids": []}
         )
-        r = self.cmp(sc, load(FUSION))
+        r = self.cmp(sc, load(KESTREL))
         c = next(c for c in r["cars"] if c["name"] == "2011 Toyota Chain")
         self.assertEqual(c["status"], "provisional")
         self.assertIn("no price for timing chain (seller mentioned rattle)", c["pending"])
-        self.assertNotEqual(r["verdict"]["pick"], "2011 Toyota Chain")  # $4,050–4,400 top isn't below the Fusion's low
+        self.assertNotEqual(r["verdict"]["pick"], "2011 Toyota Chain")  # $4,050–4,400 top isn't below the Kestrel's low
         self.assertEqual(r["verdict"]["kind"], "cant_call")
         for shape in ({"shop": [0, 0], "diy": [0, 0]}, {"shop": [None, None]}, {}):
             sc["repairs"][-1] = {"item": "Timing chain", "check_ids": [], **shape}
-            c = next(c for c in self.cmp(sc, load(FUSION))["cars"] if c["name"] == "2011 Toyota Chain")
+            c = next(c for c in self.cmp(sc, load(KESTREL))["cars"] if c["name"] == "2011 Toyota Chain")
             self.assertIn("no price for timing chain", c["pending"], shape)
 
     def test_all_in_lines_add_up(self):
@@ -685,12 +685,12 @@ class TestRanking(unittest.TestCase):
         )
 
     def test_offer_cli_and_unknown_offer(self):
-        out = run_cli(["compare", str(FUSION), str(COROLLA), "--offer", f"{COROLLA}=4000", "--json"])
+        out = run_cli(["compare", str(KESTREL), str(COROLLA), "--offer", f"{COROLLA}=4000", "--json"])
         d = json.loads(out)
         cor = next(c for c in d["cars"] if c["name"] == "2011 Toyota Corolla")
         self.assertEqual((cor["basis"], cor["price"]), ("offered", 4000))
         with self.assertRaises(SystemExit):
-            run_cli(["compare", str(FUSION), str(COROLLA), "--offer", "nope=1"])
+            run_cli(["compare", str(KESTREL), str(COROLLA), "--offer", "nope=1"])
 
 
 class TestReviewFixes(unittest.TestCase):

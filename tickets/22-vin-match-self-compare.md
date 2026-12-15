@@ -5,7 +5,7 @@ status: todo
 depends_on: none
 
 ## Scope
-Found on a 2009 Nissan Pathfinder test drive (2026-12-12), listing entered as a 2014 with no VIN.
+Found on a test drive of an owned SUV (2026-12-12), listing entered as a 2014 with no VIN.
 `scorecard fill-obd` (`purchase/scorecard.py`, about lines 433 to 449): on the first fill the listing has no VIN, so
 it copies the scan's VIN into `vehicle.vin` and leaves `vin_match` pending. On the next fill it compares the scan
 VIN with that copy and sets pass, "The car's computer reports the same VIN as the listing". Nothing on the listing

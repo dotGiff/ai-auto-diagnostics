@@ -7,7 +7,7 @@
     ./diag run maintenance due <dir> --odometer N [--log repair-log.csv] [--schedule maintenance.json]
 
 The schedule is <dir>/maintenance.json (one per vehicle, built from the owner's manual with a source URL
-for every interval; format in the file's _about and in examples/2012-ford-fusion/maintenance.json).
+for every interval; format in the file's _about and in tests/fixtures/kestrel/maintenance.json).
 The history is <dir>/repair-log.csv. Rows written by `maintenance log` start with a `[maint:<item>]` tag
 and are read exactly (the best way to log done work). Other rows go through a free-text reader. A row counts for an item only with positive evidence in work_done
 that the work was DONE: one of the item's `done_forms` ("Oil change", "LOF", "Coolant flush", "Tire
@@ -654,7 +654,7 @@ def main(argv=None):
         path = Path(a.schedule or Path(a.dir) / "maintenance.json")
         if not path.exists():
             print(
-                f"no schedule: {path}. Build one from the owner's manual (see examples/2012-ford-fusion/"
+                f"no schedule: {path}. Build one from the owner's manual (see tests/fixtures/kestrel/"
                 "maintenance.json).",
                 file=sys.stderr,
             )
@@ -701,7 +701,7 @@ def main(argv=None):
     path = Path(a.schedule or Path(a.dir) / "maintenance.json")
     if not path.exists():
         print(
-            f"no schedule: {path}. Build one from the owner's manual (see examples/2012-ford-fusion/maintenance.json).",
+            f"no schedule: {path}. Build one from the owner's manual (see tests/fixtures/kestrel/maintenance.json).",
             file=sys.stderr,
         )
         return 2

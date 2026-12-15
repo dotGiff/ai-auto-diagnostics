@@ -8,7 +8,7 @@ from pathlib import Path
 import test_module_codes  # module import: pytest must not collect its TestCase here again
 from autodiag.cli import main
 
-FUSION = Path(__file__).resolve().parent / "fixtures" / "fusion"
+KESTREL = Path(__file__).resolve().parent / "fixtures" / "kestrel"
 
 
 def run(capsys, *argv):
@@ -28,9 +28,9 @@ def test_init_creates_the_car_under_listings(data_home, capsys):
 
 
 def test_a_name_looks_in_listings_before_vehicles(data_home, capsys):
-    shutil.copytree(FUSION, data_home / "vehicles" / "car")
+    shutil.copytree(KESTREL, data_home / "vehicles" / "car")
     assert run(capsys, "scorecard", "status", "car")[1]["car"] == str(data_home / "vehicles" / "car")
-    shutil.copytree(FUSION, data_home / "listings" / "car")
+    shutil.copytree(KESTREL, data_home / "listings" / "car")
     assert run(capsys, "scorecard", "status", "car")[1]["car"] == str(data_home / "listings" / "car")
 
 
@@ -41,7 +41,7 @@ def test_unknown_car_names_the_fix(data_home, capsys):
 
 
 def test_bad_action_arguments_are_usage_errors(data_home, capsys):
-    shutil.copytree(FUSION, data_home / "listings" / "car")
+    shutil.copytree(KESTREL, data_home / "listings" / "car")
     code, out = run(capsys, "scorecard", "set", "car", "stored_codes", "maybe")
     assert (code, out["error"]) == (2, "bad_usage")
     code, out = run(capsys, "scorecard", "status", "car", "extra")
@@ -51,7 +51,7 @@ def test_bad_action_arguments_are_usage_errors(data_home, capsys):
 def test_fill_obd_on_a_stopped_scan_says_not_read(data_home, capsys):
     """A scan that stopped before its code read: through the CLI, the code checks say not read and the handoff
     never says "none found"."""
-    assert run(capsys, "scorecard", "init", "car", "--year", "2014", "--make", "Ford", "--model", "Fusion")[0] == 0
+    assert run(capsys, "scorecard", "init", "car", "--year", "2014", "--make", "Ford", "--model", "Kestrel")[0] == 0
     d = data_home / "listings" / "car"
     md, rec, _ = test_module_codes.ScanWithModules().run_scan(modules=False, stop_at="03")
     (d / "scans" / "scan_2026-12-02_0900.md").write_text(md, encoding="utf-8")
@@ -71,8 +71,8 @@ def test_fill_obd_on_a_stopped_scan_says_not_read(data_home, capsys):
 
 
 def test_compare_offer_takes_the_car_name(data_home, capsys):
-    shutil.copytree(FUSION, data_home / "listings" / "a")
-    shutil.copytree(FUSION, data_home / "listings" / "b")
+    shutil.copytree(KESTREL, data_home / "listings" / "a")
+    shutil.copytree(KESTREL, data_home / "listings" / "b")
     code, out = run(capsys, "compare", "a", "b", "--offer", "a=1000")
     assert code == 0
     assert out["comparison"]
@@ -80,7 +80,7 @@ def test_compare_offer_takes_the_car_name(data_home, capsys):
 
 def test_fill_obd_missing_files_name_the_file(data_home, capsys):
     """QA on slice 6: a missing --scan or --log is a clean data error naming the file passed, never a traceback."""
-    shutil.copytree(FUSION, data_home / "listings" / "car")
+    shutil.copytree(KESTREL, data_home / "listings" / "car")
     for flag, name in (("--scan", "scan_1999-01-01_0000.json"), ("--log", "nope.csv")):
         code, out = run(capsys, "scorecard", "fill-obd", "car", flag, name)
         assert (code, out["error"]) == (4, "file_not_found"), out
@@ -89,8 +89,8 @@ def test_fill_obd_missing_files_name_the_file(data_home, capsys):
 
 
 def test_compare_usage_errors(data_home, capsys):
-    shutil.copytree(FUSION, data_home / "listings" / "a")
-    shutil.copytree(FUSION, data_home / "listings" / "b")
+    shutil.copytree(KESTREL, data_home / "listings" / "a")
+    shutil.copytree(KESTREL, data_home / "listings" / "b")
     for argv in (("a",), ("a", "b", "--offer", "bad"), ("a", "b", "--offer", "a=abc"), ("a", "b", "--offer", "c=1")):
         code, out = run(capsys, "compare", *argv)
         assert (code, out["error"]) == (2, "bad_usage"), (argv, out)
@@ -99,7 +99,7 @@ def test_compare_usage_errors(data_home, capsys):
 
 
 def test_unknown_check_or_step_is_usage(data_home, capsys):
-    shutil.copytree(FUSION, data_home / "listings" / "car")
+    shutil.copytree(KESTREL, data_home / "listings" / "car")
     code, out = run(capsys, "scorecard", "set", "car", "no_such_check", "pass")
     assert (code, out["error"]) == (2, "unknown_check"), out
     assert "stored_codes" in out["cause"]

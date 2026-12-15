@@ -6,7 +6,7 @@ autodiag.purchase.previsit`, AUTODIAG_VOICE; made-up VINs and email.
 Run: python -m unittest discover -s tests
 
 Fixture: tests/fixtures/previsit/scorecard.json is what /car-intake produces for the synthetic example listing
-tests/fixtures/previsit/listing.md (model issues and market from the Fusion reference case; the repair
+tests/fixtures/previsit/listing.md (model issues and market from the Kestrel reference case; the repair
 estimates on model_issues are synthetic). Claude reads the seller's text; the tool only takes typed facts.
 """
 
@@ -70,7 +70,7 @@ class Draft(unittest.TestCase):
     def test_message_uses_model_problems_and_listing(self):
         self.assertIn("6F35 transmission", self.msg)
         self.assertIn("transmission fluid been changed", self.msg)  # model_issues[].seller_question
-        self.assertIn("2012 Ford Fusion", self.msg)
+        self.assertIn("2012 Ford Kestrel", self.msg)
         self.assertIn("don't start it before I get there", self.msg)
         sc = raw()
         sc["vehicle"]["vin"] = "3FAFAKE0XCR000000"
@@ -595,9 +595,9 @@ class AdmittedClear(unittest.TestCase):
         self.assertEqual((g["cant_judge"], g["risk_reserve"]), ([], 0))
 
     def test_real_key_on_scan_settles_it(self):
-        # The Fusion example scan through apply_scan (what fill-obd does): its clear_check verdict re-stamps the
+        # The Kestrel example scan through apply_scan (what fill-obd does): its clear_check verdict re-stamps the
         # check `obd`, so "can't judge yet" ends either way.
-        scan_p = ROOT / "tests" / "fixtures" / "fusion" / "scans" / "scan_2026-12-01_1714.md"
+        scan_p = ROOT / "tests" / "fixtures" / "kestrel" / "scans" / "scan_2026-12-01_1714.md"
         scan = S.parse_scan(scan_p)
         scan["record"] = S.load_scan(scan_p)
         S.apply_scan(self.sc, scan, 2)
@@ -606,7 +606,7 @@ class AdmittedClear(unittest.TestCase):
         self.assertEqual(S.compute_grade(self.sc)["cant_judge"], [])
 
     def test_scan_that_cant_tell_leaves_it_open(self):
-        scan_p = ROOT / "tests" / "fixtures" / "fusion" / "scans" / "scan_2026-12-01_1714.md"
+        scan_p = ROOT / "tests" / "fixtures" / "kestrel" / "scans" / "scan_2026-12-01_1714.md"
         scan = S.parse_scan(scan_p)
         scan["record"] = S.load_scan(scan_p)
         pending = {

@@ -3,7 +3,7 @@
   "vehicle": {
     "year": 2012,
     "make": "Ford",
-    "model": "Fusion",
+    "model": "Kestrel",
     "trim": "SE",
     "engine": "3.0L V6 Duratec (flex fuel)",
     "transmission": "6-speed automatic (6F35)",
@@ -57,12 +57,12 @@
     "approximate": true,
     "sources": [
       {
-        "label": "Kelley Blue Book: 2012 Fusion SE sedan values",
-        "url": "https://www.kbb.com/ford/fusion/2012/se-sedan-4d/"
+        "label": "Kelley Blue Book: 2012 Kestrel SE sedan values",
+        "url": "https://www.kbb.com/ford/kestrel/2012/se-sedan-4d/"
       },
       {
-        "label": "CarMax: 2012 Fusion offer history",
-        "url": "https://www.carmax.com/value/ford/fusion/2012"
+        "label": "CarMax: 2012 Kestrel offer history",
+        "url": "https://www.carmax.com/value/ford/kestrel/2012"
       }
     ]
   },
@@ -76,11 +76,11 @@
       "source": [
         {
           "label": "TrueDelta",
-          "url": "https://www.truedelta.com/Ford-Fusion-tsbs-98,2012&o=2"
+          "url": "https://www.truedelta.com/Ford-Kestrel-tsbs-98,2012&o=2"
         },
         {
           "label": "CarComplaints",
-          "url": "https://carcomplaints.com/Ford/Fusion/2012/transmission"
+          "url": "https://carcomplaints.com/Ford/Kestrel/2012/transmission"
         }
       ],
       "seller_question": "Has the transmission fluid been changed, and any leaks at the driver-side axle?",
@@ -117,7 +117,7 @@
       "watch_on_drive": "Coolant temperature steady",
       "source": {
         "label": "CarComplaints",
-        "url": "https://www.carcomplaints.com/Ford/Fusion/2012/cooling_system/leaking_coolant.shtml"
+        "url": "https://www.carcomplaints.com/Ford/Kestrel/2012/cooling_system/leaking_coolant.shtml"
       },
       "repair": {
         "item": "Water pump (3.0L)",
@@ -148,7 +148,7 @@
       "watch_on_drive": "Wrench light, throttle hesitation",
       "source": {
         "label": "CarComplaints",
-        "url": "https://www.carcomplaints.com/Ford/Fusion/2012/engine/throttle_body_failure.shtml"
+        "url": "https://www.carcomplaints.com/Ford/Kestrel/2012/engine/throttle_body_failure.shtml"
       },
       "keywords": [
         "throttle",
@@ -188,7 +188,7 @@
       "watch_on_drive": "Steering assist",
       "source": {
         "label": "Consumer Reports",
-        "url": "https://www.consumerreports.org/cars/ford/fusion/2012/reliability/"
+        "url": "https://www.consumerreports.org/cars/ford/kestrel/2012/reliability/"
       }
     }
   ],
@@ -564,5 +564,5 @@
   "notes": [
     "Listing: 'check engine light came on last month, mechanic said it's just a sensor'."
   ],
-  "_note": "Synthetic fixture: /car-intake output for examples/listings/2012-ford-fusion-se.md. Model issues, sources and market tiers come from examples/2012-ford-fusion/scorecard.json; the repair estimates on model_issues are rough synthetic numbers for tests."
+  "_note": "Synthetic fixture: /car-intake output for examples/listings/2012-ford-kestrel-se.md. Model issues, sources and market tiers come from examples/2012-ford-kestrel/scorecard.json; the repair estimates on model_issues are rough synthetic numbers for tests."
 }

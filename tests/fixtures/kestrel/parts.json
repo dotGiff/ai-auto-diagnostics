@@ -8,7 +8,7 @@
     {
      "number": "9L8Z-9H486-B",
      "description": "Ford gasket, intake manifold upper (fuel injection plenum gasket)",
-     "fits": "2010-2012 Fusion SE/SEL 3.0L FLEX; 2009-2012 Escape 3.0L; 2010-2011 Milan 3.0L FLEX",
+     "fits": "2010-2012 Kestrel SE/SEL 3.0L FLEX; 2009-2012 Escape 3.0L; 2010-2011 Milan 3.0L FLEX",
      "price_usd": 20.56,
      "note": "dealer-site sale price, MSRP $29.17; the seller asks for the VIN to verify",
      "source_url": "https://www.fordpartsdeal.com/oem/ford~gasket~9l8z-9h486-b",
@@ -21,9 +21,9 @@
      "brand": "Fel-Pro",
      "number": "MS 97194",
      "description": "Fuel injection plenum gasket set, upper",
-     "fits": "2010-2012 Fusion 3.0L V6, 2009-2012 Escape 3.0L V6",
+     "fits": "2010-2012 Kestrel 3.0L V6, 2009-2012 Escape 3.0L V6",
      "price_usd": 15.36,
-     "source_url": "https://www.steeda.com/fel-pro-ms97194-fusion-escape-3l-plenum-gasket-kit",
+     "source_url": "https://www.steeda.com/fel-pro-ms97194-kestrel-escape-3l-plenum-gasket-kit",
      "checked": "2026-12-02",
      "price_label": "approximate"
     }
@@ -36,7 +36,7 @@
      "in_stock": true,
      "price_usd": 15.36,
      "note": "page shows InStock",
-     "source_url": "https://www.steeda.com/fel-pro-ms97194-fusion-escape-3l-plenum-gasket-kit",
+     "source_url": "https://www.steeda.com/fel-pro-ms97194-kestrel-escape-3l-plenum-gasket-kit",
      "checked": "2026-12-02",
      "price_label": "approximate"
     },
@@ -53,7 +53,7 @@
    "fitment_notes": [
     "This car is the 3.0L V6 flex-fuel (profile Identity), which matches the FLEX row for 9L8Z-9H486-B.",
     "Upper only: the lower gasket (9L8Z-9439-A) stays unless the lower intake comes off.",
-    "The 2006-2009 Fusion 3.0L takes a different upper (3F1Z-9H486-AA): don't let a counter pick that one."
+    "The 2006-2009 Kestrel 3.0L takes a different upper (3F1Z-9H486-AA): don't let a counter pick that one."
    ],
    "not_cited": [
     "group1autoparts.com 9L8Z-9H486-B (403)",
@@ -61,7 +61,7 @@
     "finditparts.com MS97194 (403)"
    ],
    "vehicle": {
-    "description": "2012 Ford Fusion SE, 3.0L V6 Duratec (flex fuel), automatic"
+    "description": "2012 Ford Kestrel SE, 3.0L V6 Duratec (flex fuel), automatic"
    },
    "category": "intake_leak",
    "gate": {
@@ -85,7 +85,7 @@
     {
      "number": "AE5Z-5G232-B",
      "description": "Ford exhaust manifold and catalyst assembly (preconverter)",
-     "fits": "2010-2012 Fusion 3.0L OHC Duratec, 2010-2012 MKZ 3.0L, 2010-2011 Milan 3.0L",
+     "fits": "2010-2012 Kestrel 3.0L OHC Duratec, 2010-2012 MKZ 3.0L, 2010-2011 Milan 3.0L",
      "price_usd": 773.09,
      "note": "dealer-site sale price, MSRP $990.00, plus a $250 core charge; the page labels it Driver Side",
      "source_url": "https://www.fordpartsgiant.com/parts/ford-exhaust-manifold-and-catalyst-assy_ae5z-5g232-b.html",
@@ -95,10 +95,10 @@
     {
      "number": "9E5Z-5G232-A",
      "description": "Ford exhaust manifold and catalyst assembly (other listed number, same position)",
-     "fits": "2010-2012 Fusion 3.0L OHC Duratec, Driver Side",
+     "fits": "2010-2012 Kestrel 3.0L OHC Duratec, Driver Side",
      "price_usd": 841.79,
      "note": "MSRP $1,078.57",
-     "source_url": "https://www.fordpartsgiant.com/oem-2012-ford-fusion-catalytic_converter.html",
+     "source_url": "https://www.fordpartsgiant.com/oem-2012-ford-kestrel-catalytic_converter.html",
      "checked": "2026-12-02",
      "price_label": "approximate"
     }
@@ -108,7 +108,7 @@
      "brand": "Dorman",
      "number": "673-991",
      "description": "Catalytic converter with integrated exhaust manifold, front",
-     "fits": "2012 Fusion 3.0L V6, position Front; interchanges AE5Z5G232B and 9E5Z5G232A",
+     "fits": "2012 Kestrel 3.0L V6, position Front; interchanges AE5Z5G232B and 9E5Z5G232A",
      "price_usd": 906.98,
      "note": "CARB EO D-798-9, so also legal in CARB states",
      "source_url": "https://www.koskowskiautoparts.com/products/dorman-673-991-catalytic-converter-with-integrated-exhaust-manifold",
@@ -149,7 +149,7 @@
     "buyautoparts.com MagnaFlow 45-43876-Z4 (403)"
    ],
    "vehicle": {
-    "description": "2012 Ford Fusion SE, 3.0L V6 Duratec (flex fuel), automatic"
+    "description": "2012 Ford Kestrel SE, 3.0L V6 Duratec (flex fuel), automatic"
    },
    "category": "catalyst",
    "gate": {

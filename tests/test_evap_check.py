@@ -11,12 +11,12 @@ from autodiag.analysis import evap_check as ec
 
 ROOT = Path(__file__).resolve().parents[1]
 
-FUSION = ROOT / "tests" / "fixtures" / "fusion"
-SCAN = FUSION / "scans" / "scan_2026-12-01_1714.md"  # real: 0.090" test (MID 0x3A) at -519 Pa, rows 0 and 2
+KESTREL = ROOT / "tests" / "fixtures" / "kestrel"
+SCAN = KESTREL / "scans" / "scan_2026-12-01_1714.md"  # real: 0.090" test (MID 0x3A) at -519 Pa, rows 0 and 2
 
 
-class FusionSplitPair(unittest.TestCase):
-    """The Fusion reports the 0.090" test as two rows with one value and limits [-1992.5, 8191.75] and
+class KestrelSplitPair(unittest.TestCase):
+    """The Kestrel reports the 0.090" test as two rows with one value and limits [-1992.5, 8191.75] and
     [-8192, -1992.5]. Row by row, one always fails. As one test it passes at or below -1,992.5 Pa."""
 
     def test_real_rows_read_fail(self):
@@ -52,13 +52,13 @@ class FusionSplitPair(unittest.TestCase):
             self.assertTrue(ec.interpret(tests).startswith('Evap tests that ran pass (0.090"'))
 
     def test_scan_report_uses_tests(self):
-        r = ec.scan_report(FUSION, SCAN)
+        r = ec.scan_report(KESTREL, SCAN)
         self.assertEqual(r["mode06_verdict"]['0.090" leak'], "FAIL")
         self.assertEqual(sum(1 for t in r["mode06_evap"] if t["mid"] == 0x3A), 2)  # pair + all-zero row
         self.assertEqual(sum(1 for t in r["mode06_evap_rows"] if t["mid"] == 0x3A), 3)  # raw rows kept
 
     def test_monitor_report_reads_the_test(self):
-        r = ec.monitor_report(FUSION)
+        r = ec.monitor_report(KESTREL)
         self.assertEqual([s["gross_090"] for s in r["scans"]], ["FAIL", "FAIL"])
         self.assertEqual([s["gross_090_values"] for s in r["scans"]], [[-522.25], [-519.0]])
 
@@ -105,13 +105,13 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def fusion_copy(t, extra_scans=(), extra_repair_rows=()):
-    """Copy the Fusion example to t; extra_scans = [(stamp, rpm, coolant, warmups, km)] made from the 12-01 scan."""
+def kestrel_copy(t, extra_scans=(), extra_repair_rows=()):
+    """Copy the Kestrel example to t; extra_scans = [(stamp, rpm, coolant, warmups, km)] made from the 12-01 scan."""
     import re
     import shutil
 
     d = Path(t) / "car"
-    shutil.copytree(FUSION, d)
+    shutil.copytree(KESTREL, d)
     text = SCAN.read_text(encoding="utf-8")
     for stamp, rpm, cool, wu, km in extra_scans:
         x = text.replace("# Scan 2026-12-01_1714", f"# Scan {stamp}")
@@ -148,7 +148,7 @@ class KeyOnScanKeepsSoak(unittest.TestCase):
 
     def soak(self, stamp, rpm, cool, log=None):
         with tempfile.TemporaryDirectory() as t:
-            d = fusion_copy(t, [(stamp, rpm, cool, 68.0, 1951.0)])
+            d = kestrel_copy(t, [(stamp, rpm, cool, 68.0, 1951.0)])
             if log is not None:
                 cold_drive_log(d, **log)
             r = ec.monitor_report(d)
@@ -161,7 +161,7 @@ class KeyOnScanKeepsSoak(unittest.TestCase):
         self.assertEqual(self.soak("2026-12-02_0800", 0, 18, {"cool": 18, "iat": 15}), (14.8, False))
 
     def test_scan_cold_but_log_starts_warm_counts(self):
-        # Fusion 12-01 drive starts at coolant 71 °C: a 24 °C scan 4 min before it doesn't add up
+        # Kestrel 12-01 drive starts at coolant 71 °C: a 24 °C scan 4 min before it doesn't add up
         self.assertEqual(self.soak("2026-12-01_1630", 0, 24), (0.1, True))
 
     def test_coolant_far_from_intake_air_counts(self):
@@ -192,7 +192,7 @@ class SameDayClear(unittest.TestCase):
 
     def run_monitor(self, wu, km, rows=()):
         with tempfile.TemporaryDirectory() as t:
-            d = fusion_copy(t, [("2026-12-01_2000", 0, 40, wu, km)], rows)
+            d = kestrel_copy(t, [("2026-12-01_2000", 0, 40, wu, km)], rows)
             return ec.monitor_report(d), ec.scan_report(d, d / "scans" / "scan_2026-12-01_2000.md")
 
     def test_counters_dropped_clear_is_before_the_scan(self):
@@ -214,7 +214,7 @@ class SameDayClear(unittest.TestCase):
     def test_later_clear_after_a_new_scan_still_counts(self):
         # review repro: a 12-03 scan whose drop is explained by the 12-01 clear, then a clear on 12-03
         with tempfile.TemporaryDirectory() as t:
-            d = fusion_copy(
+            d = kestrel_copy(
                 t,
                 [("2026-12-03_0900", 0, 40, 3.0, 50.0)],
                 ['2026-12-03,162400,"Codes cleared (Mode 04) after scan","","",0,""'],
@@ -228,7 +228,7 @@ class SameDayClear(unittest.TestCase):
     def test_unlogged_clear_drop_does_not_hide_a_later_logged_clear(self):
         # 12-02 68 warm-ups → 12-03 3 warm-ups: an unlogged clear; the logged 12-03 clear came after the scan
         with tempfile.TemporaryDirectory() as t:
-            d = fusion_copy(
+            d = kestrel_copy(
                 t,
                 [("2026-12-02_0900", 700, 90, 68.0, 1951.0), ("2026-12-03_0900", 0, 40, 3.0, 50.0)],
                 ['2026-12-03,162400,"Codes cleared (Mode 04)","","",0,""'],
@@ -236,8 +236,8 @@ class SameDayClear(unittest.TestCase):
             r = ec.monitor_report(d)
         self.assertIn("codes were cleared since", r["headline"])
 
-    def test_fusion_clear_after_hot_scan_still_reported(self):
-        r = ec.monitor_report(FUSION)
+    def test_kestrel_clear_after_hot_scan_still_reported(self):
+        r = ec.monitor_report(KESTREL)
         self.assertIn("cleared since", r["headline"])
 
 
@@ -285,7 +285,7 @@ class RepairLogClearWording(unittest.TestCase):
 
     def test_maybe_row_is_ambiguous_in_monitor_and_scan(self):
         with tempfile.TemporaryDirectory() as t:
-            d = fusion_copy(
+            d = kestrel_copy(
                 t,
                 [("2026-12-03_0900", 0, 40, 70.0, 2000.0)],
                 ['2026-12-03,162400,"Recommended clearing codes after the drive","P0455","",0,""'],
@@ -321,12 +321,12 @@ class RepairLogClearWording(unittest.TestCase):
         ):
             self.assertTrue(ec.says_cleared(txt), txt)
 
-    def test_fusion_rows(self):
-        self.assertEqual([c[0] for c in ec.clears_from_repair_log(FUSION)], ["2026-12-01"])
+    def test_kestrel_rows(self):
+        self.assertEqual([c[0] for c in ec.clears_from_repair_log(KESTREL)], ["2026-12-01"])
 
     def test_not_cleared_row_is_no_confident_clear(self):
         with tempfile.TemporaryDirectory() as t:
-            d = fusion_copy(
+            d = kestrel_copy(
                 t,
                 [("2026-12-03_0900", 0, 40, 70.0, 2000.0)],
                 ['2026-12-03,162400,"Diagnostic only","P0455","not cleared",0,""'],
@@ -344,7 +344,7 @@ class ScorecardEvapCheck(unittest.TestCase):
         from autodiag.purchase import scorecard
         from autodiag.scan_data import load_scan
 
-        rec = load_scan(FUSION / "scans" / "scan_2026-12-01_1714.json")
+        rec = load_scan(KESTREL / "scans" / "scan_2026-12-01_1714.json")
         for r in rec["mode06"]:
             if r["mid"] == 0x3A and r["status"] != "NOT RUN":
                 r["value"] = value
@@ -354,7 +354,7 @@ class ScorecardEvapCheck(unittest.TestCase):
         scorecard.apply_scan(sc, scan, 2)
         return scorecard.check_map(sc)["evap"]
 
-    def test_real_fusion_fails(self):
+    def test_real_kestrel_fails(self):
         c = self.evap(-519.0)
         self.assertEqual((c["status"], c["value"]), ("fail", '0.090" fail'))
 

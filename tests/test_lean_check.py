@@ -1,6 +1,6 @@
 """lean_check: test B verdicts and spray-test hits, offline.
 
-Real data: examples/2012-ford-fusion (test B log, leak_hunt logs with the two confirmed leaks).
+Real data: examples/2012-ford-kestrel (test B log, leak_hunt logs with the two confirmed leaks).
 Synthetic data: tests/fixtures/lean_check (see make_fixtures.py there).
 """
 
@@ -18,8 +18,8 @@ from autodiag.analysis import lean_check as lc
 
 ROOT = Path(__file__).resolve().parent.parent
 
-FUSION = ROOT / "tests" / "fixtures" / "fusion"
-LOGS = FUSION / "logs"
+KESTREL = ROOT / "tests" / "fixtures" / "kestrel"
+LOGS = KESTREL / "logs"
 FIX = ROOT / "tests" / "fixtures" / "lean_check"
 
 
@@ -37,8 +37,8 @@ def shift(hhmmss, delta):
     return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"
 
 
-class TrimsFusion(unittest.TestCase):
-    def test_fusion_test_b_is_vacuum_leak_both_banks(self):
+class TrimsKestrel(unittest.TestCase):
+    def test_kestrel_test_b_is_vacuum_leak_both_banks(self):
         r = lc.analyse_trims(LOGS / "2026-11-28_warm_idle_2500.csv")
         v = r["verdict"]
         self.assertEqual(v["pattern"], "vacuum_leak")
@@ -57,7 +57,7 @@ class TrimsFusion(unittest.TestCase):
     def test_json_is_machine_readable(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            lc.main(["trims", str(FUSION), "--json"])
+            lc.main(["trims", str(KESTREL), "--json"])
         r = json.loads(out.getvalue())
         self.assertEqual(r["kind"], "lean_check.trims")
         self.assertEqual(r["version"], 1)
@@ -404,7 +404,7 @@ class TrimsLambda(unittest.TestCase):
         self.assertIs(v["lean"], False)
 
 
-class SprayFusion(unittest.TestCase):
+class SprayKestrel(unittest.TestCase):
     """The two confirmed leaks of 2026-11-28 (reports/2026-11-28_report.md, addenda 1 and 2)."""
 
     def test_broken_bolt_corner_two_sprays(self):

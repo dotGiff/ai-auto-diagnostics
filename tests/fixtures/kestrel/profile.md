@@ -1,7 +1,7 @@
-# 2012 Ford Fusion SE: vehicle profile
+# 2012 Ford Kestrel SE: vehicle profile
 
 ## Identity
-- **2012 Ford Fusion SE, 3.0L V6 Duratec (flex fuel), automatic**
+- **2012 Ford Kestrel SE, 3.0L V6 Duratec (flex fuel), automatic**
 - **VIN `3FA**************`** (verified over OBD 2026-11-28)
 - Protocol: ISO 15765-4 CAN, 11-bit, 500 kbps. Engine ECU replies at `7E8`.
 - Altitude: high (barometric pressure about 86 kPa). CARB-certified parts not required.
@@ -64,7 +64,7 @@
 7. Catalyst temps: `cat_b1_C` = `cat_b2_C` in every log (#83). The logger keeps them apart in tests; the car's own replies aren't captured yet. At the next warm-engine session run `./diag <vehicle> cat_temp_capture` (steps in `tests/fixtures/cat_temp/README.md`). On a "car" verdict, add an Engine facts line with the marker `[cat_temp:shared checked YYYY-MM-DD]`. Until then, no conclusion from them.
 
 ## Files
-- `docs/fusion-obd-diagnostic-runbook.md`: original runbook (source for this profile)
-- `docs/fusion-repair-process-retro.md`: retro of the earlier phone-based sessions
+- `docs/kestrel-obd-diagnostic-runbook.md`: original runbook (source for this profile)
+- `docs/kestrel-repair-process-retro.md`: retro of the earlier phone-based sessions
 - `reports/`, `scans/`, `logs/`, `bolt-photos/`, `repair-log.csv`
 - `maintenance.json`: Ford's maintenance schedule for this engine, with a source page per interval. `./diag <v> maintenance due --odometer N`

@@ -17,10 +17,10 @@ from autodiag.analysis import parts
 
 ROOT = Path(__file__).resolve().parents[1]
 
-FUSION = ROOT / "tests" / "fixtures" / "fusion"
+KESTREL = ROOT / "tests" / "fixtures" / "kestrel"
 FIX = ROOT / "tests" / "fixtures" / "parts"
-GASKET = FIX / "fusion_upper_intake_gasket.json"  # real lookup 2026-12-02, sources opened
-CONVERTER = FIX / "fusion_bank2_manifold_converter.json"  # real lookup 2026-12-02, sources opened
+GASKET = FIX / "kestrel_upper_intake_gasket.json"  # real lookup 2026-12-02, sources opened
+CONVERTER = FIX / "kestrel_bank2_manifold_converter.json"  # real lookup 2026-12-02, sources opened
 CONFIRMED = ["booster port: repeat spray hit, still hit with the joint taped"]
 
 
@@ -147,11 +147,11 @@ STUB_NORMAL = {"pattern": "normal", "scope": None, "lean": False, "confidence": 
 STUB_LEAK = {"pattern": "vacuum_leak", "scope": "both_banks", "lean": True, "confidence": "high"}
 EVID = {"supported_by": ["cooling_check: thermostat stuck_open"], "evidence": ["logs/2026-12-01_test_drive.csv"]}
 # A new monitor run shows as a new value (a repeated value is Mode 06's leftover), so two runs differ. The first
-# fail after test B counts only against an earlier, different result: PRE is a scan from before the Fusion's
+# fail after test B counts only against an earlier, different result: PRE is a scan from before the Kestrel's
 # test B (2026-11-28 11:46) with another 0x22 value, so the fails after it are provably new.
 PRE = scan("s0", "2026-11-20T08:00", b2_value=0.50)
 TWO_DAYS = [PRE, scan("s1", "2026-12-05T08:00", warmups=70), scan("s2", "2026-12-09T08:00", warmups=78, b2_value=0.57)]
-# (name, part, gate kwargs, test B verdict stub, scans or None for the real Fusion scans, expected open)
+# (name, part, gate kwargs, test B verdict stub, scans or None for the real Kestrel scans, expected open)
 GATE_TABLE = [
     # stated categories never loosen
     (
@@ -336,9 +336,9 @@ class Category(unittest.TestCase):
             self.assertEqual(parts.category(part), want, part)
 
     def test_exhaust_manifold_follows_the_profile(self):
-        # the Fusion profile: "front catalytic converters are built into the exhaust manifolds"
-        self.assertEqual(parts.category("front exhaust manifold", FUSION), "catalyst")
-        self.assertEqual(parts.category("exhaust manifold gasket", FUSION), "other")
+        # the Kestrel profile: "front catalytic converters are built into the exhaust manifolds"
+        self.assertEqual(parts.category("front exhaust manifold", KESTREL), "catalyst")
+        self.assertEqual(parts.category("exhaust manifold gasket", KESTREL), "other")
         with tempfile.TemporaryDirectory() as t:
             d = Path(t)
             (d / "profile.md").write_text(
@@ -363,7 +363,7 @@ class Category(unittest.TestCase):
             self.assertTrue(g["open"], g["reasons"])
 
     def test_stated_category(self):
-        cat, problem, _ = parts.pick_category("front exhaust manifold", "other", FUSION)
+        cat, problem, _ = parts.pick_category("front exhaust manifold", "other", KESTREL)
         self.assertEqual(cat, "catalyst")
         self.assertIsNotNone(problem)
         self.assertIsNotNone(parts.pick_category("upper intake gasket", "catalyst")[1])
@@ -372,18 +372,18 @@ class Category(unittest.TestCase):
         self.assertIsNotNone(parts.pick_category("thermostat", "nonsense")[1])
 
     def test_log_start(self):
-        self.assertEqual(parts.log_start(FUSION / "logs" / "2026-11-28_warm_idle_2500.csv"), "2026-11-28T11:46")
+        self.assertEqual(parts.log_start(KESTREL / "logs" / "2026-11-28_warm_idle_2500.csv"), "2026-11-28T11:46")
         self.assertEqual(parts.log_start(Path("2026-12-05_0930_warm_idle_2500.csv")), "2026-12-05T09:30")
 
     def test_bank(self):
         self.assertEqual(parts.bank_of("bank 2 manifold catalytic converter"), 2)
         self.assertEqual(parts.bank_of("B1 converter"), 1)
         self.assertIsNone(parts.bank_of("catalytic converter"))
-        # the Fusion profile: bank 1 = rear (firewall side), bank 2 = front (radiator side)
-        self.assertEqual(parts.bank_layout(FUSION)["front"], 2)
-        self.assertEqual(parts.bank_of("front exhaust manifold", FUSION), 2)
-        self.assertEqual(parts.bank_of("firewall side converter", FUSION), 1)
-        self.assertIsNone(parts.bank_of("passenger side catalytic converter", FUSION))
+        # the Kestrel profile: bank 1 = rear (firewall side), bank 2 = front (radiator side)
+        self.assertEqual(parts.bank_layout(KESTREL)["front"], 2)
+        self.assertEqual(parts.bank_of("front exhaust manifold", KESTREL), 2)
+        self.assertEqual(parts.bank_of("firewall side converter", KESTREL), 1)
+        self.assertIsNone(parts.bank_of("passenger side catalytic converter", KESTREL))
 
     def test_both_banks_named(self):
         # issue #50: a part naming both banks covers both converters; bank_of has no single answer
@@ -400,7 +400,7 @@ class Category(unittest.TestCase):
         ):
             self.assertEqual(parts.banks_of(t), {1, 2}, t)
             self.assertIsNone(parts.bank_of(t), t)
-        self.assertEqual(parts.banks_of("front and rear catalytic converters", FUSION), {1, 2})
+        self.assertEqual(parts.banks_of("front and rear catalytic converters", KESTREL), {1, 2})
         self.assertEqual(parts.banks_of("bank 2 catalytic converter"), {2})
         self.assertEqual(parts.banks_of("catalytic converter"), set())
 
@@ -415,14 +415,14 @@ class GateTable(unittest.TestCase):
     def test_gate_table(self):
         for name, part, kw, stub, scans, want in GATE_TABLE:
             parts.lean_check.analyse_trims = lambda p, s=stub: {"verdict": dict(s)}
-            g = parts.gate(FUSION, part, scans=scans, **kw)
+            g = parts.gate(KESTREL, part, scans=scans, **kw)
             self.assertEqual(g["open"], want, f"{name}: {g['reasons']}")
 
     def test_no_bank_message_and_mid_reported(self):
         parts.lean_check.analyse_trims = lambda p: {"verdict": dict(STUB_NORMAL)}
-        g = parts.gate(FUSION, "downstream catalytic converter", scans=TWO_DAYS)
+        g = parts.gate(KESTREL, "downstream catalytic converter", scans=TWO_DAYS)
         self.assertTrue(any("say which bank" in r for r in g["reasons"]))
-        g = parts.gate(FUSION, "bank 2 catalytic converter", scans=TWO_DAYS)
+        g = parts.gate(KESTREL, "bank 2 catalytic converter", scans=TWO_DAYS)
         self.assertTrue(any("MID 0x22" in e and "0.550" in e for e in g["evidence"]), g["evidence"])
 
     def test_gate_agrees_with_misfire(self):
@@ -430,11 +430,11 @@ class GateTable(unittest.TestCase):
         from autodiag.analysis import misfire
 
         for name, part, kw, stub, scans, _want in GATE_TABLE:
-            if scans is None or parts.category(part, FUSION) != "catalyst":
+            if scans is None or parts.category(part, KESTREL) != "catalyst":
                 continue
             parts.lean_check.analyse_trims = lambda p, s=stub: {"verdict": dict(s)}
             m = misfire.analyse(scans[-1])
-            g = parts.gate(FUSION, part, scans=scans, **kw)
+            g = parts.gate(KESTREL, part, scans=scans, **kw)
             if not m["misfires_ruled_out"]:
                 self.assertFalse(g["open"], name)
                 self.assertTrue(any(m["verdict"] in r for r in g["reasons"]), (name, g["reasons"]))
@@ -447,7 +447,7 @@ class GateTable(unittest.TestCase):
             scan("a", "2026-12-20T08:00", warmups=28, km=450),
             scan("b", "2026-12-22T08:00", warmups=30, km=480, b2_value=0.57),
         ]
-        g = parts.gate(FUSION, "bank 2 catalytic converter", scans=sc)
+        g = parts.gate(KESTREL, "bank 2 catalytic converter", scans=sc)
         self.assertTrue(g["open"], g["reasons"])
         self.assertTrue(any("fairly recently" in c for c in g["cautions"]), g)
 
@@ -460,37 +460,37 @@ class GateTable(unittest.TestCase):
             scan("s2", "2026-12-09T08:00", cat_b1="FAIL", cat_b2="PASS"),
         ]
         b1[1]["mode06"][0]["value"], b1[2]["mode06"][0]["value"] = 0.62, 0.65
-        self.assertTrue(parts.gate(FUSION, "bank 1 catalytic converter", scans=b1)["open"])
+        self.assertTrue(parts.gate(KESTREL, "bank 1 catalytic converter", scans=b1)["open"])
         for t in ("bank 1 and bank 2 catalytic converters", "both catalytic converters"):
-            g = parts.gate(FUSION, t, scans=b1)
+            g = parts.gate(KESTREL, t, scans=b1)
             self.assertFalse(g["open"], t)
             self.assertTrue(any("MID 0x22" in r and "fails in 0" in r for r in g["reasons"]), (t, g["reasons"]))
         # both failing, each with new values -> open
         both = [dict(x, mode06=[dict(r) for r in x["mode06"]]) for x in b1]
         for x, v in zip(both, (0.50, 0.55, 0.57), strict=False):
             x["mode06"][1].update(status="FAIL", value=v)
-        self.assertTrue(parts.gate(FUSION, "both catalytic converters", scans=both)["open"])
+        self.assertTrue(parts.gate(KESTREL, "both catalytic converters", scans=both)["open"])
 
     def test_same_session_counted_once(self):
         same = [PRE, scan("k", "2026-12-05T08:00", warmups=70), scan("h", "2026-12-05T09:10", warmups=70)]
         self.assertEqual([f["file"] for f in parts.catalyst_fails(same, 0x22)], ["k"])
 
 
-class GateFusion(unittest.TestCase):
-    """The real Fusion data: vacuum leak at idle (test B), B2 catalyst failing, no misfires."""
+class GateKestrel(unittest.TestCase):
+    """The real Kestrel data: vacuum leak at idle (test B), B2 catalyst failing, no misfires."""
 
     def test_gasket_needs_a_physical_check(self):
-        g = parts.gate(FUSION, "upper intake manifold gasket")
+        g = parts.gate(KESTREL, "upper intake manifold gasket")
         self.assertFalse(g["open"])
         self.assertTrue(any("physical" in r for r in g["reasons"]))
 
     def test_gasket_open_with_pattern_and_confirmed_hit(self):
-        g = parts.gate(FUSION, "upper intake manifold gasket", confirmed=CONFIRMED)
+        g = parts.gate(KESTREL, "upper intake manifold gasket", confirmed=CONFIRMED)
         self.assertTrue(g["open"], g["reasons"])
         self.assertTrue(any("vacuum_leak" in e for e in g["evidence"]))
 
     def test_converter_blocked_while_lean(self):
-        g = parts.gate(FUSION, "bank 2 manifold catalytic converter", confirmed=["anything"])
+        g = parts.gate(KESTREL, "bank 2 manifold catalytic converter", confirmed=["anything"])
         self.assertFalse(g["open"])
         self.assertTrue(any("lean running not ruled out" in r for r in g["reasons"]))
         # no misfires on the real data; B2 fails, but only the 12-01 scan is after test B (11-28 11:46):
@@ -500,7 +500,7 @@ class GateFusion(unittest.TestCase):
 
     def test_front_exhaust_manifold_gets_catalyst_rules(self):
         g = parts.gate(
-            FUSION,
+            KESTREL,
             "front exhaust manifold",
             confirmed=["x"],
             supported_by=["y"],
@@ -510,13 +510,13 @@ class GateFusion(unittest.TestCase):
         self.assertFalse(g["open"])
 
     def test_intake_sensor_not_opened_by_vacuum_leak(self):
-        g = parts.gate(FUSION, "intake camshaft position sensor", confirmed=CONFIRMED)
+        g = parts.gate(KESTREL, "intake camshaft position sensor", confirmed=CONFIRMED)
         self.assertEqual(g["category"], "other")
         self.assertFalse(g["open"])
 
     def test_stated_category_cant_loosen(self):
         g = parts.gate(
-            FUSION,
+            KESTREL,
             "bank 2 manifold catalytic converter",
             stated="other",
             confirmed=["x"],
@@ -527,18 +527,18 @@ class GateFusion(unittest.TestCase):
         self.assertTrue(any("doesn't match" in r for r in g["reasons"]))
 
     def test_other_part_needs_verdict_file_and_check(self):
-        g = parts.gate(FUSION, "thermostat")
+        g = parts.gate(KESTREL, "thermostat")
         self.assertFalse(g["open"])
         self.assertEqual(len(g["reasons"]), 3)
         g = parts.gate(
-            FUSION,
+            KESTREL,
             "thermostat",
             confirmed=["upper hose cold at 90 C"],
             supported_by=["cooling_check: thermostat stuck_open, confirmed at cruise"],
             evidence=["logs/2026-12-01_test_drive.csv"],
         )
         self.assertTrue(g["open"], g["reasons"])
-        g = parts.gate(FUSION, "thermostat", confirmed=["x"], supported_by=["y"], evidence=["logs/nope.csv"])
+        g = parts.gate(KESTREL, "thermostat", confirmed=["x"], supported_by=["y"], evidence=["logs/nope.csv"])
         self.assertFalse(g["open"])
         self.assertTrue(any("not found" in r for r in g["reasons"]))
 
@@ -546,23 +546,23 @@ class GateFusion(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             outside = Path(t) / "hosts"
             outside.write_text("x")
-            for e in (str(outside), "../2012-ford-fusion/../../README.md"):
-                g = parts.gate(FUSION, "thermostat", confirmed=["x"], supported_by=["y"], evidence=[e])
+            for e in (str(outside), "../2012-ford-kestrel/../../README.md"):
+                g = parts.gate(KESTREL, "thermostat", confirmed=["x"], supported_by=["y"], evidence=[e])
                 self.assertFalse(g["open"], e)
                 self.assertTrue(any("vehicle dir" in r for r in g["reasons"]), (e, g["reasons"]))
         g = parts.gate(
-            FUSION,
+            KESTREL,
             "thermostat",
             confirmed=["x"],
             supported_by=["y"],
-            evidence=[str(FUSION / "logs" / "2026-12-01_test_drive.csv")],
+            evidence=[str(KESTREL / "logs" / "2026-12-01_test_drive.csv")],
         )
         self.assertTrue(g["open"], g["reasons"])
 
     def test_directory_is_not_evidence(self):
         # issue #48: `--evidence .` (the vehicle dir itself) or a subdirectory is not a log, scan or report
-        for e in (".", "logs", str(FUSION)):
-            g = parts.gate(FUSION, "thermostat", confirmed=["x"], supported_by=["y"], evidence=[e])
+        for e in (".", "logs", str(KESTREL)):
+            g = parts.gate(KESTREL, "thermostat", confirmed=["x"], supported_by=["y"], evidence=[e])
             self.assertFalse(g["open"], e)
             self.assertFalse(any(x.startswith("file: ") for x in g["evidence"]), (e, g["evidence"]))
 
@@ -578,8 +578,8 @@ class GateCatalystRules(unittest.TestCase):
         parts.lean_check.analyse_trims = self._orig
 
     def g(self, scans):
-        # the Fusion's test B log started 2026-11-28 11:46: only scans at or after that count
-        return parts.gate(FUSION, "bank 2 manifold catalytic converter", scans=scans)
+        # the Kestrel's test B log started 2026-11-28 11:46: only scans at or after that count
+        return parts.gate(KESTREL, "bank 2 manifold catalytic converter", scans=scans)
 
     def test_open_after_two_fails(self):
         r = self.g([PRE, scan("s1", "2026-12-05T08:00"), scan("s2", "2026-12-09T08:00", b2_value=0.57)])
@@ -756,8 +756,8 @@ class RecordFormat(unittest.TestCase):
         self.assertTrue(any("price_label" in e for e in parts.validate(lk)))
 
     def test_finalize_labels_every_price(self):
-        g = parts.gate(FUSION, "upper intake manifold gasket", confirmed=CONFIRMED)
-        rec = parts.finalize(load(GASKET), g, FUSION)
+        g = parts.gate(KESTREL, "upper intake manifold gasket", confirmed=CONFIRMED)
+        rec = parts.finalize(load(GASKET), g, KESTREL)
         for name in parts.ENTRY_LISTS:
             for e in rec[name]:
                 if e.get("price_usd") is not None:
@@ -766,10 +766,10 @@ class RecordFormat(unittest.TestCase):
         self.assertIn("3.0L V6", rec["vehicle"]["description"])
 
     def test_blocked_refused_unless_research(self):
-        g = parts.gate(FUSION, "bank 2 manifold catalytic converter")
+        g = parts.gate(KESTREL, "bank 2 manifold catalytic converter")
         with self.assertRaises(ValueError):
-            parts.finalize(load(CONVERTER), g, FUSION)
-        rec = parts.finalize(load(CONVERTER), g, FUSION, research=True)
+            parts.finalize(load(CONVERTER), g, KESTREL)
+        rec = parts.finalize(load(CONVERTER), g, KESTREL, research=True)
         self.assertEqual(rec["status"], "research_only")
         self.assertFalse(rec["gate"]["open"])
 
@@ -894,13 +894,13 @@ class Privacy(unittest.TestCase):
         "Fel-Pro MS 97194 replaces the old set",
         "recheck after 100000 miles",
         "2 Dr sedan only; 3 way valve stays",
-        "Fusion SE, 4 door",
+        "Kestrel SE, 4 door",
         "Dorman 615-187 superseded by 615-188",
         "torque to 10 Nm in 3 passes",
         "replace at 60,000 miles",
         "check Ford Way intake routing",
         "1 Way Valve stays",
-        "Fits Fusion, Milan, MKZ",
+        "Fits Kestrel, Milan, MKZ",
         "Ford TSB 12345",
         "I-4 engines use a different gasket",
         "Bank 1 = Front, Bank 2 = Rear",
@@ -909,17 +909,17 @@ class Privacy(unittest.TestCase):
         "Fits 2012 All Wheel Drive models",
         "Fits 2010-2012 Front Wheel Drive only",
         "Fits 2012 models. Place order before 3pm",
-        "Order by 2 PM CT for same day; 2012 Fusion. Drive belt sold separately",
-        "Fits 2012 Fusion SE. Pair with gasket kit",
+        "Order by 2 PM CT for same day; 2012 Kestrel. Drive belt sold separately",
+        "Fits 2012 Kestrel SE. Pair with gasket kit",
         "Includes 12 Point Socket Head Bolts",
-        "Fits 3.0L V6, 2010 Fusion Sport Rd test",
+        "Fits 3.0L V6, 2010 Kestrel Sport Rd test",
         "Engine built at Lima Engine Plant",
         "For CA, NY, MA emissions (PZEV) models",
         "California emissions (CA) models use a different converter",
         "Interchange Part Number 12345; Item 54321",
         "Victor Reinz 15-10777-01 alt; Beck Arnley 039-6538",
         "Mfr part 26258 (Fel-Pro). Weight 0.45 lbs",
-        "Fits 2010 2011 2012 Ford Fusion SE SEL Sport 3.0L",
+        "Fits 2010 2011 2012 Ford Kestrel SE SEL Sport 3.0L",
         "Front Wheel Drive and All Wheel Drive (AWD)",
         "Replaces OE 7T4Z-9E936-A; Interchange 12345-67890",
         "Fits models built after 10/2010; 2 required; 4.2 oz",
@@ -927,7 +927,7 @@ class Privacy(unittest.TestCase):
         "Limited stock at nearby stores",
         "Ships in 2-3 business days from warehouse",
         "Ford Parts Center: ships from Michigan warehouse",
-        "Fits Ford Fusion SE, Mercury Milan Premier, Lincoln MKZ",
+        "Fits Ford Kestrel SE, Mercury Milan Premier, Lincoln MKZ",
     ]
 
     def test_location_in_any_string_refused(self):
@@ -957,7 +957,7 @@ class Privacy(unittest.TestCase):
         self.assertTrue(any("VIN" in e for e in parts.validate(lk)))
 
     def test_saved_files_have_no_location(self):
-        for p in (GASKET, CONVERTER, FUSION / "parts.json"):
+        for p in (GASKET, CONVERTER, KESTREL / "parts.json"):
             text = p.read_text(encoding="utf-8").lower()
             for word in ('"zip', '"city', '"address', '"location'):
                 self.assertNotIn(word, text, p)
@@ -967,7 +967,7 @@ class Cli(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.d = self.tmp / "car"
-        shutil.copytree(FUSION, self.d, ignore=shutil.ignore_patterns("*.html", "*photos*", "parts.json"))
+        shutil.copytree(KESTREL, self.d, ignore=shutil.ignore_patterns("*.html", "*photos*", "parts.json"))
 
     def tearDown(self):
         shutil.rmtree(self.tmp)

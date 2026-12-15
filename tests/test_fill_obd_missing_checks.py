@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-import purchase_fusion
+import purchase_kestrel
 from autodiag.cli import main
 from autodiag.purchase import scorecard
 
@@ -69,19 +69,19 @@ def results(d):
 
 
 @pytest.fixture(scope="module")
-def fusion_baseline(tmp_path_factory):
-    """fill-obd on the full Fusion scorecard (newest scan and the test-drive log): the results to match."""
+def kestrel_baseline(tmp_path_factory):
+    """fill-obd on the full Kestrel scorecard (newest scan and the test-drive log): the results to match."""
     d = tmp_path_factory.mktemp("baseline") / "car"
-    shutil.copytree(purchase_fusion.fusion(), d)
+    shutil.copytree(purchase_kestrel.kestrel(), d)
     before = results(d)
     return d, before
 
 
 @pytest.mark.parametrize("missing", list(ROWS))
-def test_fill_obd_without_any_one_standard_check(data_home, tmp_path, fusion_baseline, missing):
-    """The Fusion scorecard minus one standard check: fill-obd never crashes, the check it writes comes back with the
+def test_fill_obd_without_any_one_standard_check(data_home, tmp_path, kestrel_baseline, missing):
+    """The Kestrel scorecard minus one standard check: fill-obd never crashes, the check it writes comes back with the
     same result as on the full scorecard, and every other check gets the same result too."""
-    base_dir, base_before = fusion_baseline
+    base_dir, base_before = kestrel_baseline
     full = tmp_path / "full"
     shutil.copytree(base_dir, full)
     assert fill_obd(full)[0] == 0

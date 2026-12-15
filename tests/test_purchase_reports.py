@@ -12,14 +12,14 @@ from pathlib import Path
 from unittest import mock
 
 from autodiag.purchase import scorecard
-from purchase_fusion import fusion
+from purchase_kestrel import kestrel
 
 
 class ReportsNeverReplace(unittest.TestCase):
     def setUp(self):
         self.t = tempfile.TemporaryDirectory()
         self.d = Path(self.t.name) / "car"
-        shutil.copytree(fusion(), self.d)
+        shutil.copytree(kestrel(), self.d)
 
     def tearDown(self):
         self.t.cleanup()
