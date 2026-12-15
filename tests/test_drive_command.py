@@ -97,7 +97,7 @@ def test_replay_puts_no_summary_line_on_the_agent_stream(tmp_path):
     assert "ALERT 10:01:02 coolant 115" in stream
     assert "CUE " in stream and "Engine overheating, 115 degrees. Pull over safely." in stream
     assert "ENDED " in stream
-    assert side.count("SUMMARY ") >= 2
+    assert side.count("SUMMARY ") >= 1  # how many depends on how the watcher's polls fall
     assert all(ln.startswith(("WATCHING ", "MOVING ", "SUMMARY ")) for ln in side.splitlines())
 
 

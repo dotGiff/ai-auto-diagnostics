@@ -11,7 +11,7 @@ logged row) only says how long logging ran. No sustained movement = no drive. A 
 with the car moving on both sides is left out too, as gaps_s (worded "logging gap", not parked).
 
     from autodiag.drive import clock as drive_clock
-    c = drive_clock.clock("logs/2026-12-05_test_drive_1100.csv")
+    c = drive_clock.clock("logs/2099-01-01_test_drive_1000.csv")
     c["drive_s"], c["moving_s"], drive_clock.describe(c)
 
 Reads a saved CSV only; never opens a port.

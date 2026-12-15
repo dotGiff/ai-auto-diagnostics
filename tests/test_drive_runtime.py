@@ -249,7 +249,10 @@ def test_watch_stays_on_while_the_logger_is_paused(tmp_path):
         env={**os.environ, "AUTODIAG_VOICE": "0"},
     )
     try:
-        time.sleep(1)  # the watcher is tailing from the end of the header
+        side, deadline = drive_watch.summary_path(log), time.monotonic() + 20
+        while "WATCHING" not in (side.read_text(encoding="utf-8") if side.exists() else ""):
+            assert time.monotonic() < deadline, "the watcher never started"
+            time.sleep(0.05)
         for i in range(3):
             with log.open("a") as f:
                 f.write(f"{i},12:00:0{i},800,90\n")

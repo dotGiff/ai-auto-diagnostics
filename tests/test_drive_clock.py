@@ -305,7 +305,9 @@ class Watcher(unittest.TestCase):
         self.assertIn("not moving yet", out)
         self.assertIn("never moved", out)
 
-    def run_watcher(self, p, extra, append_rows, wait=0.5):
+    def run_watcher(self, p, extra, append_rows):
+        side = drive_watch.summary_path(p)
+        started = (side.read_text(encoding="utf-8") if side.exists() else "").count("WATCHING")
         proc = subprocess.Popen(
             [*drive.WATCHER, str(p), "--every", "1", "--watch", "poll=0.05", "end=0.5", "stall=0.4", *extra],
             stdout=subprocess.PIPE,
@@ -313,10 +315,18 @@ class Watcher(unittest.TestCase):
             text=True,
             env=watcher_env(),
         )
-        time.sleep(wait)
-        with open(p, "a", newline="", encoding="utf-8") as f:
-            csv.writer(f).writerows(append_rows)
-        return proc.communicate(timeout=30)[0]
+        try:
+            deadline = time.monotonic() + 20  # this watcher's WATCHING line: it is reading from the end now
+            while (side.read_text(encoding="utf-8") if side.exists() else "").count("WATCHING") == started:
+                assert time.monotonic() < deadline, "the watcher never started"
+                time.sleep(0.05)
+            with open(p, "a", newline="", encoding="utf-8") as f:
+                csv.writer(f).writerows(append_rows)
+            return proc.communicate(timeout=30)[0]
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
 
     def test_rearmed_watcher_keeps_the_drive_clock(self):
         """A watcher re-armed at the end of a log that already moved: no second MOVING, drive time carries on from
