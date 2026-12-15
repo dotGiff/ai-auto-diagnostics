@@ -7,8 +7,6 @@ Plug an ELM327 or OBDLink adapter into the car, and autodiag reads codes, readin
 test results and live data, saves them as plain files in a folder of your own, and writes reports from them. It
 only reads from the car (see [Safety](#safety)). Every command takes `--json`, so an agent can drive it.
 
-Pre-release (0.1 in progress): not on PyPI yet, so install from a clone.
-
 ## Install
 
 You need macOS or Linux, git, and Python 3.11 or newer. A new Mac ships Python 3.9, which is too old. Check first:
@@ -21,15 +19,21 @@ If it prints less than 3.11, install a newer one from python.org or with `brew i
 `python3.13` wherever you see `python3` below.
 
 ```
-git clone https://github.com/dotGiff/ai-auto-diagnostics.git
-cd ai-auto-diagnostics
-python3 -m venv .venv          # python3.13 here if python3 is older than 3.11
-. .venv/bin/activate
-pip install .
+pipx install ai-auto-diagnostics      # or: python3 -m pip install ai-auto-diagnostics, in a virtual environment
 autodiag --version
 ```
 
-In a new terminal, run `. .venv/bin/activate` in the clone's folder again before you use `autodiag`.
+No pipx? `brew install pipx` (macOS) or your Linux package manager, then `pipx ensurepath`. If your `python3` is
+older than 3.11, add `--python python3.13` to the pipx line.
+
+The demo car below lives in the repo, so for that part also clone it:
+
+```
+git clone https://github.com/dotGiff/ai-auto-diagnostics.git
+cd ai-auto-diagnostics
+```
+
+To work on autodiag itself, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Set up your data home
 
