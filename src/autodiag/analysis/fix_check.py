@@ -1,6 +1,6 @@
 """Fix confirmation: did the repair hold? Read-only, never talks to the adapter. Stdlib only.
 
-    ./diag <vehicle> fix_check start --codes P0455 P0457 --odometer 162300 [--work TEXT] [--date YYYY-MM-DD]
+    ./diag <vehicle> fix_check start --codes P0455 P0457 --odometer 100000 [--work TEXT] [--date YYYY-MM-DD]
                                      [--baseline SCAN] [--cleared] [--parts-cost N] [--no-log]
     ./diag <vehicle> fix_check cleared [--fix ID] [--at YYYY-MM-DDTHH:MM]
     ./diag <vehicle> fix_check status  [--fix ID] [--scan SCAN] [--drives N] [--json]

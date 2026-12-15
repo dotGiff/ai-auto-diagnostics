@@ -706,3 +706,142 @@ def test_code_and_file_names_with_at_pass(tree, text):
 def test_hex_runs_are_not_vins(tree, text):
     write(tree, "notes.md", text + "\n")
     assert cpd.main(["--root", str(tree)]) == 0
+
+
+# Local block list (gitignored): terms such as the owner's own car names, checked only where the file exists.
+BLOCKED = "Zorbo" + "mobile"  # made up, built at runtime
+
+
+def test_block_list_file_is_gitignored():
+    ignored = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "check-ignore", "-q", cpd.BLOCKLIST_PATH], capture_output=True
+    )
+    assert ignored.returncode == 0, f"{cpd.BLOCKLIST_PATH} must be in .gitignore"
+
+
+def test_no_block_list_skips_the_check(tree):
+    write(tree, "notes.md", f"My {BLOCKED} needs brakes.\n")
+    assert cpd.main(["--root", str(tree)]) == 0
+
+
+def test_blocked_term_fails_without_printing_it(tree, capsys):
+    write(tree, cpd.BLOCKLIST_PATH, f'terms = ["{BLOCKED}"]\n')
+    write(tree, "notes.md", "fine\n" + f"My {BLOCKED.upper()} needs brakes.\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+    out = capsys.readouterr().out
+    assert "notes.md:2: blocked term" in out
+    assert BLOCKED.lower() not in out.lower(), "the log must not repeat a blocked term"
+    assert cpd.BLOCKLIST_PATH not in [ln.split(":")[0] for ln in out.splitlines()], "the list never flags itself"
+
+
+def test_blocked_term_in_a_path_fails(tree):
+    write(tree, cpd.BLOCKLIST_PATH, f'terms = ["{BLOCKED}"]\n')
+    write(tree, f"fixtures/{BLOCKED.lower()}/scan.json", "{}\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+
+
+def test_allowed_phrase_passes(tree):
+    write(tree, cpd.BLOCKLIST_PATH, f'terms = ["{BLOCKED}"]\nallow = ["github.com/someone/{BLOCKED}-data"]\n')
+    write(tree, "NOTICE", f"Data from https://github.com/someone/{BLOCKED}-data, CC BY-SA 4.0.\n")
+    assert cpd.main(["--root", str(tree)]) == 0
+    write(tree, "NOTICE", f"Data from https://github.com/someone/{BLOCKED}-data for my {BLOCKED}.\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+
+
+def test_explicit_block_list_path(tree, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("private") / "list.toml"
+    outside.write_text(f'terms = ["{BLOCKED}"]\n', encoding="utf-8")
+    write(tree, "notes.md", f"{BLOCKED}\n")
+    assert cpd.main(["--root", str(tree), "--blocklist", str(outside)]) == 1
+
+
+def test_blocked_term_in_history_fails(tree, capsys):
+    init_repo(tree)
+    write(tree, "notes.md", f"{BLOCKED}\n")
+    git(tree, "add", "-A")
+    git(tree, "commit", "-qm", "add")
+    git(tree, "rm", "-q", "notes.md")
+    git(tree, "commit", "-qm", "rm")
+    write(tree, cpd.BLOCKLIST_PATH, f'terms = ["{BLOCKED}"]\n')
+    assert cpd.main(["--root", str(tree)]) == 0
+    assert cpd.main(["--root", str(tree), "--history"]) == 1
+    assert "blocked term" in capsys.readouterr().out
+
+
+def test_blocked_term_in_a_commit_message_fails(tree):
+    init_repo(tree)
+    git(tree, "commit", "-q", "--allow-empty", "-m", f"fix the {BLOCKED} scan")
+    write(tree, cpd.BLOCKLIST_PATH, f'terms = ["{BLOCKED}"]\n')
+    assert cpd.main(["--root", str(tree), "--history"]) == 1
+
+
+def test_missing_explicit_block_list_is_an_error(tree, capsys):
+    assert cpd.main(["--root", str(tree), "--blocklist", str(tree / "nope.toml")]) == 2
+    assert "--blocklist" in capsys.readouterr().out
+
+
+def test_blocked_term_in_a_historical_path_is_masked(tree, capsys):
+    init_repo(tree)
+    write(tree, f"fixtures/{BLOCKED.lower()}/notes.md", f"{BLOCKED}\n")
+    git(tree, "add", "-A")
+    git(tree, "commit", "-qm", "add")
+    git(tree, "rm", "-rq", "fixtures")
+    git(tree, "commit", "-qm", "rm")
+    write(tree, cpd.BLOCKLIST_PATH, f'terms = ["{BLOCKED}"]\n')
+    assert cpd.main(["--root", str(tree), "--history"]) == 1
+    out = capsys.readouterr().out
+    assert "fixtures/term 1/notes.md@" in out
+    assert BLOCKED.lower() not in out.lower()
+
+
+def test_other_findings_in_a_blocked_path_are_masked(tree, capsys):
+    write(tree, cpd.BLOCKLIST_PATH, f'terms = ["{BLOCKED}"]\n')
+    write(tree, f"{BLOCKED}-scan.md", f"VIN: {FAKE_VIN}\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+    out = capsys.readouterr().out
+    assert "term 1-scan.md:1: full VIN" in out
+    assert BLOCKED.lower() not in out.lower()
+
+
+@pytest.mark.parametrize(
+    "toml",
+    [
+        'terms = ["unclosed\n',  # not TOML
+        f'terms = "{BLOCKED}"\n',  # a string, not a list
+        "terms = [42]\n",  # a number in terms
+        f'terms = ["{BLOCKED}"]\nallow = "x"\n',  # allow not a list
+        f'terms = ["{BLOCKED}"]\nallow = [1]\n',  # a number in allow
+    ],
+    ids=["malformed", "string-terms", "number-in-terms", "string-allow", "number-in-allow"],
+)
+def test_bad_block_list_is_a_usage_error(tree, capsys, toml):
+    write(tree, cpd.BLOCKLIST_PATH, toml)
+    write(tree, "notes.md", "fine\n")
+    assert cpd.main(["--root", str(tree)]) == 2
+    out = capsys.readouterr().out
+    assert cpd.BLOCKLIST_PATH in out and "Fix:" in out
+    assert "Traceback" not in out
+
+
+@pytest.mark.parametrize(
+    "allow",
+    [BLOCKED, BLOCKED.lower(), f" {BLOCKED}. ", BLOCKED[:5], f"{BLOCKED} {BLOCKED}"],
+    ids=["same", "other-case", "only-punctuation-beyond", "part-of-term", "term-twice"],
+)
+def test_allow_that_covers_a_whole_term_is_refused(tree, capsys, allow):
+    write(tree, cpd.BLOCKLIST_PATH, f'terms = ["{BLOCKED}"]\nallow = ["{allow}"]\n')
+    write(tree, "notes.md", f"{BLOCKED}\n")
+    assert cpd.main(["--root", str(tree)]) == 2
+    out = capsys.readouterr().out
+    assert "allow entry 1" in out and "Fix:" in out
+    assert BLOCKED.lower() not in out.lower()
+
+
+def test_findings_name_the_block_list_actually_read(tree, tmp_path_factory, capsys):
+    outside = tmp_path_factory.mktemp("private") / "my-list.toml"
+    outside.write_text(f'terms = ["{BLOCKED}"]\n', encoding="utf-8")
+    write(tree, "notes.md", f"{BLOCKED}\n")
+    assert cpd.main(["--root", str(tree), "--blocklist", str(outside)]) == 1
+    out = capsys.readouterr().out
+    assert f"term 1 of {outside}" in out
+    assert cpd.BLOCKLIST_PATH not in out.split("Fix:")[0]

@@ -2,7 +2,7 @@
 """SYNTHETIC charging-test fixtures (no real car data): `charging log` CSVs + `charging guide` marks files.
 
 No weak battery, weak alternator or overcharging car has been logged yet, so these are modelled, not
-recorded. The healthy case uses the 2012 Fusion's real running volts (14.3-14.7 V on the 2026-12-01 test
+recorded. The healthy case uses the 2012 Kestrel's real running volts (14.3-14.7 V on the 2026-12-01 test
 drive, 14.2-14.4 V warm idle on 2026-11-28); the rest/crank numbers are typical textbook values.
 Re-run to regenerate (deterministic): python tests/fixtures/charging/make_fixtures.py
 """

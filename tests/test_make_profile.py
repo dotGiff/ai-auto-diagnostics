@@ -4,7 +4,7 @@ Ported from the old repo's tests/test_make_profile.py. CoreBlocklist, Guard and 
 test_guard.py in slice 3; the Docs check (old CLAUDE.md/README) and the examples/ test car lookup are dropped (no
 such files here); the two `module` CLI tests run `autodiag module` against a temp data home.
 
-No adapter: a scripted fake answers each command. Reply lines are OBDb's Ford-Fusion 2010 test-data
+No adapter: a scripted fake answers each command. Reply lines are OBDb's 2010 test-data
 responses (https://github.com/OBDb/Ford-Fusion, tests/test_cases/2010/commands, CC BY-SA 4.0) re-spaced the
 way the adapter prints them with ATS1/ATH1. Verified only against those recorded replies, not the car.
 """

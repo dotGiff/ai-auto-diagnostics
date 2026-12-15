@@ -2,7 +2,7 @@
 
 Ported from the old repo's tests/test_not_read_sweep.py; changes: imports, fixture and template paths.
 
-Every scan-reading tool runs against the example Fusion with one more, newest scan that is a copy of its last
+Every scan-reading tool runs against the example Kestrel with one more, newest scan that is a copy of its last
 real scan with sections blanked and listed in `not_read` (what obd_tool saves when python-OBD can't connect or
 stops part way). Two fixtures: all four sections unread, and only Mode 06 unread. Each reader that uses an
 unread section must:
@@ -25,12 +25,12 @@ from unittest import mock
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
 
-import purchase_fusion  # noqa: E402
+import purchase_kestrel  # noqa: E402
 from autodiag.analysis import cat_check, clear_check, converter_gate, evap_check, fix_check, misfire, parts, trend  # noqa: E402
 from autodiag.purchase import handoff, scorecard  # noqa: E402
 from autodiag.scan_data import NOT_READ_LINE, OBD_SECTIONS, load_scan  # noqa: E402
 
-EXAMPLE = purchase_fusion.fusion()  # tests/fixtures/fusion with a masked VIN that keeps a known part
+EXAMPLE = purchase_kestrel.kestrel()  # tests/fixtures/kestrel with a masked VIN that keeps a known part
 SRC = "scan_2026-12-01_1714"
 NEW = "scan_2026-12-02_0900"
 ALL = list(OBD_SECTIONS)
@@ -41,7 +41,7 @@ COULDNT = "couldn't read"
 
 def make_vehicle(t, secs):
     """The example car in a temp dir, plus NEW: SRC with `secs` blanked and listed in not_read."""
-    d = Path(t) / "2012-ford-fusion"
+    d = Path(t) / "2012-ford-kestrel"
     shutil.copytree(EXAMPLE, d)
     rec = json.loads((d / "scans" / f"{SRC}.json").read_text(encoding="utf-8"))
     rec.update(file=NEW, taken_at="2026-12-02T09:00:00", not_read=list(secs))

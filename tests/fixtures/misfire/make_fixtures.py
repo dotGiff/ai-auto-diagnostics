@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""SYNTHETIC misfire fixtures: small scan JSONs built from the 2012 Fusion's real 2026-12-01 scan.
+"""SYNTHETIC misfire fixtures: small scan JSONs built from the 2012 Kestrel's real 2026-12-01 scan.
 
-No logged car has misfire counts yet (the Fusion read 0 on every cylinder), so the counts and codes here are
+No logged car has misfire counts yet (the Kestrel read 0 on every cylinder), so the counts and codes here are
 made up; the record shape, the Mode 06 rows (MIDs 0xA1-0xA7, TIDs 0x0B/0x0C) and the bank layout are the
-Fusion's. Only misfire Mode 06 rows, codes and readiness are kept.
+Kestrel's. Only misfire Mode 06 rows, codes and readiness are kept.
 Re-run to regenerate (deterministic): python tests/fixtures/misfire/make_fixtures.py
 
   one_cylinder/   cylinder 2 misfiring (P0302), then after a coil 2<->1 / plug 2<->3 swap the misfire is on
@@ -19,7 +19,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-SRC = ROOT / "examples" / "2012-ford-fusion" / "scans" / "scan_2026-12-01_1714.json"
+SRC = ROOT / "examples" / "2012-ford-kestrel" / "scans" / "scan_2026-12-01_1714.json"
 PROFILE = """# Synthetic test car (misfire fixtures)
 
 ## Engine facts

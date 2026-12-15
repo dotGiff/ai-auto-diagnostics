@@ -22,25 +22,25 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-import purchase_fusion  # noqa: E402
+import purchase_kestrel  # noqa: E402
 from autodiag.purchase import handoff, scorecard  # noqa: E402
 from test_sheet import run, too_wide  # noqa: E402
 
-FUSION = purchase_fusion.fusion()  # tests/fixtures/fusion with a masked VIN that keeps a known part
+KESTREL = purchase_kestrel.kestrel()  # tests/fixtures/kestrel with a masked VIN that keeps a known part
 MAX_TEXT_LINES = 50  # rough one-page limit for the text copy (the HTML holds the same items)
 VIN = "1HGFAKE0X3A004352"  # synthetic test VIN
 
 
-def fusion():
-    return json.loads((FUSION / "scorecard.json").read_text(encoding="utf-8"))
+def kestrel():
+    return json.loads((KESTREL / "scorecard.json").read_text(encoding="utf-8"))
 
 
-def build(sc, d=FUSION):
+def build(sc, d=KESTREL):
     h = handoff.handoff_data(sc, d)
     return h, handoff.handoff_text(h) + "\n" + handoff.handoff_html(h, "t")
 
 
-def cleared_ids(sc, d=FUSION):
+def cleared_ids(sc, d=KESTREL):
     return [c["id"] for c in handoff.handoff_data(sc, d)["cleared"]]
 
 
@@ -82,16 +82,16 @@ def pdf_pages(html_text):
         return max(int(x) for x in m) if m else None
 
 
-class FusionHandoff(unittest.TestCase):
+class KestrelHandoff(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp())
-        cls.d = cls.tmp / "fusion"
-        shutil.copytree(FUSION, cls.d)
+        cls.d = cls.tmp / "kestrel"
+        shutil.copytree(KESTREL, cls.d)
         cls.out = run(["handoff", str(cls.d), "--out", str(cls.tmp / "handoff.html")])
         cls.html = (cls.tmp / "handoff.html").read_text(encoding="utf-8")
         cls.text = (cls.tmp / "handoff.txt").read_text(encoding="utf-8")
-        cls.h = handoff.handoff_data(fusion(), FUSION)
+        cls.h = handoff.handoff_data(kestrel(), KESTREL)
 
     @classmethod
     def tearDownClass(cls):
@@ -154,8 +154,8 @@ class FusionHandoff(unittest.TestCase):
 
 
 class NeverClearedUnlessBacked(unittest.TestCase):
-    def test_fusion_cleared_are_all_data_passes(self):
-        sc = fusion()
+    def test_kestrel_cleared_are_all_data_passes(self):
+        sc = kestrel()
         C = scorecard.check_map(sc)
         for cid in cleared_ids(sc):
             self.assertEqual(C[cid]["status"], "pass", cid)
@@ -163,7 +163,7 @@ class NeverClearedUnlessBacked(unittest.TestCase):
             self.assertFalse(scorecard.is_assumed(C[cid]), cid)
 
     def test_any_check_set_to_pending_or_bad_leaves_cleared(self):
-        base = fusion()
+        base = kestrel()
         for cid in cleared_ids(base):
             for st in ("pending", "warn", "fail", "na"):
                 sc = copy.deepcopy(base)
@@ -171,7 +171,7 @@ class NeverClearedUnlessBacked(unittest.TestCase):
                 self.assertNotIn(cid, cleared_ids(sc), f"{cid} {st}")
 
     def test_assumed_or_inspection_pass_is_not_cleared(self):
-        sc = fusion()
+        sc = kestrel()
         C = scorecard.check_map(sc)
         C["misfires"]["detail"] = "Not inspected; owner said assume it passes"
         C["brakes"].update(status="pass", detail="Pads look fine")  # passed, but by eye, not OBD
@@ -180,7 +180,7 @@ class NeverClearedUnlessBacked(unittest.TestCase):
         self.assertNotIn("brakes", ids)
 
     def test_no_scan_or_log_recorded_clears_nothing(self):
-        sc = fusion()
+        sc = kestrel()
         sc["drive"] = {}
         h, out = build(sc)
         self.assertEqual(h["cleared"], [])
@@ -190,7 +190,7 @@ class NeverClearedUnlessBacked(unittest.TestCase):
         self.assertIn("No misfires", out)
 
     def test_hand_set_pass_on_fresh_scorecard_is_not_cleared(self):
-        sc = fusion()
+        sc = kestrel()
         sc["drive"] = {}
         for c in sc["checks"]:
             c.update(status="pending", value=None, detail=None)
@@ -200,30 +200,30 @@ class NeverClearedUnlessBacked(unittest.TestCase):
         self.assertIn("Nothing passed", out)
 
     def test_recorded_files_must_exist(self):
-        sc = fusion()
+        sc = kestrel()
         sc["drive"]["scan"] = "scans/scan_2026-12-09_0900.md"  # recorded, but not on disk
         h, out = build(sc)
         self.assertEqual(h["cleared"], [])  # p6 B2: the drive log exists, but names no car without its scan
         self.assertIn("No OBD scan yet; from a drive log (12-01) only.", out)
         self.assertIn("Not checked by OBD: ", out)
-        self.assertEqual(cleared_ids(fusion(), d=None), [])  # no vehicle dir: nothing can be backed
+        self.assertEqual(cleared_ids(kestrel(), d=None), [])  # no vehicle dir: nothing can be backed
 
     def test_vin_mismatch_empties_cleared(self):
         for st in ("fail", "pending"):
-            sc = fusion()
+            sc = kestrel()
             scorecard.check_map(sc)["vin_match"]["status"] = st
             h, out = build(sc)
             self.assertEqual(h["cleared"], [], st)
             self.assertIn("re-check everything", out, st)
             self.assertNotIn("No misfires", out.split("RED FLAGS")[0], st)
-        sc = fusion()
+        sc = kestrel()
         scorecard.check_map(sc)["vin_match"]["status"] = "fail"
         self.assertIn("Scan VIN doesn't match the car: re-check everything", build(sc)[1])
 
 
 class WeakSpots(unittest.TestCase):
     def test_seller_yes_and_check_by_vin_and_odd_values(self):
-        sc = fusion()
+        sc = kestrel()
         sc["model_issues"] = [
             {
                 "area": "Water pump",
@@ -249,8 +249,8 @@ class WeakSpots(unittest.TestCase):
     def test_previsit_issue_yes_still_shows(self):
         tmp = Path(tempfile.mkdtemp())
         try:
-            d = tmp / "fusion"
-            shutil.copytree(FUSION, d)
+            d = tmp / "kestrel"
+            shutil.copytree(KESTREL, d)
             env = dict(os.environ, AUTODIAG_VOICE="0")
             r = subprocess.run(
                 [
@@ -281,9 +281,9 @@ class WeakSpots(unittest.TestCase):
 
 class Mileage(unittest.TestCase):
     def sub(self, mileage):
-        sc = fusion()
+        sc = kestrel()
         sc["vehicle"]["mileage"] = mileage
-        return handoff.handoff_data(sc, FUSION)["sub"]
+        return handoff.handoff_data(sc, KESTREL)["sub"]
 
     def test_float_mileage_prints_rounded(self):
         self.assertIn("162,205 mi", self.sub(162205.0))
@@ -297,7 +297,7 @@ class Mileage(unittest.TestCase):
 
 class Privacy(unittest.TestCase):
     def test_vin_last_six_only(self):
-        sc = fusion()
+        sc = kestrel()
         sc["vehicle"]["vin"] = VIN
         C = scorecard.check_map(sc)
         C["rust"].update(status="fail", value=f"IMG_{VIN}.jpg", detail=f"see photo IMG_{VIN}.jpg and VIN{VIN}")
@@ -316,7 +316,7 @@ class Privacy(unittest.TestCase):
             self.assertNotIn(VIN, mask(s), s)
 
     def test_no_names_phones_quotes_or_prices(self):
-        sc = fusion()  # synthetic personal data and prices below; none of it may reach the handoff
+        sc = kestrel()  # synthetic personal data and prices below; none of it may reach the handoff
         sc["listing"].update(
             seller_name="Dwight Okafor",
             seller_phone="(555) 867-5309",
@@ -364,24 +364,24 @@ class Privacy(unittest.TestCase):
         self.assertIn("6F35 transmission · check:", out)
 
     def test_dealer_name_does_not_scrub_the_make(self):
-        sc = fusion()
+        sc = kestrel()
         sc["listing"].update(seller_name="Smith Ford Lincoln", seller_type="dealer")
         sc["model_issues"][0].update(this_car="not_checked", area="Ford 6F35 halfshaft seal")
         h, out = build(sc)
-        self.assertEqual(h["name"], "2012 Ford Fusion SE")
+        self.assertEqual(h["name"], "2012 Ford Kestrel Base")
         self.assertIn("Ford 6F35 halfshaft seal · check:", out)  # an area keeps the make too
         self.assertNotIn("Smith", out)
 
     def test_escapes_text(self):
-        sc = fusion()
+        sc = kestrel()
         sc["model_issues"][1]["area"] = "<script>x</script>"
-        self.assertNotIn("<script>x", handoff.handoff_html(handoff.handoff_data(sc, FUSION), "t"))
+        self.assertNotIn("<script>x", handoff.handoff_html(handoff.handoff_data(sc, KESTREL), "t"))
 
 
 class Labels(unittest.TestCase):
     def test_flag_title_never_the_pass_label(self):
         for row in scorecard.STANDARD_CHECKS:
-            sc = fusion()
+            sc = kestrel()
             c = scorecard.check_map(sc)[row[0]]
             c["status"] = "fail"
             g = scorecard.compute_grade(sc)
@@ -390,7 +390,7 @@ class Labels(unittest.TestCase):
             self.assertNotEqual(f["title"].split(":")[0], c["label"], row[0])
 
     def test_mil_without_codes_and_permanent_warn(self):
-        sc = fusion()
+        sc = kestrel()
         C = scorecard.check_map(sc)
         C["stored_codes"].update(status="pass", value="none", detail="No stored or pending codes")
         C["permanent_codes"].update(status="pass", value="none", detail="No permanent codes")
@@ -400,7 +400,7 @@ class Labels(unittest.TestCase):
         self.assertIn("permanent P0455", handoff.codes_line(sc))
 
     def test_pending_obd_check_is_listed(self):
-        sc = fusion()
+        sc = kestrel()
         scorecard.check_map(sc)["catalyst_b1"].update(status="pending", value=None, detail="No catalyst result")
         out = build(sc)[1]
         self.assertRegex(out, r"Not checked by OBD: [^\n]*Catalytic converter, bank 1")
@@ -408,7 +408,7 @@ class Labels(unittest.TestCase):
 
 class OnePage(unittest.TestCase):
     def stress(self, long=False):
-        sc = fusion()
+        sc = kestrel()
         word = (
             "The intake manifold runner control sticks and the coolant crossover leaks into the valley, "
             "causing coolant loss without a visible drip " * (3 if long else 0)
@@ -460,7 +460,7 @@ class KnownShapesOnly(unittest.TestCase):
     """Round 2: print only what matches a known shape; drop the rest (probe cases p1 A, A2, B, C, D, E)."""
 
     def test_bad_values_never_reach_the_page(self):
-        sc = fusion()
+        sc = kestrel()
         C = scorecard.check_map(sc)
         C["charging"].update(status="pass", value="(801) 555 0100")
         C["misfires"].update(status="pass", value="123 N 400 W")
@@ -471,7 +471,7 @@ class KnownShapesOnly(unittest.TestCase):
         self.assertIn("No misfires (Mode 06, 12-01 scan)", out)  # still cleared, just without the value
 
     def test_vehicle_fields_reduced_to_vocabulary(self):
-        sc = fusion()
+        sc = kestrel()
         v = sc["vehicle"]
         v.update(
             trim="SE call Dwight 801.555.0100",
@@ -482,7 +482,7 @@ class KnownShapesOnly(unittest.TestCase):
         h, out = build(sc)
         for s in ("Dwight", "555.0100", "$4,500", "obo", "jdoe@example.net", "400 W"):
             self.assertNotIn(s, out, s)
-        self.assertEqual(h["name"], "2012 Ford Fusion")  # trim with a phone: omitted
+        self.assertEqual(h["name"], "2012 Ford Kestrel")  # trim with a phone: omitted
         self.assertEqual(h["spec"], "3.0L V6 · automatic · FWD")
         name, spec = handoff.vehicle_lines(
             {
@@ -501,14 +501,14 @@ class KnownShapesOnly(unittest.TestCase):
         )  # 3 words of trim: dropped; "10-speed" names no transmission type
 
     def test_unread_stored_codes_are_shown(self):
-        sc = fusion()
+        sc = kestrel()
         C = scorecard.check_map(sc)
         C["stored_codes"].update(status="warn", value="1 pending", detail="One pending code (unreadable)")
         C["permanent_codes"].update(status="pass")
         self.assertIn("Stored/pending codes present (not read)", handoff.codes_line(sc))
 
     def test_other_sources_pending_are_listed(self):
-        sc = fusion()
+        sc = kestrel()
         sc["checks"].append(
             {
                 "id": "custom_x",
@@ -533,10 +533,10 @@ class ScanProvesTheCar(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp())
         cls.d = cls.tmp / "prospect"
-        shutil.copytree(FUSION, cls.d)
+        shutil.copytree(KESTREL, cls.d)
         (cls.tmp / "othercar" / "scans").mkdir(parents=True)
         shutil.copy(
-            FUSION / "scans" / "scan_2026-11-28_1127.md", cls.tmp / "othercar" / "scans" / "scan_2019-01-01_0900.md"
+            KESTREL / "scans" / "scan_2026-11-28_1127.md", cls.tmp / "othercar" / "scans" / "scan_2019-01-01_0900.md"
         )
 
     @classmethod
@@ -544,7 +544,7 @@ class ScanProvesTheCar(unittest.TestCase):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def h(self, **drive):
-        sc = fusion()
+        sc = kestrel()
         sc["drive"].update(drive)
         return handoff.handoff_data(sc, self.d)
 
@@ -565,7 +565,7 @@ class ScanProvesTheCar(unittest.TestCase):
         self.assertIn("Mode 06, 11-28 scan", [c["evidence"] for c in h["cleared"]])
 
     def test_scan_vin_must_match(self):
-        sc = fusion()
+        sc = kestrel()
         sc["vehicle"]["vin"] = VIN  # the scan says 3FAFAKE0XCR******
         h = handoff.handoff_data(sc, self.d)
         self.assertEqual(h["cleared"], [])
@@ -577,7 +577,7 @@ class ScanProvesTheCar(unittest.TestCase):
 
     def test_vin_match_not_pass_warns(self):
         for st in ("fail", "pending", "na", "warn", None):
-            sc = fusion()
+            sc = kestrel()
             c = scorecard.check_map(sc)["vin_match"]
             if st is None:
                 sc["checks"].remove(c)
@@ -598,7 +598,7 @@ class WalkthroughNeverPrinted(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
         d = tmp / "car"
-        shutil.copytree(FUSION, d)
+        shutil.copytree(KESTREL, d)
         photos = ROOT / "tests" / "fixtures" / "inspection"
         steps = [
             ("oil_dipstick", "pass", "ReasonOil Dwight said fine", "towel.jpg"),
@@ -669,22 +669,22 @@ class RoundThree(unittest.TestCase):
 
     # p5: vehicle fields
     def test_vehicle_name_fields_in_shape_only(self):
-        sc = fusion()
+        sc = kestrel()
         sc["vehicle"].update(
-            model="Fusion SE asking $2,860 OBO call Dwight 801-555-0100",
+            model="Kestrel Base asking $2,860 OBO call Dwight 801-555-0100",
             make="Ford (jdoe@example.net)",
             year="2012 at 123 Main Street",
         )
         h, out = build(sc)
-        self.assertEqual(h["name"], "SE")  # year, make and model failed their shapes; the trim alone is left
+        self.assertEqual(h["name"], "Base")  # year, make and model failed their shapes; the trim alone is left
         for s in ("2,860", "Dwight", "555-0100", "jdoe", "Main Street"):
             self.assertNotIn(s, out, s)
-        sc = fusion()
-        sc["vehicle"]["model"] = "Fusion 3FA FAK E0X CR1 23456"  # spaced VIN in the model
-        self.assertEqual(build(sc)[0]["name"], "2012 Ford SE")
-        sc = fusion()
+        sc = kestrel()
+        sc["vehicle"]["model"] = "Kestrel 3FA FAK E0X CR1 23456"  # spaced VIN in the model
+        self.assertEqual(build(sc)[0]["name"], "2012 Ford Base")
+        sc = kestrel()
         sc["vehicle"]["trim"] = "Dwight Schrute Edition"
-        self.assertEqual(build(sc)[0]["name"], "2012 Ford Fusion")
+        self.assertEqual(build(sc)[0]["name"], "2012 Ford Kestrel")
         for year, ok in ((2012, True), ("1980", True), (1979, False), (dt.date.today().year + 2, False), ("12", False)):
             self.assertEqual(handoff.vehicle_lines({"year": year, "make": "Ford"})[0].startswith(str(year)), ok, year)
         self.assertEqual(
@@ -696,13 +696,13 @@ class RoundThree(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
         d = tmp / "car"
-        shutil.copytree(FUSION, d)
-        sc = fusion()
-        sc["vehicle"].update(model="Fusion asking $2,860 call Dwight", year="2012 at 123 Main Street")
+        shutil.copytree(KESTREL, d)
+        sc = kestrel()
+        sc["vehicle"].update(model="Kestrel asking $2,860 call Dwight", year="2012 at 123 Main Street")
         (d / "scorecard.json").write_text(json.dumps(sc), encoding="utf-8")
         run(["handoff", str(d), "--out", str(tmp / "h.html")])
         title = re.search(r"<title>(.*?)</title>", (tmp / "h.html").read_text(encoding="utf-8")).group(1)
-        self.assertEqual(title, "Ford SE Mechanic Handoff")
+        self.assertEqual(title, "Ford Base Mechanic Handoff")
 
     def test_name_shape(self):
         for ok in (
@@ -767,7 +767,7 @@ class RoundThree(unittest.TestCase):
                 ("yes", "found"),
                 ("check_by_vin", None),
             ):
-                sc = fusion()
+                sc = kestrel()
                 sc["model_issues"].append(
                     {
                         "area": "Probe area",
@@ -788,9 +788,9 @@ class RoundThree(unittest.TestCase):
                 )
                 self.assertNotIn(f.rstrip("."), whole, (f, this_car))
                 self.assertNotIn("Known weak spot here", whole)
-                if note != "found":  # a found weak spot joins the Fusion's three on one line (counted in +N more)
+                if note != "found":  # a found weak spot joins the Kestrel's three on one line (counted in +N more)
                     self.assertIn("Probe area", whole, this_car)
-        sc = fusion()
+        sc = kestrel()
         sc["model_issues"] = [
             {"area": "Ask @dwight_s", "problem": "p", "this_car": "not_checked"},
             {"area": "", "problem": "p", "this_car": "check_by_vin"},
@@ -847,13 +847,13 @@ class RoundThree(unittest.TestCase):
             self.assertIsNone(handoff.trusted_value(v, "misfires" if v != "2860" else "charging"), v)
         self.assertIsNone(handoff.trusted_value("12.5 g/s", "not_a_check"))
         for v in bad:
-            sc = fusion()
+            sc = kestrel()
             scorecard.check_map(sc)["cooling"]["value"] = v
             self.assertNotIn(v, build(sc)[1], v)
 
     # p6 A: a pass set by hand is not cleared by OBD
     def test_manual_pass_is_not_cleared(self):
-        sc = fusion()
+        sc = kestrel()
         C = scorecard.check_map(sc)
         C["evap"].update(status="pass", value=None, detail="owner says fixed")
         scorecard.stamp(C["evap"], "manual")
@@ -870,7 +870,7 @@ class RoundThree(unittest.TestCase):
 
     # p6 B: log-only evidence
     def test_log_only_clears_nothing(self):
-        sc = fusion()
+        sc = kestrel()
         del sc["drive"]["scan"]
         h, out = build(sc)
         self.assertEqual(h["cleared"], [])
@@ -881,7 +881,7 @@ class RoundThree(unittest.TestCase):
 
     # p6 C: severity, then fail before warn; found weak spots rank high
     def test_flag_order(self):
-        sc = fusion()
+        sc = kestrel()
         C = scorecard.check_map(sc)
         C["tires"].update(status="warn")
         C["electrics_ac"].update(status="fail")
@@ -912,7 +912,7 @@ class RoundThree(unittest.TestCase):
 
     # p6 D: joined lines are cut by whole items, with the right count
     def test_joined_lines_count_every_item(self):
-        sc = fusion()
+        sc = kestrel()
         for i in range(10):
             sc["model_issues"].append(
                 {
@@ -928,7 +928,7 @@ class RoundThree(unittest.TestCase):
             )
         h, out = build(sc)
         found = next(f for f in h["flags"] if f["title"].startswith("Known weak"))
-        self.assertEqual(more_count(found["look"], ""), 13)  # the Fusion's 3 + 10
+        self.assertEqual(more_count(found["look"], ""), 13)  # the Kestrel's 3 + 10
         self.assertRegex(found["look"], r" \+\d+ more$")
         vin = next(x for x in h["also"] if x.startswith("Recall/TSB"))
         self.assertEqual(more_count(vin, "Recall/TSB check by VIN: "), 11)
@@ -936,7 +936,7 @@ class RoundThree(unittest.TestCase):
         for line in h["also"] + [found["look"]]:
             self.assertLessEqual(len(line), handoff.PRINT_LINE)  # never cut by characters on paper
             self.assertNotIn("…", line)
-        sc = fusion()
+        sc = kestrel()
         sc["model_issues"] = [
             {"area": f"Call 555-010{i}", "problem": "p", "this_car": "check_by_vin"} for i in range(3)
         ]
@@ -951,7 +951,7 @@ class RoundThree(unittest.TestCase):
             "Heavy surface rust on both rear frame rails and the rear subframe mounts, flaking at the rocker pinch "
             "welds, brake lines corroded at the tank crossover and near the calipers; "
         ) * 2
-        sc = fusion()
+        sc = kestrel()
         sc["vehicle"].update(
             trim="Platinum Reserve Hybrid Long Range Sport Appearance Package Edition" * 2,
             engine="3.5L EcoBoost twin-turbo V6 direct-injection port-injection flex fuel " * 3,
@@ -982,7 +982,7 @@ class RoundThree(unittest.TestCase):
         return sc
 
     def _tokens(self):
-        sc = fusion()
+        sc = kestrel()
         sc["vehicle"].update(
             make="Mercedes-Benz-AMG-Performance-Division-Special-Vehicle-Operations" * 2,
             model="Sprinter-Cargo-Extended-High-Roof" * 3,
@@ -1005,7 +1005,7 @@ class RoundThree(unittest.TestCase):
         return sc
 
     def test_layout_stress_cases(self):
-        weak = fusion()  # p10: nine open weak spots all mapped to a pending check
+        weak = kestrel()  # p10: nine open weak spots all mapped to a pending check
         weak["model_issues"] = [
             {
                 "area": f"Weak spot {chr(65 + i)} with a longer name here",
@@ -1017,8 +1017,13 @@ class RoundThree(unittest.TestCase):
         for c in weak["checks"]:
             if c["source"] == "inspection":
                 c["status"] = "pending"
-        for name, sc in (("stress", self._stress()), ("tokens", self._tokens()), ("fusion", fusion()), ("weak", weak)):
-            h = handoff.handoff_data(sc, FUSION)
+        for name, sc in (
+            ("stress", self._stress()),
+            ("tokens", self._tokens()),
+            ("kestrel", kestrel()),
+            ("weak", weak),
+        ):
+            h = handoff.handoff_data(sc, KESTREL)
             html, text = handoff.handoff_html(h, "t"), handoff.handoff_text(h)
             self.assertEqual(too_wide(html), [], name)
             self.assertTrue(all(len(x) <= handoff.LINE_MAX for x in text.splitlines()), name)
@@ -1060,14 +1065,14 @@ class RoundFour(unittest.TestCase):
             "@dwight",
             "555-01-00",
         ):
-            for s in (f"Fusion {tok}", f"Transmission {tok}"):
+            for s in (f"Kestrel {tok}", f"Transmission {tok}"):
                 self.assertFalse(handoff.name_ok(s), s)
-            sc = fusion()
-            sc["vehicle"]["model"] = f"Fusion {tok}"
+            sc = kestrel()
+            sc["vehicle"]["model"] = f"Kestrel {tok}"
             sc["model_issues"].append({"area": f"Transmission {tok}", "this_car": "not_checked"})
             h, out = build(sc)
             self.assertNotIn(tok, out, tok)
-            self.assertEqual(h["name"], "2012 Ford SE")
+            self.assertEqual(h["name"], "2012 Ford Base")
         for ok in ("6F35", "4T65E", "F-150", "4R100", "3.0L", "16-0043", "TSB 16-0043", "Evap:"):
             self.assertTrue(handoff.name_ok(ok), ok)
 
@@ -1075,30 +1080,30 @@ class RoundFour(unittest.TestCase):
     def test_split_vin_never_prints(self):
         vin = "1FAFAKE0XCW123456"
         cases = [
-            ("model", f"Fusion {vin[:13]} {vin[13:15]} {vin[15:]}"),
-            ("model", "Fusion 1FAFAKE0XCW 12 34 56"),
-            ("model", "Fusion 1FAFA-KE0XC.W123/456"),
+            ("model", f"Kestrel {vin[:13]} {vin[13:15]} {vin[15:]}"),
+            ("model", "Kestrel 1FAFAKE0XCW 12 34 56"),
+            ("model", "Kestrel 1FAFA-KE0XC.W123/456"),
             ("trim", "SE 1FAFAKE0XCW12"),
         ]
         for field, val in cases:
-            sc = fusion()
+            sc = kestrel()
             sc["vehicle"]["vin"] = vin
             sc["vehicle"][field] = val
             out = build(sc)[1]
             self.assertNotIn("1FAFA", out, val)
-        sc = fusion()
+        sc = kestrel()
         sc["vehicle"]["vin"] = vin
         sc["model_issues"].append({"area": "VIN 1FAFAKE0XCW12 34 56", "this_car": "not_checked"})
         sc["model_issues"].append({"area": "Seen on 1FAH P3HN 5CW1 2345 6", "this_car": "check_by_vin"})
         out = build(sc)[1]
         self.assertNotIn("1FAH", out)
         # a masked VIN: its visible part (6+ characters) counts as the car's VIN
-        self.assertFalse(handoff.name_ok("Fusion 3FAFAK E0XCR", vin="3FAFAKE0XCR******"))
+        self.assertFalse(handoff.name_ok("Kestrel 3FAFAK E0XCR", vin="3FAFAKE0XCR******"))
         self.assertTrue(handoff.name_ok("Ford 6F35 halfshaft seal", vin="3FAFAKE0XCR******"))  # words run together
 
     # p9 G: lift sorted by severity; high and dealbreaker checks never hidden behind general weak spots
     def test_lift_sorted_by_severity_with_print_cap(self):
-        sc = fusion()
+        sc = kestrel()
         sc["model_issues"] = [{"area": f"Weak spot {chr(65 + i)}", "this_car": "not_checked"} for i in range(7)]
         for c in sc["checks"]:
             if c["source"] == "inspection":
@@ -1139,7 +1144,7 @@ class RoundFour(unittest.TestCase):
         self.assertLess(i, min(k for k, t in enumerate(texts) if t.startswith("Weak spot")))
 
     def test_weak_spot_never_repeats_a_pending_checks_lift_text(self):
-        sc = fusion()
+        sc = kestrel()
         for c in sc["checks"]:
             if c["source"] == "inspection":
                 c["status"] = "pending"
@@ -1154,7 +1159,7 @@ class RoundFour(unittest.TestCase):
 
     # p9 F: a lamp warn is never lost
     def test_mil_warn_shows_in_the_code_line(self):
-        sc = fusion()
+        sc = kestrel()
         C = scorecard.check_map(sc)
         for cid in ("stored_codes", "permanent_codes"):
             C[cid].update(status="pass", value="none")
@@ -1164,7 +1169,7 @@ class RoundFour(unittest.TestCase):
         self.assertIn("Check engine light: needs a look", out)
         # a symptom folds out of the flags only when the code line covers it
         g = {"red_flags": ["idle_trims", "mil_off"]}
-        sc2 = fusion()
+        sc2 = kestrel()
         C2 = scorecard.check_map(sc2)
         for cid in ("stored_codes", "permanent_codes"):
             C2[cid]["status"] = "pass"
@@ -1175,8 +1180,8 @@ class RoundFour(unittest.TestCase):
         self.assertNotIn("mil_off", [f["id"] for f in handoff.red_flags(sc2, g)])
 
     # p9 E: "Evap:" with a trailing colon prints by name
-    def test_fusion_evap_area_prints_by_name(self):
-        sc = fusion()
+    def test_kestrel_evap_area_prints_by_name(self):
+        sc = kestrel()
         mi = next(m for m in sc["model_issues"] if str(m.get("area", "")).startswith("Evap:"))
         mi["this_car"] = "check_by_vin"
         out = build(sc)[1]
@@ -1187,7 +1192,7 @@ class RoundFour(unittest.TestCase):
 class RoundFive(unittest.TestCase):
     """Round 5 probes (h17r5 p11-p14): a VIN split by colons, VIN runs of 7+, the codes line on paper."""
 
-    SPLIT = ("Fusion 1FAFAKE0X: CW12 34 56", "1FAFA: KE0XC: W12: 34: 56")
+    SPLIT = ("Kestrel 1FAFAKE0X: CW12 34 56", "1FAFA: KE0XC: W12: 34: 56")
 
     # p11: any non-alphanumeric separator, for an unmasked, a masked and a missing VIN on file, through the CLI title
     def test_colon_split_vin_never_prints(self):
@@ -1197,18 +1202,18 @@ class RoundFive(unittest.TestCase):
             (v, s) for v in ("1FAFAKE0XCW123456", "1FAFAKE0XCW******", None) for s in self.SPLIT
         ):
             self.assertFalse(handoff.name_ok(val, vin=vin), (vin, val))
-            sc = fusion()
+            sc = kestrel()
             sc["vehicle"]["vin"] = vin
             sc["vehicle"]["model"] = val
             sc["model_issues"].append({"area": val, "this_car": "not_checked"})
             out = build(sc)[1]
             self.assertNotIn("1FAFA", out, (vin, val))
             d = tmp / f"car{n}"
-            shutil.copytree(FUSION, d)
+            shutil.copytree(KESTREL, d)
             (d / "scorecard.json").write_text(json.dumps(sc), encoding="utf-8")
             run(["handoff", str(d), "--out", str(tmp / f"h{n}.html")])
             page = (tmp / f"h{n}.html").read_text(encoding="utf-8")
-            self.assertEqual(re.search(r"<title>(.*?)</title>", page).group(1), "2012 Ford SE Mechanic Handoff")
+            self.assertEqual(re.search(r"<title>(.*?)</title>", page).group(1), "2012 Ford Base Mechanic Handoff")
             self.assertNotIn("1FAFA", page)
 
     def test_vin_masker_allows_separators(self):
@@ -1222,18 +1227,18 @@ class RoundFive(unittest.TestCase):
     # gap (c): 7+ characters in a row of the VIN on file drop the field
     def test_vin_run_of_seven_drops_the_field(self):
         vin = "1FAFAKE0XCW123456"
-        self.assertFalse(handoff.name_ok("Fusion 1FAFA KE0XCW", vin=vin))
+        self.assertFalse(handoff.name_ok("Kestrel 1FAFA KE0XCW", vin=vin))
         self.assertFalse(handoff.name_ok("0XC W12 3", vin=vin))  # 7 in a row: 0XCW123
         self.assertTrue(handoff.name_ok("0XC W1", vin=vin))  # 5: fine
-        sc = fusion()
+        sc = kestrel()
         sc["vehicle"]["vin"] = vin
-        sc["vehicle"]["model"] = "Fusion 1FAFA KE0XCW"
+        sc["vehicle"]["model"] = "Kestrel 1FAFA KE0XCW"
         h, out = build(sc)
-        self.assertEqual(h["name"], "2012 Ford SE")
+        self.assertEqual(h["name"], "2012 Ford Base")
         self.assertNotIn("KE0XCW", out)
-        # p14: real names on file still print with a VIN on file (the Fusion's own and a random one)
-        for v in (fusion()["vehicle"]["vin"], vin, "3FAFAKE0XCR654321"):
-            sc = fusion()
+        # p14: real names on file still print with a VIN on file (the Kestrel's own and a random one)
+        for v in (kestrel()["vehicle"]["vin"], vin, "3FAFAKE0XCR654321"):
+            sc = kestrel()
             sc["vehicle"]["vin"] = v
             names = [sc["vehicle"][k] for k in ("make", "model", "trim")] + [m["area"] for m in sc["model_issues"]]
             for nm in names + ["6F35 transmission", "4T65E", "F-150 EcoBoost", "TSB 16-0043", "CVT judder JF011E"]:
@@ -1241,7 +1246,7 @@ class RoundFive(unittest.TestCase):
 
     # p13: the codes line is never clipped on paper; permanent codes always show
     def _codes_case(self, mil, stored, perm):
-        sc = fusion()
+        sc = kestrel()
         C = scorecard.check_map(sc)
         C["mil_off"]["status"] = mil
         C["stored_codes"].update(status="fail", value=", ".join(stored), detail="")
@@ -1255,7 +1260,7 @@ class RoundFive(unittest.TestCase):
             ("fail", codes, ["P0455"]),
             ("fail", codes[:5], ["P0300", "P0420", "P0455"]),
         ):
-            h = handoff.handoff_data(self._codes_case(mil, stored, perm), FUSION)
+            h = handoff.handoff_data(self._codes_case(mil, stored, perm), KESTREL)
             html = handoff.handoff_html(h, "t")
             line = re.search(r"<p><b>(.*?)</b></p>", html).group(1)
             self.assertNotIn('class="prt"', line)  # one copy, the same on screen and paper
@@ -1290,7 +1295,7 @@ class RoundFive(unittest.TestCase):
 class RealisticPrint(unittest.TestCase):
     @unittest.skipUnless(pdf_pages("<p>x</p>"), "Chrome not installed")
     def test_p4_realistic_case_prints_on_one_page(self):
-        sc = fusion()
+        sc = kestrel()
         sc["model_issues"] += [
             {
                 "area": f"Intake manifold runner {i}",
@@ -1318,7 +1323,7 @@ class RealisticPrint(unittest.TestCase):
         for c in sc["checks"]:
             if c["source"] == "inspection":
                 c["status"] = "pending"
-        html = handoff.handoff_html(handoff.handoff_data(sc, FUSION), "t")
+        html = handoff.handoff_html(handoff.handoff_data(sc, KESTREL), "t")
         self.assertIn('class="np"', html)
         self.assertEqual(pdf_pages(html), 1)
 

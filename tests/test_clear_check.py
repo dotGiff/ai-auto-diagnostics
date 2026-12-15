@@ -21,8 +21,8 @@ from autodiag.scan_data import load_scan
 
 ROOT = Path(__file__).resolve().parents[1]
 
-FUSION = ROOT / "tests" / "fixtures" / "fusion"
-LONG_AGO = FUSION / "scans" / "scan_2026-12-01_1714.json"  # real: 1,951 km (1,212 mi), 68 warm-ups
+KESTREL = ROOT / "tests" / "fixtures" / "kestrel"
+LONG_AGO = KESTREL / "scans" / "scan_2026-12-01_1714.json"  # real: 1,951 km (1,212 mi), 68 warm-ups
 FRESH = ROOT / "tests" / "fixtures" / "clear_check" / "scan_2026-12-01_1745.json"  # synthetic: just cleared
 
 SPARK_DONE = {
@@ -54,7 +54,7 @@ def mi(miles):
 
 
 class Verdicts(unittest.TestCase):
-    def test_fusion_long_ago_clear_is_clean(self):
+    def test_kestrel_long_ago_clear_is_clean(self):
         r = cc.verdict(load_scan(LONG_AGO))
         self.assertEqual((r["verdict"], r["status"]), ("clean", "pass"))
         self.assertEqual((r["miles"], r["warmups"]), (1212, 68))
@@ -246,7 +246,7 @@ class Cli(unittest.TestCase):
     def test_runs_through_diag(self):
         env = dict(os.environ, AUTODIAG_VOICE="0")
         p = subprocess.run(
-            [sys.executable, "-m", "autodiag.analysis.clear_check", str(FUSION)],
+            [sys.executable, "-m", "autodiag.analysis.clear_check", str(KESTREL)],
             capture_output=True,
             text=True,
             env=env,
@@ -264,17 +264,17 @@ class ScorecardHiddenHistory(unittest.TestCase):
 
     def test_fresh_clear_fails_the_check(self):
         sc = self.card()
-        scan = scorecard.parse_scan(FUSION / "scans" / "scan_2026-12-01_1714.md")
+        scan = scorecard.parse_scan(KESTREL / "scans" / "scan_2026-12-01_1714.md")
         scan["record"] = load_scan(FRESH)
         scorecard.apply_scan(sc, scan, 2)
         c = scorecard.check_map(sc)["codes_not_cleared"]
         self.assertEqual((c["status"], c["value"]), ("fail", "0 mi · 0 warm-ups"))
         self.assertIn("Ask the seller why", c["detail"])
 
-    def test_fill_obd_on_fusion_passes(self):
+    def test_fill_obd_on_kestrel_passes(self):
         tmp = Path(tempfile.mkdtemp())
         try:
-            shutil.copytree(FUSION / "scans", tmp / "scans")
+            shutil.copytree(KESTREL / "scans", tmp / "scans")
             (tmp / "scorecard.json").write_text(json.dumps(self.card()), encoding="utf-8")
             args = mock.Mock(dir=str(tmp), scan=str(tmp / "scans" / "scan_2026-12-01_1714.md"), log=None)
             with contextlib.redirect_stdout(io.StringIO()):
@@ -289,7 +289,7 @@ class ScorecardHiddenHistory(unittest.TestCase):
         sc = self.card()
         ch = scorecard.check_map(sc)["codes_not_cleared"]
         scorecard.setc(ch, "pass", "4,100 mi (FORScan)", "Read with FORScan")
-        scan = scorecard.parse_scan(FUSION / "scans" / "scan_2026-12-01_1714.md")
+        scan = scorecard.parse_scan(KESTREL / "scans" / "scan_2026-12-01_1714.md")
         for ready in (
             {},
             dict(SPARK_DONE),
@@ -307,7 +307,7 @@ class ScorecardHiddenHistory(unittest.TestCase):
         sc = self.card()
         ch = scorecard.check_map(sc)["codes_not_cleared"]
         scorecard.setc(ch, "pass", "old", "earlier run")
-        scan = scorecard.parse_scan(FUSION / "scans" / "scan_2026-12-01_1714.md")
+        scan = scorecard.parse_scan(KESTREL / "scans" / "scan_2026-12-01_1714.md")
         scan["record"] = load_scan(FRESH)
         scorecard.apply_scan(sc, scan, 2)
         self.assertEqual(ch["status"], "fail")
@@ -345,7 +345,7 @@ class ScorecardHiddenHistory(unittest.TestCase):
 
     def test_markdown_only_scan_still_works(self):
         sc = self.card()
-        scan = scorecard.parse_scan(FUSION / "scans" / "scan_2026-11-28_1127.md")  # no "record": parsed fallback
+        scan = scorecard.parse_scan(KESTREL / "scans" / "scan_2026-11-28_1127.md")  # no "record": parsed fallback
         scorecard.apply_scan(sc, scan, 2)
         c = scorecard.check_map(sc)["codes_not_cleared"]
         self.assertEqual((c["status"], c["value"]), ("pass", "1,025 mi · 61 warm-ups"))

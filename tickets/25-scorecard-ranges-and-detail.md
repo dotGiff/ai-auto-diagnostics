@@ -45,7 +45,7 @@ Family feedback on the purchase report (`scorecard render`, `templates/purchase-
   that file narrow.
 
 ## Done when
-- Rendering the fusion and demo-car fixtures shows a range on every numeric check, labelled cylinders, named
+- Rendering the kestrel and demo-car fixtures shows a range on every numeric check, labelled cylinders, named
   monitors, and every row expands. Tests check the JSON fields and the HTML (a `<details>` per check row, the
   range text present, cylinder labels present).
 - A test proves each range text matches its threshold (change a threshold and the test for its text fails).

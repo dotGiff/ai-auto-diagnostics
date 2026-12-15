@@ -3,8 +3,8 @@
   "vehicle": {
     "year": 2012,
     "make": "Ford",
-    "model": "Fusion",
-    "trim": "SE",
+    "model": "Kestrel",
+    "trim": "Base",
     "engine": "3.0L V6 Duratec (flex fuel)",
     "transmission": "6-speed automatic (6F35)",
     "drivetrain": "FWD",
@@ -53,12 +53,12 @@
     "approximate": true,
     "sources": [
       {
-        "label": "Kelley Blue Book: 2012 Fusion SE sedan values",
-        "url": "https://www.kbb.com/ford/fusion/2012/se-sedan-4d/"
+        "label": "Kelley Blue Book: 2012 Kestrel Base sedan values",
+        "url": "https://www.kbb.com/ford/kestrel/2012/base-sedan-4d/"
       },
       {
-        "label": "CarMax: 2012 Fusion offer history",
-        "url": "https://www.carmax.com/value/ford/fusion/2012"
+        "label": "CarMax: 2012 Kestrel offer history",
+        "url": "https://www.carmax.com/value/ford/kestrel/2012"
       }
     ]
   },
@@ -71,7 +71,7 @@
       "watch_on_drive": "Wrench light, throttle hesitation",
       "source": {
         "label": "CarComplaints",
-        "url": "https://www.carcomplaints.com/Ford/Fusion/2012/engine/throttle_body_failure.shtml"
+        "url": "https://www.carcomplaints.com/Ford/Kestrel/2012/engine/throttle_body_failure.shtml"
       },
       "inspect": false
     },
@@ -90,11 +90,11 @@
       "source": [
         {
           "label": "TrueDelta",
-          "url": "https://www.truedelta.com/Ford-Fusion-tsbs-98,2012&o=2"
+          "url": "https://www.truedelta.com/Ford-Kestrel-tsbs-98,2012&o=2"
         },
         {
           "label": "CarComplaints",
-          "url": "https://carcomplaints.com/Ford/Fusion/2012/transmission"
+          "url": "https://carcomplaints.com/Ford/Kestrel/2012/transmission"
         }
       ]
     },
@@ -113,7 +113,7 @@
       },
       "source": {
         "label": "CarComplaints",
-        "url": "https://www.carcomplaints.com/Ford/Fusion/2012/cooling_system/leaking_coolant.shtml"
+        "url": "https://www.carcomplaints.com/Ford/Kestrel/2012/cooling_system/leaking_coolant.shtml"
       }
     },
     {
@@ -165,7 +165,7 @@
       "watch_on_drive": "Steering assist",
       "source": {
         "label": "Consumer Reports",
-        "url": "https://www.consumerreports.org/cars/ford/fusion/2012/reliability/"
+        "url": "https://www.consumerreports.org/cars/ford/kestrel/2012/reliability/"
       },
       "inspect": false
     }

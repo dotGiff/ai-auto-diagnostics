@@ -5,7 +5,7 @@ Run: python -m unittest discover -s tests
 Fixture tests/fixtures/trend/car is synthetic (not real data): three scans (two on one day), two obd_log CSVs
 with a cold idle, a warm idle and a cruise, and slow PIDs (coolant, speed, volts) on every 4th row only, like
 obd_log, so the windows only come out right when they are forward-filled. The acceptance test runs on the
-real Fusion example in examples/.
+real Kestrel example in examples/.
 """
 
 import contextlib
@@ -20,7 +20,7 @@ from autodiag.analysis import trend
 ROOT = Path(__file__).resolve().parents[1]
 
 FIX = ROOT / "tests" / "fixtures" / "trend" / "car"
-FUSION = ROOT / "tests" / "fixtures" / "fusion"
+KESTREL = ROOT / "tests" / "fixtures" / "kestrel"
 
 
 def build(d):
@@ -32,11 +32,11 @@ def by_id(res):
     return {m["id"]: m for m in res["measures"]}
 
 
-class FusionAcceptance(unittest.TestCase):
-    """Issue #3: on the Fusion example, bank 2 catalyst is reported worsening 0.379 → 0.547 vs 0.449."""
+class KestrelAcceptance(unittest.TestCase):
+    """Issue #3: on the Kestrel example, bank 2 catalyst is reported worsening 0.379 → 0.547 vs 0.449."""
 
     def setUp(self):
-        self.res, _ = build(FUSION)
+        self.res, _ = build(KESTREL)
         self.m = by_id(self.res)
 
     def test_catalyst_bank2_worse(self):
@@ -78,7 +78,7 @@ class FusionAcceptance(unittest.TestCase):
         self.assertIn(">> WORSE since the last reading: +25.7% → +40.7%", out)
 
     def test_evap_split_pair_is_one_real_test(self):
-        # The Fusion reports the 0.090" test as rows 0 and 2 (same value, limits [-1992.5, 8191.75] and
+        # The Kestrel reports the 0.090" test as rows 0 and 2 (same value, limits [-1992.5, 8191.75] and
         # [-8192, -1992.5]). One measure, judged on the passing range: -519 Pa never reached -1992.5, a real FAIL.
         self.assertNotIn("mode06:0x3A:2", self.m)
         m = self.m["mode06:0x3A:0"]
@@ -242,7 +242,7 @@ class ReviewRound4(unittest.TestCase):
         m = measure(0x01, 1, "millivolt", 0.0, 1000.0, [500, 250, 20])
         self.assertEqual((m["uas"], m["signed"]), (None, None))
         self.assertEqual((m["limit"]["zero_floor"], m["limit"]["zero_floor_basis"]), (True, "unit_guess"))
-        res, _ = build(FUSION)  # example scans were converted from markdown: no uas recorded
+        res, _ = build(KESTREL)  # example scans were converted from markdown: no uas recorded
         cat = by_id(res)["mode06:0x22:0"]
         self.assertEqual((cat["limit"]["zero_floor_basis"], cat["uas"]), ("unit_guess", None))
         self.assertTrue(all("_uas" not in p for p in cat["points"]))
@@ -333,7 +333,7 @@ class ReviewRound1(unittest.TestCase):
         self.assertEqual((o2["limit"]["active"], o2["better"]), ({"min": 1.62, "max": 3.8}, "inside"))
         pct = measure(0xA1, 0, "percent", 0.0, 1.9988175, [0.1, 0.5])  # placeholder max, not a count
         self.assertEqual((pct["limit"]["rule"], pct["better"], pct["change"]["verdict"]), ("none", None, "no limit"))
-        res, _ = build(FUSION)
+        res, _ = build(KESTREL)
         idle = by_id(res)["idle_trim_b1"]
         self.assertEqual((idle["limit"]["active"], idle["limit"]["rule"]), ({"min": -10.0, "max": 10.0}, "headroom"))
 
@@ -372,7 +372,7 @@ class Cli(unittest.TestCase):
     def run_main(self, *args):
         buf, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
-            trend.main([str(FUSION), *args])
+            trend.main([str(KESTREL), *args])
         return buf.getvalue()
 
     def test_json_contract(self):

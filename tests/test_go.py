@@ -49,9 +49,9 @@ def answers(monkeypatch):
 
 
 @pytest.fixture
-def fusion(data_home) -> Path:
-    vdir = data_home / "vehicles" / "fusion"
-    shutil.copytree(FIXTURES / "fusion", vdir)
+def kestrel(data_home) -> Path:
+    vdir = data_home / "vehicles" / "kestrel"
+    shutil.copytree(FIXTURES / "kestrel", vdir)
     return vdir
 
 
@@ -166,14 +166,14 @@ def test_allow_list_takes_read_only_commands():
 # ---- no terminal, --json, --plan ----
 
 
-def test_no_terminal_exits_2_and_names_plan(fusion, capsys, monkeypatch):
+def test_no_terminal_exits_2_and_names_plan(kestrel, capsys, monkeypatch):
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
-    assert main(["go", "continue", "--vehicle", "fusion"]) == ExitCode.USAGE
+    assert main(["go", "continue", "--vehicle", "kestrel"]) == ExitCode.USAGE
     err = capsys.readouterr().err
     assert "autodiag go continue --plan --json" in err
 
 
-def test_json_exits_2_and_names_plan(fusion, capsys, answers):
+def test_json_exits_2_and_names_plan(kestrel, capsys, answers):
     answers("")
     assert main(["go", "continue", "--json"]) == ExitCode.USAGE
     out = json.loads(capsys.readouterr().out)
@@ -181,8 +181,8 @@ def test_json_exits_2_and_names_plan(fusion, capsys, answers):
     assert "--plan --json" in out["fix"]
 
 
-def test_plan_json_lists_steps_and_runs_nothing(fusion, capsys, ran):
-    assert main(["go", "continue", "--plan", "--json", "--vehicle", "fusion"]) == 0
+def test_plan_json_lists_steps_and_runs_nothing(kestrel, capsys, ran):
+    assert main(["go", "continue", "--plan", "--json", "--vehicle", "kestrel"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert ran == []
     assert out["mode"] == "plan" and out["files"] == []
@@ -191,8 +191,8 @@ def test_plan_json_lists_steps_and_runs_nothing(fusion, capsys, ran):
     assert {"pause", "show", "when", "choose"} <= set(kinds)
     for s in out["steps"]:
         assert set(s) >= {"kind", "text", "command"}
-    assert out["steps"][0]["command"] == "autodiag report fusion"
-    assert not (fusion / "runs").exists()
+    assert out["steps"][0]["command"] == "autodiag report kestrel"
+    assert not (kestrel / "runs").exists()
 
 
 def test_plan_without_a_car_shows_a_blank(data_home, capsys):
@@ -203,8 +203,8 @@ def test_plan_without_a_car_shows_a_blank(data_home, capsys):
 # ---- picking ----
 
 
-def test_picker_lists_runbooks_and_picks_by_number(fusion, capsys, answers, ran, monkeypatch):
-    monkeypatch.setenv("AUTODIAG_VEHICLE", "fusion")
+def test_picker_lists_runbooks_and_picks_by_number(kestrel, capsys, answers, ran, monkeypatch):
+    monkeypatch.setenv("AUTODIAG_VEHICLE", "kestrel")
     answers("11", "2", "q")  # a bad number, then continue, then quit at the first pause
     code, out = _go(capsys)
     assert code == 0
@@ -216,8 +216,8 @@ def test_picker_lists_runbooks_and_picks_by_number(fusion, capsys, answers, ran,
             start=1,
         )
     ]
-    assert "Car: fusion (from the default vehicle)." in out
-    assert _commands(ran) == ["report fusion"]
+    assert "Car: kestrel (from the default vehicle)." in out
+    assert _commands(ran) == ["report kestrel"]
 
 
 def test_no_car_lists_cars_and_asks(data_home, capsys, answers, ran):
@@ -239,54 +239,54 @@ def test_no_cars_names_car_new(data_home, capsys, answers):
 # ---- the run ----
 
 
-def test_skip_and_quit(fusion, capsys, answers, ran, launched):
+def test_skip_and_quit(kestrel, capsys, answers, ran, launched):
     answers("s", "q")  # skip the key-on pause, quit at the choice
-    code, out = _go(capsys, "continue", "--vehicle", "fusion")
+    code, out = _go(capsys, "continue", "--vehicle", "kestrel")
     assert code == 0
     assert "scan" in _commands(ran)[1]
-    prompt = _prompt_file(fusion).read_text()
+    prompt = _prompt_file(kestrel).read_text()
     assert "Key ON, engine off. Do not start the engine. Press Enter when the key is on: skipped" in prompt
     assert "stopped early" in prompt
     assert "Open the agent now?" not in out  # quitting never opens the agent
     assert launched == []
 
 
-def test_failing_step_retry_then_skip(fusion, capsys, answers, monkeypatch, launched):
+def test_failing_step_retry_then_skip(kestrel, capsys, answers, monkeypatch, launched):
     results = iter([0, 3, 0, 4] + [0] * 20)  # report ok; scan fails, retried ok; fix-check fails, skipped
     calls = []
     monkeypatch.setattr(go, "run_command", lambda argv, h: calls.append(argv) or next(results))
     answers("", "r", "s", "0", "", "n")
-    code, out = _go(capsys, "continue", "--vehicle", "fusion")
+    code, out = _go(capsys, "continue", "--vehicle", "kestrel")
     assert code == 0
-    assert _commands(calls)[:4] == ["report fusion", "scan --vehicle", "scan --vehicle", "fix-check status"]
+    assert _commands(calls)[:4] == ["report kestrel", "scan --vehicle", "scan --vehicle", "fix-check status"]
     assert "That step failed (exit 3)" in out and "That step failed (exit 4)" in out
-    prompt = _prompt_file(fusion).read_text()
+    prompt = _prompt_file(kestrel).read_text()
     assert "skipped after it failed (exit 4)" in prompt
     assert "The morning-after scan" in prompt and ": ran" in prompt
 
 
-def test_when_step_runs_only_with_fixes_json(fusion, capsys, answers, ran, launched):
+def test_when_step_runs_only_with_fixes_json(kestrel, capsys, answers, ran, launched):
     answers("", "0", "", "n")
-    _go(capsys, "continue", "--vehicle", "fusion")
+    _go(capsys, "continue", "--vehicle", "kestrel")
     assert any(c[:2] == ["fix-check", "status"] for c in ran)
 
     ran.clear()
-    (fusion / "fixes.json").unlink()
-    shutil.rmtree(fusion / "runs")
+    (kestrel / "fixes.json").unlink()
+    shutil.rmtree(kestrel / "runs")
     answers("", "0", "", "n")
-    _go(capsys, "continue", "--vehicle", "fusion")
+    _go(capsys, "continue", "--vehicle", "kestrel")
     assert not any(c[0] == "fix-check" for c in ran)
-    assert "not needed: no fixes.json" in _prompt_file(fusion).read_text()
+    assert "not needed: no fixes.json" in _prompt_file(kestrel).read_text()
 
 
-def test_choose_runs_the_option(fusion, capsys, answers, ran, launched):
+def test_choose_runs_the_option(kestrel, capsys, answers, ran, launched):
     answers("", "3", "", "n")
-    _go(capsys, "continue", "--vehicle", "fusion")
+    _go(capsys, "continue", "--vehicle", "kestrel")
     assert ["brief", "idle-2500"] in ran
-    assert ran[-1] == ["report", "fusion"]
+    assert ran[-1] == ["report", "kestrel"]
 
 
-def test_go_continue_end_to_end_on_the_fake_adapter(fusion, capsys, answers, monkeypatch, launched):
+def test_go_continue_end_to_end_on_the_fake_adapter(kestrel, capsys, answers, monkeypatch, launched):
     """Every step runs the real command (in this process, so the fake adapter answers) and the scan is saved."""
     install_fake_adapter(monkeypatch, REPLIES, can_headers=True)
     codes = []
@@ -297,23 +297,23 @@ def test_go_continue_end_to_end_on_the_fake_adapter(fusion, capsys, answers, mon
         return codes[-1][1]
 
     monkeypatch.setattr(go, "run_command", in_process)
-    scans_before = set((fusion / "scans").glob("scan_*.json"))
+    scans_before = set((kestrel / "scans").glob("scan_*.json"))
     answers("", "4", "", "y")
-    code, out = _go(capsys, "continue", "--vehicle", "fusion")
+    code, out = _go(capsys, "continue", "--vehicle", "kestrel")
     assert code == 0, out
     assert [c for c in codes if c[1] != 0] == []
     assert [c[0] for c in codes] == ["report", "scan", "fix-check", "trend", "triage", "brief", "report"]
-    new_scans = set((fusion / "scans").glob("scan_*.json")) - scans_before
+    new_scans = set((kestrel / "scans").glob("scan_*.json")) - scans_before
     assert len(new_scans) == 1
     new_scan = new_scans.pop()
-    prompt = _prompt_file(fusion).read_text()
+    prompt = _prompt_file(kestrel).read_text()
     assert f"scans/{new_scan.name} (today)" in prompt
-    assert "Pick up from here" in prompt and "fusion" in prompt
+    assert "Pick up from here" in prompt and "kestrel" in prompt
     assert "2026-12-01_1" in prompt  # the fix-check verdict from fixes.json
     assert json.loads(new_scan.read_text())["vin_last6"] == VIN[-6:]  # the car gave a VIN this run
     assert VIN not in prompt and VIN[-6:] not in prompt
     assert re.findall(r"[A-HJ-NPR-Z0-9]{17}", prompt.upper()) == []  # no 17-character VIN run anywhere
-    assert str(fusion.parent) not in prompt  # file names relative to the data home, no home folder path
+    assert str(kestrel.parent) not in prompt  # file names relative to the data home, no home folder path
     assert "Runbook continue finished." in out
     assert len(launched) == 1
 
@@ -321,47 +321,47 @@ def test_go_continue_end_to_end_on_the_fake_adapter(fusion, capsys, answers, mon
 # ---- the hand-off ----
 
 
-def test_launcher_gets_plugin_dir_prompt_and_home(fusion, data_home, capsys, answers, ran, launched):
+def test_launcher_gets_plugin_dir_prompt_and_home(kestrel, data_home, capsys, answers, ran, launched):
     answers("", "0", "", "")
-    _go(capsys, "continue", "--vehicle", "fusion")
-    (argv, cwd), prompt = launched[0], _prompt_file(fusion).read_text()
+    _go(capsys, "continue", "--vehicle", "kestrel")
+    (argv, cwd), prompt = launched[0], _prompt_file(kestrel).read_text()
     assert cwd == data_home
     assert argv[1:] == ["--plugin-dir", str(skills_dir().parent), prompt]
     assert argv[0] == "claude"  # the config default
 
 
-def test_launcher_command_from_config(fusion, data_home, capsys, answers, ran, launched):
+def test_launcher_command_from_config(kestrel, data_home, capsys, answers, ran, launched):
     (data_home / "config.toml").write_text('[agent]\ncommand = "other-agent --flag"\nargs = "--prompt={prompt}"\n')
     answers("", "0", "", "y")
-    _go(capsys, "continue", "--vehicle", "fusion")
+    _go(capsys, "continue", "--vehicle", "kestrel")
     argv, _ = launched[0]
-    assert argv == ["other-agent", "--flag", "--prompt=" + _prompt_file(fusion).read_text()]
+    assert argv == ["other-agent", "--flag", "--prompt=" + _prompt_file(kestrel).read_text()]
 
 
-def test_agent_not_found_prints_the_fix_and_exits_0(fusion, capsys, answers, ran, monkeypatch):
+def test_agent_not_found_prints_the_fix_and_exits_0(kestrel, capsys, answers, ran, monkeypatch):
     monkeypatch.setattr(go.shutil, "which", lambda name: None)
     launched = []
     monkeypatch.setattr(go, "launch_agent", lambda argv, cwd: launched.append(argv) or 0)
     answers("", "0", "", "y")
-    code, out = _go(capsys, "continue", "--vehicle", "fusion")
+    code, out = _go(capsys, "continue", "--vehicle", "kestrel")
     assert code == 0 and launched == []
     assert "was not found. It is the default: install it, or set `command` under [agent]" in out
-    assert _prompt_file(fusion).is_file()
+    assert _prompt_file(kestrel).is_file()
 
 
-def test_no_agent_skips_the_question(fusion, capsys, answers, ran, launched):
+def test_no_agent_skips_the_question(kestrel, capsys, answers, ran, launched):
     answers("", "0", "")
-    code, out = _go(capsys, "continue", "--vehicle", "fusion", "--no-agent")
+    code, out = _go(capsys, "continue", "--vehicle", "kestrel", "--no-agent")
     assert code == 0 and launched == []
     assert "Open the agent now?" not in out
     assert "---- prompt for the agent ----" in out
 
 
-def test_prompt_never_overwrites(fusion, capsys, answers, ran, launched):
+def test_prompt_never_overwrites(kestrel, capsys, answers, ran, launched):
     for _ in range(2):
         answers("", "0", "", "n")
-        _go(capsys, "continue", "--vehicle", "fusion")
-    assert len(list((fusion / "runs").glob("*-continue-prompt*.md"))) == 2
+        _go(capsys, "continue", "--vehicle", "kestrel")
+    assert len(list((kestrel / "runs").glob("*-continue-prompt*.md"))) == 2
 
 
 # ---- QA round 1 ----
@@ -373,19 +373,19 @@ def test_plan_validates_the_vehicle(data_home, capsys):
     assert "a b;c" not in capsys.readouterr().out
 
 
-def test_plan_fills_the_car_into_pause_text(fusion, capsys):
-    assert main(["go", "continue", "--plan", "--json", "--vehicle", "fusion"]) == 0
+def test_plan_fills_the_car_into_pause_text(kestrel, capsys):
+    assert main(["go", "continue", "--plan", "--json", "--vehicle", "kestrel"]) == 0
     text = capsys.readouterr().out
-    assert "charging log 300 --vehicle fusion" in text and "<car>" not in text
+    assert "charging log 300 --vehicle kestrel" in text and "<car>" not in text
 
 
-def test_charging_pause_names_the_car(fusion, capsys, answers, ran, launched):
+def test_charging_pause_names_the_car(kestrel, capsys, answers, ran, launched):
     answers("", "2", "s", "", "", "n")
-    _, out = _go(capsys, "continue", "--vehicle", "fusion")
-    assert "`autodiag charging log 300 --vehicle fusion` in a second terminal" in out
+    _, out = _go(capsys, "continue", "--vehicle", "kestrel")
+    assert "`autodiag charging log 300 --vehicle kestrel` in a second terminal" in out
 
 
-def test_ctrl_c_in_a_step_stops_the_step_and_the_run_goes_on(fusion, capsys, answers, monkeypatch, launched):
+def test_ctrl_c_in_a_step_stops_the_step_and_the_run_goes_on(kestrel, capsys, answers, monkeypatch, launched):
     calls = []
 
     def fake(argv, h):
@@ -396,15 +396,15 @@ def test_ctrl_c_in_a_step_stops_the_step_and_the_run_goes_on(fusion, capsys, ans
 
     monkeypatch.setattr(go, "run_command", fake)
     answers("", "1", "", "", "", "n")  # key on, cold start, ready, Enter after Ctrl-C, odometer, no agent
-    code, out = _go(capsys, "continue", "--vehicle", "fusion")
+    code, out = _go(capsys, "continue", "--vehicle", "kestrel")
     assert code == 0
     assert "Step stopped (Ctrl-C)" in out
     assert [c[0] for c in calls][-3:] == ["log", "cold", "report"]  # cold and the closing report still ran
-    prompt = _prompt_file(fusion).read_text()
+    prompt = _prompt_file(kestrel).read_text()
     assert "stopped (Ctrl-C)" in prompt and "The run finished" in prompt
 
 
-def test_ctrl_c_in_a_step_then_quit_saves_the_prompt(fusion, capsys, answers, monkeypatch, launched):
+def test_ctrl_c_in_a_step_then_quit_saves_the_prompt(kestrel, capsys, answers, monkeypatch, launched):
     calls = []
 
     def fake(argv, h):
@@ -415,27 +415,27 @@ def test_ctrl_c_in_a_step_then_quit_saves_the_prompt(fusion, capsys, answers, mo
 
     monkeypatch.setattr(go, "run_command", fake)
     answers("", "x", "q")  # key on; at the stop prompt, a wrong answer is asked again, then q
-    code, out = _go(capsys, "continue", "--vehicle", "fusion")
+    code, out = _go(capsys, "continue", "--vehicle", "kestrel")
     assert code == 0 and launched == []
     stop = "Step stopped (Ctrl-C). Files it already wrote are kept.\n"
     again = "Enter to go on with the next step, q to quit: "
     wrong = "'x' isn't an answer here. Press Enter (nothing typed) to go on with the next step, q to quit.\n"
     assert stop + again + wrong + again in out  # asked right after the stop; a wrong answer names the valid ones
     assert calls == ["report", "scan"]  # nothing ran after the quit
-    prompt = _prompt_file(fusion).read_text()
-    assert "(`autodiag scan --vehicle fusion`): stopped (Ctrl-C), then quit" in prompt
+    prompt = _prompt_file(kestrel).read_text()
+    assert "(`autodiag scan --vehicle kestrel`): stopped (Ctrl-C), then quit" in prompt
     assert "stopped early" in prompt
 
 
-def test_ctrl_c_at_a_prompt_quits_and_saves_the_prompt(fusion, capsys, ran, launched, monkeypatch):
+def test_ctrl_c_at_a_prompt_quits_and_saves_the_prompt(kestrel, capsys, ran, launched, monkeypatch):
     class CtrlC(FakeTerminal):
         def readline(self, *a):
             raise KeyboardInterrupt
 
     monkeypatch.setattr("sys.stdin", CtrlC(""))
-    code, out = _go(capsys, "continue", "--vehicle", "fusion")
+    code, out = _go(capsys, "continue", "--vehicle", "kestrel")
     assert code == 0 and launched == []
-    assert "stopped early" in _prompt_file(fusion).read_text()
+    assert "stopped early" in _prompt_file(kestrel).read_text()
 
 
 def test_skipped_triage_shows_a_readable_command(data_home, capsys, answers, ran, launched):
@@ -447,30 +447,30 @@ def test_skipped_triage_shows_a_readable_command(data_home, capsys, answers, ran
     assert "`autodiag triage <newest scan>`): skipped: no scan saved" in prompt
 
 
-def test_failed_scan_says_older_scan_is_used(fusion, capsys, answers, monkeypatch, launched):
+def test_failed_scan_says_older_scan_is_used(kestrel, capsys, answers, monkeypatch, launched):
     calls = []
     monkeypatch.setattr(go, "run_command", lambda argv, h: calls.append(argv) or (3 if argv[0] == "scan" else 0))
     answers("", "s", "0", "", "n")
-    _, out = _go(capsys, "continue", "--vehicle", "fusion")
+    _, out = _go(capsys, "continue", "--vehicle", "kestrel")
     note = "Today's scan did not run (skipped after it failed (exit 3)), so this uses the scan from 2026-12-01 17:14"
     assert out.count(note) == 2  # fix-check and triage
-    prompt = _prompt_file(fusion).read_text()
+    prompt = _prompt_file(kestrel).read_text()
     assert "so the steps after it used the scan from 2026-12-01 17:14" in prompt
 
 
-def test_agent_not_found_names_the_env_var(fusion, capsys, answers, ran, monkeypatch):
+def test_agent_not_found_names_the_env_var(kestrel, capsys, answers, ran, monkeypatch):
     monkeypatch.setenv("AUTODIAG_AGENT", "no-such-agent")
     monkeypatch.setattr(go.shutil, "which", lambda name: None)
     answers("", "0", "", "y")
-    _, out = _go(capsys, "continue", "--vehicle", "fusion")
+    _, out = _go(capsys, "continue", "--vehicle", "kestrel")
     assert "It comes from AUTODIAG_AGENT: install it, or change or unset AUTODIAG_AGENT." in out
 
 
-def test_agent_not_found_names_config_toml(fusion, data_home, capsys, answers, ran, monkeypatch):
+def test_agent_not_found_names_config_toml(kestrel, data_home, capsys, answers, ran, monkeypatch):
     (data_home / "config.toml").write_text('[agent]\ncommand = "no-such-agent"\n')
     monkeypatch.setattr(go.shutil, "which", lambda name: None)
     answers("", "0", "", "y")
-    _, out = _go(capsys, "continue", "--vehicle", "fusion")
+    _, out = _go(capsys, "continue", "--vehicle", "kestrel")
     assert "It comes from `command` under [agent] in" in out
 
 
@@ -663,42 +663,42 @@ def test_each_check(check, good, want, bad):
     assert runbooks.validate(check, VIN) is None  # never a full VIN
 
 
-def test_url_may_hold_a_vin_but_it_is_never_kept_or_shown(fusion, capsys, answers, ran, launched, book):
+def test_url_may_hold_a_vin_but_it_is_never_kept_or_shown(kestrel, capsys, answers, ran, launched, book):
     book(_ask("url", "url") + _run_step("report {vehicle}"))
     answers("https://example.com/" + VIN, "n")
-    _go(capsys, "t", "--vehicle", "fusion")
-    prompt = _t_prompt(fusion)
+    _go(capsys, "t", "--vehicle", "kestrel")
+    prompt = _t_prompt(kestrel)
     assert VIN not in prompt and "VIN ending " + VIN[-6:] in prompt
-    assert not (fusion / "runs" / "answers.toml").exists()
+    assert not (kestrel / "runs" / "answers.toml").exists()
 
 
-def test_ask_fills_one_argument_and_a_wrong_answer_names_the_valid_ones(fusion, capsys, answers, ran, launched, book):
+def test_ask_fills_one_argument_and_a_wrong_answer_names_the_valid_ones(kestrel, capsys, answers, ran, launched, book):
     book(_ask("note") + _ask("year", "year") + _run_step("scorecard set {vehicle} c --value {note} --detail {year}"))
     answers("two words", "nineteen", "2015", "n")
-    code, out = _go(capsys, "t", "--vehicle", "fusion")
+    code, out = _go(capsys, "t", "--vehicle", "kestrel")
     assert code == 0
     assert "'nineteen' isn't an answer here. Type a 4-digit model year, like 2015; q to quit." in out
-    assert ran == [["scorecard", "set", "fusion", "c", "--value", "two words", "--detail", "2015"]]
+    assert ran == [["scorecard", "set", "kestrel", "c", "--value", "two words", "--detail", "2015"]]
 
 
-def test_codes_answer_is_one_argument_per_code(fusion, capsys, answers, ran, launched, book):
+def test_codes_answer_is_one_argument_per_code(kestrel, capsys, answers, ran, launched, book):
     book(_ask("codes", "codes") + _ask("odometer", "int") + _run_step("fix-check start {codes} --odometer {odometer}"))
     answers("p0455 P0442", "84500", "n")
-    _go(capsys, "t", "--vehicle", "fusion")
+    _go(capsys, "t", "--vehicle", "kestrel")
     assert ran == [["fix-check", "start", "P0455", "P0442", "--odometer", "84500"]]
 
 
-def test_full_vin_answer_is_refused_with_the_fix(fusion, capsys, answers, ran, launched, book):
+def test_full_vin_answer_is_refused_with_the_fix(kestrel, capsys, answers, ran, launched, book):
     book(_ask("vin_ending", "vin-ending") + _run_step("report {vehicle}"))
     answers(VIN, VIN[-6:], "n")
-    _, out = _go(capsys, "t", "--vehicle", "fusion")
+    _, out = _go(capsys, "t", "--vehicle", "kestrel")
     assert "That looks like a full VIN, which autodiag never keeps. Type only the last 6 characters." in out
-    saved = (fusion / "runs" / "answers.toml").read_text()
+    saved = (kestrel / "runs" / "answers.toml").read_text()
     assert VIN not in saved and f'vin_ending = "{VIN[-6:]}"' in saved
-    assert VIN not in _t_prompt(fusion)
+    assert VIN not in _t_prompt(kestrel)
 
 
-def test_optional_left_unknown_skips_the_steps_that_need_it(fusion, capsys, answers, ran, launched, book):
+def test_optional_left_unknown_skips_the_steps_that_need_it(kestrel, capsys, answers, ran, launched, book):
     when = '[[steps]]\nkind = "when"\nkey = "code"\ntext = "Got a code."\n' + _run_step(
         "fix-check recipe {code}"
     ).replace("[[steps]]", "[[steps.steps]]")
@@ -709,42 +709,42 @@ def test_optional_left_unknown_skips_the_steps_that_need_it(fusion, capsys, answ
         + _run_step("report {vehicle}")
     )
     answers("", "n")
-    _, out = _go(capsys, "t", "--vehicle", "fusion")
-    assert ran == [["report", "fusion"]]
+    _, out = _go(capsys, "t", "--vehicle", "kestrel")
+    assert ran == [["report", "kestrel"]]
     assert "Skipped: code was left unknown." in out
-    prompt = _t_prompt(fusion)
+    prompt = _t_prompt(kestrel)
     assert "(`autodiag fix-check recipe <code>`): skipped: code was left unknown" in prompt
     assert "not needed: code was not answered" in prompt
     assert "- code: unknown (left blank)" in prompt
     assert "none" not in prompt.split("## Answers")[1].split("##")[0]
 
 
-def test_two_placeholders_in_one_token_skip_when_either_is_unknown(fusion, capsys, answers, ran, launched, book):
+def test_two_placeholders_in_one_token_skip_when_either_is_unknown(kestrel, capsys, answers, ran, launched, book):
     book(
         _ask("car", "name")
         + _ask("offer", "money", optional=True)
-        + _run_step("compare fusion {car} --offer {car}={offer}")
+        + _run_step("compare kestrel {car} --offer {car}={offer}")
     )
     answers("other-car", "", "n")
-    _go(capsys, "t", "--vehicle", "fusion")
+    _go(capsys, "t", "--vehicle", "kestrel")
     assert ran == []
-    assert "skipped: offer was left unknown" in _t_prompt(fusion)
+    assert "skipped: offer was left unknown" in _t_prompt(kestrel)
 
 
-def test_answers_are_remembered_per_car_except_odometer_and_price(fusion, capsys, answers, ran, launched, book):
+def test_answers_are_remembered_per_car_except_odometer_and_price(kestrel, capsys, answers, ran, launched, book):
     body = _ask("make") + _ask("odometer", "int") + _ask("price", "money") + _ask("cost", "money")
     body += _ask("trim", remember=False) + _run_step("report {vehicle}")
     book(body)
     answers("Example", "84500", "9000", "100", "Base", "n")
-    _go(capsys, "t", "--vehicle", "fusion")
-    saved = (fusion / "runs" / "answers.toml").read_text()
+    _go(capsys, "t", "--vehicle", "kestrel")
+    saved = (kestrel / "runs" / "answers.toml").read_text()
     assert 'make = "Example"' in saved
     for gone in ("odometer", "price", "cost", "trim", "84500", "9000"):
         assert gone not in saved.split("[answers]")[1]
     # next run: Enter takes the remembered make; the odometer has no default
     ran.clear()
     answers("", "", "84600", "9000", "100", "Base", "n")
-    _, out = _go(capsys, "t", "--vehicle", "fusion")
+    _, out = _go(capsys, "t", "--vehicle", "kestrel")
     assert "Answer (Enter for Example, q to quit): " in out
     assert "This one needs an answer. Type a whole number, like 84500; q to quit." in out
 
@@ -784,9 +784,9 @@ def test_car_step_adopts_an_existing_listing(data_home, capsys, answers, ran, la
     assert (data_home / "listings" / "lot-car" / "runs").is_dir()
 
 
-def test_new_car_runbook_refuses_vehicle(fusion, capsys, book):
+def test_new_car_runbook_refuses_vehicle(kestrel, capsys, book):
     book(_ask("name", "name") + '[[steps]]\nkind = "car"\ncommand = "car new {name}"\nname_key = "name"\n', car="new")
-    assert main(["go", "t", "--vehicle", "fusion", "--plan"]) == ExitCode.USAGE
+    assert main(["go", "t", "--vehicle", "kestrel", "--plan"]) == ExitCode.USAGE
 
 
 def test_no_car_runbook_saves_the_prompt_in_the_data_home(data_home, capsys, answers, ran, launched, book):
@@ -799,21 +799,21 @@ def test_no_car_runbook_saves_the_prompt_in_the_data_home(data_home, capsys, ans
 
 
 @pytest.mark.parametrize("reply, runs", [("y", True), ("", False), ("n", False)])
-def test_confirm_asks_first(fusion, capsys, answers, ran, launched, book, reply, runs):
+def test_confirm_asks_first(kestrel, capsys, answers, ran, launched, book, reply, runs):
     book(
         _ask("odometer", "int")
         + _run_step("fix-check status --vehicle {vehicle} --apply --odometer {odometer}", confirm="Save this verdict?")
     )
     answers("84500", "maybe", reply, "n")
-    _, out = _go(capsys, "t", "--vehicle", "fusion")
+    _, out = _go(capsys, "t", "--vehicle", "kestrel")
     assert "Save this verdict? [y/N] " in out
     assert "'maybe' isn't an answer here. Type y to go ahead; n or Enter to skip; q to quit." in out
-    assert (ran == [["fix-check", "status", "--vehicle", "fusion", "--apply", "--odometer", "84500"]]) == runs
+    assert (ran == [["fix-check", "status", "--vehicle", "kestrel", "--apply", "--odometer", "84500"]]) == runs
     if not runs:
-        assert "skipped: not confirmed" in _t_prompt(fusion)
+        assert "skipped: not confirmed" in _t_prompt(kestrel)
 
 
-def test_choose_option_may_hold_asks_and_when_key(fusion, capsys, answers, ran, launched, book):
+def test_choose_option_may_hold_asks_and_when_key(kestrel, capsys, answers, ran, launched, book):
     when_run = _run_step("fix-check recipe {code}").replace("[[steps]]", "[[steps.options.steps.steps]]")
     inner = (_ask("code", "code") + '[[steps]]\nkind = "when"\nkey = "code"\n').replace(
         "[[steps]]", "[[steps.options.steps]]"
@@ -821,49 +821,49 @@ def test_choose_option_may_hold_asks_and_when_key(fusion, capsys, answers, ran, 
     inner += when_run
     book('[[steps]]\nkind = "choose"\n[[steps.options]]\nlabel = "A code"\n' + inner)
     answers("1", "P0455", "n")
-    _go(capsys, "t", "--vehicle", "fusion")
+    _go(capsys, "t", "--vehicle", "kestrel")
     assert ran == [["fix-check", "recipe", "P0455"]]
 
 
-def test_agent_task_and_answers_go_in_the_prompt(fusion, capsys, answers, ran, launched, monkeypatch):
+def test_agent_task_and_answers_go_in_the_prompt(kestrel, capsys, answers, ran, launched, monkeypatch):
     text = 'name = "t"\ntitle = "T"\nsummary = "S"\n' + _ask("url", "url")
     text += '[[steps]]\nkind = "agent"\ntask = "Draft the seller message for {url}."\n'
     rb = runbooks.parse(text, "t")
     monkeypatch.setattr(runbooks, "load", lambda name: rb)
     answers("https://example.com/a", "n")
-    _go(capsys, "t", "--vehicle", "fusion")
-    prompt = _t_prompt(fusion)
+    _go(capsys, "t", "--vehicle", "kestrel")
+    prompt = _t_prompt(kestrel)
     assert "Start with this: Draft the seller message for https://example.com/a." in prompt
     assert "- url: https://example.com/a" in prompt
 
 
-def test_plan_shows_asks_and_runs_nothing(fusion, capsys, ran, book):
+def test_plan_shows_asks_and_runs_nothing(kestrel, capsys, ran, book):
     book(_ask("odometer", "int", optional=True) + _run_step("fix-check start --odometer {odometer}"))
-    assert main(["go", "t", "--plan", "--json", "--vehicle", "fusion"]) == 0
+    assert main(["go", "t", "--plan", "--json", "--vehicle", "kestrel"]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert ran == [] and not (fusion / "runs").exists()
+    assert ran == [] and not (kestrel / "runs").exists()
     ask_item = out["steps"][0]
     assert ask_item["kind"] == "ask" and ask_item["key"] == "odometer" and ask_item["check"] == "int"
     assert ask_item["optional"] is True and ask_item["remember"] is False
     assert out["steps"][1]["command"] == "autodiag fix-check start --odometer <odometer>"
-    assert main(["go", "t", "--plan", "--vehicle", "fusion"]) == 0
+    assert main(["go", "t", "--plan", "--vehicle", "kestrel"]) == 0
     assert "[ask] {odometer}: Your odometer? (int, optional)" in capsys.readouterr().out
 
 
 # ---- ticket 20: fixes from the first real run ----
 
 
-def test_pause_says_do_this_and_a_wrong_answer_names_the_valid_ones(fusion, capsys, answers, ran, launched):
+def test_pause_says_do_this_and_a_wrong_answer_names_the_valid_ones(kestrel, capsys, answers, ran, launched):
     answers("3", "q")
-    _, out = _go(capsys, "continue", "--vehicle", "fusion")
+    _, out = _go(capsys, "continue", "--vehicle", "kestrel")
     assert "---- Step 4: DO THIS ----\nKey ON, engine off." in out
     assert "'3' isn't an answer here. Press Enter (nothing typed) when done, s to skip, q to quit." in out
     assert "[4]" not in out
 
 
-def test_choose_wrong_answer_names_the_numbers(fusion, capsys, answers, ran, launched):
+def test_choose_wrong_answer_names_the_numbers(kestrel, capsys, answers, ran, launched):
     answers("", "9", "0", "", "n")
-    _, out = _go(capsys, "continue", "--vehicle", "fusion")
+    _, out = _go(capsys, "continue", "--vehicle", "kestrel")
     assert "'9' isn't an answer here. Type a number from 0 to 4, or q to quit." in out
 
 
@@ -935,18 +935,18 @@ def test_date_only_names_sort_by_file_time_and_lose_to_a_time_that_day(tmp_path)
     assert go._newest(logs) == timed  # a time in the name beats a date alone on the same day
 
 
-def test_newest_scan_by_name_and_enhanced_listed_separately(fusion, capsys, answers, ran, launched):
+def test_newest_scan_by_name_and_enhanced_listed_separately(kestrel, capsys, answers, ran, launched):
     import os as _os
 
-    scans = fusion / "scans"
+    scans = kestrel / "scans"
     newer = scans / "enhanced_2026-12-05_0800.md"
     newer.write_text("x")
     for p in scans.iterdir():  # a copy: every file time is the same moment
         _os.utime(p, (2_000_000_000, 2_000_000_000))
     _os.utime(scans / "scan_2026-11-28_1127.json", (2_000_000_100, 2_000_000_100))
-    assert go._newest_scan(fusion).name == "scan_2026-12-01_1714.json"
+    assert go._newest_scan(kestrel).name == "scan_2026-12-01_1714.json"
     answers("q")
-    _, out = _go(capsys, "continue", "--vehicle", "fusion")
+    _, out = _go(capsys, "continue", "--vehicle", "kestrel")
     assert "Newest scan in scans/: scan_2026-12-01_1714.json (2026-12-01 17:14)" in out
     assert "Newer module report in scans/: enhanced_2026-12-05_0800.md (2026-12-05 08:00)" in out
     assert "Newest in logs/: 2026-12-01_test_drive.csv (2026-12-01)" in out
@@ -973,11 +973,11 @@ def test_never_remember_keys_by_prefix_and_money(key, check, kept):
     assert runbooks._ask({"key": key, "check": check, "remember": False}, "t", "Q?").remember is False
 
 
-def test_odometer_now_is_not_remembered(fusion, capsys, answers, ran, launched, book):
+def test_odometer_now_is_not_remembered(kestrel, capsys, answers, ran, launched, book):
     book(_ask("odometer_now", "int") + _ask("trim") + _run_step("report {vehicle}"))
     answers("84500", "Base", "n")
-    _go(capsys, "t", "--vehicle", "fusion")
-    saved = (fusion / "runs" / "answers.toml").read_text().split("[answers]")[1]
+    _go(capsys, "t", "--vehicle", "kestrel")
+    saved = (kestrel / "runs" / "answers.toml").read_text().split("[answers]")[1]
     assert "odometer_now" not in saved and "84500" not in saved
     assert 'trim = "Base"' in saved
 
@@ -1009,10 +1009,10 @@ def test_a_url_with_a_vin_is_masked_in_the_prompt_and_never_remembered(data_home
     assert not saved.exists() or VIN not in saved.read_text()
 
 
-def test_agent_offer_wrong_answer_names_y_n_and_enter(fusion, capsys, answers, ran, launched, book):
+def test_agent_offer_wrong_answer_names_y_n_and_enter(kestrel, capsys, answers, ran, launched, book):
     book(_run_step("report {vehicle}"))
     answers("x", "n")
-    code, out = _go(capsys, "t", "--vehicle", "fusion")
+    code, out = _go(capsys, "t", "--vehicle", "kestrel")
     assert code == 0 and launched == []
     assert "'x' isn't an answer here. Press Enter or type y to open it, n not to." in out
 
@@ -1021,17 +1021,17 @@ def test_agent_offer_wrong_answer_names_y_n_and_enter(fusion, capsys, answers, r
     "check, fix",
     [("text", "Leave the VIN out."), ("vin-ending", "Type only the last 6 characters.")],
 )
-def test_full_vin_refusal_says_what_to_do_for_the_check(fusion, capsys, answers, ran, launched, book, check, fix):
+def test_full_vin_refusal_says_what_to_do_for_the_check(kestrel, capsys, answers, ran, launched, book, check, fix):
     book(_ask("thing", check) + _run_step("report {vehicle}"))
     answers(VIN, "q")
-    _, out = _go(capsys, "t", "--vehicle", "fusion")
+    _, out = _go(capsys, "t", "--vehicle", "kestrel")
     assert f"That looks like a full VIN, which autodiag never keeps. {fix}" in out
 
 
-def test_ask_example_replaces_the_checks_own(fusion, capsys, answers, ran, launched, book):
+def test_ask_example_replaces_the_checks_own(kestrel, capsys, answers, ran, launched, book):
     book(_ask("draw_ma", "int", example="35") + _run_step("report {vehicle}"))
     answers("lots", "q")
-    _, out = _go(capsys, "t", "--vehicle", "fusion")
+    _, out = _go(capsys, "t", "--vehicle", "kestrel")
     assert "Type a whole number, like 35;" in out and "84500" not in out
 
 
@@ -1047,18 +1047,18 @@ def lot_car(data_home) -> Path:
     return d
 
 
-def test_owned_car_runbooks_never_list_or_take_a_listing(fusion, lot_car, capsys, answers, ran, launched, book):
+def test_owned_car_runbooks_never_list_or_take_a_listing(kestrel, lot_car, capsys, answers, ran, launched, book):
     book(_run_step("report {vehicle}"))
     answers("q")
     _, out = _go(capsys, "t")
-    assert "1. fusion" in out and "lot-car" not in out
+    assert "1. kestrel" in out and "lot-car" not in out
     assert main(["go", "t", "--vehicle", "lot-car"]) == ExitCode.DATA
     err = capsys.readouterr().err
     assert "is a listing" in err and "autodiag go buy" in err
     assert main(["go", "t", "--vehicle", "lot-car", "--plan"]) == ExitCode.DATA
 
 
-def test_listings_runbook_lists_and_takes_a_listing(fusion, lot_car, capsys, answers, ran, launched, book):
+def test_listings_runbook_lists_and_takes_a_listing(kestrel, lot_car, capsys, answers, ran, launched, book):
     book(_run_step("scorecard status {vehicle}"), listings=True)
     answers("2", "n")
     code, out = _go(capsys, "t")
@@ -1071,24 +1071,24 @@ def test_packaged_runbooks_take_owned_cars_only():
     assert [rb.name for rb in runbooks.all_runbooks() if rb.listings] == []
 
 
-def test_car_step_refuses_a_listing_named_like_an_owned_car(fusion, data_home, capsys, answers, ran, launched, book):
-    shutil.copytree(FIXTURES / "compare" / "2011-toyota-corolla", data_home / "listings" / "fusion")
+def test_car_step_refuses_a_listing_named_like_an_owned_car(kestrel, data_home, capsys, answers, ran, launched, book):
+    shutil.copytree(FIXTURES / "compare" / "2011-toyota-corolla", data_home / "listings" / "kestrel")
     car = '[[steps]]\nkind = "car"\ncommand = "scorecard status {listing}"\nname_key = "listing"\n'
     book(_ask("listing", "name") + car + _run_step("scan --vehicle {vehicle}"), car="none")
-    answers("fusion", "n")
+    answers("kestrel", "n")
     code, out = _go(capsys, "t")
     assert code == 0
-    assert "is both a car you own" in out and "fusion-listing" in out
-    assert ran == [["scorecard", "status", "fusion"]]  # nothing after: the scan would land in the owned car's folder
+    assert "is both a car you own" in out and "kestrel-listing" in out
+    assert ran == [["scorecard", "status", "kestrel"]]  # nothing after: the scan would land in the owned car's folder
     assert "stopped early" in _t_prompt(data_home)
 
 
-def test_scorecard_init_refuses_an_owned_cars_name(fusion, capsys):
-    code = main(["scorecard", "init", "fusion", "--year", "2015", "--make", "Ford", "--model", "Fusion", "--json"])
+def test_scorecard_init_refuses_an_owned_cars_name(kestrel, capsys):
+    code = main(["scorecard", "init", "kestrel", "--year", "2015", "--make", "Ford", "--model", "Kestrel", "--json"])
     assert code == ExitCode.USAGE
     out = json.loads(capsys.readouterr().out)
-    assert out["error"] == "name_taken" and "fusion-listing" in out["fix"]
-    assert not (fusion.parent.parent / "listings" / "fusion").exists()
+    assert out["error"] == "name_taken" and "kestrel-listing" in out["fix"]
+    assert not (kestrel.parent.parent / "listings" / "kestrel").exists()
 
 
 def test_prompt_points_at_the_scorecard_when_there_is_no_car_file(lot_car, data_home):
@@ -1099,10 +1099,10 @@ def test_prompt_points_at_the_scorecard_when_there_is_no_car_file(lot_car, data_
     assert "car-file.md" not in prompt
 
 
-def test_prompt_points_at_the_car_file_when_there_is_one(fusion, data_home, capsys):
-    assert main(["report", "fusion"]) == 0
-    run = go._Run(runbooks.load("continue"), data_home, "fusion")
-    assert "Read vehicles/fusion/reports/car-file.md first." in go.build_prompt(run, "finished")
+def test_prompt_points_at_the_car_file_when_there_is_one(kestrel, data_home, capsys):
+    assert main(["report", "kestrel"]) == 0
+    run = go._Run(runbooks.load("continue"), data_home, "kestrel")
+    assert "Read vehicles/kestrel/reports/car-file.md first." in go.build_prompt(run, "finished")
 
 
 def _car_new_step() -> str:
@@ -1124,13 +1124,13 @@ def car_in_process(monkeypatch) -> list[list[str]]:
     return calls
 
 
-def test_failed_car_new_adopts_an_existing_owned_car(fusion, capsys, answers, car_in_process, launched, book):
+def test_failed_car_new_adopts_an_existing_owned_car(kestrel, capsys, answers, car_in_process, launched, book):
     book(_ask("name", "name") + _car_new_step() + _run_step("report {vehicle}"), car="new")
-    answers("fusion", "s", "n")  # car new refuses (it exists); skip it
+    answers("kestrel", "s", "n")  # car new refuses (it exists); skip it
     code, out = _go(capsys, "t")
     assert code == 0
-    assert "Car for the rest of this run: fusion (its folder already exists)." in out
-    assert car_in_process[-1] == ["report", "fusion"]
+    assert "Car for the rest of this run: kestrel (its folder already exists)." in out
+    assert car_in_process[-1] == ["report", "kestrel"]
 
 
 def test_failed_car_new_never_adopts_a_listing(data_home, capsys, answers, car_in_process, launched, book):
@@ -1157,29 +1157,29 @@ def test_car_step_with_no_folder_stops_the_run(data_home, capsys, answers, ran, 
 
 
 def test_car_step_naming_an_owned_car_where_a_listing_is_needed_stops(
-    fusion, data_home, capsys, answers, ran, launched, book
+    kestrel, data_home, capsys, answers, ran, launched, book
 ):
     car = '[[steps]]\nkind = "car"\ncommand = "scorecard status {listing}"\nname_key = "listing"\n'
     book(_ask("listing", "name") + car + _run_step("scan --vehicle {vehicle}"), car="none")
-    answers("fusion")
+    answers("kestrel")
     code, out = _go(capsys, "t")
     assert code == 0
-    assert "'fusion' is a car you own, and this step needs a listing." in out and "fusion-listing" in out
-    assert ran == [["scorecard", "status", "fusion"]]
+    assert "'kestrel' is a car you own, and this step needs a listing." in out and "kestrel-listing" in out
+    assert ran == [["scorecard", "status", "kestrel"]]
 
 
 def test_car_new_refuses_a_listings_name(data_home, capsys):
     shutil.copytree(FIXTURES / "compare" / "2011-toyota-corolla", data_home / "listings" / "lot-car")
-    code = main(["car", "new", "lot-car", "--year", "2015", "--make", "Ford", "--model", "Fusion", "--json"])
+    code = main(["car", "new", "lot-car", "--year", "2015", "--make", "Ford", "--model", "Kestrel", "--json"])
     assert code == ExitCode.USAGE
     out = json.loads(capsys.readouterr().out)
     assert out["error"] == "name_taken" and "lot-car-car" in out["fix"]
     assert not (data_home / "vehicles" / "lot-car").exists()
 
 
-def test_scorecard_init_by_path_checks_the_folder_name(fusion, tmp_path, capsys):
-    target = tmp_path / "elsewhere" / "fusion"
-    argv = ["scorecard", "init", str(target), "--year", "2015", "--make", "Ford", "--model", "Fusion", "--json"]
+def test_scorecard_init_by_path_checks_the_folder_name(kestrel, tmp_path, capsys):
+    target = tmp_path / "elsewhere" / "kestrel"
+    argv = ["scorecard", "init", str(target), "--year", "2015", "--make", "Ford", "--model", "Kestrel", "--json"]
     assert main(argv) == ExitCode.USAGE
     assert json.loads(capsys.readouterr().out)["error"] == "name_taken"
     assert not target.exists()

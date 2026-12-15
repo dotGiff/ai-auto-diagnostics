@@ -24,7 +24,7 @@ Measure ids (stable; skills match on them):
   mode06:0xMM:I          Mode 06 MID 0xMM, result I within that MID (scan_data "index"; ":I" may be left
                          off in history.csv for 0). E.g. mode06:0x22:0 = catalyst bank 2. One measure per
                          real test (scan_data.mode06_tests): an evap split-limit pair (same value, limits
-                         that meet at one boundary, e.g. the Fusion's 0.090" test as rows 0 and 2) is one
+                         that meet at one boundary, e.g. the Kestrel's 0.090" test as rows 0 and 2) is one
                          test with the id of its first row (mode06:0x3A:0) and its passing range as limits.
                          Changed 2026-12-02: such a pair used to give two ids (mode06:0x3A:0 always PASS,
                          mode06:0x3A:2 always FAIL); the second id (mode06:0x3A:2) is no longer produced.

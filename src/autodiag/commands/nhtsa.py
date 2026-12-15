@@ -54,7 +54,7 @@ def _run(ns: argparse.Namespace) -> Result:
             raise UsageError(
                 "bad_usage",
                 f"{ns.action} takes <make> <model> <year>.",
-                f"Example: `autodiag nhtsa {ns.action} Ford Fusion 2014`.",
+                f"Example: `autodiag nhtsa {ns.action} Honda Civic 2014`.",
             )
         make, model, year = ns.args[0], ns.args[1], int(ns.args[2])
         if ns.action == "recalls":
@@ -74,7 +74,7 @@ COMMAND = Command(
     run=_run,
     result_keys=("action", "details"),
     add_arguments=_add_arguments,
-    example_argv=("recalls", "Ford", "Fusion", "2014"),
+    example_argv=("recalls", "Honda", "Civic", "2014"),
     error_argv=("decode", "NOT-A-VIN"),
     error_exit=ExitCode.USAGE,
     description=__doc__,

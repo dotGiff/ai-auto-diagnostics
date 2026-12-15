@@ -51,9 +51,9 @@ def answers(monkeypatch):
 
 
 @pytest.fixture
-def fusion(data_home) -> Path:
-    vdir = data_home / "vehicles" / "fusion"
-    shutil.copytree(FIXTURES / "fusion", vdir)
+def kestrel(data_home) -> Path:
+    vdir = data_home / "vehicles" / "kestrel"
+    shutil.copytree(FIXTURES / "kestrel", vdir)
     return vdir
 
 
@@ -191,18 +191,18 @@ def test_sell_warns_before_the_car_file_and_asks_before_saving():
 
 
 @pytest.mark.parametrize("name", SET1)
-def test_plan_json_runs_nothing(name, fusion, capsys, monkeypatch):
+def test_plan_json_runs_nothing(name, kestrel, capsys, monkeypatch):
     calls = []
     monkeypatch.setattr(go, "run_command", lambda argv, home: calls.append(argv) or 0)
-    argv = ["go", name, "--plan", "--json"] + (["--vehicle", "fusion"] if _raw(name)["car"] == "pick" else [])
+    argv = ["go", name, "--plan", "--json"] + (["--vehicle", "kestrel"] if _raw(name)["car"] == "pick" else [])
     assert main(argv) == 0
     out = json.loads(capsys.readouterr().out)
     assert calls == [] and out["mode"] == "plan" and out["files"] == []
     assert out["steps"][-1]["kind"] == "agent"
     has_ask = any(s["kind"] == "ask" for s in _walk(_raw(name)["steps"]))
     assert ('"ask"' in json.dumps(out)) == has_ask
-    assert not (fusion / "runs").exists()
-    assert sorted(p.name for p in (fusion.parent).iterdir()) == ["fusion"]  # no car made
+    assert not (kestrel / "runs").exists()
+    assert sorted(p.name for p in (kestrel.parent).iterdir()) == ["kestrel"]  # no car made
 
 
 # ---- scripted runs on the fake adapter ----
@@ -376,21 +376,21 @@ def test_new_car(data_home, capsys, answers, real, launched):
     assert "my-wagon" in _prompt(data_home, "new-car")
 
 
-def test_light_flashing_evap(fusion, data_home, capsys, answers, real, launched):
+def test_light_flashing_evap(kestrel, data_home, capsys, answers, real, launched):
     answers("", "2", "", "3", "", "n")  # key on, flashing, ok, evap, ok, no agent
-    code = main(["go", "light", "--vehicle", "fusion"])
+    code = main(["go", "light", "--vehicle", "kestrel"])
     out = capsys.readouterr().out
     assert code == 0, out
     _no_failures(real)
     assert [a[0] for a, _ in real] == ["scan", "triage", "brief", "evap", "brief"]
-    assert ["evap", "scan", "--vehicle", "fusion"] in [a for a, _ in real]
+    assert ["evap", "scan", "--vehicle", "kestrel"] in [a for a, _ in real]
     assert "Drive gently or not at all" in out
     assert "Runbook light finished." in out
     _prompt(data_home, "light")
 
 
-def test_sell_skips_saving_on_no(fusion, data_home, capsys, answers, real, launched):
-    fixes = (fusion / "fixes.json").read_text()
+def test_sell_skips_saving_on_no(kestrel, data_home, capsys, answers, real, launched):
+    fixes = (kestrel / "fixes.json").read_text()
     answers(
         "",  # key on
         "",  # monitors
@@ -401,7 +401,7 @@ def test_sell_skips_saving_on_no(fusion, data_home, capsys, answers, real, launc
         "",  # never clear
         "n",
     )
-    code = main(["go", "sell", "--vehicle", "fusion"])
+    code = main(["go", "sell", "--vehicle", "kestrel"])
     out = capsys.readouterr().out
     assert code == 0, out
     _no_failures(real)
@@ -410,10 +410,10 @@ def test_sell_skips_saving_on_no(fusion, data_home, capsys, answers, real, launc
         "clear-check --vehicle",
         "maintenance show",
         "maintenance due",
-        "report fusion",
+        "report kestrel",
     ]
-    assert ["maintenance", "due", "--odometer", "170000", "--vehicle", "fusion"] in [a for a, _ in real]
-    assert (fusion / "fixes.json").read_text() == fixes  # nothing saved without a yes
+    assert ["maintenance", "due", "--odometer", "170000", "--vehicle", "kestrel"] in [a for a, _ in real]
+    assert (kestrel / "fixes.json").read_text() == fixes  # nothing saved without a yes
     assert out.index("would not want shared") < out.index("status line")
     answered = "\n".join(p.read_text() for p in data_home.rglob("runs/answers.toml"))
     assert "170000" not in answered

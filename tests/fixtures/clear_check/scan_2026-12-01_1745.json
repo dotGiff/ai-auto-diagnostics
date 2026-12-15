@@ -1,5 +1,5 @@
 {
- "_comment": "SYNTHETIC: the example Fusion right after its 2026-12-01 Mode 04 clear (repair-log: stored/pending none, permanent P0455 P0430 P0457 remain, MIL off, monitors reset). No scan was saved after that clear, so this record is modelled on it. Trimmed to the fields clear_check reads.",
+ "_comment": "SYNTHETIC: the example Kestrel right after its 2026-12-01 Mode 04 clear (repair-log: stored/pending none, permanent P0455 P0430 P0457 remain, MIL off, monitors reset). No scan was saved after that clear, so this record is modelled on it. Trimmed to the fields clear_check reads.",
  "schema": 1,
  "source": "obd_tool",
  "file": "scan_2026-12-01_1745",

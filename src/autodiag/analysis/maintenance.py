@@ -1,13 +1,13 @@
 """Maintenance due list: what's due, overdue or unknown for this car's engine at the owner's odometer.
 `due` and `show` are read-only; `log` appends one row to repair-log.csv. No adapter, stdlib only, offline.
 
-    ./diag <vehicle> maintenance due --odometer 162205 [--date YYYY-MM-DD] [--severe] [--explain] [--json]
+    ./diag <vehicle> maintenance due --odometer 100000 [--date YYYY-MM-DD] [--severe] [--explain] [--json]
     ./diag <vehicle> maintenance show                       # the schedule with its sources
     ./diag <vehicle> maintenance log <item> --odometer N [--date D] [--note TEXT]   # log done work exactly
     ./diag run maintenance due <dir> --odometer N [--log repair-log.csv] [--schedule maintenance.json]
 
 The schedule is <dir>/maintenance.json (one per vehicle, built from the owner's manual with a source URL
-for every interval; format in the file's _about and in examples/2012-ford-fusion/maintenance.json).
+for every interval; format in the file's _about and in tests/fixtures/kestrel/maintenance.json).
 The history is <dir>/repair-log.csv. Rows written by `maintenance log` start with a `[maint:<item>]` tag
 and are read exactly (the best way to log done work). Other rows go through a free-text reader. A row counts for an item only with positive evidence in work_done
 that the work was DONE: one of the item's `done_forms` ("Oil change", "LOF", "Coolant flush", "Tire
@@ -654,7 +654,7 @@ def main(argv=None):
         path = Path(a.schedule or Path(a.dir) / "maintenance.json")
         if not path.exists():
             print(
-                f"no schedule: {path}. Build one from the owner's manual (see examples/2012-ford-fusion/"
+                f"no schedule: {path}. Build one from the owner's manual (see tests/fixtures/kestrel/"
                 "maintenance.json).",
                 file=sys.stderr,
             )
@@ -696,12 +696,12 @@ def main(argv=None):
         return 2
     odo = parse_miles(a.odometer)
     if odo is None or odo <= 0:
-        print(f"--odometer must be a mileage like 162205, got {a.odometer!r}. " + ASK, file=sys.stderr)
+        print(f"--odometer must be a mileage like 100000, got {a.odometer!r}. " + ASK, file=sys.stderr)
         return 2
     path = Path(a.schedule or Path(a.dir) / "maintenance.json")
     if not path.exists():
         print(
-            f"no schedule: {path}. Build one from the owner's manual (see examples/2012-ford-fusion/maintenance.json).",
+            f"no schedule: {path}. Build one from the owner's manual (see tests/fixtures/kestrel/maintenance.json).",
             file=sys.stderr,
         )
         return 2

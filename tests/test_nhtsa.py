@@ -32,7 +32,7 @@ class Components(unittest.TestCase):
 
     def test_complaints_count_whole_component_names(self):  # issue #57
         with mock.patch.object(nhtsa, "get", return_value=RESPONSE) as get:
-            out = nhtsa.complaints("FORD", "FUSION", 2012)
+            out = nhtsa.complaints("HONDA", "CIVIC", 2012)
         get.assert_called_once()
         counts = {t["component"]: t["count"] for t in out["top"]}
         self.assertEqual(

@@ -1,7 +1,7 @@
 """cooling_check: thermostat, fan, load and coolant-sensor verdicts from saved logs (no adapter).
 
-Fixtures are in tests/fixtures/cooling/ (make_fixtures.py rebuilds them). healthy_drive_fusion.csv is real
-(trimmed from the Fusion example); the *_synthetic.csv files are synthetic, labelled so.
+Fixtures are in tests/fixtures/cooling/ (make_fixtures.py rebuilds them). healthy_drive_kestrel.csv is real
+(trimmed from the Kestrel example); the *_synthetic.csv files are synthetic, labelled so.
 Run: python -m unittest discover -s tests
 """
 
@@ -19,7 +19,7 @@ from autodiag.analysis import cooling_check as cc
 ROOT = Path(__file__).resolve().parents[1]
 
 FIX = ROOT / "tests" / "fixtures" / "cooling"
-FUSION_FULL = ROOT / "tests" / "fixtures" / "fusion" / "logs" / "2026-12-01_test_drive.csv"
+KESTREL_FULL = ROOT / "tests" / "fixtures" / "kestrel" / "logs" / "2026-12-01_test_drive.csv"
 COLS = ["t_s", "wall", "rpm", "maf_gps", "coolant_C", "iat_C", "speed_kph", "load_pct"]
 
 
@@ -58,7 +58,7 @@ class Tmp(unittest.TestCase):
         return write_log(self.d / name, rows)
 
 
-class FusionHealthy(unittest.TestCase):
+class KestrelHealthy(unittest.TestCase):
     """The real reference: warm 71 °C start, 85 °C after ~2 min, held high 90s, peak 103 °C."""
 
     def check(self, path):
@@ -78,11 +78,11 @@ class FusionHealthy(unittest.TestCase):
         return r
 
     def test_trimmed_fixture(self):
-        self.check(FIX / "healthy_drive_fusion.csv")
+        self.check(FIX / "healthy_drive_kestrel.csv")
 
-    @unittest.skipUnless(FUSION_FULL.exists(), "example log not present")
+    @unittest.skipUnless(KESTREL_FULL.exists(), "example log not present")
     def test_full_example_log(self):
-        r = self.check(FUSION_FULL)
+        r = self.check(KESTREL_FULL)
         self.assertEqual(r["start"]["kind"], "warm")
 
 

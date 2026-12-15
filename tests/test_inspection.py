@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 from autodiag.capture import photo  # noqa: E402
 from autodiag.purchase import inspection, scorecard  # noqa: E402
 
-FUSION = ROOT / "tests" / "fixtures" / "fusion"
+KESTREL = ROOT / "tests" / "fixtures" / "kestrel"
 PHOTOS = ROOT / "tests" / "fixtures" / "inspection"
 
 
@@ -76,7 +76,7 @@ class Base(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.d = self.tmp / "car"
         self.d.mkdir()
-        shutil.copy(FUSION / "scorecard.json", self.d / "scorecard.json")
+        shutil.copy(KESTREL / "scorecard.json", self.d / "scorecard.json")
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -92,7 +92,7 @@ class Base(unittest.TestCase):
 
 
 class TestChecklist(Base):
-    def test_ordered_by_zone_with_fusion_weak_spots(self):
+    def test_ordered_by_zone_with_kestrel_weak_spots(self):
         run(["plan", str(self.d)])
         steps = self.sc()["inspection"]["steps"]
         zones = [s["zone"] for s in steps]
@@ -402,7 +402,7 @@ class TestRecord(Base):
         self.assertTrue(self.check("brakes")["detail"].startswith("Driver felt a pulse · Walkthrough: "))
 
     def test_assumed_pass_is_no_verdict(self):
-        # the Fusion example's visual checks are "Not inspected; assume it passes": an unanswered step leaves pending
+        # the Kestrel example's visual checks are "Not inspected; assume it passes": an unanswered step leaves pending
         self.assertTrue(
             scorecard.is_assumed(self.check("oil_condition")) or self.check("oil_condition")["status"] == "pending"
         )
@@ -626,7 +626,7 @@ class Fresh(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.d = self.tmp / "car"
-        argv = ["init", str(self.d), "--year", "2012", "--make", "Ford", "--model", "Fusion"]
+        argv = ["init", str(self.d), "--year", "2012", "--make", "Ford", "--model", "Kestrel"]
         scorecard_cli(argv + (["--drivetrain", self.drivetrain] if self.drivetrain else []))
         if self.issues:
             self.set_issues(self.issues)

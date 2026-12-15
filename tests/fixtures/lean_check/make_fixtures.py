@@ -4,7 +4,7 @@
     python3 tests/fixtures/lean_check/make_fixtures.py
 
 Test B logs (obd_log column names, 1 row per 2 s to keep them small): 120 s idle, 60 s at ~2,500 RPM, 120 s idle, with small
-deterministic ripple. Real-data cases come from examples/2012-ford-fusion/ instead.
+deterministic ripple. Real-data cases come from examples/2012-ford-kestrel/ instead.
 """  # noqa: E501
 
 import csv

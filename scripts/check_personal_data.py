@@ -10,6 +10,11 @@ a JPEG, PNG, HEIC or TIFF) for a GPS position.
 Findings are printed masked (VIN: last 6 only) so the CI log never repeats the data.
 A regex check is not proof: a person still reads the first public diff.
 
+Optional local block list (`personal-data-blocklist.local.toml` at the repo root, gitignored): words that name
+this owner's own things, such as their cars, which cannot be listed in a public repo without publishing them.
+When the file exists its terms are checked too, in the tree and with --history; when it does not, that part is
+skipped. CI has no list. Findings never print the term.
+
 Stdlib only, so CI can run it before installing anything.
 """
 
@@ -31,6 +36,7 @@ from fractions import Fraction
 from pathlib import Path
 
 ALLOWLIST_PATH = "scripts/personal-data-allowlist.toml"
+BLOCKLIST_PATH = "personal-data-blocklist.local.toml"
 
 # Always allowed, on top of the allow-list file.
 DEFAULT_EMAIL_ALLOW = (
@@ -175,6 +181,64 @@ class Allowlist:
         return any(fnmatch.fnmatch(low, pat.lower()) for pat in self.emails)
 
 
+class BlocklistError(ValueError):
+    """The block list can't be used as written. The message names the file and the fix, never a term."""
+
+
+def _string_list(data: dict, key: str, shown: str) -> list[str]:
+    value = data.get(key, [])
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        msg = f'`{key}` must be a list of strings. Fix: write it as {key} = ["...", "..."].'
+        raise BlocklistError(f"{shown}: {msg}")
+    return value
+
+
+@dataclass(frozen=True)
+class Blocklist:
+    """Local terms that must not appear anywhere (case ignored), and longer phrases that may hold one, such as a
+    cited source's URL. Empty when the file is missing. `source` is the file as findings name it."""
+
+    terms: tuple[str, ...] = ()
+    allow: tuple[str, ...] = ()
+    source: str = BLOCKLIST_PATH
+
+    @classmethod
+    def load(cls, path: Path | None, shown: str = BLOCKLIST_PATH) -> Blocklist:
+        if path is None or not path.is_file():
+            return cls(source=shown)
+        try:
+            data = tomllib.loads(path.read_text(encoding="utf-8"))
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+            raise BlocklistError(f"{shown}: not valid TOML ({e}). Fix: see the example in CONTRIBUTING.md.") from None
+        terms = tuple(t.lower() for t in _string_list(data, "terms", shown) if t.strip())
+        allow = [a.lower() for a in _string_list(data, "allow", shown) if a.strip()]
+        for i, phrase in enumerate(allow, start=1):
+            rest = phrase
+            for term in terms:
+                rest = rest.replace(term, "")
+            if any(phrase in term for term in terms) or not any(c.isalnum() for c in rest):
+                raise BlocklistError(
+                    f"{shown}: allow entry {i} covers a whole term, so it would switch that term off. "
+                    "Fix: allow only a longer phrase that holds the term, such as a cited URL, or drop the entry."
+                )
+        return cls(terms, tuple(sorted(allow, key=len, reverse=True)), shown)
+
+    def hits(self, line: str) -> list[int]:
+        """1-based numbers of the terms found in `line`, after removing the allowed phrases."""
+        if not self.terms:
+            return []
+        low = line.lower()
+        for phrase in self.allow:
+            low = low.replace(phrase, " ")
+        return [i for i, term in enumerate(self.terms, start=1) if term in low]
+
+    def mask(self, text: str) -> str:
+        """`text` with every term, allowed or not, replaced by "term N", for anything printed."""
+        for i, term in enumerate(self.terms, start=1):
+            text = re.sub(re.escape(term), f"term {i}", text, flags=re.IGNORECASE)
+        return text
+
+
 def _looks_like_vin(token: str) -> bool:
     has_digit = any(c.isdigit() for c in token)
     has_alpha = any(c.isalpha() for c in token)
@@ -269,7 +333,9 @@ def spelled_emails(line: str, allow: Allowlist) -> Iterator[str]:
             yield email
 
 
-def scan_text(text: str, where: str, allow: Allowlist, binary: bool = False) -> list[Finding]:
+def scan_text(
+    text: str, where: str, allow: Allowlist, binary: bool = False, block: Blocklist | None = None
+) -> list[Finding]:
     """`binary`: the text is printable runs pulled from a binary file, where random bytes make an email-shaped
     run about once per 30 MB. There an email's domain must be all lowercase and end in a mail TLD: none in 600 MB
     of noise.
@@ -279,6 +345,8 @@ def scan_text(text: str, where: str, allow: Allowlist, binary: bool = False) -> 
         GEO_CONTEXT_RE.search(ln) and _HEADER_LINE_RE.fullmatch(ln.strip()) for ln in text.splitlines()[:50]
     )
     for lineno, line in enumerate(text.splitlines(), start=1):
+        for n in block.hits(line) if block else ():
+            findings.append(Finding(where, lineno, "blocked term", f"term {n} of {block.source}"))
         for m in VIN_RE.finditer(line):
             token = m.group(1)
             if _looks_like_vin(token) and not (token.islower() and _is_hex(token)) and not allow.vin_ok(token):
@@ -387,15 +455,15 @@ def exif_gps(data: bytes) -> bool:
     return False
 
 
-def scan_blob(data: bytes, where: str, allow: Allowlist) -> list[Finding]:
+def scan_blob(data: bytes, where: str, allow: Allowlist, block: Blocklist | None = None) -> list[Finding]:
     findings: list[Finding] = []
     if exif_gps(data):
         findings.append(Finding(where, 1, "EXIF GPS position", "values hidden"))
     text = _decode(data)
     if text is None:
-        findings.extend(scan_text(binary_text(data), f"{where} (binary)", allow, binary=True))
+        findings.extend(scan_text(binary_text(data), f"{where} (binary)", allow, binary=True, block=block))
     else:
-        findings.extend(scan_text(text, where, allow))
+        findings.extend(scan_text(text, where, allow, block=block))
     return findings
 
 
@@ -487,7 +555,7 @@ def history_metadata(root: Path, objects: list[tuple[str, str]]) -> Iterator[tup
     yield "paths in history", "\n".join(sorted(p for p in paths if p)).encode()
 
 
-def run(root: Path, history: bool, allow: Allowlist) -> tuple[int, list[Finding]]:
+def run(root: Path, history: bool, allow: Allowlist, block: Blocklist | None = None) -> tuple[int, list[Finding]]:
     findings: list[Finding] = []
     count = 0
     sources: Iterable[tuple[str, bytes]]
@@ -495,13 +563,13 @@ def run(root: Path, history: bool, allow: Allowlist) -> tuple[int, list[Finding]
         objects = _history_objects(root)
         sources = itertools.chain(history_metadata(root, objects), history_blobs(root, objects))
     else:
-        files = list(working_tree_files(root))
+        files = [p for p in working_tree_files(root) if p != root / BLOCKLIST_PATH]
         rels = [p.relative_to(root).as_posix() for p in files]
         names = ("file paths", "\n".join(rels).encode())
         sources = itertools.chain([names], zip(rels, (p.read_bytes() for p in files), strict=True))
     for where, data in sources:
         count += 1
-        findings.extend(scan_blob(data, where, allow))
+        findings.extend(scan_blob(data, where, allow, block))
     return count, findings
 
 
@@ -510,19 +578,34 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="repo or folder to scan (default: cwd)")
     parser.add_argument("--history", action="store_true", help="scan every blob in git history")
     parser.add_argument("--allowlist", type=Path, help=f"allow-list TOML (default: <root>/{ALLOWLIST_PATH})")
+    parser.add_argument(
+        "--blocklist", type=Path, help=f"local block list TOML (default: <root>/{BLOCKLIST_PATH}, skipped if absent)"
+    )
     args = parser.parse_args(argv)
 
     root = args.root.resolve()
     allow = Allowlist.load(args.allowlist or root / ALLOWLIST_PATH)
-    count, findings = run(root, args.history, allow)
+    if args.blocklist is not None and not args.blocklist.is_file():
+        print(f"personal-data check: no block list at {args.blocklist}. Fix the --blocklist path or drop the flag.")
+        return 2
+    try:
+        if args.blocklist is not None:
+            block = Blocklist.load(args.blocklist, str(args.blocklist))
+        else:
+            block = Blocklist.load(root / BLOCKLIST_PATH)
+    except BlocklistError as e:
+        print(f"personal-data check: {e}")
+        return 2
+    count, findings = run(root, args.history, allow, block)
     scope = "history blobs" if args.history else "files"
     for f in findings:
-        print(f)
+        print(block.mask(str(f)))  # a path or commit can hold a term too
     if findings:
         print(f"personal-data check: FAIL, {len(findings)} finding(s) in {count} {scope}.")
         print(
             "Fix: remove the value, mask a VIN to its last 6 characters, or add a fake VIN "
-            f"or a non-personal email pattern to {ALLOWLIST_PATH}."
+            f"or a non-personal email pattern to {ALLOWLIST_PATH}. For a blocked term, reword it, or add the "
+            f"longer phrase that holds it (a cited source) to `allow` in {block.source}."
         )
         return 1
     print(f"personal-data check: OK, {count} {scope} scanned.")

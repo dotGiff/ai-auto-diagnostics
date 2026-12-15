@@ -310,7 +310,7 @@ def evap_rows(path):
 
 
 def evap_tests(rows):
-    """One result per real evap test (scan_data.mode06_tests). Some cars (the 2012 Fusion's 0.090" test)
+    """One result per real evap test (scan_data.mode06_tests). Some cars (the 2012 Kestrel's 0.090" test)
     report one test as two rows with the same value and limits that meet at one boundary: any value passes
     one row and fails the other. Such a pair is one test that passes at or below the boundary (vacuum
     reached): -2400 Pa passes, -519 fails. Each test is an evap row plus "split", "boundary" and "rows"

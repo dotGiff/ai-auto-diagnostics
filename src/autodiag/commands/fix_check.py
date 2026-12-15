@@ -82,7 +82,7 @@ def _run(ns: argparse.Namespace) -> Result:
             raise UsageError(
                 "start_needs_codes_and_miles",
                 "start needs the repaired codes and --odometer.",
-                "Pass the codes and the odometer from the owner, e.g. `start P0420 --odometer 162205`.",
+                "Pass the codes and the odometer from the owner, e.g. `start P0420 --odometer 100000`.",
             )
         bad = [c for c in ns.codes if not CODE.fullmatch(c.upper())]
         if bad:
@@ -118,7 +118,7 @@ COMMAND = Command(
     run=_run,
     result_keys=("action", "details"),
     add_arguments=_add_arguments,
-    example_argv=("status", "--vehicle", "fusion"),
+    example_argv=("status", "--vehicle", "kestrel"),
     error_argv=("status", "--vehicle", "no-such-car"),
     error_exit=ExitCode.DATA,
     description=__doc__,
