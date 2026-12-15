@@ -1,7 +1,7 @@
 id: 22
 title: VIN check passes against a VIN copied from the car's own scan; no year check
 release: 0.1
-status: todo
+status: done (2026-12-14, on branch slice-28-21-22-24)
 depends_on: none
 
 ## Scope

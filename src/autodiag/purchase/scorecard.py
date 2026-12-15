@@ -30,6 +30,7 @@ from pathlib import Path
 from autodiag import home
 from autodiag.analysis import clear_check  # codes_not_cleared verdict and its thresholds
 from autodiag.home import resolve_dir  # the vehicle lookup moved to autodiag.home (slice 2b)
+from autodiag.obd_values import NORTH_AMERICA, VIN_YEARS, light_vehicle, model_year  # VIN year (ticket 22)
 from autodiag.purchase import check_info as info  # limits, range text and plain words per check (ticket 25)
 from autodiag.readers import (  # noqa: F401  (moved here from this module in slice 2b; callers still use S.<name>)
     KM_TO_MI,
@@ -42,7 +43,7 @@ from autodiag.readers import (  # noqa: F401  (moved here from this module in sl
     parse_scan,
     read_scan,
 )
-from autodiag.scan_data import NOT_READ_MARK, load_scan, mode06_tests, not_read
+from autodiag.scan_data import NOT_READ_MARK, load_scan, mode0a_reply, mode06_tests, not_read
 
 TEMPLATE = Path(__file__).resolve().parent.parent / "templates" / "purchase-report.html"
 STATUSES = ("pending", "pass", "warn", "fail", "na")
@@ -328,7 +329,8 @@ def analyze_log(path):
 # ----------------------------------------------------------------------------- fill-obd rules
 def stamp(ch, by):
     """Who last wrote this check, and when (`set_by`, `set_at`). `source` is taken: it is the check's category.
-    Writers: obd (fill-obd), manual (scorecard set), listing (init), previsit, drive_notes, walkthrough."""
+    Writers: obd (fill-obd), manual (scorecard set), listing (init), vin (scorecard vin), previsit, drive_notes,
+    walkthrough."""
     ch["set_by"], ch["set_at"] = by, dt.datetime.now().isoformat(timespec="seconds")
 
 
@@ -408,6 +410,9 @@ SCAN_CHECKS = (
 )
 
 
+PERM_UNSUPPORTED = "Not supported on this car: no Mode 0A (cars before about 2010 don't have permanent codes)"
+
+
 def keep_unread(C, scan, sections):
     """Mark each check fed by a section the scan couldn't read: its result is kept as it was, with a note (never
     downgraded to pending/na because the data is missing). -> {check id: note}."""
@@ -441,30 +446,124 @@ def keep_unread_codes(ch, scan, what):
         ch["scan_note"] = f"{file} couldn't read the {what}; kept previous result"
 
 
+# vehicle.vin_source: where vehicle.vin came from, listing | seller | title | scan (ticket 22). vin_match passes only
+# against the first three.
+LISTED_VIN = {"listing": "the listing", "seller": "the seller", "title": "the title"}
+
+
+def scan_year(scan):
+    """The year the scan was taken: from its file date, else this year."""
+    return int(scan["date"][:4]) if re.match(r"\d{4}", str(scan.get("date") or "")) else dt.date.today().year
+
+
+def vin_year(vin, taken):
+    """The VIN's model year when the VIN alone settles it: a North American car or light truck VIN with position 7
+    readable (49 CFR 565.15), and not later than the year after the scan. Else None: other markets, masked or odd
+    VINs, and a year in the future (position 10 '5' with a letter at 7 reads 2035) say nothing for sure."""
+    vin = (vin or "").upper()
+    if len(vin) != 17 or vin[0] not in NORTH_AMERICA or not light_vehicle(vin) or not vin[6].isalnum():
+        return None
+    y = model_year(vin, taken)
+    return y if y and y <= taken + 1 else None
+
+
+def vin_year_warning(vin, listed, taken):
+    """The year-mismatch line, or None. Position 10 repeats every 30 years: no warning when any of its years matches
+    the listing. Then: the one year a North American VIN settles (vin_year), or every year the code can be up to the
+    year after the scan. A VIN that names only future years warns nothing."""
+    vin = (vin or "").upper()
+    try:
+        listed = int(listed)
+    except (TypeError, ValueError):
+        return None
+    if len(vin) != 17 or vin[9] not in VIN_YEARS:
+        return None
+    first = 1980 + VIN_YEARS.index(vin[9])
+    if (listed - first) % 30 == 0:
+        return None
+    one = vin_year(vin, taken)
+    years = [one] if one else [y for y in range(first, taken + 2, 30)]
+    if not years or (vin[0] in NORTH_AMERICA and light_vehicle(vin) and vin[6].isalnum() and not one):
+        return None  # only a future year: nothing to compare
+    said = " or ".join(str(y) for y in years)
+    return f"VIN says {said}, listing says {listed}: the model research may be for the wrong car"
+
+
+VIN_NO_SOURCE = (
+    "The car's VIN matches the scorecard's VIN, but the scorecard doesn't say where that VIN came from (it may be a"
+    " copy of an earlier scan). If it came from the listing, the seller or the title, record it with"
+    " `autodiag scorecard vin <car> <VIN> --source listing|seller|title`, then run fill-obd again"
+)
+
+
+def vin_check(sc, ch, scan):
+    """vin_match from the scan's VIN. It passes only against a VIN from the listing, the seller or the title, never
+    against one fill-obd copied from a scan. A scorecard from before vehicle.vin_source (no source) counts as a scan
+    copy when its VIN equals this scan's (pending, the detail names the fix), and as the listing's otherwise. Then
+    the model-year check (VIN position 10 against vehicle.year), offline."""
+    v = sc.setdefault("vehicle", {})
+    got = scan["vin"]
+    src = v.get("vin_source")
+    if not v.get("vin"):
+        v["vin"], v["vin_source"] = got, "scan"
+        setc(ch, "pending", got, VIN_FROM_CAR)
+    elif v["vin"].upper() == got.upper():
+        if src in LISTED_VIN:
+            setc(ch, "pass", got, f"The car's computer reports the same VIN as {LISTED_VIN[src]}")
+        elif ch.get("set_by") in (None, "obd"):  # a hand decision (the title compared by eye) stays
+            setc(ch, "pending", got, VIN_FROM_CAR if src == "scan" else VIN_NO_SOURCE)
+    else:
+        said = LISTED_VIN.get(src) or ("an earlier scan" if src == "scan" else "the listing")
+        setc(ch, "fail", got, f"The car reports {got}, but {said} says {v['vin']}")
+    set_year_warning(ch, got, v.get("year"), scan_year(scan))
+
+
+def set_year_warning(ch, vin, listed, taken):
+    ch.pop("year_warning", None)
+    w = vin_year_warning(vin, listed, taken)
+    if w:
+        ch["year_warning"] = w
+
+
+VIN_FROM_CAR = "VIN read from the car; compare it to the title and the dash plate"
+PERM_NO_REPLY = "No Mode 0A reply; if this car is 2010 or later, rescan (it may have timed out)"
+PERM_TIMEOUT = "No Mode 0A reply, but a {year} car has permanent codes: the read likely timed out. Rescan"
+
+
+def permanent_unanswered(sc, C, scan, state):
+    """permanent_codes when no ECU gave a code list for Mode 0A. ECUs that refused it (7F 0A 11/12/31): na. Silence
+    (NO DATA, a timeout): pending on a 2010 or later car, which must answer (the VIN's year, else vehicle.year); na
+    on an earlier one; with no year at all na, and the detail says to rescan if the car is 2010 or later."""
+    if state == "refused":
+        setc(C["permanent_codes"], "na", "not supported", PERM_UNSUPPORTED)
+        return
+    year = vin_year(scan.get("vin"), scan_year(scan))
+    if not year:  # no sure year in the VIN: the card's own year
+        try:
+            year = int((sc.get("vehicle") or {}).get("year"))
+        except (TypeError, ValueError):
+            year = None
+    if year and year >= 2010:
+        setc(C["permanent_codes"], "pending", None, PERM_TIMEOUT.format(year=year))
+    elif year:
+        setc(C["permanent_codes"], "na", "not supported", PERM_UNSUPPORTED)
+    else:
+        setc(C["permanent_codes"], "na", "not supported", PERM_NO_REPLY)
+
+
 def apply_scan(sc, scan, banks):
     C = FillChecks(sc)
     nr = not_read(scan.get("record"))
     for ch in C.values():
         ch.pop("scan_note", None)
     keep_unread(C, scan, nr)
-    v = sc.setdefault("vehicle", {})
+    sc.setdefault("vehicle", {})
     # vin_match
     if scan["vin"] and NOT_READ_MARK in str(scan["vin"]):  # the scan stopped before the VIN: unknown, not a VIN
         if C["vin_match"]["status"] == "pending":
             setc(C["vin_match"], "pending", None, f"Not read: the scan {scan['vin']}")
     elif scan["vin"]:
-        if not v.get("vin"):
-            v["vin"] = scan["vin"]
-            setc(
-                C["vin_match"],
-                "pending",
-                scan["vin"],
-                "VIN read from the car; compare it to the title and the dash plate",
-            )
-        elif v["vin"].upper() == scan["vin"].upper():
-            setc(C["vin_match"], "pass", scan["vin"], "The car's computer reports the same VIN as the listing")
-        else:
-            setc(C["vin_match"], "fail", scan["vin"], f"The car reports {scan['vin']}, but the listing says {v['vin']}")
+        vin_check(sc, C["vin_match"], scan)
     # codes_not_cleared: one verdict, thresholds in autodiag.analysis.clear_check
     rec = scan.get("record") or {
         "since_clear": {
@@ -596,6 +695,9 @@ def apply_scan(sc, scan, banks):
         setc(C["stored_codes"], "warn", ", ".join(pending), "Pending only (not yet confirmed): " + ", ".join(pending))
     else:
         setc(C["stored_codes"], "pass", "none", "No stored or pending codes")
+    m0a = mode0a_reply(scan.get("record"))  # the raw reply decides; the .md's "not supported" line if none kept
+    if m0a is None and "permanent" in (scan.get("dtcs_unsupported") or []):
+        m0a = "silent"
     if perm:
         part = f" {PARTIAL}" if C["permanent_codes"]["incomplete"] else ""
         setc(
@@ -608,8 +710,10 @@ def apply_scan(sc, scan, banks):
         )
     elif codes_unread and "permanent" in undec:
         keep_unread_codes(C["permanent_codes"], scan, "permanent codes")
-    elif "permanent" in (scan.get("dtcs_undecoded") or []):
+    elif "permanent" in (scan.get("dtcs_undecoded") or []) or m0a == "unknown":
         setc(C["permanent_codes"], "pending", None, "The permanent-code reply couldn't be decoded: codes unknown")
+    elif m0a in ("refused", "silent"):  # no code list from Mode 0A: unknown, never "none" (ticket 21)
+        permanent_unanswered(sc, C, scan, m0a)
     else:
         setc(C["permanent_codes"], "pass", "none", "No permanent codes")
     # calibration
@@ -888,7 +992,7 @@ def apply_log(sc, drive, extra, banks):
 def cmd_fill_obd(a):
     d = resolve_dir(a.dir)
     sc = load(d)
-    before = {c["id"]: (c["status"], c["value"]) for c in sc["checks"]}
+    before = {c["id"]: (c["status"], c["value"]) for c in sc.setdefault("checks", [])}
     scan_p = (
         Path(a.scan) if a.scan else max(sorted((d / "scans").glob("scan_*.md")), default=None, key=lambda p: p.name)
     )
@@ -963,6 +1067,9 @@ def cmd_fill_obd(a):
     for c in sc["checks"]:
         if c.get("scan_note"):
             print(f"  {c['id']:18s} kept: {c['scan_note']}")
+    yw = check_map(sc).get("vin_match", {}).get("year_warning")
+    if yw:
+        print(f"  warning: {yw}")
 
 
 # ----------------------------------------------------------------------------- init / set
@@ -984,6 +1091,7 @@ def cmd_init(a):
             "transmission": a.transmission,
             "drivetrain": a.drivetrain,
             "vin": a.vin,
+            "vin_source": "listing" if a.vin else None,
             "mileage": a.mileage,
             "location": a.location,
         },
@@ -1213,6 +1321,63 @@ def cmd_set(a):
         )
 
 
+VIN_RE = re.compile(r"[A-HJ-NPR-Z0-9]{17}")
+
+
+VIN_CHANGED = "VIN now …{tail} from {said}: run `autodiag scorecard fill-obd` to compare it with the car's VIN"
+VIN_FROM_SCAN_WARNING = (
+    "this matches the scanned VIN; check you read it from the listing, title or door sticker, not the scan"
+)
+
+
+def newest_scan_vin(d):
+    """The VIN in the car's newest scan (scan_*.md or .json, by name), or None."""
+    scans = sorted((d / "scans").glob("scan_*.md")) + sorted((d / "scans").glob("scan_*.json"))
+    if not scans:
+        return None
+    try:
+        got = read_scan(max(scans, key=lambda p: p.stem))["vin"]
+    except (OSError, ValueError, KeyError):
+        return None
+    return str(got).upper() if got and VIN_RE.fullmatch(str(got).upper()) else None
+
+
+def vin_from_scan_warning(d, sc, vin):
+    """The warning line when a typed VIN equals one that came from a scan (vehicle.vin_source scan, or the newest
+    scan's VIN): it may have been copied from the scan, not read off the listing, title or door sticker. Else None."""
+    v = sc.get("vehicle") or {}
+    vin = (vin or "").upper()
+    copied = v.get("vin_source") == "scan" and str(v.get("vin") or "").upper() == vin
+    return VIN_FROM_SCAN_WARNING if copied or newest_scan_vin(d) == vin else None
+
+
+def cmd_vin(a):
+    """Record the car's VIN and where it came from (listing, seller or title): the VIN vin_match compares the scan
+    with. A new VIN or source sets vin_match back to pending until fill-obd compares again; a hand-set result stays
+    only when nothing changed. Prints only the last 6 characters. Warns when the VIN's model year disagrees with
+    vehicle.year, and when it equals a scanned VIN (recorded anyway)."""
+    vin = re.sub(r"[\s-]", "", a.vin or "").upper()
+    if not VIN_RE.fullmatch(vin):
+        sys.exit("a VIN is 17 letters and digits (no I, O or Q): pass the full VIN from the title or the door sticker")
+    d = resolve_dir(a.dir)
+    sc = load(d)
+    scan_warn = vin_from_scan_warning(d, sc, vin)
+    v = sc.setdefault("vehicle", {})
+    old, old_src = v.get("vin"), v.get("vin_source")
+    v["vin"], v["vin_source"] = vin, a.source
+    ch = FillChecks(sc)["vin_match"]
+    if str(old or "").upper() != vin or old_src != a.source:
+        setc(ch, "pending", None, VIN_CHANGED.format(tail=vin[-6:], said=LISTED_VIN[a.source]), by="vin")
+    set_year_warning(ch, vin, v.get("year"), dt.date.today().year)
+    save(d, sc)
+    was = f" (was …{str(old)[-6:]}" + (f" from {old_src}" if old_src else "") + ")" if old and old != vin else ""
+    print(f"VIN …{vin[-6:]} from {LISTED_VIN[a.source]}{was}. Run `fill-obd` to compare it with the car's VIN")
+    if scan_warn:
+        print(f"  warning: {scan_warn}")
+    if ch.get("year_warning"):
+        print(f"  warning: {ch['year_warning']}")
+
+
 # ----------------------------------------------------------------------------- grading
 def issue_ids(issues):
     """One unique id per model_issues[] entry, in order: its `id`, else its area as a slug; a repeat gets _2, _3…
@@ -1283,12 +1448,12 @@ def compute_grade(sc):
     fails = [c for c in checks if c["status"] == "fail"]
     adm = admitted_clear(sc)
     dealbreakers = [c["id"] for c in fails if c.get("dealbreaker") and c is not adm]
-    high_fail = any(c["severity"] == "high" for c in fails)
+    high_fail = any(c.get("severity") == "high" for c in fails)
     red = sorted(
         (c for c in checks if c["status"] in ("fail", "warn")),
-        key=lambda c: (c is not adm, c["status"] != "fail", SEV_RANK.get(c["severity"], 3)),
+        key=lambda c: (c is not adm, c["status"] != "fail", SEV_RANK.get(c.get("severity"), 3)),
     )
-    pending_high = [c["id"] for c in checks if c["status"] == "pending" and c["severity"] == "high"]
+    pending_high = [c["id"] for c in checks if c["status"] == "pending" and c.get("severity") == "high"]
     repairs = sc.get("repairs") or []
     diy, shop = sum_ranges(repairs, "diy"), sum_ranges(repairs, "shop")
     # as-is value and the ladder: shop prices, with DIY-only repairs counted at their DIY range (never $0)
@@ -1546,6 +1711,9 @@ def cmd_status(a):
     if v.get("vin"):
         bits.append("VIN …" + v["vin"][-6:])
     print(" · ".join(bits))
+    yw = check_map(sc).get("vin_match", {}).get("year_warning")
+    if yw:
+        print(f"Warning: {yw}")
     g = compute_grade(sc)
     p = "" if g["price"] is None else f" at {money(g['price'])}" + (" (assumed)" if g["price_is_assumed"] else "")
     print(f"Grade now: {pretty(g['letter']) or '–'}{p}" + (" · provisional" if g["provisional"] else ""))
@@ -1555,7 +1723,7 @@ def cmd_status(a):
         f"✓{cnt['pass']} pass · !{cnt['warn']} warn · ✕{cnt['fail']} fail · ?{cnt['pending']} pending · –{cnt['na']} n/a"  # noqa: E501
     )
     red = [c for c in checks if c["status"] in ("fail", "warn")]
-    red.sort(key=lambda c: (c["status"] != "fail", SEV_RANK.get(c["severity"], 3)))
+    red.sort(key=lambda c: (c["status"] != "fail", SEV_RANK.get(c.get("severity"), 3)))
     if red:
         print("Red flags:")
         for c in red:
@@ -1570,9 +1738,9 @@ def cmd_status(a):
             print(f" {mark} {FLAG_TITLES.get(c['id'], c['label'])}" + (f": {c['value']}" if c["value"] else "") + db)
             if c.get("scan_note"):
                 print(f"     ({c['scan_note']})")
-    pend = sorted((c for c in checks if c["status"] == "pending"), key=lambda c: SEV_RANK.get(c["severity"], 3))
-    high = [c for c in pend if c["severity"] == "high"]
-    rest = [c for c in pend if c["severity"] != "high"]
+    pend = sorted((c for c in checks if c["status"] == "pending"), key=lambda c: SEV_RANK.get(c.get("severity"), 3))
+    high = [c for c in pend if c.get("severity") == "high"]
+    rest = [c for c in pend if c.get("severity") != "high"]
     if high:
         print("Still to check (high):")
         for c in high:
@@ -1580,7 +1748,7 @@ def cmd_status(a):
     if rest and (a.all or len(rest) <= 6):
         print("Still to check:")
         for c in rest:
-            print(f" ? {c['label']} ({c['severity']})")
+            print(f" ? {c['label']} ({c.get('severity') or 'no severity'})")
     elif rest:
         print(f"+ {len(rest)} medium/low pending (status --all to list)")
     kept = [c for c in checks if c.get("scan_note") and c["status"] not in ("fail", "warn")]
@@ -2130,6 +2298,11 @@ def main(argv=None):
         "to concern/fail: why the photo is overruled (kept on the check and shown in the report)",
     )
     p.set_defaults(fn=cmd_set)
+    p = sp.add_parser("vin", help="record the car's VIN and where it came from (listing, seller or title)")
+    p.add_argument("dir")
+    p.add_argument("vin")
+    p.add_argument("--source", choices=list(LISTED_VIN), required=True)
+    p.set_defaults(fn=cmd_vin)
     p = sp.add_parser("status", help="phone-readable summary")
     p.add_argument("dir")
     p.add_argument("--all", action="store_true", help="list every pending check")

@@ -10,6 +10,7 @@
     "transmission": "4-speed automatic",
     "drivetrain": "FWD",
     "vin": "SYNTH0000000COR01",
+    "vin_source": "listing",
     "mileage": 148000,
     "location": null
   },

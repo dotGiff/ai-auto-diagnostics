@@ -17,6 +17,12 @@ vins = [
   "3FAFAKE0XCR123456",
   "3FAFAKE0XCR654321",
   "9ZZFAKE0XGA100023",  # examples/demo-car (slice 10): made-up make, the README walk's car
+  # Made-up VINs for the model-year rules (ticket 22): a 1998 North American car (digit at position 7), one whose
+  # position 10 reads 2035, and a non-US car whose code is 1995 or 2025.
+  "1FAFAK102WF123456",
+  "1FAFAKE015F123456",
+  "WF0FAKE0XSZ123456",
+  "1FTFW1EF3EF123456",  # the made-up Ford truck VIN above with a wrong check digit: `scorecard vin` refuses it
 ]
 
 # Extra email patterns (fnmatch, case-insensitive). Built in: *@users.noreply.github.com, noreply@github.com, example.* and git@*.

@@ -1,7 +1,7 @@
 id: 21
 title: fill-obd must not pass "No permanent codes" when the car has no Mode 0A
 release: 0.1
-status: todo
+status: done (2026-12-14, on branch slice-28-21-22-24)
 depends_on: none
 
 ## Scope

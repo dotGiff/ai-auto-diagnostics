@@ -37,7 +37,7 @@ Rules:
 Every call appends one `seller_answers[]` entry per fact and re-grades (ladder before → after).
 
 Schema additions (additive, docs/purchase-check-spec.md "Pre-visit"): seller_message, history_checks[],
-seller_answers[], and optional model_issues[].id / seller_question / repair. Stdlib only.
+seller_answers[], and optional model_issues[].id / seller_question / repair / kind (part or symptom). Stdlib only.
 """
 
 import argparse
@@ -54,7 +54,7 @@ from autodiag.purchase import scorecard as S
 DEFAULT_MI_PER_DAY = 30  # when the car's own average can't be worked out (age or mileage unknown)
 WARMUPS_PER_DAY = 1  # a car driven daily gets about one cold start that fully warms up per day
 MAX_MESSAGE_CHARS = 700  # one phone screen in a messaging app
-MAX_QUESTIONS = 6  # the four required ones + VIN, one model-specific or a listing claim
+MAX_QUESTIONS = 7  # the four required ones + VIN, one model-specific or a listing claim, then one symptom
 
 SRC = {
     "nmvtis": {
@@ -136,6 +136,12 @@ def lc_first(s):
     return s[:1].lower() + s[1:] if s[:1].isupper() and s[1:2].islower() else s
 
 
+def is_symptom(mi):
+    """A model issue whose area is something the driver notices ("vibration when accelerating"), not a part with
+    service history: model_issues[].kind "symptom". No kind, or "part", is a part."""
+    return str(mi.get("kind") or "").strip().lower() == "symptom"
+
+
 def slug(s):
     return re.sub(r"[^a-z0-9]+", "_", (s or "").lower()).strip("_")
 
@@ -158,7 +164,7 @@ def set_hc(sc, hid, status, answer):
 
 def worsen(sc, cid, status, value, detail):
     """Set a check only if `status` is worse than what it has (seller or report can't improve a check this way)."""
-    c = S.check_map(sc)[cid]
+    c = S.FillChecks(sc)[cid]
     if RANK[status] > RANK.get(c["status"], 0):
         S.setc(c, status, value, detail, by="previsit")
         return True
@@ -183,22 +189,27 @@ def words(text):
 def seller_questions(sc):
     v, lst = sc.get("vehicle", {}), sc.get("listing", {})
     issues = sc.get("model_issues") or []
-    areas = [lc_first(mi["area"]) for mi in issues[:2] if mi.get("area")]
+    # the records question names parts only: a symptom (kind "symptom") has no service history (ticket 24)
+    areas = [lc_first(mi["area"]) for mi in issues if mi.get("area") and not is_symptom(mi)][:2]
     qs = [
         "Has the check engine light been on lately, or were codes cleared or the battery disconnected? When?",
-        "Do you have service records?" + (f" Especially the {' and the '.join(areas)}." if areas else ""),
+        "Do you have service records?" + (f" Especially for the {' and the '.join(areas)}." if areas else ""),
         "Any known problems, warning lights, leaks or noises?",
         "Is the title clean and in your name, with no lien? Any accidents?",
     ]
     if not v.get("vin"):
         qs.append("Could you send me the VIN?")
-    specific = next((mi["seller_question"] for mi in issues if mi.get("seller_question")), None)
+    symptom = next((mi for mi in issues if is_symptom(mi) and mi.get("area")), None)
+    specific = next((mi["seller_question"] for mi in issues if mi.get("seller_question") and mi is not symptom), None)
     if specific:
         qs.append(specific)
     claim = next((c for c in lst.get("claims") or [] if re.search(DONE_RE, c.lower())), None)
     if claim:
         qs.append(f'You mentioned "{claim}": do you have a receipt?')
-    return qs[:MAX_QUESTIONS]
+    qs = qs[: MAX_QUESTIONS - 1]
+    if symptom:  # its own plain question, after the ones above: it never pushes one of them out (ticket 24)
+        qs.append(symptom.get("seller_question") or f"Have you noticed any {lc_first(symptom['area'])}?")
+    return qs
 
 
 def seller_message(sc):
@@ -325,7 +336,7 @@ def problem_hc(sc, hid, answer):
 def fact_title(sc, val, origin, quote):
     who = _who(origin)
     if val == "clean":
-        C = S.check_map(sc)
+        C = S.FillChecks(sc)
         if C["title_clean"]["status"] == "pending":
             S.setc(
                 C["title_clean"],
@@ -363,7 +374,7 @@ def fact_title(sc, val, origin, quote):
             "title_clean → fail (no title): DEALBREAKER",
         )
     if val == "lien":
-        if S.check_map(sc)["title_clean"]["status"] != "fail":
+        if (S.check_map(sc).get("title_clean") or {}).get("status") != "fail":
             sc.setdefault("listing", {})["title_status"] = "lien"
         problem_hc(sc, "lien", quote or val)
         return bad(
@@ -443,7 +454,7 @@ def fact_cleared_days(sc, days, origin, quote, today=None):
     elif est_mi < cc.WARN_MI or est_wu < cc.WARN_WARMUPS:
         level = "warn"
     else:
-        c = S.check_map(sc)["codes_not_cleared"]
+        c = S.FillChecks(sc)["codes_not_cleared"]
         if c["status"] == "pending":
             c["value"] = f"seller: {when} ({est})"
         return f"recorded: cleared {when} ({est}); not recent by clear_check's thresholds. The scan decides"
@@ -468,9 +479,10 @@ def fact_cleared_days(sc, days, origin, quote, today=None):
 
 
 def fact_cleared(sc, val, origin, quote):
-    c = S.check_map(sc)["codes_not_cleared"]
-    if val == "never" and c["status"] == "pending":
-        c["value"] = "seller: never cleared"
+    if val == "never":  # only "never" records a value: unknown adds nothing
+        c = S.FillChecks(sc)["codes_not_cleared"]
+        if c["status"] == "pending":
+            c["value"] = "seller: never cleared"
     return f"recorded: cleared {val} ({_who(origin)}); the key-on scan shows the real counters"
 
 
@@ -553,7 +565,7 @@ def fact_odometer(sc, val, origin, quote):
         )
     if origin == "report":
         eff = report_ok(sc, "odometer", quote or "report: readings consistent")
-        c = S.check_map(sc)["mileage_consistent"]
+        c = S.FillChecks(sc)["mileage_consistent"]
         if c["status"] == "pending" and eff.endswith("→ ok (report)"):
             S.setc(c, "pass", "consistent", "History report readings consistent", by="previsit")
         return eff

@@ -5,6 +5,7 @@
   "make": "Demo",
   "model": "Sedan",
   "vin": "1FAFAKE0XCW123456",
+  "vin_source": "listing",
   "mileage": 99000
  },
  "listing": {

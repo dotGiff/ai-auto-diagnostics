@@ -1,7 +1,7 @@
 id: 24
 title: previsit draft folds model issues into the service-records question
 release: 0.1
-status: todo
+status: done (2026-12-14, on branch slice-28-21-22-24)
 depends_on: none
 
 ## Scope
