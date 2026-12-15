@@ -37,7 +37,7 @@ Rules:
 Every call appends one `seller_answers[]` entry per fact and re-grades (ladder before → after).
 
 Schema additions (additive, docs/purchase-check-spec.md "Pre-visit"): seller_message, history_checks[],
-seller_answers[], and optional model_issues[].id / seller_question / repair. Stdlib only.
+seller_answers[], and optional model_issues[].id / seller_question / repair / kind (part or symptom). Stdlib only.
 """
 
 import argparse
@@ -136,6 +136,12 @@ def lc_first(s):
     return s[:1].lower() + s[1:] if s[:1].isupper() and s[1:2].islower() else s
 
 
+def is_symptom(mi):
+    """A model issue whose area is something the driver notices ("vibration when accelerating"), not a part with
+    service history: model_issues[].kind "symptom". No kind, or "part", is a part."""
+    return str(mi.get("kind") or "").strip().lower() == "symptom"
+
+
 def slug(s):
     return re.sub(r"[^a-z0-9]+", "_", (s or "").lower()).strip("_")
 
@@ -183,16 +189,20 @@ def words(text):
 def seller_questions(sc):
     v, lst = sc.get("vehicle", {}), sc.get("listing", {})
     issues = sc.get("model_issues") or []
-    areas = [lc_first(mi["area"]) for mi in issues[:2] if mi.get("area")]
+    # the records question names parts only: a symptom (kind "symptom") has no service history (ticket 24)
+    areas = [lc_first(mi["area"]) for mi in issues if mi.get("area") and not is_symptom(mi)][:2]
     qs = [
         "Has the check engine light been on lately, or were codes cleared or the battery disconnected? When?",
-        "Do you have service records?" + (f" Especially the {' and the '.join(areas)}." if areas else ""),
+        "Do you have service records?" + (f" Especially for the {' and the '.join(areas)}." if areas else ""),
         "Any known problems, warning lights, leaks or noises?",
         "Is the title clean and in your name, with no lien? Any accidents?",
     ]
     if not v.get("vin"):
         qs.append("Could you send me the VIN?")
-    specific = next((mi["seller_question"] for mi in issues if mi.get("seller_question")), None)
+    symptom = next((mi for mi in issues if is_symptom(mi) and mi.get("area")), None)
+    if symptom:  # asked as its own plain question
+        qs.append(symptom.get("seller_question") or f"Have you noticed any {lc_first(symptom['area'])}?")
+    specific = next((mi["seller_question"] for mi in issues if mi.get("seller_question") and mi is not symptom), None)
     if specific:
         qs.append(specific)
     claim = next((c for c in lst.get("claims") or [] if re.search(DONE_RE, c.lower())), None)

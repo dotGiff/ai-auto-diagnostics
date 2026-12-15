@@ -58,7 +58,9 @@ verify at the car. Note red-flag phrasing: "needs a sensor", "just needs a recha
   transmission.
 - Write 3 to 8 model issues into the scorecard, most expensive first: area (a short plain name), problem, signs,
   "not checked" for this car, what to watch for on the drive (in the data or by feel), and the source. No names,
-  phone numbers or prices in issue text (prices go in repairs). Optional per issue: one seller question, keywords,
+  phone numbers or prices in issue text (prices go in repairs). Set `kind` to `symptom` when the area is something
+  the driver notices rather than a part ("vibration when accelerating"): the seller message asks about it on its own
+  instead of asking for its service records. Optional per issue: one seller question, keywords,
   a rough repair cost, and an inspect block for a weak spot you can see in a photo (or "not visual"), so the photo
   walkthrough gets a step for it.
 - Engine facts the drive needs: number of banks (an inline engine has no bank 2), whether the car reports wideband
