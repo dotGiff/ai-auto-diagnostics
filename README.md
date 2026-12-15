@@ -83,10 +83,29 @@ autodiag fix-check status --vehicle demo-car   # did the last repair work yet?
 3. Ignition on, engine off: `autodiag scan --vehicle my-car`. It saves a scan under `scans/`.
 4. `autodiag report my-car` writes the car file.
 
-Guided runbooks: `autodiag go` asks for what it needs and walks a runbook step by step, pausing for the physical
-steps, then hands off to an agent with a prompt filled in. The first one is `autodiag go continue` (pick up
-yesterday's tests on your car, runbook 2 in [docs/runbooks.md](docs/runbooks.md)). The agent it opens comes from
-`[agent]` in `config.toml`.
+## Shopping for a used car
+
+autodiag keeps a purchase scorecard per car you look at, and grades it at the asking price.
+
+```
+autodiag scorecard init blue-wagon --year 2016 --make Example --model "Demo Wagon" --price 9500 --mileage 98000
+autodiag previsit draft blue-wagon             # message for the seller, and what to check on a history report
+autodiag scorecard grade blue-wagon            # grade and repair estimate so far
+```
+
+At the car: `autodiag scan --vehicle blue-wagon`, then `autodiag scorecard fill-obd blue-wagon` and
+`autodiag clear-check --vehicle blue-wagon` (were the codes cleared just before you arrived?).
+`autodiag inspection next blue-wagon` walks the photo checks. `autodiag scorecard sheet blue-wagon` gives offer
+numbers for the talk with the seller, and `autodiag compare blue-wagon red-hatch` ranks two or more cars by price
+plus the repairs found. Never clear codes or scan modules on a car you don't own.
+
+## Guided runbooks
+
+`autodiag go` asks for what it needs and walks a runbook step by step, pausing for the physical steps, then hands
+off to an agent with a prompt filled in. `autodiag go` alone shows the menu: a used car (`go buy`), comparing cars,
+picking up yesterday's tests (`go continue`, which offers the car's saved next step first), a new check engine
+light, after a repair, and more. Each one is written out in [docs/runbooks.md](docs/runbooks.md). The agent it
+opens comes from `[agent]` in `config.toml`.
 
 Every command, its arguments and its `--json` keys: [docs/commands.md](docs/commands.md). The file formats:
 [docs/data-format.md](docs/data-format.md).
