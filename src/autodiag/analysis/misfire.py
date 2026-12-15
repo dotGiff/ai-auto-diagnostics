@@ -7,7 +7,7 @@
   autodiag misfire verdict [after_scan] [--vehicle NAME] [--json]   did the misfire follow the part?
   autodiag misfire say <step> [--vehicle NAME]                      speak one step of the saved swap plan
 
-<dir> is a vehicle dir (a path, or a car's name in the data home). Scans are read with
+--vehicle names a car in the data home's vehicles folder. Scans are read with
 scan_data.load_scan (the .json twin, else converted from the .md). Default scan: the newest.
 
 Data: Mode 06 MID 0xA1 (general) and 0xA2+ (cylinder 1, 2, ...). Per cylinder, TID 0x0B = average misfire count
