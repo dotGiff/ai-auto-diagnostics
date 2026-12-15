@@ -452,9 +452,96 @@ def mode0a_reply(rec):
     return "refused" if any(ecu_messages(raw).values()) else "silent"
 
 
-def unreadable_text(kinds):
-    """'stored and pending codes unreadable' style phrase, or '' when kinds is empty."""
+KIND_MODES = {v: k for k, v in DTC_MODES.items()}
+
+
+def _raw_lines(rec, key, request):
+    lines = ((rec or {}).get(key) or {}).get(request)
+    return [str(x) for x in lines] if isinstance(lines, list) else None
+
+
+def silent_ecus(rec, kind):
+    """ECU names that answered 0100 (the roster, from raw_replies) but sent no code list for this stored or pending
+    read, sorted: their codes are unknown. [] when none, or when the record keeps no raw replies to tell from."""
+    mode = KIND_MODES.get(kind)
+    roster, lines = _raw_lines(rec, "raw_replies", "0100"), _raw_lines(rec, "raw_dtc", mode)
+    if mode not in ("03", "07") or roster is None or lines is None:
+        return []
+    asked = {h for h, ms in ecu_messages(roster).items() if any(p[:2] == [0x41, 0x00] for p in ms)}
+    return sorted(ecu_name(h) for h in asked - set(decode_dtcs(lines)))
+
+
+NO_ANSWER_GAP = "no answer from "  # code_gaps' cause when ECUs on the roster sent no code list
+DECODE_GAP = "the scan couldn't decode the reply"
+
+
+def code_gaps(rec):
+    """{kind: why its code list is unknown} for each unreadable kind (see `unreadable`), in kind order:
+    "the scan stopped before it was read", "no answer from TCM" (codes from the ECUs that answered are real, the
+    named ones' are unknown), "no ECU answered" or "the scan couldn't decode the reply"."""
+    out = {}
+    for kind in ("stored", "pending", "permanent"):
+        if kind not in unreadable(rec):
+            continue
+        lines = _raw_lines(rec, "raw_dtc", KIND_MODES[kind])
+        silent = silent_ecus(rec, kind)
+        if lines is None and "codes" in ((rec or {}).get("not_read") or []):
+            out[kind] = "the scan stopped before it was read"
+        elif lines is not None and not dtc_undecoded(lines) and not decode_dtcs(lines):
+            out[kind] = "no ECU answered"
+        elif lines is not None and silent and not dtc_undecoded(lines):
+            out[kind] = NO_ANSWER_GAP + ", ".join(silent)
+        else:
+            out[kind] = DECODE_GAP
+    return out
+
+
+def not_read_from(gaps):
+    """{kind: [ECU name]} for the kinds in `code_gaps` that some ECUs didn't answer."""
+    return {k: why.removeprefix(NO_ANSWER_GAP).split(", ") for k, why in gaps.items() if why.startswith(NO_ANSWER_GAP)}
+
+
+def _gap_groups(gaps):
+    """[(kinds, why)] from `code_gaps`, kinds with the same cause together, in kind order."""
+    by_why = {}
+    for kind, why in gaps.items():
+        by_why.setdefault(why, []).append(kind)
+    return [(kinds, why) for why, kinds in by_why.items()]
+
+
+def _gap_clause(kinds, why):
+    what = " and ".join(kinds) + " codes"
+    if why.startswith(NO_ANSWER_GAP):
+        return f"{what} not read from {why.removeprefix(NO_ANSWER_GAP)} (no answer)"
+    if why == DECODE_GAP:
+        return f"{what} unreadable ({why})"
+    return f"{what} not read ({why})"
+
+
+def code_gaps_text(gaps, codes=None):
+    """One sentence per cause from `code_gaps`, e.g. "Stored and pending codes not read from TCM (no answer):
+    unknown, not none." With `codes` ({kind: codes}), a kind that still has codes says those are only the ones
+    read. [] when gaps is empty."""
+    out = []
+    for kinds, why in _gap_groups(gaps):
+        clause = _gap_clause(kinds, why)
+        line = f"{clause[0].upper()}{clause[1:]}: unknown, not none."
+        some = [k for k in kinds if (codes or {}).get(k)]
+        if some:
+            line += f" The {' and '.join(some)} codes shown " + (
+                "are from the modules that answered." if why.startswith(NO_ANSWER_GAP) else "are the ones read."
+            )
+        out.append(line)
+    return out
+
+
+def unreadable_text(kinds, rec=None):
+    """'stored and pending codes unreadable' style phrase, or '' when kinds is empty. With the scan record `rec`,
+    each kind's cause from `code_gaps`, e.g. 'stored and pending codes not read from TCM (no answer)'."""
     ks = [k for k in ("stored", "pending", "permanent") if k in kinds]
+    if rec is not None and ks:
+        gaps = code_gaps(rec)
+        return "; ".join(_gap_clause(g, why) for g, why in _gap_groups({k: gaps.get(k, DECODE_GAP) for k in ks}))
     return f"{' and '.join(ks)} codes unreadable (the scan couldn't decode the reply)" if ks else ""
 
 

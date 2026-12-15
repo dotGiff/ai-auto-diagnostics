@@ -43,7 +43,7 @@ from autodiag.readers import (  # noqa: F401  (moved here from this module in sl
     parse_scan,
     read_scan,
 )
-from autodiag.scan_data import NOT_READ_MARK, load_scan, mode0a_reply, mode06_tests, not_read
+from autodiag.scan_data import NOT_READ_MARK, code_gaps, load_scan, mode0a_reply, mode06_tests, not_read, not_read_from
 
 TEMPLATE = Path(__file__).resolve().parent.parent / "templates" / "purchase-report.html"
 STATUSES = ("pending", "pass", "warn", "fail", "na")
@@ -670,8 +670,15 @@ def apply_scan(sc, scan, banks):
     # (compare: "code list incomplete"), never let it read as the exact codes (#39).
     C["stored_codes"]["incomplete"] = bool({"stored", "pending"} & undec)
     C["permanent_codes"]["incomplete"] = "permanent" in undec
+    # Modules on the roster that didn't answer the stored/pending read (ticket 16): the codes from the others are
+    # real, theirs unknown. Named instead of "couldn't decode", which is a different failure.
+    silent = sorted(
+        {e for k, v in not_read_from(code_gaps(scan.get("record") or {})).items() if k != "permanent" for e in v}
+    )
+    no_answer = f"no answer from {', '.join(silent)}" if silent else ""
     if stored:
-        part = f" {PARTIAL}" if C["stored_codes"]["incomplete"] else ""
+        part = f" ({no_answer}: more may be missing)" if no_answer else f" {PARTIAL}"
+        part = part if C["stored_codes"]["incomplete"] else ""
         setc(
             C["stored_codes"],
             "fail",
@@ -687,7 +694,11 @@ def apply_scan(sc, scan, banks):
             C["stored_codes"],
             "pending",
             ", ".join(pending) or None,
-            "The car answered, but its code reply couldn't be decoded: codes unknown"
+            (
+                f"The modules that answered sent no stored code, but {no_answer}: codes unknown"
+                if no_answer
+                else "The car answered, but its code reply couldn't be decoded: codes unknown"
+            )
             + (f" (pending seen: {', '.join(pending)})" if pending else "")
             + ". Read them with another scan tool",
         )

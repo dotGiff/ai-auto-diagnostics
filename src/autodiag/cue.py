@@ -156,9 +156,16 @@ def stats_text(vdir):
     codes = rec.get("codes") or {}
     raw = rec.get("raw_dtc") or {}
     stopped = {sd.DTC_MODES[m] for m in sd.DTC_MODES if m not in raw} if "codes" in nr else set()  # never asked
+    silent = sd.not_read_from(sd.code_gaps(rec))  # modules that didn't answer: the others' codes are real (ticket 16)
     for kind in ("stored", "pending", "permanent"):
         got = codes.get(kind) or []
-        if kind in bad and kind in stopped:
+        if kind in silent and not got:
+            parts.append(f"No {kind} codes from the modules that answered.")
+        elif kind in silent:
+            parts.append(
+                f"{_n(len(got), kind + ' code')}: {', '.join(got[:3])}" + (" and more." if len(got) > 3 else ".")
+            )
+        elif kind in bad and kind in stopped:
             parts.append(f"{kind.capitalize()} codes not read (the scan stopped).")
         elif kind in bad:
             parts.append(f"{kind.capitalize()} codes unreadable.")
@@ -168,6 +175,11 @@ def stats_text(vdir):
             )
         else:
             parts.append(f"No {kind} codes.")
+    by_ecus = {}
+    for kind, ecus in silent.items():
+        by_ecus.setdefault(" and ".join(ecus), []).append(kind)
+    for ecus, kinds in by_ecus.items():
+        parts.append(f"{' and '.join(kinds).capitalize()} codes: no answer from {ecus}.")
     ready = rec.get("readiness") or {}
     if "readiness" in nr or not ready:
         parts.append("Monitors not read.")

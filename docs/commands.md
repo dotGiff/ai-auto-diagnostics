@@ -728,4 +728,4 @@ Arguments:
 - `scan` (positional, optional): scan_*.json file to triage (the .md beside it works too).
 - `--codes` (option, optional): triage these codes instead of a scan, like P0171,P0300.
 
-Result keys: `command`, `format`, `files`, `scan`, `mil`, `codes`, `unread`, `safety`, `safety_stops`, `no_codes`.
+Result keys: `command`, `format`, `files`, `scan`, `mil`, `codes`, `unread`, `not_read_from`, `safety`, `safety_stops`, `no_codes`.

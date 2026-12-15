@@ -24,7 +24,16 @@ import json
 import sys
 from pathlib import Path
 
-from autodiag.scan_data import load_scan, not_read, scan_files, unreadable, unreadable_text
+from autodiag.scan_data import (
+    NO_ANSWER_GAP,
+    code_gaps,
+    load_scan,
+    not_read,
+    not_read_from,
+    scan_files,
+    unreadable,
+    unreadable_text,
+)
 
 MI_PER_KM = 0.621371
 
@@ -75,9 +84,13 @@ def _since(mi, wu):
     return " and ".join(parts)
 
 
-def _unread_what(unread, unread_sec):
-    """'stored and pending codes and the monitor status': what a scan couldn't read, for the not_judged text."""
-    parts = [unreadable_text(unread).split(" codes unreadable")[0] + " codes"] if unread else []
+def _unread_what(unread, unread_sec, rec=None):
+    """'stored and pending codes and the monitor status': what a scan couldn't read, for the not_judged text. With
+    the record, a list some modules didn't answer names them: 'stored codes not read from TCM (no answer)'."""
+    gaps = {k: why for k, why in code_gaps(rec or {}).items() if k in unread and why.startswith(NO_ANSWER_GAP)}
+    rest = [k for k in ("stored", "pending", "permanent") if k in unread and k not in gaps]
+    parts = [unreadable_text(gaps, rec)] if gaps else []
+    parts += [unreadable_text(rest).split(" codes unreadable")[0] + " codes"] if rest else []
     if "readiness" in unread_sec:
         parts.append("monitor status")
     return " and the ".join(parts)
@@ -128,7 +141,7 @@ def verdict(rec, prev=None):
         elif unread or "readiness" in unread_sec:
             # Old counters, but codes or monitors the scan couldn't read: unknown is never "none", so no "clean"
             v, level = "not_judged", None
-            reason = _unread_what(unread, unread_sec)
+            reason = _unread_what(unread, unread_sec, rec)
         else:
             v, level = "clean", None
     elif unread_sec:
@@ -148,7 +161,7 @@ def verdict(rec, prev=None):
     elif unread and inc:  # a permanent code with no stored one would make this "recent"; can't see the codes
         v, level = "unknown", None
         reason = "the car doesn't report miles since the clear, some monitors aren't done, and its " + unreadable_text(
-            unread
+            unread, rec
         )
     else:
         v, level = "unknown", None
@@ -187,8 +200,8 @@ def verdict(rec, prev=None):
         )
     if unread:
         evidence.append(
-            unreadable_text(unread)[0].upper()
-            + unreadable_text(unread)[1:]
+            unreadable_text(unread, rec)[0].upper()
+            + unreadable_text(unread, rec)[1:]
             + ": permanent codes with no stored code can't be checked"
         )
     if dropped:
@@ -271,6 +284,7 @@ def verdict(rec, prev=None):
         },
         "permanent_only": perm_only,
         "codes_unreadable": sorted(unread),
+        "codes_not_read_from": not_read_from(code_gaps(rec)),  # {kind: [ECU]}: lists some modules didn't answer
         "cleared_since_prev": dropped,
         "prev_scan": prev.get("file") if dropped and prev else None,
         "scan": rec.get("file"),

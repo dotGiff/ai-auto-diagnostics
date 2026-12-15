@@ -1,7 +1,7 @@
 id: 16
 title: Partial module answers must not read as "codes not read"
 release: 0.1
-status: todo
+status: done
 depends_on: none
 
 ## Scope
