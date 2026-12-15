@@ -732,10 +732,12 @@ class _Run:
                 still = plans.read(self.vdir)
             except UserError:
                 still = None
+            say("")
             if still is not None and still.saved == plan.saved:
                 plans.remove(self.vdir)
-            say("")
-            say("Every step of the saved plan ran, so it is cleared.")
+                say("Every step of the saved plan ran, so it is cleared.")
+            else:
+                say("Every step of the saved plan ran. A newer plan was saved meanwhile, so that one is kept.")
         else:
             say("")
             say("Not every step of the saved plan ran, so the whole plan is kept for next time.")
@@ -753,7 +755,11 @@ class _Run:
             self.record(step, "refused by the allow-list", _shown(step, values))
             return
         if info["class"] == "READ_ONLY":
-            self.header(step)
+            if step.text.strip():
+                self.header(step)
+            else:
+                say("")
+                say(f"Step {self.count}: {info['command'] or step.command}")
         else:  # a step that writes shows only the command and the allow-list's reason, never its own text
             say("")
             say(f"Step {self.count}: a saved step that asks first.")

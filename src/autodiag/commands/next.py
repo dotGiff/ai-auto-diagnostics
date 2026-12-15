@@ -139,12 +139,14 @@ def _run(ns: argparse.Namespace) -> Result:
     if ns.action == "show":
         try:
             plan = plans.read(vdir)
+            if plan is not None:
+                _shown(data, plan, vdir, vehicle)  # each step filled in for this car and checked again
         except UserError as err:
+            data.update({k: None for k in ("saved", "age_days", "stale")}, steps=[])
             data.update(plan=plans.read_raw(vdir), refused=[{"why": f"{err.cause} {err.fix}"}])
             return Result(data=data, text=f"Refused: {err.cause}\nfix: {err.fix}")
         if plan is None:
             return Result(data=data, text=f"No saved plan for {vehicle}. Save one with `autodiag next set`.")
-        _shown(data, plan, vdir, vehicle)
         return Result(data=data, text="\n".join(_plan_text(plan, data["steps"])))
     if ns.action == "set":
         plan = _set_plan(ns)

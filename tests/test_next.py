@@ -477,3 +477,14 @@ def test_each_skill_starts_with_next_show_and_ends_with_next_set(skill):
     first = text.index("autodiag next show --json")
     assert first < text.index("\n## ", text.index("## Saved next step") + 1)  # in the first section
     assert "autodiag next set" in text and "autodiag next done" in text and "autodiag go continue" in text
+
+
+def test_show_marks_a_plan_refused_when_a_filled_step_fails(demo, capsys, monkeypatch):
+    _set(capsys, "run: cold --vehicle {vehicle}")
+
+    def changes_class(step, vehicle, newest_scan):
+        raise plans.GuardRefusal("plan_not_allowed", "changes class once filled in", "fix it")
+
+    monkeypatch.setattr(plans, "fill", changes_class)
+    code, out = _next(capsys, "show", "--vehicle", "demo-car", "--json")
+    assert code == 0 and out["refused"] and out["steps"] == [] and out["saved"] is None
