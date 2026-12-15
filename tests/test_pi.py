@@ -349,9 +349,20 @@ def test_uninstall_with_only_the_drive_unit(box, capsys):
 def test_uninstall_still_removes_files_when_systemctl_fails(box, capsys, monkeypatch):
     run(capsys, "install", "--no-drive")
     monkeypatch.setenv("FAKE_SYSTEMCTL_FAIL", "disable")
-    rc, _ = run(capsys, "uninstall")
+    rc, out = run(capsys, "uninstall")
     assert rc == 0
     assert not box.units.exists()
+    assert out["details"]["systemctl_failed"] == [
+        "systemctl --user disable autodiag-agent.service: Failed to connect to bus"
+    ]
+    main(["pi", "uninstall"])  # nothing installed now: nothing to fail
+    out = capsys.readouterr().out
+    assert "stop them by hand" not in out
+    run(capsys, "install", "--no-drive")
+    main(["pi", "uninstall"])
+    assert "stop them by hand: systemctl --user stop autodiag-drive.service autodiag-agent.service" in (
+        capsys.readouterr().out
+    )
 
 
 def test_uninstall_works_without_a_data_home(box, capsys, monkeypatch, tmp_path):

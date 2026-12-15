@@ -228,7 +228,8 @@ def install(home: Path, vehicle: str | None) -> Report:
             rep.files.append(str(path))
     removed = []
     if not vehicle and (units / DRIVE_UNIT).exists():
-        _systemctl("disable", "--now", DRIVE_UNIT)
+        if _systemctl("disable", "--now", DRIVE_UNIT).returncode != 0:
+            rep.lines.append(f"Could not stop the watcher; stop it by hand: systemctl --user stop {DRIVE_UNIT}")
         (units / DRIVE_UNIT).unlink()
         removed.append(str(units / DRIVE_UNIT))
     steps = [("daemon-reload",), ("enable", AGENT_UNIT)]
@@ -299,11 +300,21 @@ def uninstall() -> Report:
     present = [u for u in UNITS if (units / u).exists()]
     # The agent session may be the one running this (from the phone): stopping the agent unit kills it. So the
     # watcher goes first, then every file, and the agent is stopped last, without waiting for it.
-    _systemctl("disable", "--now", DRIVE_UNIT)
-    _systemctl("disable", AGENT_UNIT)
-    # Reload while the agent unit file is still there, so systemd keeps its ExecStop (tmux kill-session) for the
-    # stop at the end; after the files go there is no second reload.
-    _systemctl("daemon-reload")
+    failed = []
+
+    def step(*args: str) -> None:
+        r = _systemctl(*args)
+        if r.returncode != 0:
+            failed.append(f"systemctl --user {' '.join(args)}: {_first_line(r.stderr) or f'exit {r.returncode}'}")
+
+    if DRIVE_UNIT in present:
+        step("disable", "--now", DRIVE_UNIT)
+    if AGENT_UNIT in present:
+        step("disable", AGENT_UNIT)
+    if present:
+        # Reload while the agent unit file is still there, so systemd keeps its ExecStop (tmux kill-session) for
+        # the stop at the end; after the files go there is no second reload.
+        step("daemon-reload")
     removed = []
     for u in UNITS:
         for path in (units / WANTS / u, units / u):
@@ -318,13 +329,20 @@ def uninstall() -> Report:
     for start, root in ((units / WANTS, config_root), (units, config_root), (cache_dir(), cache_root)):
         removed += _prune(start, root)
     rule = power_rule_state()
-    rep.data = {"units": present, "removed": removed, "power_rule": rule}
+    rep.data = {"units": present, "removed": removed, "power_rule": rule, "systemctl_failed": failed}
     rep.lines.append("Removed: " + (", ".join(removed) if removed else "nothing (not installed)") + ".")
     rep.lines.append("A drive the watcher started keeps logging until you stop it.")
     rep.lines.append(f"Linger left as it is; undo it with: sudo loginctl disable-linger {getpass.getuser()}")
     if rule is not False:
         rep.lines.append(f"The power rule {POLKIT_RULE} may still be there; remove it: autodiag pi power-remove")
-    _systemctl("stop", "--no-block", AGENT_UNIT)  # last: this may end the session running uninstall
+    if AGENT_UNIT in present:
+        step("stop", "--no-block", AGENT_UNIT)  # last: this may end the session running uninstall
+    if failed:
+        rep.lines += [f"Failed: {f}" for f in failed]
+        rep.lines.append(
+            f"The files are gone, but the services may still run until a reboot; stop them by hand: "
+            f"systemctl --user stop {DRIVE_UNIT} {AGENT_UNIT}"
+        )
     return rep
 
 
