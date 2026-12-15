@@ -2,7 +2,7 @@
 id: 26
 title: fill-obd crashes with KeyError 'catalyst_b2' on a scorecard without that check
 release: 0.1
-status: todo (2026-12-12)
+status: done (2026-12-14, merged locally after qa)
 depends_on: none
 ---
 ## Scope
