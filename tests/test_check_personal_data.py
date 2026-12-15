@@ -778,3 +778,70 @@ def test_blocked_term_in_a_commit_message_fails(tree):
 def test_missing_explicit_block_list_is_an_error(tree, capsys):
     assert cpd.main(["--root", str(tree), "--blocklist", str(tree / "nope.toml")]) == 2
     assert "--blocklist" in capsys.readouterr().out
+
+
+def test_blocked_term_in_a_historical_path_is_masked(tree, capsys):
+    init_repo(tree)
+    write(tree, f"fixtures/{BLOCKED.lower()}/notes.md", f"{BLOCKED}\n")
+    git(tree, "add", "-A")
+    git(tree, "commit", "-qm", "add")
+    git(tree, "rm", "-rq", "fixtures")
+    git(tree, "commit", "-qm", "rm")
+    write(tree, cpd.BLOCKLIST_PATH, f'terms = ["{BLOCKED}"]\n')
+    assert cpd.main(["--root", str(tree), "--history"]) == 1
+    out = capsys.readouterr().out
+    assert "fixtures/term 1/notes.md@" in out
+    assert BLOCKED.lower() not in out.lower()
+
+
+def test_other_findings_in_a_blocked_path_are_masked(tree, capsys):
+    write(tree, cpd.BLOCKLIST_PATH, f'terms = ["{BLOCKED}"]\n')
+    write(tree, f"{BLOCKED}-scan.md", f"VIN: {FAKE_VIN}\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+    out = capsys.readouterr().out
+    assert "term 1-scan.md:1: full VIN" in out
+    assert BLOCKED.lower() not in out.lower()
+
+
+@pytest.mark.parametrize(
+    "toml",
+    [
+        'terms = ["unclosed\n',  # not TOML
+        f'terms = "{BLOCKED}"\n',  # a string, not a list
+        "terms = [42]\n",  # a number in terms
+        f'terms = ["{BLOCKED}"]\nallow = "x"\n',  # allow not a list
+        f'terms = ["{BLOCKED}"]\nallow = [1]\n',  # a number in allow
+    ],
+    ids=["malformed", "string-terms", "number-in-terms", "string-allow", "number-in-allow"],
+)
+def test_bad_block_list_is_a_usage_error(tree, capsys, toml):
+    write(tree, cpd.BLOCKLIST_PATH, toml)
+    write(tree, "notes.md", "fine\n")
+    assert cpd.main(["--root", str(tree)]) == 2
+    out = capsys.readouterr().out
+    assert cpd.BLOCKLIST_PATH in out and "Fix:" in out
+    assert "Traceback" not in out
+
+
+@pytest.mark.parametrize(
+    "allow",
+    [BLOCKED, BLOCKED.lower(), f" {BLOCKED}. ", BLOCKED[:5], f"{BLOCKED} {BLOCKED}"],
+    ids=["same", "other-case", "only-punctuation-beyond", "part-of-term", "term-twice"],
+)
+def test_allow_that_covers_a_whole_term_is_refused(tree, capsys, allow):
+    write(tree, cpd.BLOCKLIST_PATH, f'terms = ["{BLOCKED}"]\nallow = ["{allow}"]\n')
+    write(tree, "notes.md", f"{BLOCKED}\n")
+    assert cpd.main(["--root", str(tree)]) == 2
+    out = capsys.readouterr().out
+    assert "allow entry 1" in out and "Fix:" in out
+    assert BLOCKED.lower() not in out.lower()
+
+
+def test_findings_name_the_block_list_actually_read(tree, tmp_path_factory, capsys):
+    outside = tmp_path_factory.mktemp("private") / "my-list.toml"
+    outside.write_text(f'terms = ["{BLOCKED}"]\n', encoding="utf-8")
+    write(tree, "notes.md", f"{BLOCKED}\n")
+    assert cpd.main(["--root", str(tree), "--blocklist", str(outside)]) == 1
+    out = capsys.readouterr().out
+    assert f"term 1 of {outside}" in out
+    assert cpd.BLOCKLIST_PATH not in out.split("Fix:")[0]

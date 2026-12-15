@@ -181,22 +181,47 @@ class Allowlist:
         return any(fnmatch.fnmatch(low, pat.lower()) for pat in self.emails)
 
 
+class BlocklistError(ValueError):
+    """The block list can't be used as written. The message names the file and the fix, never a term."""
+
+
+def _string_list(data: dict, key: str, shown: str) -> list[str]:
+    value = data.get(key, [])
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        msg = f'`{key}` must be a list of strings. Fix: write it as {key} = ["...", "..."].'
+        raise BlocklistError(f"{shown}: {msg}")
+    return value
+
+
 @dataclass(frozen=True)
 class Blocklist:
     """Local terms that must not appear anywhere (case ignored), and longer phrases that may hold one, such as a
-    cited source's URL. Empty when the file is missing."""
+    cited source's URL. Empty when the file is missing. `source` is the file as findings name it."""
 
     terms: tuple[str, ...] = ()
     allow: tuple[str, ...] = ()
+    source: str = BLOCKLIST_PATH
 
     @classmethod
-    def load(cls, path: Path | None) -> Blocklist:
+    def load(cls, path: Path | None, shown: str = BLOCKLIST_PATH) -> Blocklist:
         if path is None or not path.is_file():
-            return cls()
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-        terms = tuple(t.lower() for t in data.get("terms", []) if t.strip())
-        allow = tuple(sorted((a.lower() for a in data.get("allow", []) if a.strip()), key=len, reverse=True))
-        return cls(terms, allow)
+            return cls(source=shown)
+        try:
+            data = tomllib.loads(path.read_text(encoding="utf-8"))
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+            raise BlocklistError(f"{shown}: not valid TOML ({e}). Fix: see the example in CONTRIBUTING.md.") from None
+        terms = tuple(t.lower() for t in _string_list(data, "terms", shown) if t.strip())
+        allow = [a.lower() for a in _string_list(data, "allow", shown) if a.strip()]
+        for i, phrase in enumerate(allow, start=1):
+            rest = phrase
+            for term in terms:
+                rest = rest.replace(term, "")
+            if any(phrase in term for term in terms) or not any(c.isalnum() for c in rest):
+                raise BlocklistError(
+                    f"{shown}: allow entry {i} covers a whole term, so it would switch that term off. "
+                    "Fix: allow only a longer phrase that holds the term, such as a cited URL, or drop the entry."
+                )
+        return cls(terms, tuple(sorted(allow, key=len, reverse=True)), shown)
 
     def hits(self, line: str) -> list[int]:
         """1-based numbers of the terms found in `line`, after removing the allowed phrases."""
@@ -206,6 +231,12 @@ class Blocklist:
         for phrase in self.allow:
             low = low.replace(phrase, " ")
         return [i for i, term in enumerate(self.terms, start=1) if term in low]
+
+    def mask(self, text: str) -> str:
+        """`text` with every term, allowed or not, replaced by "term N", for anything printed."""
+        for i, term in enumerate(self.terms, start=1):
+            text = re.sub(re.escape(term), f"term {i}", text, flags=re.IGNORECASE)
+        return text
 
 
 def _looks_like_vin(token: str) -> bool:
@@ -315,7 +346,7 @@ def scan_text(
     )
     for lineno, line in enumerate(text.splitlines(), start=1):
         for n in block.hits(line) if block else ():
-            findings.append(Finding(where, lineno, "blocked term", f"term {n} of {BLOCKLIST_PATH}"))
+            findings.append(Finding(where, lineno, "blocked term", f"term {n} of {block.source}"))
         for m in VIN_RE.finditer(line):
             token = m.group(1)
             if _looks_like_vin(token) and not (token.islower() and _is_hex(token)) and not allow.vin_ok(token):
@@ -557,17 +588,24 @@ def main(argv: list[str] | None = None) -> int:
     if args.blocklist is not None and not args.blocklist.is_file():
         print(f"personal-data check: no block list at {args.blocklist}. Fix the --blocklist path or drop the flag.")
         return 2
-    block = Blocklist.load(args.blocklist or root / BLOCKLIST_PATH)
+    try:
+        if args.blocklist is not None:
+            block = Blocklist.load(args.blocklist, str(args.blocklist))
+        else:
+            block = Blocklist.load(root / BLOCKLIST_PATH)
+    except BlocklistError as e:
+        print(f"personal-data check: {e}")
+        return 2
     count, findings = run(root, args.history, allow, block)
     scope = "history blobs" if args.history else "files"
     for f in findings:
-        print(f)
+        print(block.mask(str(f)))  # a path or commit can hold a term too
     if findings:
         print(f"personal-data check: FAIL, {len(findings)} finding(s) in {count} {scope}.")
         print(
             "Fix: remove the value, mask a VIN to its last 6 characters, or add a fake VIN "
             f"or a non-personal email pattern to {ALLOWLIST_PATH}. For a blocked term, reword it, or add the "
-            f"longer phrase that holds it (a cited source) to `allow` in {BLOCKLIST_PATH}."
+            f"longer phrase that holds it (a cited source) to `allow` in {block.source}."
         )
         return 1
     print(f"personal-data check: OK, {count} {scope} scanned.")

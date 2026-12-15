@@ -48,7 +48,9 @@ Car data is personal. The repo holds logic and config only; a user's cars live i
   at the repo root (gitignored, never committed). When it exists, the check fails on any of its `terms` (case
   ignored) in the tree and with `--history`, and prints only the term's number. `allow` lists longer phrases
   that may hold a term, such as a cited source's URL. Without the file that part is skipped, as in CI.
-  `--blocklist PATH` reads a list kept elsewhere.
+  `--blocklist PATH` reads a list kept elsewhere. Printed paths and commits show a term as "term N". A list that
+  isn't valid TOML, a key that isn't a list of strings, or an `allow` entry that covers a whole term stops the
+  check with exit 2 (findings exit 1).
 
   ```toml
   terms = ["your model", "your-year-make-model"]
