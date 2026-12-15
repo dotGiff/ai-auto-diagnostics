@@ -82,7 +82,8 @@ def check_flags(ns: argparse.Namespace) -> None:
     for dest, (flag, subs) in FLAGS.items():
         if _given(ns, dest) and where not in subs:
             takes = ", ".join(("`drive stop`" if s == "stop" else f"`drive notes {s}`") for s in subs)
-            raise UsageError("bad_flag", f"{flag} is for {takes}, not `drive {ns.action}`.", f"Run it without {flag}.")
+            here = f"drive notes {where}" if ns.action == "notes" and ns.args else f"drive {ns.action}"
+            raise UsageError("bad_flag", f"{flag} is for {takes}, not `{here}`.", f"Run it without {flag}.")
 
 
 def run(ns: argparse.Namespace) -> Result:
@@ -168,17 +169,25 @@ def after_stop(vdir: Path, details: dict, ns: argparse.Namespace, written: list[
         path, _ = notes.run(
             vdir, memo, details.get("recording_started"), details["log"], model, "auto", ns.apply, written
         )
-    except UserError as err:
-        print(f"  Voice notes not made: {err.cause}\n  fix: {err.fix}")
-        return {"status": "failed", "error": err.error, "cause": err.cause, "fix": err.fix}
     except Exception as ex:  # noqa: BLE001  (the drive is stopped: report it, never lose the stop's result)
-        cause = f"{type(ex).__name__}: {ex}"
-        fix = (
-            f"Retry with `autodiag drive notes run {memo} --vehicle {vdir.name} --log {details['log']}"
-            + (f" --start {details['recording_started']}" if details.get("recording_started") else "")
-            + "`; if it fails again, file an issue."
-        )
+        kept = written[before] if len(written) > before else None  # transcribed, then analyze failed
+        if isinstance(ex, UserError):
+            error, cause, fix = ex.error, ex.cause, ex.fix
+        else:
+            error, cause = "internal", f"{type(ex).__name__}: {ex}"
+            fix = "If it fails again, file an issue."
+        if kept:
+            retry = f"`autodiag drive notes analyze --notes {kept} --log {details['log']} --vehicle {vdir.name}`"
+            fix += f" The remarks were kept in {kept}: retry with {retry}."
+        elif error == "internal":
+            start = details.get("recording_started")
+            fix = (
+                f"Retry with `autodiag drive notes run {memo} --vehicle {vdir.name} --log {details['log']}"
+                + (f" --start {start}" if start else "")
+                + "`; if it fails again, file an issue."
+            )
         print(f"  Voice notes not made: {cause}\n  fix: {fix}")
-        return {"status": "failed", "error": "internal", "cause": cause, "fix": fix}
+        res = {"status": "failed", "error": error, "cause": cause, "fix": fix}
+        return {**res, "notes": kept} if kept else res
     applied = any(Path(f).name == "scorecard.json" for f in written[before:])
     return {"status": "done", "notes": str(path), "applied": applied, "files": written[before:]}

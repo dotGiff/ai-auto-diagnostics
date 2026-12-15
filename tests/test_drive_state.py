@@ -102,3 +102,29 @@ def test_save_is_atomic(car):
         control.save(car, {"started": "2099-01-01 11:00:00"})
     assert control.load(car) == {"started": "2099-01-01 10:00:00"}
     assert control.load(car.parent / "no-such") is None
+
+
+def test_the_watcher_logs_an_unreadable_drive_state_once(car):
+    control.state_path(car).write_text("{")
+    lines = []
+    dc = auto.DriveControl(car, log=lines.append)
+    assert dc.is_running() and dc.is_running()
+    assert len(lines) == 1 and "delete" in lines[0]
+    control.state_path(car).write_text("{}")
+    assert not dc.is_running()
+    control.state_path(car).write_text("{")
+    dc.is_running()
+    assert len(lines) == 2  # said again after it read once
+
+
+def test_stop_lists_the_watch_err_file(car, monkeypatch):
+    log = car / "logs" / "2099-01-01_test_drive_1000.csv"
+    log.write_text("t_s,wall\n")
+    err = car / "logs" / "2099-01-01_test_drive_1000_watch.err"
+    err.write_text("(not spoken: made-up)\n")
+    watch = car / "logs" / "2099-01-01_test_drive_1000_watch.txt"
+    watch.write_text("")
+    control.save(car, {"started": "2099-01-01 10:00:00", "log": str(log), "watch": str(watch), "watch_err": str(err)})
+    monkeypatch.setattr(control, "say_cue", lambda *a, **k: None)
+    d = control.stop(car)
+    assert str(err) in control.files_of(d)

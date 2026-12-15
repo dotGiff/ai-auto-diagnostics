@@ -1203,8 +1203,9 @@ UNREADABLE = object()  # logs/.drive.json is there but won't read
 class DriveControl:
     """The normal `autodiag drive start` / `drive stop` for one vehicle folder, plus reading its state and CSV."""
 
-    def __init__(self, vdir, drive_args=(), port=None):
+    def __init__(self, vdir, drive_args=(), port=None, log=None):
         self.vdir, self.args, self.port = Path(vdir), list(drive_args), port
+        self.log, self.said_unreadable = log, False
 
     def _drive(self, *args):
         argv = [*control.AUTODIAG, "drive", *args, "--vehicle", self.vdir.name]
@@ -1235,9 +1236,14 @@ class DriveControl:
 
     def _state(self):
         try:
-            return control.load(self.vdir)
-        except DataError:
+            st = control.load(self.vdir)
+        except DataError as ex:
+            if self.log and not self.said_unreadable:  # once until it reads again: the watcher would go quiet
+                self.log(f"{ex.cause} Leaving the port and the drive alone until it reads. {ex.fix}")
+            self.said_unreadable = True
             return UNREADABLE
+        self.said_unreadable = False
+        return st
 
     def is_running(self):
         """A drive state file that won't read counts as a drive someone else is running: the watcher leaves the
@@ -1401,7 +1407,7 @@ def cmd_run(vdir, h, port=None, out=print):
     w = Watcher(
         s,
         open_adapter=lambda: open_port(setting, lock_path),
-        drive=DriveControl(vdir, s["drive_args"], port),
+        drive=DriveControl(vdir, s["drive_args"], port, log),
         log=log,
         port_busy=lambda: port_busy(setting=setting),
         saved=saved_state(vdir, boot),

@@ -332,3 +332,21 @@ def test_unexpected_failure_hint_keeps_the_log_and_start(car, capsys, monkeypatc
     code, out = run(capsys, "stop", "--vehicle", "demo-car")
     fix = out["details"]["notes"]["fix"]
     assert "--log " + str(car / "logs" / "2099-01-01_test_drive_1000.csv") in fix and "--start 10:00:00" in fix
+
+
+def test_stop_that_transcribed_then_failed_points_at_the_kept_remarks(car, speech, capsys, monkeypatch):
+    def refuse(*a, **k):
+        raise dn.DataError("no_drive_log", "made-up refusal.", "Pass --log.")
+
+    monkeypatch.setattr(dn, "analyze", refuse)
+    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car))
+    code, out = run(capsys, "stop", "--vehicle", "demo-car")
+    n = out["details"]["notes"]
+    assert code == 0 and (n["status"], n["error"]) == ("failed", "no_drive_log")
+    assert n["notes"].endswith("memo_notes.csv") and n["notes"] in out["files"]
+    assert f"drive notes analyze --notes {n['notes']}" in n["fix"]
+
+
+def test_wrong_sub_flag_names_the_sub(car, capsys):
+    code, out = run(capsys, "notes", "analyze", "--notes", "n.csv", "--model", "base.en", "--vehicle", "demo-car")
+    assert (code, out["error"]) == (2, "bad_flag") and "not `drive notes analyze`" in out["cause"]

@@ -614,7 +614,7 @@ def stop(vdir):
         alerts = alerts_in(st["watch"])
         print(f"  Alerts during the drive: {len(alerts)}" + "".join(f"\n    {ln}" for ln in alerts[-10:]))
         d["alerts"] = alerts
-        d["watch"], d["summary"] = st["watch"], st.get("summary")
+        d["watch"], d["summary"], d["watch_err"] = st["watch"], st.get("summary"), st.get("watch_err")
     caps = capture.finish_open(st["log"])  # a logger that was killed leaves one "collecting": cut it short
     if caps:
         print(f"  Captures: {len(caps)}" + "".join(f"\n    {capture.describe(r)}: {p}" for p, r in caps))
