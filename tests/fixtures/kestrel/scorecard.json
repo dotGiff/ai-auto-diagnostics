@@ -9,6 +9,7 @@
     "transmission": "6-speed automatic (6F35)",
     "drivetrain": "FWD",
     "vin": "3FA**************",
+    "vin_source": "listing",
     "mileage": 162205,
     "location": null,
     "banks": 2

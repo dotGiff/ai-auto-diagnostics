@@ -71,7 +71,7 @@ def run(
 def scorecard_data(d: Path) -> dict[str, Any]:
     """The saved scorecard's grade and checks, as the commands' JSON data."""
     sc = json.loads((d / SCORECARD).read_text(encoding="utf-8"))
-    keep = ("id", "label", "status", "value", "detail", "scan_note", "incomplete")
+    keep = ("id", "label", "status", "value", "detail", "scan_note", "incomplete", "year_warning")
     checks = [{k: c.get(k) for k in keep if k in c} for c in sc.get("checks") or []]
     return {"grade": jsonable(sc.get("grade") or {}), "checks": checks}
 

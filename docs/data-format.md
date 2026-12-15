@@ -190,7 +190,17 @@ mileage), the `listing` (price, title status, the seller's claims), `checks` (on
 `previsit`, the photo walkthrough from `inspection`, `repairs` and the saved `grade`.
 
 A standard check missing from `checks` (a hand-trimmed file) is added, as `init` makes it, the first time `fill-obd`
-writes a result for it; it goes at the end of the list.
+or `previsit answer` writes a result for it; it goes at the end of the list.
+
+`vehicle.vin_source` says where `vehicle.vin` came from: `listing` (`init --vin`), `seller`, `title` or `scan` (copied
+by `fill-obd` when the scorecard had no VIN). Set it to `seller` or `title` when you enter a VIN from them by hand.
+`vin_match` passes only when the scan's VIN equals a `listing`, `seller` or `title` VIN; against a scan copy it stays
+pending (compare the title and dash plate). A file without the field counts as a scan copy when its VIN equals the
+scan's, and as the listing's otherwise. When the scan's VIN gives a model year (position 10) other than
+`vehicle.year`, `fill-obd` warns and stores the line as `vin_match.year_warning`.
+
+`permanent_codes` is `na` ("not supported on this car: no Mode 0A") when the scan records that no ECU answered Mode
+0A; it is never a pass on such a car.
 
 `fill-obd` adds these fields to a check it read (older files without them still render):
 - `range`: the good range in one short line ("Good: within ±10%. Worth a look: 10 to 15%. Bad: over 15%."), written
