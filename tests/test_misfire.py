@@ -194,7 +194,7 @@ class Swap(unittest.TestCase):
         self.assertEqual(plan["layout"]["source"], "profile.md")
         self.assertIn("Swap coil 2 and 1.", [s["cue"] for s in plan["steps"]])
         self.assertIn("Drive", out)
-        self.assertIn("obd_tool scan", plan["steps"][-1]["text"])
+        self.assertIn("`autodiag scan --vehicle <vehicle>`", plan["steps"][-1]["text"])  # ticket 17
 
     def test_destination_equal_to_cylinder_is_refused(self):
         d = self.copy("one_cylinder")
@@ -291,12 +291,15 @@ class Swap(unittest.TestCase):
         last = p["steps"][-1]["text"]
         self.assertNotIn("$V", last)
         self.assertNotIn("$D", last)
-        self.assertIn(f"./diag {d.resolve().as_posix()} misfire verdict", last)
+        self.assertIn("`autodiag misfire verdict --vehicle <vehicle>`", last)  # a folder outside the home: no name
         from autodiag import home  # the vehicle's name under the data home's cars folder (was examples/<car>)
 
         car = home.vehicles_dir(home.home_dir()) / "2012-ford-kestrel"
         car.mkdir(parents=True)
         self.assertEqual(misfire.vehicle_arg(car), "2012-ford-kestrel")
+        listing = home.listings_dir(home.home_dir()) / "fixture-listing"  # a car you are looking at: its name too
+        listing.mkdir(parents=True)
+        self.assertEqual(misfire.vehicle_arg(listing), "fixture-listing")
 
     def test_coil_type_unknown_does_not_claim_cop(self):
         d = self.copy("one_cylinder")

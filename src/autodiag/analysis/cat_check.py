@@ -1,8 +1,7 @@
 """Catalytic converter verdict per bank, and the gate before any converter. Read-only: never talks to the
 adapter, never speaks.
 
-    ./diag run cat_check <dir> [cruise.csv] [--test-b LOG] [--json]
-    ./diag <vehicle> cat_check [cruise.csv] [--test-b LOG] [--json]
+    autodiag catalyst [cruise.csv] [--test-b LOG] [--vehicle NAME] [--json]
 
 <dir> is a vehicle dir (a path, or a car's name in the data home). It reads only
 saved files, so it's safe while a logger runs. Five parts:
@@ -15,7 +14,7 @@ saved files, so it's safe while a logger runs. Five parts:
    Trend: `trend --json` (run as a separate process: its JSON is the contract, not its internals), the
    mode06:0x21..0x24 measures: every reading with its date, headroom to the limit, % of the limit used,
    and trend's verdict (worse / steady / better ...).
-3. O2 switching at steady cruise, per bank, from an obd_log CSV (default: the newest log in logs/ with
+3. O2 switching at steady cruise, per bank, from a log CSV (`autodiag log`) (default: the newest log in logs/ with
    downstream O2 and at least MIN_CRUISE_S of steady cruise). Slow PIDs are forward-filled first
    (scorecard.load_log), then rows are windowed:
      steady cruise = 45-75 mph (scorecard.is_cruise), coolant >= 70 C when logged, closed loop when
@@ -29,7 +28,7 @@ saved files, so it's safe while a logger runs. Five parts:
      ratio < RATIO_WEAK (0.40)   "ok"          storing oxygen
      0.40 .. RATIO_FAIL (0.75)   "weak"
      >= 0.75                     "not_storing" downstream switches about as often as upstream
-   No upstream column (a narrowband car logged before obd_log read PIDs 14/18): verdict "no_upstream",
+   No upstream column (a narrowband car logged before the logger read PIDs 14/18): verdict "no_upstream",
    only the banks are compared. Banks compared: one bank's downstream switching >= 2x the other's (and
    >= 5 per minute) is named. Downstream stuck under 0.1 V for most of the cruise = "stuck_low" (sensor or
    an exhaust leak ahead of it), not a converter verdict.
@@ -54,13 +53,13 @@ saved files, so it's safe while a logger runs. Five parts:
    rule by location: built into the manifold -> OEM usually dealer-only, aftermarket direct-fit often
    exists). Part lookups go through /parts.
 
-Catalyst temps (obd_log cat_b1_C / cat_b2_C, PIDs 3C/3D) are never a verdict input. Cars without catalyst
+Catalyst temps (log columns cat_b1_C / cat_b2_C, PIDs 3C/3D) are never a verdict input. Cars without catalyst
 temperature sensors report a PCM model, and on some it is one value for both banks (#83). Only a profile line carrying
 the typed marker [cat_temp:shared checked YYYY-MM-DD] (CAT_TEMP_TAG) says "one shared value" (shown as a note,
 cat_temp.shared = true); free text about catalyst temps is never parsed. With no marker, columns identical in
 every row of the log are flagged as unexplained, not evidence (shared = null). A marker that the analysed log
 clearly contradicts (median bank difference over CAT_TEMP_DIFF_C, 10 C) is reported as a conflict (shared =
-null, source "conflict") with a re-check via cat_temp_capture.
+null, source "conflict") with a re-check via `autodiag cat-temp`.
 
 Bank verdict: "failing" (Mode 06 FAIL now, or the O2 ratio says not storing), "weak" (Mode 06 at >= 80% of
 its limit, an O2 ratio in the weak band, or a catalyst code with no other evidence), "ok" (Mode 06 PASS
@@ -251,7 +250,7 @@ def cat_temp_part(text, log):
                 "checked": date,
                 "note": f"{Path(log).name} contradicts the profile marker {tag}: bank 1 and bank 2 catalyst "
                 f"temps differ by a median {med:.0f} °C (over {CAT_TEMP_DIFF_C:.0f}). Re-check on the "
-                "car with ./diag <vehicle> cat_temp_capture; not evidence either way until then.",
+                "car with `autodiag cat-temp --vehicle <vehicle>`; not evidence either way until then.",
             }
         return {
             "shared": True,
@@ -696,8 +695,8 @@ def analyse(d, log=None, test_b=None):
             }[g["fix_first"]]
         )
         after = (
-            "Re-run test B (lean_check normal) and misfire check, drive 2–4 warm drives with 5+ min at "
-            "40–60 mph, rescan, re-run cat_check."
+            "Re-run test B (`autodiag lean trims`) and `autodiag misfire check`, drive 2–4 warm drives with 5+ min at "
+            "40–60 mph, rescan, re-run `autodiag catalyst`."
         )
     elif failing and not conv["recommend"]:
         nxt = (

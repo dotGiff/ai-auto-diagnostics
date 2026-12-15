@@ -156,7 +156,7 @@ class Loader(unittest.TestCase):
             j.write_text(j.read_text(encoding="utf-8").replace('"markdown"', '"obd_tool"'), encoding="utf-8")
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 sd.convert([t], force=True)  # never rewrites a live JSON
-            self.assertIn("written by obd_tool", out.getvalue())
+            self.assertIn("written by a live scan", out.getvalue())
 
 
 def test_save_new_never_replaces_a_file(tmp_path):

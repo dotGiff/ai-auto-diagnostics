@@ -1,7 +1,7 @@
 """Which modules answer, on the default bus (Ford: HS-CAN, OBD pins 6 and 14) and on any extra bus the make
 profile names (Ford: MS-CAN, pins 3 and 11, #81), read-only. Make-neutral: the candidate table, the presence
 identifier, the decode and the bus-switch commands come from the vehicle's make profile; this file has no make's
-IDs and no adapter protocol command. Run it as `autodiag discover` (car parked, key ON).
+IDs and no adapter protocol command. Run it as `autodiag module discover` (car parked, key ON).
 
 Buses: the default bus first, then each extra bus once (ModuleLink sends the profile's `enter` commands, e.g.
 STP 53, and on every exit the `leave` + confirm, e.g. STP 33 then STPR = 33). If the adapter answers "?" to the

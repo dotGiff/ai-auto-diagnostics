@@ -244,7 +244,7 @@ class CodeWatch:
     # ------------------------------------------------------------------ reading
     def due(self, t):
         """A PID 01 reading at t would be used: the first one, a baseline retry, a 5 s re-read while something is
-        unresolved, or the 30 s poll. (obd_log reads PID 01 on its own request only then, on cars where it
+        unresolved, or the 30 s poll. (the logger reads PID 01 on its own request only then, on cars where it
         doesn't fit an existing one.)"""
         return (
             self.state is None
@@ -860,7 +860,7 @@ def read_codes_off(log):
 
 
 PAUSED_TAG = "_paused"
-# The logger beats before each retry step; the longest step is one adapter command's full wait (5 s, obd_tool
+# The logger beats before each retry step; the longest step is one adapter command's full wait (5 s, the scan
 # ELM.cmd) or the 1 s retry pause. A heartbeat older than this (3 missed beats): the logger isn't retrying any
 # more (killed, crashed).
 PAUSED_FRESH_S = 15.0

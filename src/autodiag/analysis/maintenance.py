@@ -1,10 +1,10 @@
 """Maintenance due list: what's due, overdue or unknown for this car's engine at the owner's odometer.
 `due` and `show` are read-only; `log` appends one row to repair-log.csv. No adapter, stdlib only, offline.
 
-    ./diag <vehicle> maintenance due --odometer 100000 [--date YYYY-MM-DD] [--severe] [--explain] [--json]
-    ./diag <vehicle> maintenance show                       # the schedule with its sources
-    ./diag <vehicle> maintenance log <item> --odometer N [--date D] [--note TEXT]   # log done work exactly
-    ./diag run maintenance due <dir> --odometer N [--log repair-log.csv] [--schedule maintenance.json]
+    autodiag maintenance due --odometer 100000 [--date YYYY-MM-DD] [--severe] [--explain] --vehicle NAME [--json]
+    autodiag maintenance show --vehicle NAME                # the schedule with its sources
+    autodiag maintenance log <item> --odometer N [--date D] [--note TEXT] --vehicle NAME   # log done work
+    autodiag maintenance due --odometer N [--log repair-log.csv] [--schedule maintenance.json] --vehicle NAME
 
 The schedule is <dir>/maintenance.json (one per vehicle, built from the owner's manual with a source URL
 for every interval; format in the file's _about and in tests/fixtures/kestrel/maintenance.json).
@@ -51,13 +51,13 @@ DUE_SOON = {"miles": 1000, "days": 30}
 AT_WINDOW = 3000  # a one-time service done within this many miles before its milestone counts (Ford: 3,000 mi)
 ORDER = {"overdue": 0, "due": 1, "unknown": 2, "ok": 3, "no interval": 4}
 LOG_HINT = (
-    "Log done work with `./diag <vehicle> maintenance log <item> --odometer N [--date D]` "
-    "so it's read exactly (items: `maintenance show`)."
+    "Log done work with `autodiag maintenance log <item> --odometer N --vehicle <vehicle>` "
+    "so it's read exactly (items: `autodiag maintenance show`)."
 )
 LOG_COLUMNS = ["date", "odometer", "work_done", "codes_before", "codes_after", "parts_cost", "notes"]
 ASK = (
     "Ask the owner for the odometer reading (it isn't available over OBD), then run:\n"
-    "  ./diag <vehicle> maintenance due --odometer <miles>"
+    "  autodiag maintenance due --odometer <miles> --vehicle <vehicle>"
 )
 
 

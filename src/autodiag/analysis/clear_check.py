@@ -1,7 +1,6 @@
 """Were the codes cleared recently? A plain-words verdict from a key-on scan. Read-only, no adapter.
 
-    ./diag <vehicle> clear_check [--for buyer|owner] [--speak] [--json]     # newest scan of that car
-    ./diag run clear_check <dir | scan.md | scan.json> [--for ...] [--speak] [--json]
+    autodiag clear-check [scan.md | scan.json] [--for buyer|owner] [--speak] [--vehicle NAME] [--json]
 
 Verdicts:
   clean    codes last cleared long ago: the monitors have had time to catch hidden faults
@@ -15,8 +14,8 @@ code (they survive a clear), and a counter that went down since an earlier scan 
 
 --for buyer (default) words it for a used-car check (/test-drive); --for owner for your own car
 (/check-engine): "monitors not ready yet, the light may come back". --speak says the short version out
-loud (only when voice is on: `./diag voice`). The scorecard's codes_not_cleared check uses verdict() too,
-so the thresholds below are the only ones. Stdlib only.
+loud (only when voice is on: `[voice] enabled` in config.toml). The scorecard's codes_not_cleared check uses
+verdict() too, so the thresholds below are the only ones. Stdlib only.
 """
 
 import argparse
@@ -326,7 +325,7 @@ def pick(path):
     d = p.parent if p.name == "scans" else p
     files = scan_files(d)
     if not files:
-        sys.exit(f"no scans in {d / 'scans'}: run `./diag <vehicle> obd_tool scan` (key on) first")
+        sys.exit(f"no scans in {d / 'scans'}: run `autodiag scan --vehicle <vehicle>` (key on) first")
     return load_scan(files[-1]), _readable_before(files[:-1])
 
 

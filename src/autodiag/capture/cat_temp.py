@@ -52,7 +52,7 @@ def read_text(path):
 
 def load_capture(path):
     """Capture file -> [(request, reply lines)]. Only `<request>: [...]` lines count: anything else (an
-    "Adapter answered on <port>" line from `obd_tool raw`) is ignored."""
+    "Adapter answered on <port>" line from `autodiag raw`) is ignored."""
     out = []
     for line in read_text(path).splitlines():
         m = LINE.match(line)

@@ -1,13 +1,12 @@
 """Charging system test: battery, alternator, overcharging and wiring verdicts. Guided by spoken cues.
 
-  ./diag <vehicle> charging log [secs] [--wait S]     fast volts logger (background; owns the port)
-  ./diag <vehicle> charging guide [--log GLOB]        spoken steps + step marks (reads the log only)
-  ./diag run charging check <dir> [log.csv] [--marks FILE] [--json]
-  ./diag <vehicle> charging check [log.csv] [--marks FILE] [--json]
+  autodiag charging log [secs] [--wait S] --vehicle NAME     fast volts logger (background; owns the port)
+  autodiag charging guide [--log GLOB] --vehicle NAME        spoken steps + step marks (reads the log only)
+  autodiag charging check [log.csv] [--marks FILE] --vehicle NAME [--json]
 
 log    Battery volts at the OBD port (ATRV, adapter only: works with the key OFF) every loop, plus RPM (0x0C)
        and control module volts (0x42) whenever the engine computer answers. About 5-10 rows a second, fast
-       enough to catch the cranking dip (obd_log reads volts only every ~2 s). Read-only: ATRV and Mode 01.
+       enough to catch the cranking dip (`autodiag log` reads volts only every ~2 s). Read-only: ATRV and Mode 01.
        Writes logs/YYYY-MM-DD_charging.csv (adds _HHMM if it exists): t_s, wall, batt_V, module_V, rpm.
        --wait S: wait up to S s for the adapter to be plugged in (default: fail at once).
 guide  The sequence, one spoken cue per step (same CUE lines and voice switch as `cue`). It writes each step's
@@ -23,7 +22,7 @@ guide  The sequence, one spoken cue per step (same CUE lines and voice switch as
 check  Offline verdicts from a saved log (never opens the port). Uses the marks file when there is one
        (default <log>_marks.txt); without marks it infers rest (key-off rows; the whole log if the computer
        never answered), crank (cranking RPM, or a 1 V+ sag after key-on; says so when it didn't start), idle
-       and ~2,000 RPM from the data (loads can't be inferred). Also reads plain obd_log CSVs (module_V, ~1 read in 4 rows): running volts
+       and ~2,000 RPM from the data (loads can't be inferred). Also reads plain `autodiag log` CSVs (module_V, ~1 read in 4 rows): running volts
        and overcharging only, since the crank dip falls between reads. Battery-volts-only logs (no RPM, no
        module volts): hand marks are trusted as written; without marks each read is labelled running (13.2 V+
        held), crank (a dip of 1 V+ below the rest before it, 6 s or less) or rest, and the rest before the last
@@ -40,7 +39,7 @@ Thresholds (plain, 12 V lead-acid, about 20 °C; tools apply the numbers in THRE
   2,000 RPM  ≥ 13.5 V OK · 13.0–13.5 V low side · < 13.0 V weak alternator
   overcharge median of any running step > 15.0 V (or 3+ reads over 15.5 V) = regulator; 14.8–15.0 V high side
   wiring     port volts vs module volts more than 0.5 V apart while running = a bad ground or connection
-Stdlib only, except `log` (pyserial, via obd_tool).
+Stdlib only, except `log` (pyserial, via autodiag.adapter).
 """  # noqa: E501
 
 import argparse
@@ -126,7 +125,7 @@ def guide_cmd(glob="logs/*charging*.csv", speed=1.0, poll=0.5, vdir=None):
 
     print(f"Waiting for the charging logger ({glob})...", flush=True)
     if not cue_mod.wait_for(vdir, glob, [], True, time.time() + 300 / speed, poll):
-        sys.exit("No charging log being written: start `./diag <vehicle> charging log` first (background).")
+        sys.exit("No charging log being written: start `autodiag charging log --vehicle <vehicle>` first (background).")
     log = cue_mod.matches(vdir, glob)[0]
     mp = marks_path(log)
     print(f"Log {log.name}; marks → {mp.name}", flush=True)
@@ -449,7 +448,7 @@ def analyse(path, marks=None):
         "thresholds": T,
     }
     if cols and "t_s" not in cols:
-        r["verdict"].append("Not a logger CSV: no t_s column (use a `charging log` or `obd_log` file).")
+        r["verdict"].append("Not a logger CSV: no t_s column (use a `charging log` or `autodiag log` file).")
         return r
     if len(rows) < 3:
         r["verdict"].append("Too few rows to judge (the logger may still be starting).")
@@ -619,7 +618,7 @@ def analyse(path, marks=None):
     elif "crank" in win or i_run:
         msg = (
             "cranking dip not measured: the logger read volts too slowly during the crank "
-            f"({vcol}{', every ~2 s in obd_log' if vcol == 'module_V' else ''}). Use `charging log`, which "
+            f"({vcol}{', every ~2 s in `autodiag log`' if vcol == 'module_V' else ''}). Use `charging log`, which "
             "reads volts ~5-10 times a second"
         )
         r["notes"].append(msg[:1].upper() + msg[1:] + ".")
@@ -812,7 +811,7 @@ PAIR_GAP_S = 0.6  # s: two volts reads further apart than this aren't "in a row"
 def crank_dip(reads):
     """Lowest volts held for 2 reads in a row, from [(t_s, volts)]: min over neighbouring pairs of the pair's max.
     A single low read is the starter's inrush spike (a few ms), which pulls even a healthy battery under 9.6 V;
-    it isn't judged. Pairs count only when the reads are at most PAIR_GAP_S apart, so sparse data (obd_log's
+    it isn't judged. Pairs count only when the reads are at most PAIR_GAP_S apart, so sparse data (`autodiag log`'s
     module_V every ~2 s) gives None (not measured) instead of hiding the dip behind a later, higher read."""
     reads = [(t, v) for t, v in reads if v is not None]
     pairs = [max(a[1], b[1]) for a, b in zip(reads, reads[1:], strict=False) if b[0] - a[0] <= PAIR_GAP_S]
@@ -872,8 +871,8 @@ def pick(paths):
         hits = [p for p in (d / "logs").glob("*charging*.csv") if not p.name.endswith("_annotated.csv")]
         if not hits:
             sys.exit(
-                f"no logs/*charging*.csv in {d}: run `./diag <vehicle> charging log` and `charging guide` "
-                "first (see /charging), or pass a log.csv"
+                f"no logs/*charging*.csv in {d}: run `autodiag charging log --vehicle <vehicle>` and "
+                "`autodiag charging guide` first (see /charging), or pass a log.csv"
             )
         f = max(hits, key=lambda p: (p.stat().st_mtime, p.name))
     if not f.exists():

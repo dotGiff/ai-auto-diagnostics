@@ -47,7 +47,7 @@ Schema (SCHEMA = 1). Bump it on any change a reader must know about; add fields 
                   manufacturer TIDs, shown as "Unknown"), index int (position within its MID),
                   value/min/max float, units str, status "PASS" | "FAIL" | "NOT RUN" (all three zero),
                   cylinder int (misfire MIDs A2..AD only),
-                  uas int, signed bool (optional; only on rows obd_tool read live): the J1979 Unit and Scaling
+                  uas int, signed bool (optional; only on rows a scan read live): the J1979 Unit and Scaling
                   ID of the test (byte 2 of its 9-byte record) and whether it is a signed ID (>= 0x80). Note
                   unsigned 0x39 (percent, offset -327.68) can still read negative. Absent on rows converted
                   from markdown: the .md never recorded them
@@ -59,7 +59,7 @@ Schema (SCHEMA = 1). Bump it on any change a reader must know about; add fields 
                 are unknown, not empty: never read them as "no codes". Mode 0A nobody answered is not listed: it
                 means not supported (cars before about 2010)
   not_read      ["mode09" | "codes" | "readiness" | "pids" | "freeze_frame" | "mode06" | "all_values"]
-                (optional; absent or [] = all read; load_scan defaults it to []). Sections obd_tool couldn't read this
+                (optional; absent or [] = all read; load_scan defaults it to []). Sections the scan couldn't read this
                 scan (the read stopped: Ctrl-C or the adapter went away, python-OBD didn't connect in older scans, or
                 the adapter wasn't restored after --modules): from the failing section on, in this order. mode09
                 covers vin/calibration, codes the stored, pending and permanent reads (a code mode the stop left
@@ -88,7 +88,7 @@ Schema (SCHEMA = 1). Bump it on any change a reader must know about; add fields 
                 obd_values.flags, never a verdict
   taken_by      "clear" (optional; absent = taken by `autodiag scan`): the command that took the scan. `autodiag clear`
                 saves one right before it clears codes, so what it erased stays on record.
-  module_codes  (optional; only on `obd_tool scan --modules`, absent otherwise; capture/module_codes.py). Other modules'
+  module_codes  (optional; only on `autodiag scan --modules`, absent otherwise; capture/module_codes.py). Other modules'
                 codes by UDS 19 02 <mask>, kept apart from `codes`/`ecus` (engine Mode 03/07/0A):
                   read bool: false = not read at all, with reason str (no make profile, profile names no code
                     read, stopped); then every module's codes are unknown. When true:
@@ -834,7 +834,7 @@ M6_RE = re.compile(
 ONOFF = {"True": 1.0, "False": 0.0}  # how a Mode 06 on/off test's value and limits print in the .md
 DTC_LINE = re.compile(r"(Stored \(confirmed\)|Pending|Permanent)\s+(.*)$")
 DTC_LABEL_MODE = {"Stored (confirmed)": "03", "Pending": "07", "Permanent": "0A"}
-UNDECODED = "couldn't decode"  # obd_tool prints this instead of "none" when dtc_undecoded
+UNDECODED = "couldn't decode"  # the scan prints this instead of "none" when dtc_undecoded
 UNANSWERED = "no ECU answered (codes unknown)"  # ...and this when no ECU answered 03 / 07 (also dtc_undecoded)
 NO_ANSWER_FROM = "no answer from"  # ...and "no answer from TCM (codes unknown)" when an ECU that answered 0100 didn't
 NOT_READ = "not read (the scan stopped before it was read)"  # any value or section a stopped scan left unread
@@ -877,7 +877,7 @@ def _tid_from_desc(desc):
 
 
 def from_markdown(text, name=None):
-    """Build a record from the text of an obd_tool scan_*.md (any version). name: file name, for the stamp."""
+    """Build a record from the text of a scan_*.md (any version, the old repo's too). name: file name, for the stamp."""
     stamp = None
     m = re.search(r"^# Scan (\d{4}-\d{2}-\d{2}_\d{4})", text, re.M) or re.search(
         r"scan_(\d{4}-\d{2}-\d{2}_\d{4})", name or ""
@@ -996,10 +996,10 @@ def from_markdown(text, name=None):
                 except (ValueError, SyntaxError):
                     pass
     nr = md_not_read(text)
-    if nr:  # a section the scan says it couldn't read carries nothing, as in obd_tool's own record ...
+    if nr:  # a section the scan says it couldn't read carries nothing, as in a live scan's own record ...
         rec["not_read"] = nr
         blank = new_scan(stamp)
-        # ... except what a scan that names them read before it stopped: obd_tool kept that part of its section
+        # ... except what a scan that names them read before it stopped: the scan kept that part of its section
         gone = nr[1:] if re.search(r"^" + re.escape(NOT_READ_LINE), text, re.M) else nr
         for sec, keys in (
             ("readiness", ("readiness", "mil", "dtc_count")),
@@ -1012,7 +1012,7 @@ def from_markdown(text, name=None):
     return finish(rec)
 
 
-NOT_READ_LINE = "Not read in this scan: "  # obd_tool writes it (failed scans only), then the sections, comma-joined
+NOT_READ_LINE = "Not read in this scan: "  # the scan writes it (failed scans only), then the sections, comma-joined
 NOT_READ_LEGACY = (
     "python-obd could not connect",
     "couldn't read: the adapter wasn't confirmed restored",
@@ -1021,7 +1021,7 @@ NOT_READ_LEGACY = (
 
 
 def md_not_read(text):
-    """not_read from a scan .md: obd_tool's "Not read in this scan: …" line, else (an .md written before that
+    """not_read from a scan .md: the scan's "Not read in this scan: …" line, else (an .md written before that
     line) any of its couldn't-read messages = every section, unknown rather than absent. [] for a full read."""
     m = re.search(r"^" + re.escape(NOT_READ_LINE) + r"(.+?)\.?\s*$", text, re.M)
     if m:
@@ -1121,7 +1121,7 @@ def convert(args, force=False, stdout=False):
             except (ValueError, AttributeError):
                 live = False
             if live or not force:
-                print(f"kept   {j}" + (" (written by obd_tool)" if live else " (exists; --force to rewrite)"))
+                print(f"kept   {j}" + (" (written by a live scan)" if live else " (exists; --force to rewrite)"))
                 continue
         save(rec, md)
         c = rec["codes"]

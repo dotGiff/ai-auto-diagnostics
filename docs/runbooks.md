@@ -129,7 +129,7 @@ wants it gone (see Leave out).
    crank on the cue, then `autodiag cold`.
 6. **A short drive log** (20 minutes, someone else on the laptop or nobody): `autodiag log cruise 1200`, then
    `autodiag trend`.
-7. **Wrap up:** `autodiag triage --vehicle <friend-car>` if there are codes, and `autodiag report <friend-car>`
+7. **Wrap up:** `autodiag triage <newest scan_*.json>` if there are codes, and `autodiag report <friend-car>`
    for his car file to look at on screen.
 
 **Agent:** "I'm showing a friend his car, name it <friend-car>" (skills `check-engine`, `cold-start`, `charging`).

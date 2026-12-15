@@ -1,13 +1,12 @@
-"""Cooling-system verdict from a saved obd_log CSV: sensor, thermostat, fan, temperature under load.
+"""Cooling-system verdict from a saved log CSV (`autodiag log`): sensor, thermostat, fan, temperature under load.
 Read-only: never talks to the adapter, never speaks. Safe to run on a log that is still being written.
 
-    ./diag run cooling_check <dir> [log.csv] [--soak-hours H] [--ambient C] [--json]
-    ./diag <vehicle> cooling_check [log.csv] [--soak-hours H] [--ambient C] [--json]
+    autodiag cooling [log.csv] [--soak-hours H] [--ambient C] [--vehicle NAME] [--json]
 
 <dir> is a vehicle directory (a path, a car's name in the data home, examples/...). Default log:
 the newest logs/*.csv whose name has cool, cold, drive or warm in it (never *_annotated.csv). Best input:
 one log that starts key-on after a 6+ h soak, warms up, drives 10+ min with 5 min at 40+ mph, then idles
-parked 10 min (`obd_log cooling_drive 2400 --wait 300 --cue ...`, see /cooling).
+parked 10 min (`autodiag log cooling_drive 2400 --wait 300 --cue ...`, see /cooling).
 
 Plain-language verdict first, details below:
   sensor      is the coolant reading believable? key-on coolant vs intake air after a soak (a parked engine
@@ -736,7 +735,9 @@ def analyse(path, soak_hours=None, ambient=None):
     rows = [x for x in rows if x.get("t_s") is not None]
     r = {"log": str(path), "rows": len(rows), "start": base.get("start"), "verdict": [], "notes": []}
     if not any(x.get("coolant_C") is not None for x in rows):
-        r["verdict"].append("No coolant column (PID 0x05) in this log: log with obd_log, not leak_hunt.")
+        r["verdict"].append(
+            "No coolant column (PID 0x05) in this log: log with `autodiag log`, not `autodiag leak-hunt`."
+        )
         return r
     run = [x for x in rows if (x.get("rpm") or 0) >= RUNNING]
     if len(run) < 3:
@@ -814,8 +815,8 @@ def main(argv=None):
     f = cc.pick(
         a.paths,
         finder=default_log,
-        missing="no logs/*cool*, *cold*, *drive* or *warm* .csv in {d}: run `./diag <vehicle> obd_log "
-        'cooling_drive 2400 --wait 300 --cue "Logging. Start the engine."` first (see /cooling)',
+        missing="no logs/*cool*, *cold*, *drive* or *warm* .csv in {d}: run `autodiag log "
+        'cooling_drive 2400 --wait 300 --cue "Logging. Start the engine." --vehicle <vehicle>` first (see /cooling)',
     )
     r = analyse(f, a.soak_hours, a.ambient)
     if a.json:

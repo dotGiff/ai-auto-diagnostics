@@ -7,7 +7,7 @@ imports purchase and purchase can import analysis.
     from autodiag.readers import PARTIAL, is_cruise, is_warm_idle, load_log, parse_scan
     scan = parse_scan(path)                 # an older scan_*.md as a flat dict
     scan = read_scan(path)                  # the same dict from the .md, else from its .json twin
-    cols, rows = load_log(path)             # an obd_log CSV, slow PIDs forward-filled
+    cols, rows = load_log(path)             # an `autodiag log` CSV, slow PIDs forward-filled
     idle = [r for r in rows if is_warm_idle(r)]
     cruise = [r for r in rows if is_cruise(r)]
 
@@ -29,7 +29,7 @@ PARTIAL = "(couldn't decode the rest: more may be missing)"  # a code list cut s
 
 # ----------------------------------------------------------------------------- scan parser
 def parse_scan(path):
-    """Parse an obd_tool scan_*.md. Missing sections come back empty/None."""
+    """Parse a scan_*.md (autodiag scan, or the old repo's). Missing sections come back empty/None."""
     out = {
         "vin": None,
         "dtcs": {"stored": [], "pending": [], "permanent": []},
@@ -163,7 +163,7 @@ def fnum(x):
 
 
 def load_log(path):
-    """Read an obd_log CSV, forward-filling slow PIDs (read every ~4th row)."""
+    """Read an `autodiag log` CSV, forward-filling slow PIDs (read every ~4th row)."""
     with open(path, newline="", encoding="utf-8") as f:
         rdr = csv.DictReader(f)
         cols = rdr.fieldnames or []
