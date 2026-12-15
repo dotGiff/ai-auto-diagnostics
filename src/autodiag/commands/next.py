@@ -70,7 +70,7 @@ def _parse_step_flag(text: str) -> dict[str, Any]:
     if not sep or kind not in ("run", "pause") or not rest:
         raise UsageError(
             "bad_step",
-            f"--step {text!r} is not `run: <command>` or `pause: <what to do>`.",
+            runbooks.mask_vins(f"--step {text!r} is not `run: <command>` or `pause: <what to do>`."),
             'Write each step as --step "run: cold --vehicle {vehicle}" or --step "pause: Key off, wait".',
         )
     return {"kind": "run", "text": "", "command": rest} if kind == "run" else {"kind": "pause", "text": rest}
@@ -80,12 +80,16 @@ def _from_file(arg: str) -> Any:
     try:
         text = sys.stdin.read() if arg == "-" else Path(arg).read_text(encoding="utf-8")
     except OSError as exc:
-        raise UsageError("bad_plan_file", f"Can't read {arg} ({exc.strerror}).", "Check the path.") from None
+        raise UsageError(
+            "bad_plan_file", runbooks.mask_vins(f"Can't read {arg} ({exc.strerror})."), "Check the path."
+        ) from None
     try:
         return json.loads(text)
     except ValueError as exc:
         raise UsageError(
-            "bad_plan_file", f"{arg} is not valid JSON ({exc}).", "See `autodiag next --help` for the shape."
+            "bad_plan_file",
+            runbooks.mask_vins(f"{arg} is not valid JSON ({exc})."),
+            "See `autodiag next --help` for the shape.",
         ) from None
 
 

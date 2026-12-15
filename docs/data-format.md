@@ -71,7 +71,8 @@ The car's saved next step, one plan per car (a car you own or a listing), writte
 - Steps are `run` (an autodiag command without the leading `autodiag`) and `pause`, at most 20, with no other keys.
   Only `{vehicle}` and `{newest_scan}` may appear; they are filled when the step runs. Every `run` step works on the
   plan's own car: `--vehicle {vehicle}` (added when missing), or `{vehicle}` / `{newest_scan}` where the command
-  takes the car or the scan as an argument. Any other car is refused, and `car` is never in a plan.
+  takes the car or the scan as an argument, read from the command's own parser. Any other car is refused, and `car`
+  is never in a plan. A file argument is `{newest_scan}` or a bare file name, never a path into another folder.
 - Every `run` command is in one of the allow-list's three classes (`READ_ONLY`, `DATA_HOME_WRITES`, `CAR_WRITES`:
   only `clear` in 0.1). A step never holds `--yes`, `--apply` or `--odometer`; `raw` and `module` are refused. A file
   that fails a check is shown refused, each bad step named, and never runs. A `saved` date in the future is

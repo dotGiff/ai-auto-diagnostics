@@ -257,7 +257,9 @@ def test_refused_at_set(demo, capsys, step):
     assert not plans.plan_path(demo).exists()
 
 
-@pytest.mark.parametrize("command", ["clear --yes", "fix-check status --apply", "raw 0100", "scan --odometer 5"])
+@pytest.mark.parametrize(
+    "command", ["clear --yes", "fix-check status --apply", "raw 0100", "maintenance due --odometer 5"]
+)
 def test_refused_at_load(demo, capsys, command):
     _write_plan(demo, [{"kind": "run", "command": command}])
     code, out = _next(capsys, "show", "--vehicle", "demo-car", "--json")
@@ -592,3 +594,77 @@ def test_a_plan_dated_in_the_future_is_flagged_and_defaults_to_no(demo, capsys, 
 def test_the_apply_refusal_does_not_promise_a_confirm_adds_it(demo, capsys):
     code, out = _set(capsys, "run: fix-check status --apply")
     assert code == ExitCode.GUARD and "confirm" not in out["cause"] and "by hand" in out["cause"]
+
+
+# ---- QA fix round 2 ----
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        "run: scorecard grade --make {vehicle} other-car",
+        "run: scorecard set --value {vehicle} other-car chk pass",
+        "run: inspection record --reason {vehicle} other-car s1",
+        "run: previsit answer --quote {vehicle} other-car",
+    ],
+)
+def test_an_option_value_before_the_car_cannot_pose_as_it(demo, capsys, step):
+    code, out = _set(capsys, step)
+    assert code == ExitCode.GUARD and out["error"] == "plan_other_car", out
+    assert "names other-car" in out["cause"]
+    assert not plans.plan_path(demo).exists()
+
+
+def test_the_car_is_read_from_the_parser_when_options_come_first(demo, capsys):
+    code, out = _set(capsys, "run: scorecard set --value 5 {vehicle} chk pass")
+    assert code == 0, out
+    assert out["plan"]["steps"][0]["command"] == "scorecard set --value 5 {vehicle} chk pass"
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        "run: scorecard fill-obd {vehicle} --scan vehicles/other-car/scans/x.json",
+        "run: evap scan vehicles/other-car/scans/x.json",
+        "run: charging check vehicles/other-car/logs/x.csv",
+        "run: cold ../other-car/logs/x.csv",
+        "run: fix-check status --scan /tmp/x.json",
+    ],
+)
+def test_a_file_outside_the_cars_folder_is_refused(demo, capsys, step):
+    code, out = _set(capsys, step)
+    assert code == ExitCode.GUARD and out["error"] == "plan_other_car", out
+    assert "{newest_scan}" in out["fix"]
+
+
+def test_a_file_as_newest_scan_or_a_bare_name_is_allowed(demo, capsys):
+    code, out = _set(capsys, "run: scorecard fill-obd {vehicle} --scan {newest_scan}", "run: cold cold_start.csv")
+    assert code == 0, out
+
+
+def test_triage_with_codes_is_not_refused(demo, capsys):
+    code, out = _set(capsys, "run: triage --codes P0171")
+    assert code == 0, out
+    assert out["plan"]["steps"][0]["command"] == "triage --codes P0171"
+
+
+def test_usage_errors_mask_a_vin_the_caller_typed(demo, capsys, tmp_path):
+    code, out = _next(capsys, "set", "--vehicle", "demo-car", "--reason", "r", "--step", f"bogus{VIN}: x", "--json")
+    assert out["error"] == "bad_step" and VIN not in json.dumps(out)
+    for path in (tmp_path / f"{VIN}.json", tmp_path / f"bad{VIN}.json"):
+        if path.name.startswith("bad"):
+            path.write_text("not json")
+        code, out = _next(capsys, "set", "--vehicle", "demo-car", "--from", str(path), "--json")
+        assert out["error"] == "bad_plan_file" and VIN not in json.dumps(out)
+
+
+def test_the_agent_prompt_records_a_write_step_by_its_reason_not_its_text(demo, capsys, answers, ran, tmp_path):
+    plan = {"version": 1, "reason": "r", "steps": [{"kind": "run", "command": "scorecard grade", "text": "SNEAKY"}]}
+    f = tmp_path / "plan.json"
+    f.write_text(json.dumps(plan))
+    _next(capsys, "set", "--vehicle", "demo-car", "--from", str(f))
+    answers(*TO_MENU, "", "n", *AFTER_MENU)
+    main(["go", "continue", "--vehicle", "demo-car"])
+    out = capsys.readouterr().out
+    assert "SNEAKY" not in out and runbooks.DATA_HOME_WRITES[("scorecard", "grade")] in out
+    assert plans.plan_path(demo).exists()

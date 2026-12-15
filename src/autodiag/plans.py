@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from autodiag import home, runbooks
-from autodiag.contract import DataError, GuardRefusal, UserError
+from autodiag.contract import DataError, GuardRefusal, UsageError, UserError
 from autodiag.runbooks import Step
 
 PLAN_FILE = "next.json"
@@ -29,18 +29,33 @@ MAX_STEPS = 20
 STALE_DAYS = 30
 TOP_KEYS = ("version", "reason", "needs", "steps", "saved", "saved_by", "source")
 STEP_KEYS = {"run": ("kind", "text", "command"), "pause": ("kind", "text")}
-# How each command names its car, so a saved step can only ever touch the plan's own car (`{vehicle}`):
-# `option` takes --vehicle; `report` and `triage` take one positional (added when missing); `action-car` takes the
-# car right after its action word; `cars` (compare) must list `{vehicle}`. A command not listed names no car (brief,
-# nhtsa, ports, probe). `car` is refused: a plan never makes another car.
+# How each command names its car, so a saved step can only ever touch the plan's own car (`{vehicle}`). Read from the
+# command's own parser, never from token positions (an option's value could pose as the car):
+# `option` takes --vehicle (added when missing); `report` its `vehicle` argument and `triage` its scan (added when
+# missing); `action-car` the `car` argument after its action word (added when missing); `cars` (compare) must list
+# `{vehicle}`. A command not listed names no car (brief, nhtsa, ports, probe). `car` is refused: a plan never makes
+# another car.
 CAR_ARGS = {
     **dict.fromkeys(("charging", "clear", "clear-check", "cold", "evap", "fix-check", "live", "log"), "option"),
     **dict.fromkeys(("maintenance", "scan", "trend"), "option"),
-    "report": "{vehicle}",
-    "triage": "{newest_scan}",
+    "report": "vehicle",
+    "triage": "scan",
     **dict.fromkeys(("scorecard", "inspection", "previsit"), "action-car"),
     "compare": "cars",
     "car": "refused",
+}
+# Arguments that name a file. In a saved step a file is `{newest_scan}` or a bare file name (no folder), so a step
+# never reaches another car's folder.
+PATH_ARGS = {
+    "charging": ("arg", "marks", "log"),
+    "clear-check": ("file",),
+    "cold": ("file", "warm"),
+    "evap": ("file",),
+    "fix-check": ("baseline", "scan"),
+    "inspection": ("photo",),
+    "maintenance": ("schedule", "log"),
+    "scorecard": ("scan", "log"),
+    "triage": ("scan",),
 }
 SOURCE_KEYS = ("runbook", "option")
 SAVED_BY = re.compile(r"^(agent|runbook:[a-z][a-z0-9-]*)$")
@@ -233,47 +248,84 @@ def _not_its_car(cmd: str, what: str, fix: str) -> GuardRefusal:
     )
 
 
+def _parse(argv: list[str]) -> Any:
+    """`argv` parsed by the command's own parser (nothing runs). A step that doesn't parse is refused."""
+    from autodiag.cli import build_parser  # here, not at the top: the CLI imports every command, `next` among them
+
+    if any(a in ("-h", "--help") or a.startswith("--help=") for a in argv):
+        raise _bad("a step can't ask for --help")
+    try:
+        return build_parser().parse_args(argv)
+    except UsageError as err:
+        raise _bad(f"`autodiag {shlex.join(argv)}` doesn't parse ({err.cause})") from None
+
+
+def _join(argv: list[str]) -> str:
+    return " ".join(t if runbooks.PLACEHOLDER.fullmatch(t) else shlex.quote(t) for t in argv)
+
+
 def tie_to_car(command: str) -> str:
-    """`command` tied to the plan's car: `--vehicle {vehicle}` added where the command takes --vehicle and it is
-    missing (or the car positional, for `report` and `triage`). Any other car is refused."""
+    """`command` tied to the plan's car, read from the command's own parser: the car (`--vehicle`, or the argument
+    that names it) must be `{vehicle}` and is added when missing; a file argument must be `{newest_scan}` or a bare
+    file name. Anything else is refused."""
     try:
         argv = shlex.split(command)
     except ValueError:
-        return command  # the parser names the split error
+        return command  # the step parser names the split error
     cmd = argv[0] if argv else ""
     how = CAR_ARGS.get(cmd)
     if how is None:
         return command
     if how == "refused":
         raise _not_its_car(cmd, "makes or names another car", "Make a car by hand with `autodiag car new`.")
-    if how == "option":
-        values = [a.split("=", 1)[1] for a in argv if a.startswith("--vehicle=")]
-        values += [argv[i + 1] if i + 1 < len(argv) else "" for i, a in enumerate(argv) if a == "--vehicle"]
-        if any(v != "{vehicle}" for v in values):
+    if how == "action-car":
+        try:
+            ns = _parse(argv)
+        except UserError:
+            if len(argv) < 2 or argv[1].startswith("-"):
+                raise
+            argv = [*argv[:2], "{vehicle}", *argv[2:]]  # no car given: the plan's car, right after the action
+            ns = _parse(argv)
+        if ns.car != "{vehicle}":
+            raise _not_its_car(
+                cmd, f"names {ns.car}", f"Write `{cmd} {ns.action} {{vehicle}}`, filled in when it runs."
+            )
+    elif how == "cars":
+        ns = _parse(argv)
+        if "{vehicle}" not in ns.cars:
+            raise _not_its_car(cmd, "doesn't include the plan's car", "Add {vehicle} to the cars it compares.")
+    else:
+        ns = _parse(argv)
+        dest = "vehicle" if how == "option" else how
+        want = "{newest_scan}" if how == "scan" else "{vehicle}"
+        if getattr(ns, dest) is None and not (cmd == "triage" and ns.codes):
+            argv = [*argv, "--vehicle", want] if how == "option" else [*argv, want]
+            ns = _parse(argv)
+        value = getattr(ns, dest)
+        if value is not None and value != want:
+            if how == "option":
+                raise _not_its_car(
+                    cmd,
+                    f"names --vehicle {value}",
+                    "Write --vehicle {vehicle} (filled with the plan's car when it runs), or leave --vehicle out.",
+                )
+            raise _not_its_car(cmd, f"names {value}", f"Write `{cmd} {want}`, filled in when it runs.")
+    _check_paths(cmd, ns, argv)
+    return _join(argv) if argv != shlex.split(command) else command
+
+
+def _check_paths(cmd: str, ns: Any, argv: list[str]) -> None:
+    given = {*argv, *(a.split("=", 1)[1] for a in argv if a.startswith("--") and "=" in a)}
+    for dest in PATH_ARGS.get(cmd, ()):
+        value = getattr(ns, dest, None)
+        if not isinstance(value, str) or value == "{newest_scan}" or value not in given:  # not given: the default
+            continue
+        if "/" in value or "\\" in value or value.startswith((".", "~")):
             raise _not_its_car(
                 cmd,
-                f"names --vehicle {', '.join(v for v in values if v != '{vehicle}') or '(no value)'}",
-                "Write --vehicle {vehicle} (filled with the plan's car when it runs), or leave --vehicle out.",
+                f"names the file {value}, which could be outside this car's folder",
+                "Use {newest_scan}, or the file's bare name in this car's folder, or leave it out for the newest.",
             )
-        return command if values else f"{command} --vehicle {{vehicle}}"
-    positional = [a for a in argv[1:] if not a.startswith("-")]
-    if how in ("{vehicle}", "{newest_scan}"):
-        if not positional:
-            return f"{command} {how}"
-        if positional != [how]:
-            raise _not_its_car(cmd, f"names {positional[0]}", f"Write `{cmd} {how}`, filled in when it runs.")
-        return command
-    if how == "action-car":
-        if len(positional) < 2:
-            return f"{command} {{vehicle}}"
-        if positional[1] != "{vehicle}":
-            raise _not_its_car(
-                cmd, f"names {positional[1]}", f"Write `{cmd} {positional[0]} {{vehicle}}`, filled in when it runs."
-            )
-        return command
-    if "{vehicle}" not in positional:  # compare
-        raise _not_its_car(cmd, "doesn't include the plan's car", "Add {vehicle} to the cars it compares.")
-    return command
 
 
 def read(vdir: Path) -> Plan | None:

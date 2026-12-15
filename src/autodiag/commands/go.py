@@ -15,6 +15,7 @@ reason, and only then gets its approval flag. Every step ran: the plan is cleare
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import datetime as dt
 import json
 import os
@@ -743,6 +744,22 @@ class _Run:
             say("Not every step of the saved plan ran, so the whole plan is kept for next time.")
 
     def plan_step(self, step: Step) -> None:
+        """A saved plan's `run` step. One that writes is recorded (and so shown in the agent prompt) under the
+        allow-list's reason, never its own text."""
+        shown = step
+        try:
+            cls, reason = plans.step_class(step)
+            if cls != "READ_ONLY":
+                shown = dataclasses.replace(step, text=reason)
+        except UserError:
+            pass  # _plan_step refuses it
+        try:
+            self._plan_step(shown)
+        finally:
+            if id(shown) in self.run_status:
+                self.run_status[id(step)] = self.run_status[id(shown)]
+
+    def _plan_step(self, step: Step) -> None:
         """A saved plan's `run` step: checked again filled in; a write asks first, showing the exact command and the
         allow-list's reason (never the step's own text); the approval flag is added only after a yes."""
         self.count += 1
