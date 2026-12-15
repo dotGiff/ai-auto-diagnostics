@@ -2,7 +2,7 @@
 id: 27
 title: Save the planned next step per car, and offer it first next time
 release: 0.1
-status: todo (2026-12-14), design settled by architect (D16, D17, D18) 2026-12-14
+status: done (2026-12-14, merged locally after qa and 3 fix rounds)
 depends_on: 19, 20
 ---
 ## Why
