@@ -1325,7 +1325,9 @@ VIN_RE = re.compile(r"[A-HJ-NPR-Z0-9]{17}")
 
 
 VIN_CHANGED = "VIN now …{tail} from {said}: run `autodiag scorecard fill-obd` to compare it with the car's VIN"
-VIN_FROM_SCAN_WARNING = "this matches the scanned VIN; enter it from the listing, title or door sticker"
+VIN_FROM_SCAN_WARNING = (
+    "this matches the scanned VIN; check you read it from the listing, title or door sticker, not the scan"
+)
 
 
 def newest_scan_vin(d):

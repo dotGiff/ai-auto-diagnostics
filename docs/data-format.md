@@ -197,7 +197,7 @@ by `fill-obd` when the scorecard had no VIN). `autodiag scorecard vin <car> <VIN
 records a VIN with its source (17 letters and digits, no I, O or Q; a North American VIN's check digit must match).
 A new VIN or source sets `vin_match` back to pending until `fill-obd` compares again; a hand-set result stays only
 when nothing changed. A typed VIN equal to a scanned one (a `scan` copy, or the newest scan's VIN) is recorded with a
-warning, also in `--json` as `warning`: enter it from the listing, title or door sticker.
+warning, also in `--json` as `warning`: check you read it from the listing, title or door sticker, not the scan.
 `vin_match` passes only when the scan's VIN equals a `listing`, `seller` or `title` VIN; against a scan copy it stays
 pending (compare the title and dash plate). A file without the field counts as a scan copy when its VIN equals the
 scan's (pending, and the detail names the `scorecard vin` command), and as the listing's otherwise.

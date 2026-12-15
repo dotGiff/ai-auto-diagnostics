@@ -284,7 +284,7 @@ def test_vin_unchanged_keeps_a_hand_set_result(data_home, tmp_path):
     assert (vin_match(d)["status"], vin_match(d)["detail"]) == ("pass", "title VIN compared by eye")
 
 
-WARN = "this matches the scanned VIN; enter it from the listing, title or door sticker"
+WARN = "this matches the scanned VIN; check you read it from the listing, title or door sticker, not the scan"
 
 
 def test_vin_equal_to_the_newest_scan_warns_and_records(data_home, tmp_path):
