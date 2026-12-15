@@ -1,0 +1,102 @@
+"""Ticket 31's QA findings, fixed in ticket 32: the watcher's stderr stays off the agent stream, and logs/.drive.json
+is written atomically and a corrupt one is never read as "no drive". A made-up car; no adapter."""
+
+import json
+import sys
+import time
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+from autodiag.cli import main
+from autodiag.drive import auto, control
+
+TESTS = Path(__file__).resolve().parent
+
+
+@pytest.fixture
+def car(data_home, monkeypatch, capsys):
+    monkeypatch.setenv("AUTODIAG_VOICE", "0")
+    assert main(["car", "new", "--year", "2001", "--make", "Testmake", "--model", "Demo", "demo-car"]) == 0
+    capsys.readouterr()
+    vdir = data_home / "vehicles" / "demo-car"
+    (vdir / "logs").mkdir(exist_ok=True)
+    return vdir
+
+
+def run(capsys, *argv):
+    code = main(["drive", *argv, "--vehicle", "demo-car", "--json"])
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_spawn_keeps_stderr_out_of_the_stream(tmp_path):
+    out, err = tmp_path / "x_watch.txt", tmp_path / "x_watch.err"
+    code = "import sys; print('ALERT 10:00:00 made-up'); print('(not spoken: no voice)', file=sys.stderr)"
+    pid = control.spawn([sys.executable, "-c", code], out, tmp_path, err_path=err)
+    deadline = time.monotonic() + 10
+    while control.alive(pid):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    assert out.read_text() == "ALERT 10:00:00 made-up\n"
+    assert err.read_text() == "(not spoken: no voice)\n"
+
+
+def test_spawn_without_err_path_still_merges(tmp_path):
+    out = tmp_path / "x_obd.out"
+    pid = control.spawn([sys.executable, "-c", "import sys; print('a'); print('b', file=sys.stderr)"], out, tmp_path)
+    deadline = time.monotonic() + 10
+    while control.alive(pid):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    assert sorted(out.read_text().split()) == ["a", "b"]
+
+
+def test_start_sends_the_watchers_stderr_to_its_own_file(car, monkeypatch, capsys):
+    calls = []
+
+    def fake_spawn(argv, out_path, cwd, err_path=None):
+        calls.append((argv, out_path, err_path))
+        if "--out" in argv:
+            Path(argv[argv.index("--out") + 1]).write_text("t_s,wall,rpm\n" + "1,10:00:00,750\n" * 40)
+        return 4242
+
+    monkeypatch.setattr(control, "spawn", fake_spawn)
+    monkeypatch.setattr(control, "alive", lambda pid: True)
+    monkeypatch.setattr(control.time, "sleep", lambda s: None)
+    from autodiag.commands import drive as drive_cmd
+
+    monkeypatch.setattr(drive_cmd, "find_ports", lambda s: ["/dev/x"])
+    code, out = run(capsys, "start", "--hours", "0.01")
+    assert code == 0, out
+    (watch,) = [c for c in calls if any("autodiag.drive.watch" in a for a in c[0])]
+    assert watch[1].endswith("_watch.txt") and watch[2].endswith("_watch.err")
+    (log,) = [c for c in calls if "--out" in c[0]]
+    assert log[2] is None  # the logger's own output file still has both
+    assert control.load(car)["watch_err"] == watch[2]
+
+
+@pytest.mark.parametrize("body", ["{", "", "[1]", "null"])
+def test_a_corrupt_state_file_is_refused_not_read_as_no_drive(car, capsys, body):
+    path = control.state_path(car)
+    path.write_text(body)
+    for action in ("start", "stop", "status"):
+        code, out = run(capsys, action)
+        assert (code, out["error"]) == (4, "bad_drive_state"), (action, out)
+        assert str(path) in out["fix"] and "delete" in out["fix"]
+    assert path.read_text() == body  # left as it is for the owner to look at
+    assert not list((car / "logs").glob("*_test_drive_*.csv"))  # no second logger
+
+
+def test_the_watcher_leaves_a_corrupt_drive_state_alone(car):
+    control.state_path(car).write_text("{")
+    dc = auto.DriveControl(car)
+    assert dc.is_running() and not dc.started_by_watcher() and dc.latest_row() is None
+
+
+def test_save_is_atomic(car):
+    control.save(car, {"started": "2099-01-01 10:00:00"})
+    with mock.patch.object(control.os, "replace", side_effect=OSError("power cut")), pytest.raises(OSError):
+        control.save(car, {"started": "2099-01-01 11:00:00"})
+    assert control.load(car) == {"started": "2099-01-01 10:00:00"}
+    assert control.load(car.parent / "no-such") is None

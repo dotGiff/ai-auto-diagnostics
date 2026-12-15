@@ -162,7 +162,7 @@ def test_mic_without_ffmpeg_starts_nothing(car, capsys, monkeypatch):
 def spawned(monkeypatch):
     calls = []
 
-    def fake_spawn(argv, out_path, cwd):
+    def fake_spawn(argv, out_path, cwd, err_path=None):
         calls.append(argv)
         if "--out" in argv:
             Path(argv[argv.index("--out") + 1]).write_text("t_s,wall\n" + "1,10:59:00\n" * 40)

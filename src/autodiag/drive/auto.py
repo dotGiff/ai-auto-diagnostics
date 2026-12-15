@@ -1221,6 +1221,9 @@ def port_busy(
     return any(p.strip() and p.strip() != me for p in r.stdout.splitlines())
 
 
+UNREADABLE = object()  # logs/.drive.json is there but won't read
+
+
 class DriveControl:
     """The normal `autodiag drive start` / `drive stop` for one vehicle folder, plus reading its state and CSV."""
 
@@ -1252,18 +1255,29 @@ class DriveControl:
         return self._drive("stop") == 0
 
     def _state(self):
-        return control.load(self.vdir)
+        try:
+            return control.load(self.vdir)
+        except DataError:
+            return UNREADABLE
 
     def is_running(self):
+        """A drive state file that won't read counts as a drive someone else is running: the watcher leaves the
+        port and the drive alone (never a second logger) until it reads again."""
         st = self._state()
+        if st is UNREADABLE:
+            return True
         return bool(st) and any(control.ours(st, k) for k in control.KEYS)
 
     def started_by_watcher(self):
         st = self._state() or {}
+        if st is UNREADABLE:
+            return False
         return (st.get("trigger") or {}).get("reason", "manual") != "manual"
 
     def latest_row(self):
         st = self._state() or {}
+        if st is UNREADABLE:
+            return None
         path = self.vdir / st.get("log", "")
         try:
             with open(path, "rb") as f:
