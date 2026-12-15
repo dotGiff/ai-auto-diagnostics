@@ -157,7 +157,27 @@ def load(d):
     f = sc_path(d)
     if not f.exists():
         sys.exit(f"no scorecard: {f}  (run init first)")
-    return json.loads(f.read_text(encoding="utf-8"))
+    return mask_vin_match(json.loads(f.read_text(encoding="utf-8")))
+
+
+FULL_VIN = re.compile(r"\b[A-HJ-NPR-Z0-9]{17}\b", re.I)
+
+
+def vin_shown(vin):
+    """A VIN as every output shows it: "…" and its last 6 characters (ticket 29). Only vehicle.vin keeps it whole."""
+    vin = str(vin or "")
+    return "…" + vin[-6:].upper() if len(vin) > 6 else vin
+
+
+def mask_vin_match(sc):
+    """vin_match's value and detail with any full VIN cut to its last 6: a scorecard written before ticket 29 kept
+    the scanned VIN whole there. vehicle.vin, which the compare needs, is left as it is."""
+    for ch in (sc or {}).get("checks") or []:
+        if isinstance(ch, dict) and ch.get("id") == "vin_match":
+            for k in ("value", "detail"):
+                if isinstance(ch.get(k), str):
+                    ch[k] = FULL_VIN.sub(lambda m: vin_shown(m.group(0)), ch[k])
+    return sc
 
 
 def save(d, sc):
@@ -513,18 +533,21 @@ def vin_check(sc, ch, scan):
     the model-year check (VIN position 10 against vehicle.year), offline."""
     v = sc.setdefault("vehicle", {})
     got = scan["vin"]
+    shown = vin_shown(got)  # the value and detail show the last 6 only; vehicle.vin keeps the whole VIN (ticket 29)
     src = v.get("vin_source")
     if not v.get("vin"):
         v["vin"], v["vin_source"] = got, "scan"
-        setc(ch, "pending", got, VIN_FROM_CAR)
+        setc(ch, "pending", shown, VIN_FROM_CAR)
     elif v["vin"].upper() == got.upper():
         if src in LISTED_VIN:
-            setc(ch, "pass", got, f"The car's computer reports the same VIN as {LISTED_VIN[src]}")
+            setc(ch, "pass", shown, f"The car's computer reports the same VIN as {LISTED_VIN[src]}")
         elif ch.get("set_by") in (None, "obd"):  # a hand decision (the title compared by eye) stays
-            setc(ch, "pending", got, VIN_FROM_CAR if src == "scan" else VIN_NO_SOURCE)
+            setc(ch, "pending", shown, VIN_FROM_CAR if src == "scan" else VIN_NO_SOURCE)
     else:
         said = LISTED_VIN.get(src) or ("an earlier scan" if src == "scan" else "the listing")
-        setc(ch, "fail", got, f"The car reports {got}, but {said} says {v['vin']}")
+        listed = vin_shown(v["vin"])
+        same_tail = " (they differ before the last 6 characters)" if listed == shown else ""
+        setc(ch, "fail", shown, f"The car reports {shown}, but {said} says {listed}{same_tail}")
     set_year_warning(ch, got, v.get("year"), scan_year(scan))
 
 
@@ -1193,8 +1216,13 @@ def cmd_init(a):
         setc(check_map(sc)["title_clean"], "fail", ts, f"{ts.capitalize()} title", by="listing")
     elif ts == "lien":
         setc(check_map(sc)["title_clean"], "warn", "lien", "Lien on the title: pay through the lender", by="listing")
+    vm = check_map(sc)["vin_match"]
+    if a.vin:  # the same model-year check as `scorecard vin` and fill-obd (ticket 29)
+        set_year_warning(vm, a.vin, a.year, dt.date.today().year)
     save(d, sc)
     print(f"created {sc_path(d)}  ({len(sc['checks'])} checks pending)")
+    if vm.get("year_warning"):
+        print(f"  warning: {vm['year_warning']}")
 
 
 SET_RANK = {"pass": 0, "na": 0, "pending": 1, "warn": 2, "fail": 3}
@@ -1391,25 +1419,27 @@ VIN_FROM_SCAN_WARNING = (
 )
 
 
-def newest_scan_vin(d):
-    """The VIN in the car's newest scan (scan_*.md or .json, by name), or None."""
-    scans = sorted((d / "scans").glob("scan_*.md")) + sorted((d / "scans").glob("scan_*.json"))
-    if not scans:
-        return None
-    try:
-        got = read_scan(max(scans, key=lambda p: p.stem))["vin"]
-    except (OSError, ValueError, KeyError):
-        return None
-    return str(got).upper() if got and VIN_RE.fullmatch(str(got).upper()) else None
+def scan_vins(d):
+    """Every VIN the car's scans read (scan_*.md or .json, one per scan), upper case: a typed VIN equal to any of
+    them may be a copy of a scan, not only the newest one (ticket 29)."""
+    out = set()
+    for p in scan_files(d):
+        try:
+            got = read_scan(p)["vin"]
+        except (OSError, ValueError, KeyError):
+            continue
+        if got and VIN_RE.fullmatch(str(got).upper()):
+            out.add(str(got).upper())
+    return out
 
 
 def vin_from_scan_warning(d, sc, vin):
-    """The warning line when a typed VIN equals one that came from a scan (vehicle.vin_source scan, or the newest
-    scan's VIN): it may have been copied from the scan, not read off the listing, title or door sticker. Else None."""
+    """The warning line when a typed VIN equals one that came from a scan (vehicle.vin_source scan, or any scan's
+    VIN): it may have been copied from the scan, not read off the listing, title or door sticker. Else None."""
     v = sc.get("vehicle") or {}
     vin = (vin or "").upper()
     copied = v.get("vin_source") == "scan" and str(v.get("vin") or "").upper() == vin
-    return VIN_FROM_SCAN_WARNING if copied or newest_scan_vin(d) == vin else None
+    return VIN_FROM_SCAN_WARNING if copied or vin in scan_vins(d) else None
 
 
 def cmd_vin(a):

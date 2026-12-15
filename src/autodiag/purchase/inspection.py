@@ -263,13 +263,27 @@ def issue_step(issue, checks=None):
     }, None
 
 
+def standard_rows(sc):
+    """The standard step rows for this car: STANDARD_STEPS, plus AWD_STEPS for an all- or four-wheel-drive car."""
+    rows = list(STANDARD_STEPS)
+    drive = str((sc.get("vehicle") or {}).get("drivetrain") or "")
+    if re.search(r"\b(awd|4wd|4x4|all[- ]wheel|four[- ]wheel)\b", drive, re.I):
+        rows += AWD_STEPS
+    return rows
+
+
+def add_missing_checks(sc):
+    """Add each standard check a standard step answers that the scorecard lacks, as `init` makes it: a hand-trimmed
+    scorecard (the demo car) gets its photo steps, as fill-obd adds a missing check (tickets 26, 29)."""
+    fc = scorecard.FillChecks(sc)
+    for row in standard_rows(sc):
+        fc[row[2]]  # noqa: B018  (the lookup adds it)
+
+
 def build_steps(sc):
     """The ordered checklist for this car: per zone, model weak spots first, then the standard steps.
     Returns (steps, invalid) where invalid = [(area, why)] for model issues that weren't planned."""
-    v = sc.get("vehicle", {})
-    rows = list(STANDARD_STEPS)
-    if re.search(r"\b(awd|4wd|4x4|all[- ]wheel|four[- ]wheel)\b", str(v.get("drivetrain") or ""), re.I):
-        rows += AWD_STEPS
+    rows = standard_rows(sc)
     checks = scorecard.check_map(sc)
     std = [
         {
@@ -560,6 +574,7 @@ def cmd_plan(a):
     ins = sc.get("inspection") or {}
     olds = ins.get("steps", [])
     old = {s["id"]: s for s in olds}
+    add_missing_checks(sc)
     new, invalid = build_steps(sc)
     by_id = {s["id"]: s for s in new}  # planned ids before any old step is matched
     # Each planned step takes over the old step for the same (issue, check), keeping that step's id and answers:

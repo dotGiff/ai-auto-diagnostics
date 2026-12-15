@@ -250,11 +250,18 @@ def history_checklist(sc):
             continue  # recalls are covered by the VIN recall check
         src = mi.get("source")
         src = src if isinstance(src, list) else ([src] if src else [])
+        area = lc_first(mi["area"])
+        known = f"Known problem: {mi.get('problem', '')}".strip()
         out.append(
             {
                 "id": f"model_{iid}",
-                "item": f"Records: {lc_first(mi['area'])}",
-                "look_for": f"Proof of work, or report entries about it. Known problem: {mi.get('problem', '')}".strip(),  # noqa: E501
+                # a symptom is noticed, not a part with service records: ask about repairs for it (ticket 29)
+                "item": f"Any repair for {area}" if is_symptom(mi) else f"Records: {area}",
+                "look_for": (
+                    f"Receipts or report entries for work on it, and whether the seller has noticed it. {known}"
+                    if is_symptom(mi)
+                    else f"Proof of work, or report entries about it. {known}"
+                ),
                 "dealbreaker": mi.get("history_dealbreaker") or "No: if not done, price the repair in",
                 "source": src,
             }

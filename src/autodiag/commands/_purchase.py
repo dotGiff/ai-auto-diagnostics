@@ -16,6 +16,7 @@ from typing import Any
 from autodiag import home
 from autodiag.commands._analysis import OldRun, jsonable, run_old
 from autodiag.contract import DataError, UsageError
+from autodiag.purchase.scorecard import mask_vin_match
 
 SCORECARD = "scorecard.json"
 INIT_FIX = "Start one with `autodiag scorecard init <name> --year <year> --make <make> --model <model>`."
@@ -70,7 +71,7 @@ def run(
 
 def scorecard_data(d: Path) -> dict[str, Any]:
     """The saved scorecard's grade and checks, as the commands' JSON data."""
-    sc = json.loads((d / SCORECARD).read_text(encoding="utf-8"))
+    sc = mask_vin_match(json.loads((d / SCORECARD).read_text(encoding="utf-8")))  # VIN last 6 only (ticket 29)
     keep = ("id", "label", "status", "value", "detail", "scan_note", "incomplete", "year_warning")
     checks = [{k: c.get(k) for k in keep if k in c} for c in sc.get("checks") or []]
     return {"grade": jsonable(sc.get("grade") or {}), "checks": checks}

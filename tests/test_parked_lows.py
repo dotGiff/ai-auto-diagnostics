@@ -9,6 +9,7 @@ import json
 import pytest
 
 from autodiag import scan_data as sd
+from autodiag.cli import main
 from golden_cars import SCENARIOS
 from test_partial_module_codes import (
     CAR,
@@ -16,6 +17,7 @@ from test_partial_module_codes import (
     ROSTER,
     fill_listing,
     listing,  # noqa: F401  (fixture)
+    run_json,
     run_text,
     scan_into,
     silent_tcm_rec,
@@ -199,3 +201,160 @@ def test_fix_check_names_the_silent_module(tmp_path):
     assert {c["reason"] for c in res["codes"]} == {"codes_unreadable"}
     for c in res["codes"]:
         assert c["text"] == f"can't tell: in the latest scan, {SILENT_TOO}, so a returned code would not show."
+
+
+# ----------------------------------------------------------------------------- purchase (tickets 22, 24)
+
+
+def test_history_checklist_asks_about_repairs_for_a_symptom():
+    from autodiag.purchase import previsit as pv
+    from test_previsit_symptom import PART, SYMPTOM, card
+
+    items = {h["id"]: h for h in pv.history_checklist(card(PART, SYMPTOM))}
+    assert items["model_cvt"]["item"] == "Records: CVT transmission"
+    assert (
+        items["model_cvt"]["look_for"]
+        == "Proof of work, or report entries about it. Known problem: Judder and slipping"
+    )
+    assert items["model_vibration"]["item"] == "Any repair for vibration when accelerating"
+    assert items["model_vibration"]["look_for"] == (
+        "Receipts or report entries for work on it, and whether the seller has noticed it. "
+        "Known problem: Felt at 40 mph"
+    )
+
+
+MISMATCH_VIN = "3FAFAKE0XCR123456"  # made-up, allow-listed: position 10 'C' with a letter at 7 reads 2012
+
+
+def test_init_vin_runs_the_year_check(data_home, capsys):
+    assert (
+        main(
+            [
+                "scorecard",
+                "init",
+                LISTING,
+                "--year",
+                "2015",
+                "--make",
+                "Fixture",
+                "--model",
+                "Car",
+                "--vin",
+                MISMATCH_VIN,
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "  warning: VIN says 2012, listing says 2015: the model research may be for the wrong car" in out
+    sc = json.loads((data_home / "listings" / LISTING / "scorecard.json").read_text(encoding="utf-8"))
+    ch = {c["id"]: c for c in sc["checks"]}["vin_match"]
+    assert ch["year_warning"] == "VIN says 2012, listing says 2015: the model research may be for the wrong car"
+    assert ch["status"] == "pending"
+
+
+def test_init_vin_with_a_matching_year_warns_nothing(data_home, capsys):
+    assert (
+        main(
+            [
+                "scorecard",
+                "init",
+                LISTING,
+                "--year",
+                "2012",
+                "--make",
+                "Fixture",
+                "--model",
+                "Car",
+                "--vin",
+                MISMATCH_VIN,
+            ]
+        )
+        == 0
+    )
+    assert "warning" not in capsys.readouterr().out
+
+
+def test_scanned_vin_shows_the_last_6_only(listing, capsys, data_home):  # noqa: F811
+    from golden_cars import VIN
+
+    folder = data_home / "listings" / LISTING
+    scan_into(folder, SCENARIOS["can11_spark"])
+    text = run_text(capsys, "scorecard", "fill-obd", LISTING)
+    data = run_json(capsys, "scorecard", "fill-obd", LISTING)
+    sc = json.loads((folder / "scorecard.json").read_text(encoding="utf-8"))
+    ch = {c["id"]: c for c in sc["checks"]}["vin_match"]
+    assert ch["value"] == "…" + VIN[-6:]
+    assert f"  vin_match          pending → pending  (…{VIN[-6:]})" in text.splitlines()
+    assert {c["id"]: c for c in data["checks"]}["vin_match"]["value"] == "…" + VIN[-6:]
+    assert VIN not in text and VIN not in json.dumps(data)
+    assert sc["vehicle"]["vin"] == VIN  # kept whole for the compare
+
+
+def test_a_mismatched_vin_detail_shows_the_last_6_only(listing, capsys, data_home):  # noqa: F811
+    from golden_cars import VIN
+
+    folder = data_home / "listings" / LISTING
+    listed = "9ZZFAKE0XGA100023"  # made-up, allow-listed (the demo car's), valid check digit
+    assert main(["scorecard", "vin", LISTING, listed, "--source", "listing"]) == 0
+    scan_into(folder, SCENARIOS["can11_spark"])
+    text = run_text(capsys, "scorecard", "fill-obd", LISTING)
+    ch = {c["id"]: c for c in json.loads((folder / "scorecard.json").read_text())["checks"]}["vin_match"]
+    assert (ch["status"], ch["value"]) == ("fail", "…" + VIN[-6:])
+    assert ch["detail"] == f"The car reports …{VIN[-6:]}, but the listing says …{listed[-6:]}"
+    assert VIN not in text and listed not in text
+
+
+def test_an_older_scorecard_with_a_whole_vin_prints_the_last_6(listing, capsys, data_home):  # noqa: F811
+    from golden_cars import VIN
+
+    folder = data_home / "listings" / LISTING
+    path = folder / "scorecard.json"
+    sc = json.loads(path.read_text(encoding="utf-8"))
+    for c in sc["checks"]:
+        if c["id"] == "vin_match":
+            c.update(status="fail", value=VIN, detail=f"The car reports {VIN}, but the listing says {MISMATCH_VIN}")
+    path.write_text(json.dumps(sc), encoding="utf-8")
+    data = run_json(capsys, "scorecard", "status", LISTING)
+    ch = {c["id"]: c for c in data["checks"]}["vin_match"]
+    assert ch["value"] == "…" + VIN[-6:]
+    assert ch["detail"] == f"The car reports …{VIN[-6:]}, but the listing says …{MISMATCH_VIN[-6:]}"
+
+
+def test_scan_copy_warning_checks_every_scan(listing, capsys, data_home):  # noqa: F811
+    from golden_cars import VIN
+
+    folder = data_home / "listings" / LISTING
+    rec = scan_into(folder, SCENARIOS["can11_spark"])
+    newer = {**rec, "file": "scan_2099-01-01_0900", "vin": MISMATCH_VIN}  # a later scan reads another VIN
+    (folder / "scans" / "scan_2099-01-01_0900.json").write_text(json.dumps(newer), encoding="utf-8")
+    code = main(["scorecard", "vin", LISTING, VIN, "--source", "listing"])
+    out = capsys.readouterr()
+    assert code == 0, out
+    assert "this matches the scanned VIN" in out.out + out.err
+
+
+# ----------------------------------------------------------------------------- other
+
+
+@pytest.fixture
+def demo_car(tmp_path, data_home):
+    import shutil
+    from pathlib import Path
+
+    d = tmp_path / "demo-car"
+    shutil.copytree(Path(__file__).resolve().parents[1] / "examples" / "demo-car", d)
+    return d
+
+
+def test_fill_obd_picks_a_json_only_scan(demo_car, capsys):
+    text = run_text(capsys, "scorecard", "fill-obd", str(demo_car))
+    assert text.splitlines()[0] == f"scan: {demo_car / 'scans' / 'scan_2026-10-12_1740.json'}"
+
+
+def test_inspection_plan_on_the_demo_car_has_photo_steps(demo_car, capsys):
+    text = run_text(capsys, "inspection", "plan", str(demo_car))
+    assert text.splitlines()[0] == "2016 Example Demo Wagon: 15 photo steps"
+    sc = json.loads((demo_car / "scorecard.json").read_text(encoding="utf-8"))
+    assert {"oil_condition", "tires"} <= {c["id"] for c in sc["checks"]}
+    assert len(sc["inspection"]["steps"]) == 15
