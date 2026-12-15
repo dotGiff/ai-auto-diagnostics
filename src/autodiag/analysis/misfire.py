@@ -1,14 +1,13 @@
 """Misfire verdicts and a guided coil/plug/injector swap, from saved scans. Never talks to the adapter.
 
-  ./diag run misfire check   <dir> [scan] [--json]          per-cylinder counts, worst cylinder(s), next step
-  ./diag run misfire swap    <dir> [--cyl N] [--parts coil,plug|plug,wire|injector] [--coil-type cop|waste|
+  autodiag misfire check   [scan] [--vehicle NAME] [--json]   per-cylinder counts, worst cylinder(s), next step
+  autodiag misfire swap    [--cyl N] [--parts coil,plug|plug,wire|injector] [--coil-type cop|waste|
                                    distributor] [--coil-to A] [--plug-to B] [--wire-to W] [--injector-to C]
                                    [--banks "1,2,3/4,5,6"] [--json]
-  ./diag run misfire verdict <dir> [after_scan] [--json]    did the misfire follow the part?
-  ./diag <vehicle> misfire say <step>                       speak one step of the saved swap plan
-  (./diag <vehicle> misfire check|swap|verdict ... works too: <dir> defaults to the current dir)
+  autodiag misfire verdict [after_scan] [--vehicle NAME] [--json]   did the misfire follow the part?
+  autodiag misfire say <step> [--vehicle NAME]                      speak one step of the saved swap plan
 
-<dir> is a vehicle dir (a path, or a car's name in the data home). Scans are read with
+--vehicle names a car in the data home's vehicles folder. Scans are read with
 scan_data.load_scan (the .json twin, else converted from the .md). Default scan: the newest.
 
 Data: Mode 06 MID 0xA1 (general) and 0xA2+ (cylinder 1, 2, ...). Per cylinder, TID 0x0B = average misfire count
@@ -56,7 +55,7 @@ verdict Reads the newest scan taken after the plan's before-scan (last-drive cou
         test). Appends the verdict to the plan's results, except two non-verdicts that are never saved:
         "no_new_scan" (the scan isn't newer than the swap) and "not_read" (the scan couldn't read Mode 06, so
         there are no counts: re-scan). swap refuses to plan from a scan that couldn't read Mode 06.
-say     Speaks step N's cue (follows ./diag voice; prints `CUE HH:MM:SS text` either way).
+say     Speaks step N's cue (follows `[voice] enabled` in config.toml; prints `CUE HH:MM:SS text` either way).
 
 --json (check) schema 1, for /catalyst and other skills:
   {"schema": 1, "tool": "misfire", "scan": stem, "taken_at", "verdict", "misfires_ruled_out": bool,
@@ -424,14 +423,10 @@ def profile_coil_type(d):
 
 
 def vehicle_arg(d):
-    """How to name dir d on the command line: its name in the data home's cars folder, else its path under the home, else absolute."""  # noqa: E501
+    """How to name dir d for `--vehicle`: its name when it sits in the data home's vehicles folder, else the
+    "<vehicle>" placeholder. `--vehicle` takes a vehicles-folder name, never a path or a listing."""
     d = Path(d).resolve()
-    for base in (vehicles_dir(home_dir()), home_dir()):
-        try:
-            return d.relative_to(base.resolve()).as_posix()
-        except ValueError:
-            pass
-    return d.as_posix()
+    return d.name if d.parent == vehicles_dir(home_dir()).resolve() else "<vehicle>"
 
 
 def build_steps(cyl, moves, layout, coil_type="unknown", veh="<vehicle>"):
@@ -499,8 +494,8 @@ def build_steps(cyl, moves, layout, coil_type="unknown", veh="<vehicle>"):
             "cue": "Drive now. About fifteen minutes.",
         },
         {
-            "text": f"Park, engine off, key ON. Re-scan: ./diag {veh} obd_tool scan, then "
-            f"./diag {veh} misfire verdict.",
+            "text": f"Park, engine off, key ON. Re-scan: `autodiag scan --vehicle {veh}`, then "
+            f"`autodiag misfire verdict --vehicle {veh}`.",
             "cue": "Park. Key on, engine off. Scan.",
         },
     ]
@@ -848,7 +843,7 @@ def main(argv=None):
         plan = json.loads(pp.read_text(encoding="utf-8"))
         f = f or newest_scan(d, after=plan["before_scan"])
         if not f:
-            sys.exit(f"no scan newer than {plan['before_scan']}: drive, then `./diag <vehicle> obd_tool scan`")
+            sys.exit(f"no scan newer than {plan['before_scan']}: drive, then `autodiag scan --vehicle <vehicle>`")
         v = swap_verdict(plan, load_scan(f))
         if v["verdict"] not in NOT_A_VERDICT:
             plan["results"] = [r for r in plan.get("results", []) if r.get("after_scan") != v["after_scan"]] + [v]
@@ -864,7 +859,7 @@ def main(argv=None):
 
     f = f or newest_scan(d)
     if not f:
-        sys.exit(f"no scans in {d / 'scans'}: run `./diag <vehicle> obd_tool scan` first")
+        sys.exit(f"no scans in {d / 'scans'}: run `autodiag scan --vehicle <vehicle>` first")
     if a.cmd == "check":
         r = analyse(load_scan(f))
         jdump(r) if a.json else print_check(r)

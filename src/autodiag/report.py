@@ -25,7 +25,7 @@ from typing import Any
 from autodiag import plans
 from autodiag.analysis import clear_check, trend
 from autodiag.contract import DataError
-from autodiag.scan_data import load_scan, mode06_tests, not_read, scan_files, unreadable
+from autodiag.scan_data import code_gaps, load_scan, mode06_tests, not_read, not_read_from, scan_files, unreadable
 
 CAR_FILE = "car-file.md"
 HEADER = "<!-- Written by `autodiag report`. Each run replaces this file: edit the car's own files, not this one. -->"
@@ -157,15 +157,29 @@ def _codes_known(rec: dict[str, Any]) -> dict[str, list[str] | None]:
     return {k: None if k in gone else list(codes.get(k) or []) for k in KINDS}
 
 
-def _codes_phrase(codes: dict[str, list[str] | None]) -> str:
-    if all(v is None for v in codes.values()):
+def _partial(rec: dict[str, Any] | None) -> dict[str, tuple[list[str], str]]:
+    """{kind: (codes, "TCM")} for each code list some modules on the roster didn't answer (scan_data.code_gaps):
+    the codes read from the modules that answered are real, the named modules' are unknown."""
+    codes = (rec or {}).get("codes") or {}
+    return {k: (list(codes.get(k) or []), ", ".join(v)) for k, v in not_read_from(code_gaps(rec or {})).items()}
+
+
+def _codes_phrase(codes: dict[str, list[str] | None], partial: dict[str, tuple[list[str], str]]) -> str:
+    if all(v is None for v in codes.values()) and not partial:
         return "codes not read"
     if all(v == [] for v in codes.values()):
         return "no stored, pending or permanent codes"
     parts = []
     for k in KINDS:
         v = codes[k]
-        if v is None:
+        if k in partial:
+            got, silent = partial[k]
+            parts.append(
+                f"{len(got)} {k} ({', '.join(got)}; no answer from {silent})"
+                if got
+                else f"{k} unknown (no answer from {silent})"
+            )
+        elif v is None:
             parts.append(f"{k} not read")
         elif v:
             parts.append(f"{len(v)} {k} ({', '.join(v)})")
@@ -174,7 +188,13 @@ def _codes_phrase(codes: dict[str, list[str] | None]) -> str:
     return ", ".join(parts)
 
 
-def _code_line(kind: str, v: list[str] | None) -> str:
+def _code_line(kind: str, v: list[str] | None, partial: dict[str, tuple[list[str], str]]) -> str:
+    if kind in partial:
+        got, silent = partial[kind]
+        return (
+            f"- {kind.capitalize()}: {', '.join(got) if got else 'none from the modules that answered'}; "
+            f"not read from {silent} (no answer): unknown, not none"
+        )
     if v is None:
         return f"- {kind.capitalize()}: not read (unknown)"
     return f"- {kind.capitalize()}: {', '.join(v) if v else 'none'}"
@@ -353,6 +373,7 @@ def build(vdir: Path) -> dict[str, Any]:
 
     last = scans[-1][1] if scans else None
     codes: dict[str, list[str] | None] = _codes_known(last) if last else dict.fromkeys(KINDS)
+    partial = _partial(last)
     clear = None
     if last:
         try:
@@ -373,7 +394,7 @@ def build(vdir: Path) -> dict[str, Any]:
         status = "**Status:** never scanned: codes, check engine light and readiness unknown. Run `autodiag scan`."
     else:
         bits = [
-            _codes_phrase(codes),
+            _codes_phrase(codes, partial),
             f"check engine light {_light(last)}",
             f"clear check {CLEAR_WORDS.get(clear['verdict'], clear['verdict'])}" if clear else "clear check unknown",
             f"{len(open_fixes)} open repair{'s' if len(open_fixes) != 1 else ''}",
@@ -391,7 +412,7 @@ def build(vdir: Path) -> dict[str, Any]:
         out.append("Unknown: no scan saved yet. Run `autodiag scan` with the key on.")
     else:
         out += [f"From {last.get('file')}:", ""]
-        out += [_code_line(k, codes[k]) for k in KINDS]
+        out += [_code_line(k, codes[k], partial) for k in KINDS]
         out += _older_codes(scans, codes)
         out += _module_codes(last)
     out.append("")

@@ -1,17 +1,16 @@
 """Fix confirmation: did the repair hold? Read-only, never talks to the adapter. Stdlib only.
 
-    ./diag <vehicle> fix_check start --codes P0455 P0457 --odometer 100000 [--work TEXT] [--date YYYY-MM-DD]
-                                     [--baseline SCAN] [--cleared] [--parts-cost N] [--no-log]
-    ./diag <vehicle> fix_check cleared [--fix ID] [--at YYYY-MM-DDTHH:MM]
-    ./diag <vehicle> fix_check status  [--fix ID] [--scan SCAN] [--drives N] [--json]
-                                       [--apply --odometer N]
-    ./diag run fix_check recipe P0455 P0430 ...          # monitor + drive recipe per code, no vehicle needed
-    ./diag run fix_check <cmd> <vehicle_dir> ...         # same, from the repo root
+    autodiag fix-check start P0455 P0457 --odometer 100000 [--work TEXT] [--date YYYY-MM-DD] --vehicle NAME
+                             [--baseline SCAN] [--cleared] [--parts-cost N] [--no-log]
+    autodiag fix-check cleared [--fix ID] [--at YYYY-MM-DDTHH:MM] --vehicle NAME
+    autodiag fix-check status  [--fix ID] [--scan SCAN] [--drives N] --vehicle NAME [--json]
+                               [--apply --odometer N]
+    autodiag fix-check recipe P0455 P0430 ...           # monitor + drive recipe per code, no vehicle needed
 
 start    Records a repair in <vehicle>/fixes.json: date, odometer (from the owner), the codes it was meant to
          fix, and a baseline scan (default: the newest scan; take it after the repair, before any clear).
          Appends a row to repair-log.csv (skip with --no-log when the row already exists). --cleared: codes
-         were cleared at the repair (obd_tool clear saves no scan, so say so here or with `cleared`).
+         were cleared at the repair (a clear by another tool saves no scan, so say so here or with `cleared`).
 cleared  Notes a code clear (Mode 04) after `start`. Clears are also detected from the scans: the
          distance / warm-ups / minutes since clear counters went down.
 status   Judges each targeted code on the scans taken after the baseline:
@@ -89,7 +88,7 @@ MONITORS = {
         mids=[0x39, 0x3A, 0x3B, 0x3C, 0x3D],
         recipe=f"Fuel between ¼ and ¾. Outside about 4–35 °C (40–95 °F). Start with {_COLD}, then drive "
         "20+ min with some steady cruise and a little idle at the end. Some makers run it after you park "
-        "(key off). Expect it to take a few days; /evap-leak §6 and `evap_check monitor` say what blocks it.",
+        "(key off). Expect it to take a few days; /evap-leak §6 and `autodiag evap monitor` say what blocks it.",
     ),
     "o2": dict(
         readiness="OXYGEN_SENSOR_MONITORING",
@@ -142,7 +141,7 @@ MONITORS = {
         continuous=True,
         mids=[0x81, 0x82, 0x83, 0x84],
         recipe="Continuous: 3+ warm drives, each with 5 min of warm idle and some steady cruise. Total trims "
-        "should come back within ±10% (lean_check when it lands, or test B / C).",
+        "should come back within ±10% (`autodiag lean trims` on a test B log, or test C).",
     ),
     "thermostat": dict(
         readiness="COMPONENT_MONITORING",
@@ -283,7 +282,9 @@ def find_scan(scans, ref):
 def pick_fix(data, fid=None):
     fixes = data.get("fixes") or []
     if not fixes:
-        sys.exit("no repair recorded yet: run `fix_check start --codes ... --odometer N` first")
+        sys.exit(
+            "no repair recorded yet: run `autodiag fix-check start <codes> --odometer N --vehicle <vehicle>` first"
+        )
     if fid:
         for f in fixes:
             if f["id"] == fid:
@@ -420,7 +421,7 @@ def judge_code(code, fix, base, post, clear_idx, drives):
         out.update(
             reason="no_scan",
             text="no scan since the repair yet.",
-            missing=["Drive the recipe below, then a key-on scan (`obd_tool scan`)."],
+            missing=["Drive the recipe below, then a key-on scan (`autodiag scan --vehicle <vehicle>`)."],
         )
         out["permanent"] = code in codes_of(base, "permanent")
         return out
@@ -482,7 +483,9 @@ def judge_code(code, fix, base, post, clear_idx, drives):
             text="still set from before the repair (codes not cleared since). It goes away by itself "
             "after passing drives, or clear it once, with the owner's OK.",
         )
-        out["missing"].append("A clear (owner's OK, `obd_tool clear --yes`) or passing drives, then a fresh scan.")
+        out["missing"].append(
+            "A clear (owner's OK, `autodiag clear --yes --vehicle <vehicle>`) or passing drives, then a fresh scan."
+        )
         return out
 
     # 3. Did the monitor run since the repair?
@@ -494,7 +497,7 @@ def judge_code(code, fix, base, post, clear_idx, drives):
             text="can't tell: the latest scan couldn't read readiness (adapter/read failure), so whether the "
             f"{M['name']} has run is unknown. Re-scan with the key on.",
         )
-        out["missing"].append("A key-on scan that reads readiness (`obd_tool scan`).")
+        out["missing"].append("A key-on scan that reads readiness (`autodiag scan --vehicle <vehicle>`).")
         return out
     if not M["continuous"]:
         if ready == "complete" and latest_fresh:
@@ -589,7 +592,7 @@ def monitor_missing(key, latest, mids):
             + ")"
         )
     if key == "evap":
-        miss.append("Cold soak and fuel level can't be read from a scan: check them (`evap_check monitor`).")
+        miss.append("Cold soak and fuel level can't be read from a scan: check them (`autodiag evap monitor`).")
     nr = [r for r in m6_rows(latest, mids) if r.get("status") == "NOT RUN"]
     if nr:
         miss.append(
@@ -777,7 +780,7 @@ def one_line(res):
         s += f" Permanent erased: {gone}."
     if res.get("permanent_unreadable"):
         s += " Permanent codes: can't tell (unreadable in the latest scan)."
-    s += " Details: `./diag <v> fix_check status`."
+    s += " Details: `autodiag fix-check status --vehicle <vehicle>`."
     return s
 
 
@@ -830,7 +833,7 @@ def cmd_start(a):
     d = find_vehicle_dir(a.dir)
     scans = all_scans(d)
     if not scans:
-        sys.exit("no scans yet: take the baseline scan first (`./diag <v> obd_tool scan`, key on, engine off)")
+        sys.exit("no scans yet: take the baseline scan first (`autodiag scan --vehicle <vehicle>`, key on, engine off)")
     bstem, base = find_scan(scans, a.baseline) if a.baseline else scans[-1]
     unread = sorted(not_read(base))
     if unread and not a.anyway:
@@ -884,7 +887,7 @@ def cmd_start(a):
         by_mon.setdefault(code_monitor(c)[0], []).append(c)
     for key, cs in by_mon.items():
         print(f"  {' '.join(cs)} → {MONITORS[key]['name']}: {MONITORS[key]['recipe']}")
-    print("Then a key-on scan and `fix_check status`.")
+    print("Then a key-on scan and `autodiag fix-check status`.")
 
 
 def cmd_cleared(a):

@@ -1,6 +1,6 @@
 # 17. Old command names in hints
 
-status: open (found by slice 10 qa, 2026-12-11)
+status: done (found by slice 10 qa, 2026-12-11)
 
 `autodiag fix-check status` tells the user to run `obd_tool scan` and mentions "lean_check when it lands". These are
 the old repo's names. Same text at `src/autodiag/analysis/fix_check.py` (about lines 423, 497, 833),

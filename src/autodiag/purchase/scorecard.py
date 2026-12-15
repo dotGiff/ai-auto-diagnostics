@@ -43,7 +43,7 @@ from autodiag.readers import (  # noqa: F401  (moved here from this module in sl
     parse_scan,
     read_scan,
 )
-from autodiag.scan_data import NOT_READ_MARK, load_scan, mode0a_reply, mode06_tests, not_read
+from autodiag.scan_data import NOT_READ_MARK, code_gaps, load_scan, mode0a_reply, mode06_tests, not_read, not_read_from
 
 TEMPLATE = Path(__file__).resolve().parent.parent / "templates" / "purchase-report.html"
 STATUSES = ("pending", "pass", "warn", "fail", "na")
@@ -633,7 +633,7 @@ def apply_scan(sc, scan, banks):
             setc(ch, "pending", cc["value"].replace(" and ", " · ") if cc["value"] else None, cc["text"]["buyer"])
         else:
             ch.setdefault(
-                "scan_note", f"{cc['scan'] or 'the key-on scan'} couldn't read the {cc['reason']}; kept previous result"
+                "scan_note", f"{cc['scan'] or 'the key-on scan'} couldn't read {cc['reason']}; kept previous result"
             )
     # readiness
     if scan["monitors"] and "readiness" not in nr:
@@ -670,14 +670,26 @@ def apply_scan(sc, scan, banks):
     # (compare: "code list incomplete"), never let it read as the exact codes (#39).
     C["stored_codes"]["incomplete"] = bool({"stored", "pending"} & undec)
     C["permanent_codes"]["incomplete"] = "permanent" in undec
+    # Modules on the roster that didn't answer the stored/pending read (ticket 16): the codes from the others are
+    # real, theirs unknown. Named instead of "couldn't decode", which is a different failure. Each list's note sits
+    # on that list, so a silent pending read never casts doubt on a complete stored list.
+    gaps = code_gaps(scan.get("record") or {})
+    silent = not_read_from(gaps)
+    no_answer = {k: f"no answer from {', '.join(silent[k])}" for k in ("stored", "pending") if k in silent}
+    note = {
+        k: (f" ({no_answer[k]}: more may be missing)" if k in no_answer else f" {PARTIAL}") if k in undec else ""
+        for k in ("stored", "pending")
+    }
     if stored:
-        part = f" {PARTIAL}" if C["stored_codes"]["incomplete"] else ""
-        setc(
-            C["stored_codes"],
-            "fail",
-            ", ".join(stored) + part,
-            "Stored: " + ", ".join(stored) + (("; pending: " + ", ".join(pending)) if pending else "") + part,
-        )
+        if note["stored"] == note["pending"]:  # one cause for both lists (or none): one note at the end
+            detail = ("; pending: " + ", ".join(pending) if pending else "") + note["stored"]
+        else:
+            detail = note["stored"] + (
+                "; pending: " + (", ".join(pending) or "none from the modules that answered") + note["pending"]
+                if pending or note["pending"]
+                else ""
+            )
+        setc(C["stored_codes"], "fail", ", ".join(stored) + note["stored"], "Stored: " + ", ".join(stored) + detail)
     elif codes_unread and {"stored", "pending"} & undec:
         keep_unread_codes(
             C["stored_codes"], scan, " and ".join(k for k in ("stored", "pending") if k in undec) + " codes"
@@ -687,7 +699,14 @@ def apply_scan(sc, scan, banks):
             C["stored_codes"],
             "pending",
             ", ".join(pending) or None,
-            "The car answered, but its code reply couldn't be decoded: codes unknown"
+            (
+                f"The modules that answered sent no stored code, but {' and '.join(dict.fromkeys(no_answer.values()))}"
+                ": codes unknown"
+                if no_answer
+                else "No ECU answered the code read: codes unknown"
+                if all(gaps.get(k) == "no ECU answered" for k in ("stored", "pending") if k in undec)
+                else "The car answered, but its code reply couldn't be decoded: codes unknown"
+            )
             + (f" (pending seen: {', '.join(pending)})" if pending else "")
             + ". Read them with another scan tool",
         )

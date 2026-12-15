@@ -12,7 +12,7 @@ DID table: adapted from OBDb (https://github.com/OBDb/Ford-Fusion): signalsets/v
 for the formulas and tests/test_cases/2010 for which ones OBDb's 2010 V6 test car answered. OBDb data is licensed
 CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/); the DIDS table below is shared under the same
 licence, with credit to OBDb. OBDb marks 2011 and 2012 unverified for these, so each one is "seen on a 2010"
-until it answers on the car (`autodiag module-probe` records that in module_support.json).
+until it answers on the car (`autodiag module probe` records that in module_support.json).
 
 HS-CAN module table (#79), for the Ford midsize sedans of 2010-2012. Which modules sit on HS-CAN: Ford workshop
 manual, 2011 midsize sedan FWD V6-3.0L, Module Communications Network, Principles of Operation (via charm.li):
@@ -20,7 +20,7 @@ ABS, APIM (if equipped), HCM (if equipped), IPC (the only gateway, on both buses
 TCM (if equipped). Addresses and confidence per module below: checked = answered on the owner's car; seen = answered on
 OBDb's 2010 test car; reported = a Ford module chart for a related model or a community list;
 unknown = find by scan. Every module's presence check is 22 F188 (Ford software part number, reported for Ford
-modules), then 3E 00 once (`autodiag discover`). Modules on both buses get a name per bus
+modules), then 3E 00 once (`autodiag module discover`). Modules on both buses get a name per bus
 (IPC-HS / IPC-MS, APIM-HS / APIM-MS). Those are added here, not in core.
 
 MS-CAN (#81): the medium-speed body bus on OBD pins 3 and 11 (ISO 15765, 11-bit, 125 kbps). The OBDLink EX
@@ -175,7 +175,7 @@ MODULES = (  # HS-CAN candidates, in the issue's order; discovery addresses only
 )
 
 
-# `obd_log --enhanced` / `drive start --enhanced` (#82): the PCM values for this car's open problems, as extra
+# `autodiag log --enhanced` / `drive start --enhanced` (#82): the PCM values for this car's open problems, as extra
 # log columns read on the slow rows. Only the ones `module probe` found supported on the car are asked.
 LOG_DIDS = (
     "0382",

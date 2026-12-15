@@ -232,7 +232,7 @@ def test_undecoded_lists_are_unknown_not_empty(data_home, tmp_path, capsys):
     assert out["unread"] == ["pending", "permanent"]
     assert out["no_codes"] is None
     assert main(["triage", str(path)]) == 0
-    assert "unknown, not empty" in capsys.readouterr().out
+    assert "unknown, not none" in capsys.readouterr().out
 
 
 def test_safety_code_leads_the_text(data_home, tmp_path, capsys):

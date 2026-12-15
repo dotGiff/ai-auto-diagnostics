@@ -1,7 +1,6 @@
 """Were the codes cleared recently? A plain-words verdict from a key-on scan. Read-only, no adapter.
 
-    ./diag <vehicle> clear_check [--for buyer|owner] [--speak] [--json]     # newest scan of that car
-    ./diag run clear_check <dir | scan.md | scan.json> [--for ...] [--speak] [--json]
+    autodiag clear-check [scan.md | scan.json] [--for buyer|owner] [--speak] [--vehicle NAME] [--json]
 
 Verdicts:
   clean    codes last cleared long ago: the monitors have had time to catch hidden faults
@@ -15,8 +14,8 @@ code (they survive a clear), and a counter that went down since an earlier scan 
 
 --for buyer (default) words it for a used-car check (/test-drive); --for owner for your own car
 (/check-engine): "monitors not ready yet, the light may come back". --speak says the short version out
-loud (only when voice is on: `./diag voice`). The scorecard's codes_not_cleared check uses verdict() too,
-so the thresholds below are the only ones. Stdlib only.
+loud (only when voice is on: `[voice] enabled` in config.toml). The scorecard's codes_not_cleared check uses
+verdict() too, so the thresholds below are the only ones. Stdlib only.
 """
 
 import argparse
@@ -24,7 +23,18 @@ import json
 import sys
 from pathlib import Path
 
-from autodiag.scan_data import load_scan, not_read, scan_files, unreadable, unreadable_text
+from autodiag.scan_data import (
+    DECODE_GAP,
+    NO_ANSWER_GAP,
+    code_gaps,
+    gap_groups,
+    load_scan,
+    not_read,
+    not_read_from,
+    scan_files,
+    unreadable,
+    unreadable_text,
+)
 
 MI_PER_KM = 0.621371
 
@@ -75,12 +85,23 @@ def _since(mi, wu):
     return " and ".join(parts)
 
 
-def _unread_what(unread, unread_sec):
-    """'stored and pending codes and the monitor status': what a scan couldn't read, for the not_judged text."""
-    parts = [unreadable_text(unread).split(" codes unreadable")[0] + " codes"] if unread else []
+def _unread_what(unread, unread_sec, rec=None):
+    """What a scan couldn't read, as the object of "this scan couldn't read ...": 'the stored and pending codes
+    (the scan couldn't decode the reply) and the monitor status'. With the record, each list names its cause from
+    `code_gaps`: 'the stored codes from TCM (no answer)'."""
+    ks = [k for k in ("stored", "pending", "permanent") if k in unread]
+    gaps = code_gaps(rec or {})
+    parts = [_codes_object(kinds, why) for kinds, why in gap_groups({k: gaps.get(k, DECODE_GAP) for k in ks})]
     if "readiness" in unread_sec:
-        parts.append("monitor status")
-    return " and the ".join(parts)
+        parts.append("the monitor status")
+    return parts[0] if len(parts) < 2 else ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
+def _codes_object(kinds, why):
+    what = "the " + " and ".join(kinds) + " codes"
+    if why.startswith(NO_ANSWER_GAP):
+        return f"{what} from {why.removeprefix(NO_ANSWER_GAP)} (no answer)"
+    return f"{what} (the reply couldn't be decoded)" if why == DECODE_GAP else f"{what} ({why})"
 
 
 def counters_dropped(prev, cur):
@@ -128,7 +149,7 @@ def verdict(rec, prev=None):
         elif unread or "readiness" in unread_sec:
             # Old counters, but codes or monitors the scan couldn't read: unknown is never "none", so no "clean"
             v, level = "not_judged", None
-            reason = _unread_what(unread, unread_sec)
+            reason = _unread_what(unread, unread_sec, rec)
         else:
             v, level = "clean", None
     elif unread_sec:
@@ -147,8 +168,9 @@ def verdict(rec, prev=None):
         v, level = "recent", "warn"
     elif unread and inc:  # a permanent code with no stored one would make this "recent"; can't see the codes
         v, level = "unknown", None
-        reason = "the car doesn't report miles since the clear, some monitors aren't done, and its " + unreadable_text(
-            unread
+        reason = (
+            "the car doesn't report miles since the clear, some monitors aren't done, and this scan couldn't read "
+            + _unread_what(unread, (), rec)
         )
     else:
         v, level = "unknown", None
@@ -187,8 +209,8 @@ def verdict(rec, prev=None):
         )
     if unread:
         evidence.append(
-            unreadable_text(unread)[0].upper()
-            + unreadable_text(unread)[1:]
+            unreadable_text(unread, rec)[0].upper()
+            + unreadable_text(unread, rec)[1:]
             + ": permanent codes with no stored code can't be checked"
         )
     if dropped:
@@ -246,7 +268,7 @@ def verdict(rec, prev=None):
         say_b = say_o = "No recent code clear."
     elif v == "not_judged":
         buyer = (
-            f"Not judged: the counters say {since} since the last clear, but this scan couldn't read the {reason}, "
+            f"Not judged: the counters say {since} since the last clear, but this scan couldn't read {reason}, "
             "so a fault or a recent clear may not show. Re-scan with the key on."
         )
         owner = buyer
@@ -271,6 +293,7 @@ def verdict(rec, prev=None):
         },
         "permanent_only": perm_only,
         "codes_unreadable": sorted(unread),
+        "codes_not_read_from": not_read_from(code_gaps(rec)),  # {kind: [ECU]}: lists some modules didn't answer
         "cleared_since_prev": dropped,
         "prev_scan": prev.get("file") if dropped and prev else None,
         "scan": rec.get("file"),
@@ -312,7 +335,7 @@ def pick(path):
     d = p.parent if p.name == "scans" else p
     files = scan_files(d)
     if not files:
-        sys.exit(f"no scans in {d / 'scans'}: run `./diag <vehicle> obd_tool scan` (key on) first")
+        sys.exit(f"no scans in {d / 'scans'}: run `autodiag scan --vehicle <vehicle>` (key on) first")
     return load_scan(files[-1]), _readable_before(files[:-1])
 
 

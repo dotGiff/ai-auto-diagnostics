@@ -7,7 +7,7 @@ imports purchase and purchase can import analysis.
     from autodiag.readers import PARTIAL, is_cruise, is_warm_idle, load_log, parse_scan
     scan = parse_scan(path)                 # an older scan_*.md as a flat dict
     scan = read_scan(path)                  # the same dict from the .md, else from its .json twin
-    cols, rows = load_log(path)             # an obd_log CSV, slow PIDs forward-filled
+    cols, rows = load_log(path)             # an `autodiag log` CSV, slow PIDs forward-filled
     idle = [r for r in rows if is_warm_idle(r)]
     cruise = [r for r in rows if is_cruise(r)]
 
@@ -20,7 +20,7 @@ import csv
 import re
 from pathlib import Path
 
-from autodiag.scan_data import NOT_READ_MARK, load_scan, mode0a_reply, unreadable
+from autodiag.scan_data import NO_ANSWER_FROM, NOT_READ_MARK, UNANSWERED, load_scan, mode0a_reply, unreadable
 
 KM_TO_MI = 0.621371
 
@@ -29,7 +29,7 @@ PARTIAL = "(couldn't decode the rest: more may be missing)"  # a code list cut s
 
 # ----------------------------------------------------------------------------- scan parser
 def parse_scan(path):
-    """Parse an obd_tool scan_*.md. Missing sections come back empty/None."""
+    """Parse a scan_*.md (autodiag scan, or the old repo's). Missing sections come back empty/None."""
     out = {
         "vin": None,
         "dtcs": {"stored": [], "pending": [], "permanent": []},
@@ -63,8 +63,9 @@ def parse_scan(path):
         ):
             key = "stored" if s.startswith("Stored") else s.split()[0].lower()
             out["dtcs"][key] += re.findall(r"\b[PBCU][0-9A-F]{4}\b", s)
-            if "couldn't decode" in s or NOT_READ_MARK in s:  # codes unknown, never "none": a reply that
-                # wouldn't decode, or a scan that stopped before this read (autodiag scan, ticket 4d)
+            if any(x in s for x in ("couldn't decode", NOT_READ_MARK, UNANSWERED, NO_ANSWER_FROM)):
+                # codes unknown, never "none": a reply that wouldn't decode, a scan that stopped before this read
+                # (autodiag scan, ticket 4d), no ECU answered, or an ECU on the roster didn't (ticket 16)
                 out["dtcs_undecoded"].append(key)
             elif key == "permanent" and "not supported" in s:
                 out["dtcs_unsupported"].append(key)
@@ -162,7 +163,7 @@ def fnum(x):
 
 
 def load_log(path):
-    """Read an obd_log CSV, forward-filling slow PIDs (read every ~4th row)."""
+    """Read an `autodiag log` CSV, forward-filling slow PIDs (read every ~4th row)."""
     with open(path, newline="", encoding="utf-8") as f:
         rdr = csv.DictReader(f)
         cols = rdr.fieldnames or []

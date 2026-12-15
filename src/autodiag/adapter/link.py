@@ -103,7 +103,7 @@ class ModuleLink:
     ATSH 7DF, ATH0 and, if it switched, the bus's `leave` + `confirm`. `restored` is True only when all of that
     went through (each restore command answered OK, the bus confirm answered as expected).
 
-    A caller that shares the adapter with its own setup (obd_log runs with ATH1 on) must re-send that setup
+    A caller that shares the adapter with its own setup (`autodiag log` runs with ATH1 on) must re-send that setup
     after the link closes: restore leaves headers off, the receive filter reset and re-armed, and header 7DF."""
 
     def __init__(self, elm, profile, wait=2.0):
@@ -249,10 +249,10 @@ class ModuleLink:
         """Put the adapter back the way the other tools expect. Every step is sent even if an earlier one
         failed or a second Ctrl-C arrives; each failing step is named in restore_problems ("ATSH 7DF: expected
         OK, got ?"). A Ctrl-C during restore is re-raised after the last step.
-        headers_on=True: back to a logger's running state instead (obd_log --enhanced between batches): receive
+        headers_on=True: back to a logger's running state instead (`autodiag log --enhanced` between batches): receive
         filter off, header 7DF and ATH1 (sent, not assumed: an adapter that
         reset mid-batch comes back with headers off).
-        before_step(): called before each step (obd_log's heartbeat while it retries a silent adapter)."""
+        before_step(): called before each step (the logger's heartbeat while it retries a silent adapter)."""
         self.restore_problems = []
         steps = [("ATCRA", "OK")]
         if self._bus.default:  # re-arm the hardware filter (REARM_PROTOCOLS); `leave` (STP 33) does it otherwise

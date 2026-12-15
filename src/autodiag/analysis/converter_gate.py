@@ -153,7 +153,7 @@ def misfire_check(rec):
             "route": "/misfire",
             "scan": None,
             "summary": "Misfires not checked: no scan. Scan after a drive first.",
-            "reasons": ["no scans: run obd_tool scan"],
+            "reasons": ["no scans: run `autodiag scan --vehicle <vehicle>`"],
             "evidence": [],
             "cautions": [],
         }
@@ -237,7 +237,7 @@ def lean_check_verdict(tv, log=None):
         "load_total_pct": tv.get("load_total_pct"),
         "reasons": [],
         "evidence": [
-            f"lean_check trims {name}: {tv.get('pattern')} ({tv.get('scope') or '-'}), "
+            f"autodiag lean trims {name}: {tv.get('pattern')} ({tv.get('scope') or '-'}), "
             f"confidence {tv.get('confidence')}"
         ],
     }
@@ -281,7 +281,9 @@ def gate(d, scans=None, trims=None):
     lean = lean_check_verdict(tv, tlog)
     since = log_start(tlog) if tlog else ""
     if tlog and not since:
-        _block(lean, "/lean-vacuum", f"{UNDATED} ({Path(tlog).name}; re-run test B with obd_log, which names it)")
+        _block(
+            lean, "/lean-vacuum", f"{UNDATED} ({Path(tlog).name}; re-run test B with `autodiag log`, which names it)"
+        )
     mc = mixture_codes(scans[-1] if scans else None)
     if mc["lean"]:
         _block(

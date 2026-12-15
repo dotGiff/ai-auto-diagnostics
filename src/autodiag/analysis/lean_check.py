@@ -1,13 +1,13 @@
 """Lean / vacuum-leak verdicts from saved logs. Read-only: never talks to the adapter, never speaks.
 
-    ./diag run lean_check trims <dir> [log.csv] [--json]
-    ./diag run lean_check spray <dir> [log.csv] [--marks FILE ...] [--json]
-    ./diag <vehicle> lean_check mark "LABEL" [--at HH:MM:SS]
+    autodiag lean trims [log.csv] [--vehicle NAME] [--json]
+    autodiag lean spray [log.csv] [--marks FILE ...] [--vehicle NAME] [--json]
+    autodiag lean mark "LABEL" [--at HH:MM:SS] [--vehicle NAME]
 
 <dir> is a vehicle directory (a path, a car's name in the data home, or
 omitted when run from inside it). Safe to run on a log that is still being written.
 
-trims   Test B (warm idle → ~2,500 RPM → idle, from `obd_log warm_idle_2500`). Default log: the newest
+trims   Test B (warm idle → ~2,500 RPM → idle, from `autodiag log warm_idle_2500`). Default log: the newest
         logs/*2500*.csv. Splits the log into idle before / 2,500 hold / idle after, takes medians per bank
         (total trim = STFT + LTFT, wideband λ when logged) and classifies:
           vacuum_leak    lean at idle (total > +15% or λ > 1.05), near normal at 2,500 (within ±10%)
@@ -36,7 +36,7 @@ trims   Test B (warm idle → ~2,500 RPM → idle, from `obd_log warm_idle_2500`
         `pattern` and `confidence` too, never `lean` alone.
 
 spray   Carb-cleaner spray test at warm idle. Default log: the newest logs/*leak_hunt*.csv or
-        logs/*spray*.csv. Works on leak_hunt logs and plain obd_log logs (e.g. `obd_log spray_hunt`).
+        logs/*spray*.csv. Works on `autodiag leak-hunt` logs and plain `autodiag log` logs (e.g. `autodiag log spray_hunt`).
         A hit = the mixture goes rich (wideband λ drops ≥ 0.035, or with no wideband on that bank,
         short-term trim drops ≥ 8 points) for 2+ rows in a row, starting from its normal level, while MAF
         holds steady (no fan or idle-up cycle in the 3 s before). Bad λ readings (0, adapter dropouts) are
@@ -85,7 +85,7 @@ EDGE_S = 5.0  # s trimmed from each phase edge (throttle transitions)
 MIN_IDLE = 20  # rows an idle side (before / after the load phase) needs to be pooled or compared
 
 # spray
-LDROP = 0.035  # λ drop below baseline (leak_hunt's threshold)
+LDROP = 0.035  # λ drop below baseline (leak-hunt's threshold)
 SDROP = 8.0  # STFT points below baseline
 MAF_JUMP = 0.20  # MAF more than 20% off its recent median = fan / idle-up cycle or throttle
 SETTLE_S = 3.0  # s after an airflow jump before rows count again
@@ -96,7 +96,7 @@ RECOVER_S = 25.0  # s after a hit row kept out of the baseline (the trim oversho
 MAX_HIT_S = 12.0  # a λ "drop" longer than this is the level moving, not a spray
 MAX_HIT_STFT_S = 30.0  # same for a short-term trim: it pulls down and decays back over ~10–15 s, longer when
 # the spray is long or a second one follows
-GAP_S = 1.5  # s without a bank's STFT reading = a gap (obd_log reads it every ~0.5 s)
+GAP_S = 1.5  # s without a bank's STFT reading = a gap (`autodiag log` reads it every ~0.5 s)
 RECOVER_MAX_S = 30.0  # s a bank may take to come back to its level after a dropout/reset before the baseline restarts
 MIN_BASE = 16  # rows needed to form a baseline
 MASK_OK = 0.8  # a mark's window needs this share of usable rows, else MASKED
@@ -121,7 +121,7 @@ def lam_ok(x):
     return x is not None and 0.5 < x < 1.9
 
 
-# obd_log names first, then leak_hunt names
+# `autodiag log` names first, then leak-hunt names
 ALIASES = {
     "stft1": ("stft1_pct", "stft1"),
     "stft2": ("stft2_pct", "stft2"),
@@ -171,7 +171,7 @@ def normalize(cols, rows):
                 x[f"lam{b}"] = None
                 if lam <= 0.5:  # adapter dropout: the trims on that row are junk too
                     x[f"stft{b}"] = None
-            # leak_hunt writes a failed read as 0.0; without λ to flag it, an exact 0.0 right after a reading
+            # leak-hunt writes a failed read as 0.0; without λ to flag it, an exact 0.0 right after a reading
             # SDROP+ away (the trim moves a few points per row) is that dropout, not a real trim
             s = x[f"stft{b}"]
             if s == 0.0 and last[b] is not None and abs(last[b]) >= SDROP:
@@ -357,7 +357,7 @@ def _analyse_trims(path):
     if cool is None:
         r["notes"].append(
             "No coolant temperature in this log: can't confirm the engine was warm, so a normal "
-            "result is not trusted (log coolant_C, or run obd_log warm_idle_2500)."
+            "result is not trusted (log coolant_C, or run `autodiag log warm_idle_2500`)."
         )
     if cold:
         r["notes"].append(
@@ -1195,14 +1195,15 @@ def main(argv=None):
         add_mark(" ".join(a.label), a.at, resolve_dir(a.dir) if a.dir else None)
         return
     if a.cmd == "trims":
-        f = pick_log(a.paths, ("2500",), "run test B first: `./diag <vehicle> obd_log warm_idle_2500 330`")
+        f = pick_log(a.paths, ("2500",), "run test B first: `autodiag log warm_idle_2500 330 --vehicle <vehicle>`")
         r = analyse_trims(f)
         jdump(r) if a.json else print_trims(r)
     else:
         f = pick_log(
             a.paths,
             ("leak_hunt", "spray"),
-            "run `./diag <vehicle> leak_hunt 20` (wideband) or `obd_log spray_hunt 1200` first",
+            "run `autodiag leak-hunt 20 --vehicle <vehicle>` (wideband) or "
+            "`autodiag log spray_hunt 1200 --vehicle <vehicle>` first",
         )
         marks = []
         for mf in a.marks or []:

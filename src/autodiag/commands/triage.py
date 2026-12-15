@@ -1,7 +1,8 @@
 """`autodiag triage`: sort a scan's trouble codes into families, triage order and safety stops.
 
 The tables are package data (`autodiag/data/triage.toml`). This module also holds the small scan reader triage needs:
-it reads only the `codes`, `dtc_undecoded` and `mil` keys of a scan JSON file.
+it reads only the `codes`, `dtc_undecoded` and `mil` keys of a scan JSON file, and its raw code and 0100 replies to
+name a module that didn't answer a code read.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from autodiag import scan_data as sd
 from autodiag.contract import Command, DataError, ExitCode, Result, UsageError
 
 # The scan JSON schema this reader knows. A newer one may have moved the keys it reads.
@@ -171,8 +173,9 @@ def _bad_scan(path: Path, why: str) -> DataError:
     )
 
 
-def load_scan(path: Path) -> tuple[dict[str, list[str]], list[str], bool | None]:
-    """Codes (each with the lists it was in), the code lists that could not be read, and the MIL state."""
+def load_scan(path: Path) -> tuple[dict[str, list[str]], list[str], bool | None, dict[str, str]]:
+    """Codes (each with the lists it was in), the code lists that could not be read, the MIL state, and why each
+    unread list is unknown (scan_data.code_gaps)."""
     try:
         rec = json.loads(path.read_text(encoding="utf-8"))
     except OSError as exc:
@@ -206,7 +209,8 @@ def load_scan(path: Path) -> tuple[dict[str, list[str]], list[str], bool | None]
         raise _bad_scan(path, "dtc_undecoded is not a list")
     unread = [_MODE_KIND[m] for m in _MODE_KIND if m in undecoded]
     mil = rec.get("mil")
-    return found, unread, mil if isinstance(mil, bool) else None
+    gaps = sd.code_gaps(rec)  # the same kinds as unread: both come from dtc_undecoded
+    return found, unread, mil if isinstance(mil, bool) else None, gaps
 
 
 # ----------------------------------------------------------------------------- command
@@ -231,7 +235,9 @@ def _code_lines(entry: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _text(source: str, mil: bool | None, entries: list[dict[str, Any]], unread: list[str], t: Tables) -> str:
+def _text(
+    source: str, mil: bool | None, entries: list[dict[str, Any]], unread: list[str], gaps: dict[str, str], t: Tables
+) -> str:
     light = {True: "on", False: "off", None: "not read"}[mil]
     lines = [f"{source}. Check engine light: {light}.", ""]
     stops = {s["id"]: s for s in t.safety_stops}
@@ -243,8 +249,9 @@ def _text(source: str, mil: bool | None, entries: list[dict[str, Any]], unread: 
         lines.append("")
     for entry in entries:
         lines += _code_lines(entry)
-    if unread:
-        lines.append(f"Codes not read: {', '.join(unread)}. Those lists are unknown, not empty.")
+    if unread:  # the codes above are the ones read; say which lists are incomplete and why
+        found_in = {k for e in entries for k in e["found_in"]}
+        lines += sd.code_gaps_text(gaps, dict.fromkeys(found_in, True))
     elif not entries:
         lines.append(t.no_codes_note)
     lines += ["", "Before any test, stop if:"]
@@ -260,11 +267,11 @@ def _run(ns: argparse.Namespace) -> Result:
             "Run `autodiag triage <scan_*.json>`, or `autodiag triage --codes P0171,P0300`.",
         )
     if ns.codes is not None:
-        found, unread, mil, scan = _parse_codes(ns.codes), [], None, None
+        found, unread, mil, gaps, scan = _parse_codes(ns.codes), [], None, {}, None
         source = f"Codes given: {', '.join(found)}"
     else:
         path = _scan_path(ns.scan)
-        found, unread, mil = load_scan(path)
+        found, unread, mil, gaps = load_scan(path)
         scan = str(path)
         source = f"Scan {path.name}"
     t = tables()
@@ -275,11 +282,12 @@ def _run(ns: argparse.Namespace) -> Result:
             "mil": mil,
             "codes": entries,
             "unread": unread,
+            "not_read_from": sd.not_read_from(gaps),
             "safety": any(e["safety"] for e in entries),
             "safety_stops": [dict(s) for s in t.safety_stops],
             "no_codes": t.no_codes_note if not entries and not unread else None,
         },
-        text=_text(source, mil, entries, unread, t),
+        text=_text(source, mil, entries, unread, gaps, t),
     )
 
 
@@ -287,7 +295,7 @@ COMMAND = Command(
     name="triage",
     summary="Sort a scan's trouble codes into families, safety first, with the first test for each.",
     run=_run,
-    result_keys=("scan", "mil", "codes", "unread", "safety", "safety_stops", "no_codes"),
+    result_keys=("scan", "mil", "codes", "unread", "not_read_from", "safety", "safety_stops", "no_codes"),
     add_arguments=_add_arguments,
     example_argv=("--codes", "P0171"),
     error_argv=("no-such-scan.json",),

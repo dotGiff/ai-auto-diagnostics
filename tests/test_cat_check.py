@@ -716,7 +716,7 @@ class CatTempNote(unittest.TestCase):
         self.assertEqual(ct["source"], "conflict")
         self.assertIn("contradicts", ct["note"])
         self.assertIn("[cat_temp:shared checked 2026-12-05]", ct["note"])
-        self.assertIn("cat_temp_capture", ct["note"])
+        self.assertIn("`autodiag cat-temp --vehicle <vehicle>`", ct["note"])
         # a small difference (under the threshold) doesn't overturn a checked marker
         for r in rows:
             if r["cat_b2_C"]:

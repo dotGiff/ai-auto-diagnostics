@@ -1,12 +1,12 @@
 """Parts and fitment records with the no-premature-parts gate. Offline, stdlib only: no web calls here.
 
-    ./diag <vehicle> parts gate --part "upper intake manifold gasket" [--confirmed TEXT ...]
+    autodiag parts gate --part "upper intake manifold gasket" [--confirmed TEXT ...]
                                [--supported-by TEXT --evidence FILE ...] [--trims-log LOG] [--json]
-    ./diag <vehicle> parts template --part "..."           # skeleton lookup JSON to fill from the web
-    ./diag <vehicle> parts check <lookup.json>             # validate a filled lookup (sources, labels, privacy)
-    ./diag <vehicle> parts add <lookup.json> [gate args] [--research]   # gate + validate, then save to parts.json
-    ./diag <vehicle> parts show [--json]                   # what's saved, prices labeled approximate
-    (or ./diag run parts <cmd> <vehicle dir> ...)
+    autodiag parts template --part "..."                    # skeleton lookup JSON to fill from the web
+    autodiag parts check <lookup.json>                      # validate a filled lookup (sources, labels, privacy)
+    autodiag parts add <lookup.json> [gate args] [--research]   # gate + validate, then save to parts.json
+    autodiag parts show [--json]                            # what's saved, prices labeled approximate
+    (each takes --vehicle NAME)
 
 The web lookups (OEM number, aftermarket, dealer-only, prices, stock near the owner) are done by Claude at
 run time with WebSearch/WebFetch (the /parts skill). This tool only gates, validates and records them.
@@ -16,7 +16,7 @@ the part text (category(); tests/test_parts.py CATEGORY_TABLE is the contract). 
 stricter, never looser: a gated kind stated on `other` text must pass that kind's checks AND other's. `add`
 always gates the lookup's own part (a different --part is refused).
   intake_leak  (intake/plenum gasket, intake manifold or tube, vacuum hose, booster port, PCV; not sensors or
-               solenoids that sit on the intake): lean_check trims on a test B log says
+               solenoids that sit on the intake): `autodiag lean trims` on a test B log says
                pattern vacuum_leak with confidence not low, AND at least one --confirmed physical check
                (a spray hit that survived the drift checks, a crack, a snapped bolt). Pattern + physical = two
                independent pieces of evidence, as /lean-vacuum requires.
@@ -461,7 +461,7 @@ def _check_intake(tv, confirmed, reasons, ev):
 
 def _check_catalyst(d, part, scans, trims, reasons, ev, cautions):
     # The root-cause gate is converter_gate.gate, the same function cat_check (/catalyst) uses, so the two
-    # tools never disagree: misfires ruled out with per-cylinder counts that exist and read 0, lean_check
+    # tools never disagree: misfires ruled out with per-cylinder counts that exist and read 0, lean trims
     # pattern normal (rich blocks too), a clear_check "warn" only a caution.
     g = converter_gate.gate(d, scans=scans, trims=trims)
     reasons += g["reasons"]
@@ -538,7 +538,8 @@ def gate(d, part, confirmed=(), supported_by=(), evidence=(), trims=None, scans=
         else:
             tv = lean_check.analyse_trims(tlog)["verdict"]
             ev.append(
-                f"lean_check trims {tlog.name}: {tv['pattern']} ({tv['scope'] or '-'}), confidence {tv['confidence']}"
+                f"autodiag lean trims {tlog.name}: {tv['pattern']} ({tv['scope'] or '-'}), "
+                f"confidence {tv['confidence']}"
             )
     if cat == "intake_leak":
         _check_intake(tv, confirmed, reasons, ev)
@@ -751,7 +752,7 @@ def _gate_args(p):
     p.add_argument("--confirmed", action="append", default=[], help="a physical check that confirmed it")
     p.add_argument("--supported-by", action="append", default=[], help="the diagnosis verdict in words")
     p.add_argument("--evidence", action="append", default=[], help="file the verdict came from (vehicle dir)")
-    p.add_argument("--trims-log", help="test B log for lean_check (default: newest logs/*2500*.csv)")
+    p.add_argument("--trims-log", help="test B log for the lean trims check (default: newest logs/*2500*.csv)")
     p.add_argument(
         "--category",
         choices=CATEGORIES,
@@ -802,12 +803,14 @@ def main(argv=None):
             print_record(r)
             print()
         return 0
-    # check / add: [dir] lookup.json (one argument = run from the vehicle dir, as ./diag <vehicle> parts does)
+    # check / add: [dir] lookup.json (one argument = run from the vehicle dir)
     if len(a.args) > 2:
         sys.exit(f"{a.cmd}: too many arguments: {' '.join(a.args)} (want [vehicle dir] lookup.json)")
     d = find_vehicle_dir(a.args[0]) if len(a.args) > 1 else Path.cwd()
     if a.cmd == "add" and not (d / "profile.md").is_file():
-        sys.exit(f"add: {d} isn't a vehicle dir (no profile.md): run ./diag <vehicle> parts add <lookup.json>")
+        sys.exit(
+            f"add: {d} isn't a vehicle dir (no profile.md): run `autodiag parts add <lookup.json> --vehicle <vehicle>`"
+        )
     f = Path(a.args[-1]).expanduser()
     lookup = json.loads(f.read_text(encoding="utf-8"))
     errs = validate(lookup)

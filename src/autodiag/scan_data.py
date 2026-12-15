@@ -47,7 +47,7 @@ Schema (SCHEMA = 1). Bump it on any change a reader must know about; add fields 
                   manufacturer TIDs, shown as "Unknown"), index int (position within its MID),
                   value/min/max float, units str, status "PASS" | "FAIL" | "NOT RUN" (all three zero),
                   cylinder int (misfire MIDs A2..AD only),
-                  uas int, signed bool (optional; only on rows obd_tool read live): the J1979 Unit and Scaling
+                  uas int, signed bool (optional; only on rows a scan read live): the J1979 Unit and Scaling
                   ID of the test (byte 2 of its 9-byte record) and whether it is a signed ID (>= 0x80). Note
                   unsigned 0x39 (percent, offset -327.68) can still read negative. Absent on rows converted
                   from markdown: the .md never recorded them
@@ -59,7 +59,7 @@ Schema (SCHEMA = 1). Bump it on any change a reader must know about; add fields 
                 are unknown, not empty: never read them as "no codes". Mode 0A nobody answered is not listed: it
                 means not supported (cars before about 2010)
   not_read      ["mode09" | "codes" | "readiness" | "pids" | "freeze_frame" | "mode06" | "all_values"]
-                (optional; absent or [] = all read; load_scan defaults it to []). Sections obd_tool couldn't read this
+                (optional; absent or [] = all read; load_scan defaults it to []). Sections the scan couldn't read this
                 scan (the read stopped: Ctrl-C or the adapter went away, python-OBD didn't connect in older scans, or
                 the adapter wasn't restored after --modules): from the failing section on, in this order. mode09
                 covers vin/calibration, codes the stored, pending and permanent reads (a code mode the stop left
@@ -88,7 +88,7 @@ Schema (SCHEMA = 1). Bump it on any change a reader must know about; add fields 
                 obd_values.flags, never a verdict
   taken_by      "clear" (optional; absent = taken by `autodiag scan`): the command that took the scan. `autodiag clear`
                 saves one right before it clears codes, so what it erased stays on record.
-  module_codes  (optional; only on `obd_tool scan --modules`, absent otherwise; capture/module_codes.py). Other modules'
+  module_codes  (optional; only on `autodiag scan --modules`, absent otherwise; capture/module_codes.py). Other modules'
                 codes by UDS 19 02 <mask>, kept apart from `codes`/`ecus` (engine Mode 03/07/0A):
                   read bool: false = not read at all, with reason str (no make profile, profile names no code
                     read, stopped); then every module's codes are unknown. When true:
@@ -452,9 +452,96 @@ def mode0a_reply(rec):
     return "refused" if any(ecu_messages(raw).values()) else "silent"
 
 
-def unreadable_text(kinds):
-    """'stored and pending codes unreadable' style phrase, or '' when kinds is empty."""
+KIND_MODES = {v: k for k, v in DTC_MODES.items()}
+
+
+def _raw_lines(rec, key, request):
+    lines = ((rec or {}).get(key) or {}).get(request)
+    return [str(x) for x in lines] if isinstance(lines, list) else None
+
+
+def silent_ecus(rec, kind):
+    """ECU names that answered 0100 (the roster, from raw_replies) but sent no code list for this stored or pending
+    read, sorted: their codes are unknown. [] when none, or when the record keeps no raw replies to tell from."""
+    mode = KIND_MODES.get(kind)
+    roster, lines = _raw_lines(rec, "raw_replies", "0100"), _raw_lines(rec, "raw_dtc", mode)
+    if mode not in ("03", "07") or roster is None or lines is None:
+        return []
+    asked = {h for h, ms in ecu_messages(roster).items() if any(p[:2] == [0x41, 0x00] for p in ms)}
+    return sorted(ecu_name(h) for h in asked - set(decode_dtcs(lines)))
+
+
+NO_ANSWER_GAP = "no answer from "  # code_gaps' cause when ECUs on the roster sent no code list
+DECODE_GAP = "the scan couldn't decode the reply"
+
+
+def code_gaps(rec):
+    """{kind: why its code list is unknown} for each unreadable kind (see `unreadable`), in kind order:
+    "the scan stopped before it was read", "no answer from TCM" (codes from the ECUs that answered are real, the
+    named ones' are unknown), "no ECU answered" or "the scan couldn't decode the reply"."""
+    out = {}
+    for kind in ("stored", "pending", "permanent"):
+        if kind not in unreadable(rec):
+            continue
+        lines = _raw_lines(rec, "raw_dtc", KIND_MODES[kind])
+        silent = silent_ecus(rec, kind)
+        if lines is None and "codes" in ((rec or {}).get("not_read") or []):
+            out[kind] = "the scan stopped before it was read"
+        elif lines is not None and not dtc_undecoded(lines) and not decode_dtcs(lines):
+            out[kind] = "no ECU answered"
+        elif lines is not None and silent and not dtc_undecoded(lines):
+            out[kind] = NO_ANSWER_GAP + ", ".join(silent)
+        else:
+            out[kind] = DECODE_GAP
+    return out
+
+
+def not_read_from(gaps):
+    """{kind: [ECU name]} for the kinds in `code_gaps` that some ECUs didn't answer."""
+    return {k: why.removeprefix(NO_ANSWER_GAP).split(", ") for k, why in gaps.items() if why.startswith(NO_ANSWER_GAP)}
+
+
+def gap_groups(gaps):
+    """[(kinds, why)] from `code_gaps`, kinds with the same cause together, in kind order."""
+    by_why = {}
+    for kind, why in gaps.items():
+        by_why.setdefault(why, []).append(kind)
+    return [(kinds, why) for why, kinds in by_why.items()]
+
+
+def _gap_clause(kinds, why):
+    what = " and ".join(kinds) + " codes"
+    if why.startswith(NO_ANSWER_GAP):
+        return f"{what} not read from {why.removeprefix(NO_ANSWER_GAP)} (no answer)"
+    if why == DECODE_GAP:
+        return f"{what} unreadable ({why})"
+    return f"{what} not read ({why})"
+
+
+def code_gaps_text(gaps, codes=None):
+    """One sentence per cause from `code_gaps`, e.g. "Stored and pending codes not read from TCM (no answer):
+    unknown, not none." With `codes` ({kind: codes}), a kind that still has codes says those are only the ones
+    read. [] when gaps is empty."""
+    out = []
+    for kinds, why in gap_groups(gaps):
+        clause = _gap_clause(kinds, why)
+        line = f"{clause[0].upper()}{clause[1:]}: unknown, not none."
+        some = [k for k in kinds if (codes or {}).get(k)]
+        if some:
+            line += f" The {' and '.join(some)} codes shown " + (
+                "are from the modules that answered." if why.startswith(NO_ANSWER_GAP) else "are the ones read."
+            )
+        out.append(line)
+    return out
+
+
+def unreadable_text(kinds, rec=None):
+    """'stored and pending codes unreadable' style phrase, or '' when kinds is empty. With the scan record `rec`,
+    each kind's cause from `code_gaps`, e.g. 'stored and pending codes not read from TCM (no answer)'."""
     ks = [k for k in ("stored", "pending", "permanent") if k in kinds]
+    if rec is not None and ks:
+        gaps = code_gaps(rec)
+        return "; ".join(_gap_clause(g, why) for g, why in gap_groups({k: gaps.get(k, DECODE_GAP) for k in ks}))
     return f"{' and '.join(ks)} codes unreadable (the scan couldn't decode the reply)" if ks else ""
 
 
@@ -747,7 +834,7 @@ M6_RE = re.compile(
 ONOFF = {"True": 1.0, "False": 0.0}  # how a Mode 06 on/off test's value and limits print in the .md
 DTC_LINE = re.compile(r"(Stored \(confirmed\)|Pending|Permanent)\s+(.*)$")
 DTC_LABEL_MODE = {"Stored (confirmed)": "03", "Pending": "07", "Permanent": "0A"}
-UNDECODED = "couldn't decode"  # obd_tool prints this instead of "none" when dtc_undecoded
+UNDECODED = "couldn't decode"  # the scan prints this instead of "none" when dtc_undecoded
 UNANSWERED = "no ECU answered (codes unknown)"  # ...and this when no ECU answered 03 / 07 (also dtc_undecoded)
 NO_ANSWER_FROM = "no answer from"  # ...and "no answer from TCM (codes unknown)" when an ECU that answered 0100 didn't
 NOT_READ = "not read (the scan stopped before it was read)"  # any value or section a stopped scan left unread
@@ -790,7 +877,7 @@ def _tid_from_desc(desc):
 
 
 def from_markdown(text, name=None):
-    """Build a record from the text of an obd_tool scan_*.md (any version). name: file name, for the stamp."""
+    """Build a record from the text of a scan_*.md (any version, the old repo's too). name: file name, for the stamp."""
     stamp = None
     m = re.search(r"^# Scan (\d{4}-\d{2}-\d{2}_\d{4})", text, re.M) or re.search(
         r"scan_(\d{4}-\d{2}-\d{2}_\d{4})", name or ""
@@ -909,10 +996,10 @@ def from_markdown(text, name=None):
                 except (ValueError, SyntaxError):
                     pass
     nr = md_not_read(text)
-    if nr:  # a section the scan says it couldn't read carries nothing, as in obd_tool's own record ...
+    if nr:  # a section the scan says it couldn't read carries nothing, as in a live scan's own record ...
         rec["not_read"] = nr
         blank = new_scan(stamp)
-        # ... except what a scan that names them read before it stopped: obd_tool kept that part of its section
+        # ... except what a scan that names them read before it stopped: the scan kept that part of its section
         gone = nr[1:] if re.search(r"^" + re.escape(NOT_READ_LINE), text, re.M) else nr
         for sec, keys in (
             ("readiness", ("readiness", "mil", "dtc_count")),
@@ -925,7 +1012,7 @@ def from_markdown(text, name=None):
     return finish(rec)
 
 
-NOT_READ_LINE = "Not read in this scan: "  # obd_tool writes it (failed scans only), then the sections, comma-joined
+NOT_READ_LINE = "Not read in this scan: "  # the scan writes it (failed scans only), then the sections, comma-joined
 NOT_READ_LEGACY = (
     "python-obd could not connect",
     "couldn't read: the adapter wasn't confirmed restored",
@@ -934,7 +1021,7 @@ NOT_READ_LEGACY = (
 
 
 def md_not_read(text):
-    """not_read from a scan .md: obd_tool's "Not read in this scan: …" line, else (an .md written before that
+    """not_read from a scan .md: the scan's "Not read in this scan: …" line, else (an .md written before that
     line) any of its couldn't-read messages = every section, unknown rather than absent. [] for a full read."""
     m = re.search(r"^" + re.escape(NOT_READ_LINE) + r"(.+?)\.?\s*$", text, re.M)
     if m:
@@ -1034,7 +1121,7 @@ def convert(args, force=False, stdout=False):
             except (ValueError, AttributeError):
                 live = False
             if live or not force:
-                print(f"kept   {j}" + (" (written by obd_tool)" if live else " (exists; --force to rewrite)"))
+                print(f"kept   {j}" + (" (written by a live scan)" if live else " (exists; --force to rewrite)"))
                 continue
         save(rec, md)
         c = rec["codes"]

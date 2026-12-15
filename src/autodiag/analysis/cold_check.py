@@ -1,7 +1,6 @@
-"""Cold-start verdict from a saved obd_log CSV. Read-only: never talks to the adapter, never speaks.
+"""Cold-start verdict from a saved log CSV (`autodiag log`). Read-only: never talks to the adapter, never speaks.
 
-    ./diag run cold_check <dir> [log.csv] [--warm WARM.csv] [--json]
-    ./diag <vehicle> cold_check [log.csv] [--warm WARM.csv] [--json]
+    autodiag cold [log.csv] [--warm WARM.csv] [--vehicle NAME] [--json]
 
 <dir> is a vehicle directory (a path, a car's name in the data home, or omitted when run
 from inside it). Default log: the newest logs/*cold*start*.csv (never *_annotated.csv). Safe to run on a
@@ -140,8 +139,8 @@ def pick(paths, finder=None, missing=None):
             sys.exit(
                 missing.format(d=d)
                 if missing
-                else f"no logs/*cold*start*.csv in {d}: run `./diag <vehicle> obd_log cold_start 900 --wait "
-                f'--cue "Logging. Start the engine."` first (see /cold-start)'
+                else f"no logs/*cold*start*.csv in {d}: run `autodiag log cold_start 900 --wait "
+                f'--cue "Logging. Start the engine." --vehicle <vehicle>` first (see /cold-start)'
             )
     if not f.exists():
         sys.exit(f"no such log: {f}")

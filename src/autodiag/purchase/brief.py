@@ -43,7 +43,7 @@ REF_RE = re.compile(r"(?:\bautodiag|\bdiag(?:\.cmd)?\s+\S+)\s+brief((?:[ \t]+(?:
 # `autodiag log`, `leak-hunt`, `cue`, `charging log|guide`, or the old repo's script names
 HANDS_ON_RE = re.compile(
     r"\bautodiag (?:log|leak-hunt|cue)\b|\bautodiag charging (?:log|guide)\b"
-    r"|obd_log \w|leak_hunt \d|\$V leak_hunt|→ \*\*LH\*\*|swap its coil|charging (?:log|guide)"
+    r"|obd_log \w|leak_hunt \d|\$V leak_hunt|→ \*\*LH\*\*|swap its coil|charging (?:log|guide)"  # the old repo's names
     r"|\bcue \"|spray_hunt"
 )
 

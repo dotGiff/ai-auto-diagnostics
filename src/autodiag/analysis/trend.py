@@ -1,7 +1,6 @@
 """Trends across sessions: is the car getting better or worse? Stdlib only, no adapter.
 
-    ./diag <vehicle> trend [--all] [--measure TEXT] [--json] [--chart OUT.svg|OUT.html]
-    ./diag run trend <vehicle_dir> [same options]
+    autodiag trend [--all] [--measure TEXT] [--chart OUT.svg|OUT.html] [--vehicle NAME] [--json]
 
 One row per date for each tracked measure, with its limit, and a flag on any measure that moved toward
 its limit by a meaningful amount (first reading vs latest). Sources, all already saved for the vehicle:
@@ -9,10 +8,10 @@ its limit by a meaningful amount (first reading vs latest). Sources, all already
   scans/scan_*.json|md   Mode 06 test results (via scan_data.load_scans and scan_data.mode06_tests, one per
                          real test; per test, the last scan of a day that ran it wins, so a NOT RUN
                          re-scan after a clear doesn't erase that day's reading)
-  logs/*.csv             warm-idle fuel trims, cruise trims, cruise λ, charging volts (obd_log CSVs; slow
+  logs/*.csv             warm-idle fuel trims, cruise trims, cruise λ, charging volts (`autodiag log` CSVs; slow
                          PIDs forward-filled before windowing; warm idle and cruise are found with the same
                          rules as scorecard fill-obd: idle < 1 mph, < 1,000 RPM, coolant ≥ 80 °C; cruise
-                         45–75 mph). All logs of one date are pooled. Logs without speed (leak_hunt) add none.
+                         45–75 mph). All logs of one date are pooled. Logs without speed (leak-hunt) add none.
   history.csv            optional, hand-entered earlier readings that never came from a scan or log here
                          (another scan tool, a shop printout, a number in profile.md). Columns:
                            date,measure,value,min,max,source,note
@@ -278,7 +277,7 @@ def is_placeholder(b, uas=None):
     return any(abs(b - v) <= s / 2 + 1e-9 * abs(v) for v, s in cands)
 
 
-# Fallback only, for scans that didn't record the unit/scaling ID (converted markdown, older obd_tool): a
+# Fallback only, for scans that didn't record the unit/scaling ID (converted markdown, older scans): a
 # guess from the unit name. python-OBD uses the same names for signed and unsigned IDs (millivolt is 0x0A and
 # 0x8A), so it can be wrong. Signed-only units (pascal, mV/s, ...) and unknown ones keep 0 as a real limit.
 NONNEG_UNITS = {
@@ -1069,7 +1068,7 @@ def render_html(res):
 # ----------------------------------------------------------------------------- CLI
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Trends across sessions for one vehicle (no adapter).")
-    ap.add_argument("dir", nargs="?", default=".", help="vehicle dir (default: current dir, as ./diag <v> trend)")
+    ap.add_argument("dir", nargs="?", default=".", help="vehicle dir (default: current dir)")
     ap.add_argument("--json", action="store_true", help="machine-readable output (schema in this file's docstring)")
     ap.add_argument("--all", action="store_true", help="show every Mode 06 result, not just moving or failing ones")
     ap.add_argument(

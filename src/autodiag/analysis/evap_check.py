@@ -1,11 +1,11 @@
 """EVAP (fuel vapor) verdicts from saved scans and logs. Read-only: never talks to the adapter.
 
-    ./diag run evap_check scan    <dir> [scan.md]  [--json]   # codes, readiness, Mode 06 evap tests
-    ./diag run evap_check log     <dir> [log.csv]  [--json]   # purge windows vs tank pressure
-    ./diag run evap_check monitor <dir>            [--json]   # could the evap monitor have run?
+    autodiag evap scan    [scan.md] [--vehicle NAME] [--json]   # codes, readiness, Mode 06 evap tests
+    autodiag evap log     [log.csv] [--vehicle NAME] [--json]   # purge windows vs tank pressure
+    autodiag evap monitor           [--vehicle NAME] [--json]   # could the evap monitor have run?
 
 <dir> is a vehicle directory: a path, a car's name in the data home, or omitted
-when run from inside the vehicle dir (./diag <vehicle> evap_check scan). Defaults: the newest
+when run from inside the vehicle dir. Defaults: the newest
 scans/scan_*.md and the newest logs/*.csv that has purge_cmd_pct (never *_annotated.csv).
 Plain-language verdict first, details below. Stdlib only. Thresholds follow the /evap-leak skill.
 """
@@ -862,7 +862,7 @@ def monitor_report(d, now=None):
     if ambient is not None and not 4 <= ambient <= 35:
         blockers.append(f"Intake air at the last log start was {ambient:.0f} °C: outside ≈ 4–35 °C.")
     if last is None:
-        headline = "No scans yet: run `obd_tool scan` (key on, engine off) first."
+        headline = "No scans yet: run `autodiag scan --vehicle <vehicle>` (key on, engine off) first."
     elif rd_unread:
         headline = (
             f"Evap monitor: couldn't read readiness at {last['scan']} (adapter/read failure); re-scan with the key on."
@@ -978,13 +978,16 @@ def main(argv=None):
     if a.cmd == "scan":
         f = f or (all_scans(d)[-1] if all_scans(d) else None)
         if not f:
-            sys.exit(f"no scans in {d / 'scans'}: run `./diag <vehicle> obd_tool scan` first")
+            sys.exit(f"no scans in {d / 'scans'}: run `autodiag scan --vehicle <vehicle>` first")
         r = scan_report(d, f)
         jdump(r) if a.json else print_scan(r)
     elif a.cmd == "log":
         f = f or newest_log(d)
         if not f:
-            sys.exit(f"no log with purge_cmd_pct in {d / 'logs'}: run `obd_log evap_drive 1800` first")
+            sys.exit(
+                f"no log with purge_cmd_pct in {d / 'logs'}: "
+                "run `autodiag log evap_drive 1800 --vehicle <vehicle>` first"
+            )
         r = log_report(d, f)
         jdump(r) if a.json else print_log(r)
     else:
