@@ -1,0 +1,190 @@
+"""Ticket 31: `autodiag drive start|status|stop|mics` end to end, and the watcher's two outputs.
+
+The logger runs as a real child process (`autodiag log`) against the fake car in tests/fake_autodiag.py, so every
+command it sends passes the read-only guard. The watcher replays a made-up drive (tests/fixtures/drive). No real
+adapter, car or microphone, and voice is off.
+"""
+
+import csv
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from autodiag import config
+from autodiag.cli import main
+from autodiag.drive import control
+from autodiag.drive import watch as drive_watch
+from fake_adapter import FAKE_PORT
+
+TESTS = Path(__file__).resolve().parent
+_spec = importlib.util.spec_from_file_location("drive_fixtures", TESTS / "fixtures" / "drive" / "make_fixtures.py")
+fx = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(fx)
+
+
+@pytest.fixture
+def car(data_home, monkeypatch, capsys):
+    """A made-up owned car in a temp data home, the fake adapter's port, voice off, and the logger pointed at the
+    fake car."""
+    monkeypatch.setenv("AUTODIAG_VOICE", "0")
+    monkeypatch.setenv("AUTODIAG_PORT", FAKE_PORT)
+    monkeypatch.setattr(control, "AUTODIAG", [sys.executable, str(TESTS / "fake_autodiag.py")])
+    assert main(["car", "new", "--year", "2001", "--make", "Testmake", "--model", "Demo", "demo-car"]) == 0
+    capsys.readouterr()
+    return data_home / "vehicles" / "demo-car"
+
+
+def run(capsys, *argv):
+    code = main(["drive", *argv, "--vehicle", "demo-car", "--json"])
+    out = capsys.readouterr().out
+    return code, json.loads(out)
+
+
+def test_replay_puts_no_summary_line_on_the_agent_stream(tmp_path):
+    """A made-up drive replayed through the watcher: the overheating ALERT is on the agent stream (stdout), every
+    SUMMARY line is in logs/<drive>.summary.txt and none is on the stream."""
+    log = tmp_path / "2099-01-01_test_drive_1100.csv"
+    with open(log, "w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerow(fx.REPLAY_COLUMNS)
+    proc = subprocess.Popen(
+        [*control.WATCHER, str(log), "--speak", "--every", "0.3", "--watch", "poll=0.05", "end=1", "stall=0.8"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        env=dict(os.environ, AUTODIAG_VOICE="0"),
+    )
+    rows = fx.replay_rows(secs=120)
+    for i in range(0, len(rows), 60):  # in a few batches, so several summaries fall due
+        time.sleep(0.4)
+        with open(log, "a", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerows(rows[i : i + 60])
+    stream = proc.communicate(timeout=30)[0]
+    side = drive_watch.summary_path(log).read_text(encoding="utf-8")
+    assert proc.returncode == 0
+    assert "SUMMARY" not in stream
+    assert "ALERT 10:01:02 coolant 115" in stream
+    assert "CUE " in stream and "Engine overheating, 115 degrees. Pull over safely." in stream
+    assert "ENDED " in stream
+    assert side.count("SUMMARY ") >= 2
+    assert all(ln.startswith(("WATCHING ", "MOVING ", "SUMMARY ")) for ln in side.splitlines())
+
+
+def test_start_status_stop_end_to_end(car, capsys):
+    code, out = run(capsys, "start", "--hours", "0.01")
+    assert code == 0, out
+    d = out["details"]
+    assert d["running"] == {"log": True, "watch": True}
+    log = Path(d["log"])
+    assert log.parent == car / "logs" and log.name.endswith(".csv") and "_test_drive_" in log.name
+    assert str(log) in out["files"]
+    assert json.loads(Path(d["start_json"]).read_text())["reason"] == "manual"
+
+    code, out = run(capsys, "start")
+    assert code == 2 and out["error"] == "drive_running"
+
+    time.sleep(1.5)
+    code, out = run(capsys, "status")
+    assert code == 0
+    st = out["details"]
+    assert st["state"] == "running" and st["running"]["log"] and st["rows"] > 0
+    assert st["latest"]["speed_kph"] == "40"
+
+    code, out = run(capsys, "stop")
+    assert code == 0, out
+    d = out["details"]
+    assert d["stopped"]["log"] in ("stopped", "already stopped")
+    assert d["rows"] > 0 and str(log) in out["files"]
+    state = control.load(car)
+    assert state["stopped"] and not any(k.endswith("_pid") for k in state)
+    with open(log, newline="", encoding="utf-8") as f:
+        header = next(csv.reader(f))
+    assert header[:2] == ["t_s", "wall"] and "speed_kph" in header
+
+    code, out = run(capsys, "status")
+    assert code == 0 and out["details"]["state"] == "stopped"
+
+
+def test_logger_that_cannot_open_the_adapter_leaves_nothing_running(car, capsys):
+    code, out = run(capsys, "start", "--port", "/dev/autodiag-no-such-port")
+    assert code == 3 and out["error"] == "logger_failed"
+    assert "autodiag probe" in out["fix"]
+    state = control.load(car)
+    assert state["stopped"] == "start failed" and not any(k.endswith("_pid") for k in state)
+
+
+def test_stop_with_no_drive_names_the_fix(car, capsys):
+    code, out = run(capsys, "stop")
+    assert code == 2 and out["error"] == "no_drive" and "drive start" in out["fix"]
+    code, out = run(capsys, "status")
+    assert code == 0 and out["details"] == {"state": "none"}
+
+
+def test_mic_without_ffmpeg_starts_nothing(car, capsys, monkeypatch):
+    monkeypatch.setattr(control.shutil, "which", lambda exe: None)
+    code, out = run(capsys, "start", "--mic")
+    assert code == 2 and out["error"] == "no_ffmpeg" and "ffmpeg" in out["fix"]
+    assert control.load(car) is None
+    assert not list((car / "logs").glob("*_start.json")) if (car / "logs").exists() else True
+
+
+def spawned(monkeypatch):
+    calls = []
+
+    def fake_spawn(argv, out_path, cwd):
+        calls.append(argv)
+        if "--out" in argv:
+            Path(argv[argv.index("--out") + 1]).write_text("t_s,wall\n" + "1,10:59:00\n" * 40)
+        return 4242 + len(calls)
+
+    monkeypatch.setattr(control, "spawn", fake_spawn)
+    monkeypatch.setattr(control, "alive", lambda pid: True)
+    monkeypatch.setattr(control.time, "sleep", lambda s: None)
+    return calls
+
+
+def test_drive_settings_come_from_config_toml(car, capsys, monkeypatch):
+    cfg = config.load_file(car.parents[1])
+    assert cfg["drive"] == {}  # init writes the keys commented out
+    (car.parents[1] / "config.toml").write_text('[drive]\nhours = 2\ncue_minutes = 15\nmic = "3"\n')
+    monkeypatch.setattr(control.shutil, "which", lambda exe: "/usr/bin/" + exe)
+    calls = spawned(monkeypatch)
+    code, out = run(capsys, "start", "--mic")
+    assert code == 0, out
+    logger = next(c for c in calls if "log" in c)
+    assert logger[logger.index("log") + 2] == "7200"
+    watcher = next(c for c in calls if "autodiag.drive.watch" in c)
+    assert watcher[watcher.index("--drive-cue") + 1] == "15"
+    mic = next(c for c in calls if c[0].endswith("ffmpeg"))
+    assert any(a.endswith("3") for a in mic[mic.index("-i") + 1 : mic.index("-i") + 2])
+
+
+def test_drive_env_vars_beat_config_and_flags_beat_both(car, capsys, monkeypatch):
+    (car.parents[1] / "config.toml").write_text("[drive]\nhours = 2\n")
+    monkeypatch.setenv("AUTODIAG_DRIVE_HOURS", "1")
+    calls = spawned(monkeypatch)
+    assert run(capsys, "start")[0] == 0
+    logger = next(c for c in calls if "log" in c)
+    assert logger[logger.index("log") + 2] == "3600"
+    control.save(car, {**control.load(car), "stopped": "x"})
+    calls.clear()
+    assert run(capsys, "start", "--hours", "0.5")[0] == 0
+    logger = next(c for c in calls if "log" in c)
+    assert logger[logger.index("log") + 2] == "1800"
+
+
+@pytest.mark.parametrize("argv", [("--hours", "0"), ("--drive-cue", "-1")])
+def test_bad_numbers_are_usage_errors(car, capsys, argv):
+    code, out = run(capsys, "start", *argv)
+    assert code == 2 and out["error"] == "bad_number"
+
+
+def test_mics_lists_devices(car, capsys, monkeypatch):
+    monkeypatch.setattr(control, "list_mics", lambda: [("0", "Made-up USB mic")])
+    code, out = run(capsys, "mics")
+    assert code == 0 and out["details"] == [{"mic": "0", "name": "Made-up USB mic"}]

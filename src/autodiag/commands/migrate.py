@@ -29,6 +29,7 @@ ENV_RENAMES: dict[str, tuple[str | None, str]] = {
     "CAR_DIAG_VOICE": (config.SETTINGS["voice.enabled"].env, "same values (1/0, on/off)"),
     "CAR_DIAG_VEHICLES": (home.ENV_HOME, f"points at the data home, the folder that holds {home.VEHICLES_DIR}/"),
     "CAR_DIAG_CONFIG": (None, "settings live in config.toml in the data home"),
+    "CAR_DIAG_MIC": (config.SETTINGS["drive.mic"].env, "the same device name or index ([drive] mic)"),
 }
 _OLD_FIX = "Pass the folder of your car-diag checkout, the one that holds .car-diag.json and the cars folder."
 _NO_SETTING = "autodiag 0.1 has no such setting"

@@ -1,0 +1,588 @@
+"""Start, stop and report a logged drive: the logger, the drive watcher and an optional cabin mic, as background
+processes that keep running if the terminal or SSH session drops. Ported from the old repo's drive.py; the
+`autodiag drive` command (autodiag.commands.drive) is the way in.
+
+Files, all in the vehicle folder's logs/ (stem = <date>_test_drive_<HHMM>, then _2, _3 ... on a same-minute
+restart, so no earlier drive is ever overwritten):
+  <stem>.csv            the drive log (`autodiag log`, speed and throttle every row, new-code captures)
+  <stem>_obd.out        the logger's own output
+  <stem>_watch.txt      the watcher's agent stream (ALERT, WATCH, CUE, RESUMED, ENDED)
+  <stem>.summary.txt    the watcher's routine lines (WATCHING, MOVING, SUMMARY every 5 min)
+  <stem>_memo.mka       with --mic: the cabin recording (Matroska audio: still readable if power is cut)
+  <stem>_mic.out        ffmpeg's own output
+  <stem>_start.json     why and when the drive started, then the drive clock once the car has moved
+  .drive.json           what is running now (replaced by the next drive)
+
+Read-only with respect to the car: only the logger talks to the adapter, through the read-only guard, and it only
+reads. The watcher and the mic never open a port. Nothing is sent anywhere.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from autodiag.capture import triggers as capture
+from autodiag.contract import AdapterError, UsageError
+from autodiag.drive import clock as drive_clock
+from autodiag.drive import watch as drive_watch
+from autodiag.voice import say_cue
+
+IS_MAC = sys.platform == "darwin"
+IS_LINUX = sys.platform.startswith("linux")
+
+# How the logger is started: `autodiag log` in a child process (tests point this at a fake adapter).
+AUTODIAG = [sys.executable, "-m", "autodiag"]
+WATCHER = [sys.executable, "-m", "autodiag.drive.watch"]
+START_WAIT_S = 40  # adapter init takes 10-15 s: the first request searches protocols
+SUMMARY_EVERY_S = 300
+
+# What each background process's command line contains, so a PID left in .drive.json from before a reboot
+# (or a crash) that now belongs to some other program is never signalled.
+EXPECT = {"log": ("autodiag", " log "), "watch": ("autodiag.drive.watch",), "mic": ("ffmpeg",)}
+KEYS = ("log", "watch", "mic")
+
+DRIVE_CLOCK_RULE = (
+    "drive time = first sustained movement (speed above 0 for 20 s) to the last, traffic stops "
+    "included, stops over 3 min left out; logging may start earlier and run on after parking"
+)
+FFMPEG_FIX = "Install ffmpeg (macOS: brew install ffmpeg; Linux: sudo apt install ffmpeg), or drive without --mic."
+
+
+def state_path(vdir):
+    return Path(vdir) / "logs" / ".drive.json"
+
+
+# ---------------------------------------------------------------------------- process helpers
+def spawn(argv, out_path, cwd):
+    """Start a background process that survives this one; stdout+stderr go to out_path."""
+    with open(out_path, "ab") as out:  # the child keeps its own handle
+        return subprocess.Popen(
+            argv,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            cwd=str(cwd),
+            env=dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1"),
+            start_new_session=True,
+            # a parent that ignores SIGINT (some background shells) would leave Python/ffmpeg ignoring it too
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+        ).pid
+
+
+def boot_id():
+    """An id that changes every boot (Linux boot_id, macOS boot session UUID), or None if unknown.
+    Unlike a boot time it doesn't move when a Pi with no RTC syncs its clock mid-drive."""
+    try:
+        if IS_LINUX:
+            return Path("/proc/sys/kernel/random/boot_id").read_text().strip() or None
+        if IS_MAC:
+            r = subprocess.run(["sysctl", "-n", "kern.bootsessionuuid"], capture_output=True, text=True, timeout=5)
+            return r.stdout.strip() or None
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def same_boot(then, now):
+    """False only when both ids are known and say the computer rebooted in between."""
+    if not then or not now:
+        return True
+    return then == now
+
+
+def proc_cmdline(pid):
+    """The process's command line, "" if it doesn't exist, None if unknown."""
+    try:
+        r = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=10)
+        return r.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def alive(pid):
+    """Is a process with this PID running (and not a zombie we started)?"""
+    if not pid:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:  # another user's process: we start ours as this user, so it isn't one of ours
+        return False
+    try:  # a finished child we started is a zombie until reaped; treat it as gone
+        return os.waitpid(pid, os.WNOHANG) == (0, 0)
+    except ChildProcessError:
+        return True
+
+
+def ours(st, key):
+    """Is st[key_pid] still the process this drive started? Checks it's alive, that the computer hasn't
+    rebooted since (boot id), and that its command line is the expected program. Unsure: not ours, so a
+    stranger is never signalled."""
+    pid = st.get(key + "_pid")
+    if not alive(pid):
+        return False
+    if not same_boot(st.get("boot_id"), boot_id()):
+        return False
+    cmd = proc_cmdline(pid)
+    if cmd is None:  # can't tell what it is: only trust it if the boot id proved this is the same boot
+        return bool(st.get("boot_id") and boot_id())
+    return all(part in f" {cmd.lower()} " for part in EXPECT[key])
+
+
+def stop_pid(pid, wait=12):
+    """Ask nicely (SIGINT: the logger saves, ffmpeg finalizes), then force. Returns how it ended.
+    Call only for a PID `ours()` vouched for."""
+    if not alive(pid):
+        return "already stopped"
+    try:
+        os.kill(pid, signal.SIGINT)
+        for _ in range(wait * 4):
+            time.sleep(0.25)
+            if not alive(pid):
+                return "stopped"
+        os.kill(pid, signal.SIGTERM)
+        time.sleep(1)
+        if alive(pid):
+            os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return "stopped"
+    return "forced"
+
+
+def stop_one(st, key, wait=12):
+    """Stop st's <key> process if it's still ours; never raises (one stuck process mustn't block the rest)."""
+    if not st.get(key + "_pid"):
+        return None
+    try:
+        if not ours(st, key):
+            if alive(st[key + "_pid"]):  # the PID runs, but we can't confirm it's ours: say so, don't claim "stopped"
+                return (
+                    f"left alone (PID {st[key + '_pid']} can't be confirmed as this drive's; if it is, stop it by hand)"
+                )
+            return "already stopped"
+        return stop_pid(st[key + "_pid"], wait=wait)
+    except OSError as ex:
+        return f"couldn't stop ({ex})"
+
+
+def free_stem(logs, now):
+    """logs/<date>_test_drive_<HHMM>, plus _2, _3 ... if any file of that drive already exists (a restart in
+    the same minute must never overwrite the earlier log, watch file or recording)."""
+    base = Path(logs) / f"{now:%Y-%m-%d}_test_drive_{now:%H%M}"
+    n = 1
+    exts = (".csv", "_obd.out", "_watch.txt", ".summary.txt", "_memo.mka", "_mic.out", "_start.json")
+    while True:
+        stem = Path(str(base) + (f"_{n}" if n > 1 else ""))
+        if not any(Path(str(stem) + ext).exists() for ext in exts):
+            return stem
+        n += 1
+
+
+def tail_text(p, chars=1200):
+    try:
+        lines = Path(p).read_text(encoding="utf-8", errors="replace").replace("\r", "\n").splitlines()
+        return "\n".join(ln for ln in lines if ln.strip())[-chars:]
+    except OSError:
+        return ""
+
+
+def alerts_in(p):
+    try:
+        return [
+            ln
+            for ln in Path(p).read_text(encoding="utf-8", errors="replace").splitlines()
+            if ln.startswith(("ALERT ", "WATCH "))
+        ]
+    except OSError:
+        return []
+
+
+# ---------------------------------------------------------------------------- checks
+def clock_note():
+    """Linux (e.g. a Pi with no RTC): warn if the clock never synced. Log and memo share the clock, so
+    alignment is still right; only the dates/times in reports would be off."""
+    if not IS_LINUX or not shutil.which("timedatectl"):
+        return None
+    r = subprocess.run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"], capture_output=True, text=True)
+    if r.stdout.strip() == "yes":
+        return None
+    return (
+        "clock not synced to the internet yet (no hotspot at boot?): log times may be wrong. "
+        "Voice notes still line up; turn the hotspot on to fix the times."
+    )
+
+
+# ---------------------------------------------------------------------------- mic
+def ffmpeg():
+    ff = shutil.which("ffmpeg")
+    if not ff:
+        raise UsageError("no_ffmpeg", "Recording the mic needs ffmpeg, and it isn't installed.", FFMPEG_FIX)
+    return ff
+
+
+def mic_argv(device, out):
+    """macOS: an AVFoundation audio index (default 0). Linux: an ALSA device (default "default"; a USB mic on a Pi is
+    usually plughw:<card>,0, see `autodiag drive mics`)."""
+    src = ["-f", "avfoundation", "-i", f":{device or '0'}"] if IS_MAC else ["-f", "alsa", "-i", device or "default"]
+    return [
+        ffmpeg(),
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-nostdin",
+        *src,
+        "-ac",
+        "1",
+        "-ar",
+        "16000",
+        "-c:a",
+        "pcm_s16le",
+        "-f",
+        "matroska",
+        "-y",
+        str(out),
+    ]
+
+
+def list_mics():
+    """[(the --mic value, its name)] for this computer's microphones."""
+    if IS_LINUX and shutil.which("arecord"):
+        r = subprocess.run(["arecord", "-l"], capture_output=True, text=True)
+        out = []
+        for m in re.finditer(r"card (\d+): [^\[]*\[([^\]]*)\], device (\d+): [^\[]*\[([^\]]*)\]", r.stdout):
+            out.append((f"plughw:{m.group(1)},{m.group(3)}", f"{m.group(2)}: {m.group(4)}"))
+        return out or [("default", "ALSA default capture device")]
+    ff = ffmpeg()
+    if IS_MAC:
+        r = subprocess.run(
+            [ff, "-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""],
+            capture_output=True,
+            text=True,
+        )
+        txt = r.stderr.split("audio devices:")[-1]
+        return [(m.group(1), m.group(2).strip()) for m in re.finditer(r"\[(\d+)\] (.+)", txt)]
+    return [("default", "ALSA default capture device")]
+
+
+# ---------------------------------------------------------------------------- state
+def load(vdir):
+    try:
+        return json.loads(state_path(vdir).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def save(vdir, st):
+    state_path(vdir).write_text(json.dumps(st, indent=2), encoding="utf-8")
+
+
+def running(st):
+    return {k: ours(st, k) for k in KEYS if st.get(k + "_pid")}
+
+
+def start(
+    vdir,
+    *,
+    port=None,
+    mic=None,
+    hours=4.0,
+    watch=True,
+    evap=False,
+    enhanced=False,
+    drive_cue=None,
+    ready_cue=True,
+    trigger=None,
+    trigger_at=None,
+    trigger_note=None,
+):
+    """Start the logger, the watcher (unless watch=False) and with mic (a device, "" for the default) the
+    recording. Prints progress; returns the state saved in logs/.drive.json. mic=None: no recording."""
+    vdir = Path(vdir)
+    st = load(vdir)
+    if st and any(ours(st, k) for k in KEYS):
+        raise UsageError(
+            "drive_running",
+            f"A drive is already running here (started {st.get('started')}).",
+            "Run `autodiag drive status` to see it, or `autodiag drive stop` to end it first.",
+        )
+    if mic is not None:
+        ffmpeg()  # before anything starts: a missing ffmpeg must not leave a logger running
+    logs = vdir / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    now = dt.datetime.now()
+    name = f"test_drive_{now:%H%M}"  # "drive" in the test name: the logger reads speed + throttle every row
+    stem = free_stem(logs, now)
+    csv_path = Path(str(stem) + ".csv")
+    st = {
+        "started": now.strftime("%Y-%m-%d %H:%M:%S"),
+        "start_hms": now.strftime("%H:%M:%S"),
+        "log": str(csv_path),
+        "out": str(stem) + "_obd.out",
+        "start_json": str(stem) + "_start.json",
+        "boot_id": boot_id(),
+    }
+    reason = trigger or "manual"
+    st["trigger"] = {
+        "reason": reason,
+        "at": trigger_at or st["started"],
+        "note": trigger_note or ("started by hand" if reason == "manual" else reason),
+    }
+    # the drive's own record of why/when it started (.drive.json is replaced by the next drive)
+    # two clocks: logging starts now; the drive clock starts at the first sustained movement
+    rec = {
+        **st["trigger"],
+        "started": st["started"],
+        "logging_started": st["started"],
+        "log": csv_path.relative_to(vdir).as_posix(),
+        "drive_clock": DRIVE_CLOCK_RULE,
+        "first_moving_wall": None,
+    }
+    Path(st["start_json"]).write_text(json.dumps(rec, indent=2), encoding="utf-8")
+    # --out: the logger writes exactly the file the watcher, status and stop read (it never renames it)
+    argv = [*AUTODIAG, "log", name, str(int(hours * 3600)), "--out", str(csv_path), "--vehicle", vdir.name]
+    argv += ["--port", port] if port else []
+    argv += ["--enhanced"] if enhanced else []
+    st["log_pid"] = spawn(argv, st["out"], vdir)
+    if watch:
+        st["watch"] = str(stem) + "_watch.txt"
+        st["summary"] = str(drive_watch.summary_path(csv_path))
+        argv = [*WATCHER, str(csv_path), "--speak", "--every", str(SUMMARY_EVERY_S), "--summary", st["summary"]]
+        argv += ["--evap"] if evap else []
+        argv += ["--drive-cue", f"{drive_cue:g}"] if drive_cue else []
+        argv += ["--no-ready-cue"] if not ready_cue else []
+        st["watch_pid"] = spawn(argv, st["watch"], vdir)
+    if mic is not None:
+        st["memo"] = str(stem) + "_memo.mka"
+        st["mic_pid"] = spawn(mic_argv(mic, st["memo"]), str(stem) + "_mic.out", vdir)
+        st["start_hms"] = dt.datetime.now().strftime("%H:%M:%S")  # recording starts about now
+    save(vdir, st)
+
+    # confirm things actually came up
+    print(f"Starting drive {st['started']} ...")
+    ok_log = False
+    for _ in range(START_WAIT_S):
+        time.sleep(1)
+        if csv_path.exists() and csv_path.stat().st_size > 200:
+            ok_log = True
+            break
+        if not alive(st["log_pid"]):
+            break
+    st["mic_ok"] = mic is None or alive(st.get("mic_pid"))
+    if ok_log:
+        print(f"  Logger running: {csv_path}")
+    if st.get("watch"):
+        print(f"  Spoken alerts on: {st['watch']} (summaries in {st['summary']})")
+    if mic is not None:
+        if st["mic_ok"]:
+            print(f'  Recording: {st["memo"]} (talk normally: "idle", "hard accelerate", "clunk over that bump")')
+        else:
+            print(f"  Mic recording failed: {tail_text(str(stem) + '_mic.out')} (see `autodiag drive mics`)")
+            say_cue("Microphone problem.")
+    note = clock_note()
+    if note:
+        print("  " + note)
+    if not ok_log:  # don't leave a watcher saying "data stopped" or a mic recording nothing useful
+        exited = not alive(st["log_pid"])
+        for k in ("watch", "mic", "log"):
+            stop_one(st, k, wait=3)
+            st.pop(k + "_pid", None)
+        st["stopped"] = "start failed"
+        save(vdir, st)
+        say_cue("Logger problem. Check the adapter.")
+        raise AdapterError(
+            "logger_failed",
+            f"The logger isn't writing{' (it exited)' if exited else ''}; nothing is running now. Its output: "
+            + (tail_text(st["out"], 400) or "none"),
+            "Check the adapter is plugged in and the key is on (`autodiag probe`), then `autodiag drive start` again.",
+        )
+    print("Stop after parking: autodiag drive stop")
+    save(vdir, st)
+    return st
+
+
+def csv_stats(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    if len(lines) < 2:
+        return {"rows": 0}
+    hdr = lines[0].split(",")
+    first, last = lines[1].split(","), lines[-1].split(",")
+
+    def g(row, k):
+        return row[hdr.index(k)] if k in hdr and hdr.index(k) < len(row) else ""
+
+    return {
+        "rows": len(lines) - 1,
+        "from": g(first, "wall"),
+        "to": g(last, "wall"),
+        "last": dict(zip(hdr, last, strict=False)),
+    }
+
+
+def start_json(st):
+    p = st.get("start_json")
+    if p:
+        return Path(p)
+    log = str(st.get("log") or "")
+    return Path(log[:-4] + "_start.json") if log.endswith(".csv") else None
+
+
+def drive_clock_of(st, wrote=None):
+    """(the drive clock dict, its line for the driver). Once the car has moved, when it first moved goes into
+    <stem>_start.json (added to the `wrote` list when it changed). Never raises: a summary line must not break
+    status or stop."""
+    try:
+        p = start_json(st)
+        rec = json.loads(p.read_text(encoding="utf-8")) if p and p.exists() else None
+        c = drive_clock.clock(st["log"])
+        if c and c["moved"] and rec is not None:
+            new = {**rec, **drive_clock.record(c)}
+            new.setdefault("drive_clock", DRIVE_CLOCK_RULE)
+            if new != rec:  # only when a value changed: `status` is run often
+                p.write_text(json.dumps(new, indent=2), encoding="utf-8")
+                if wrote is not None:
+                    wrote.append(str(p))
+        return c, (drive_clock.describe(c) if c else None)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None, None
+
+
+def clock_data(c, line):
+    if not c:
+        return None
+    return {"moved": c["moved"], **drive_clock.record(c), "line": line}
+
+
+def trigger_line(st):
+    t = st.get("trigger")
+    return f"Why it started: {t['note']} ({t['reason']}, {t['at']})" if t else None
+
+
+def _cap(line):
+    return f"{line[0].upper()}{line[1:]}"
+
+
+def status(vdir, wrote=None):
+    """What's running, the drive clock, the latest log row and the last alerts. Prints; returns the details.
+    wrote: a list the files it changed are added to."""
+    st = load(vdir)
+    if not st:
+        print("No drive started here.")
+        return {"state": "none"}
+    run = running(st)
+    d = {"started": st.get("started"), "trigger": st.get("trigger"), "log": st.get("log"), "running": run}
+    if st.get("stopped") and not any(run.values()):
+        print(f"Last drive {st['started']}: stopped ({st['stopped']}). Nothing running.")
+        return {"state": "stopped", "stopped": st["stopped"], **d}
+    trig = trigger_line(st)
+    if trig:
+        print(trig)
+    print(
+        f"Drive started {st['started']}: logger {'running' if run.get('log') else 'stopped'}"
+        + (f", alerts {'on' if run['watch'] else 'off'}" if "watch" in run else "")
+        + (f", mic {'recording' if run['mic'] else 'stopped'}" if "mic" in run else "")
+    )
+    s = csv_stats(st["log"])
+    d.update(state="running" if any(run.values()) else "not running", rows=(s or {}).get("rows", 0))
+    if s and s["rows"]:
+        last = s["last"]
+        mph = f"{float(last['speed_kph']) * 0.621371:.0f} mph" if last.get("speed_kph") not in (None, "") else "? mph"
+
+        def v(k):
+            return last.get(k) or "?"
+
+        print(
+            f"  {s['rows']} rows {s['from']}-{s['to']}; latest: {mph}, rpm {v('rpm')}, "
+            f"coolant {v('coolant_C')} °C, {v('module_V')} V"
+        )
+        d.update(rows_from=s["from"], rows_to=s["to"], latest=last)
+        c, line = drive_clock_of(st, wrote)
+        if line:
+            print(f"  {_cap(line)}")
+        d["clock"] = clock_data(c, line)
+    if st.get("watch"):
+        alerts = alerts_in(st["watch"])
+        print("  Alerts: " + ("; ".join(alerts[-3:]) if alerts else "none"))
+        d["alerts"] = alerts
+        d["watch"], d["summary"] = st["watch"], st.get("summary")
+    return d
+
+
+def stop(vdir):
+    """Stop the mic, the logger and the watcher; say "Drive stopped."; summarize. Prints; returns the details."""
+    st = load(vdir)
+    if not st:
+        raise UsageError("no_drive", "No drive was started for this vehicle.", "Start one with `autodiag drive start`.")
+    res = {}
+    try:
+        for k in ("mic", "log", "watch"):  # mic first so the recording doesn't outlast the log by much
+            r = stop_one(st, k)
+            if r:
+                res[k] = r
+    finally:  # always record the stop, so a stale state file can't block `drive start`
+        if not st.get("stopped"):
+            st["stopped"] = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        for k in KEYS:
+            st.pop(k + "_pid", None)
+        save(vdir, st)
+    say_cue("Drive stopped.")
+    s = csv_stats(st["log"]) or {"rows": 0}
+    print(f"Drive {st['started']} stopped: " + (", ".join(f"{k} {v}" for k, v in res.items()) or "nothing running"))
+    print(f"  Log {st['log']}: {s['rows']} rows" + (f", {s['from']}-{s['to']}" if s.get("rows") else ""))
+    d = {
+        "started": st["started"],
+        "stopped": res,
+        "log": st["log"],
+        "rows": s["rows"],
+        "trigger": st.get("trigger"),
+        "start_json": str(start_json(st) or "") or None,
+    }
+    if s.get("rows"):
+        c, line = drive_clock_of(st)
+        if line:
+            print(f"  {_cap(line)}")
+        d["clock"] = clock_data(c, line)
+    if trigger_line(st):
+        print("  " + trigger_line(st))
+    if st.get("watch"):
+        alerts = alerts_in(st["watch"])
+        print(f"  Alerts during the drive: {len(alerts)}" + "".join(f"\n    {ln}" for ln in alerts[-10:]))
+        d["alerts"] = alerts
+        d["watch"], d["summary"] = st["watch"], st.get("summary")
+    caps = capture.finish_open(st["log"])  # a logger that was killed leaves one "collecting": cut it short
+    if caps:
+        print(f"  Captures: {len(caps)}" + "".join(f"\n    {capture.describe(r)}: {p}" for p, r in caps))
+    d["captures"] = [str(p) for p, _ in caps]
+    off = capture.read_codes_off(st["log"])
+    if off:
+        print(
+            f"  Captures stopped: {off.get('line')}. Codes that set after that weren't captured: run "
+            "`autodiag scan` to see them."
+        )
+    d["codes_off"] = off
+    memo = st.get("memo")
+    if memo:
+        kept = Path(memo).exists() and Path(memo).stat().st_size > 4096
+        print(f"  Recording {memo}: {'kept' if kept else 'empty or missing'}")
+        d["memo"] = memo if kept else None
+    return d
+
+
+def files_of(st_or_details):
+    """The drive's files that exist, for a result's `files`."""
+    keys = ("log", "watch", "summary", "memo", "start_json", "out")
+    files = [str(st_or_details[k]) for k in keys if st_or_details.get(k) and Path(st_or_details[k]).exists()]
+    return files + [str(p) for p in st_or_details.get("captures") or []]

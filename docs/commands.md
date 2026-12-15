@@ -232,6 +232,32 @@ Arguments:
 
 Result keys: `command`, `format`, `files`, `cues`.
 
+## `autodiag drive`
+
+Start, stop and check a logged drive: logger, spoken alerts and an optional cabin recording.
+
+```
+autodiag drive <action> [--mic <DEVICE>] [--hours <hours>] [--no-watch] [--evap] [--enhanced] [--drive-cue <MIN>] [--no-ready-cue] [--trigger <trigger>] [--trigger-at <TIME>] [--trigger-note <TEXT>] [--vehicle <NAME>] [--port <port>] [--json]
+```
+
+Arguments:
+
+- `action` (positional, required): start, stop, status, or mics (list microphones). Choices: `start`, `stop`, `status`, `mics`.
+- `--mic` (option, optional): start: also record the cabin mic (default device: [drive] mic in config.toml; see `drive mics`).
+- `--hours` (option, optional): start: log at most this long (default: [drive] hours, 4).
+- `--no-watch` (option, optional): start: no watcher and no spoken alerts.
+- `--evap` (option, optional): start: also warn when fuel leaves 25-75%.
+- `--enhanced` (option, optional): start: also log the make profile's enhanced values.
+- `--drive-cue` (option, optional): start: say once "MIN minutes driven. Park when safe." (default: [drive] cue_minutes).
+- `--no-ready-cue` (option, optional): start: don't say "Drive when ready".
+- `--trigger` (option, optional): start: why it started (key_on, engine_running, booted_running, car_on).
+- `--trigger-at` (option, optional): start: when the trigger happened, YYYY-MM-DD HH:MM:SS.
+- `--trigger-note` (option, optional): start: the reason in words, for the report.
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
+
+Result keys: `command`, `format`, `files`, `action`, `details`.
+
 ## `autodiag evap`
 
 EVAP verdicts: a scan's evap tests, a drive log's purge, and why the evap monitor hasn't run.

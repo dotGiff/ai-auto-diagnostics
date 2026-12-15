@@ -19,7 +19,7 @@ def test_defaults_with_no_home():
 
 
 def test_init_template_parses_and_sets_nothing(data_home):
-    assert tomllib.loads(config.template()) == {"defaults": {}, "voice": {}, "adapter": {}, "agent": {}}
+    assert tomllib.loads(config.template()) == {"defaults": {}, "voice": {}, "adapter": {}, "agent": {}, "drive": {}}
     for key, setting in config.SETTINGS.items():
         assert config.get(key, home=data_home) == setting.default
 
@@ -109,3 +109,26 @@ def test_unknown_keys_are_ignored(data_home):
 def test_missing_config_file_is_defaults(data_home):
     home.config_path(data_home).unlink()
     assert config.get("adapter.port", home=data_home) == "auto"
+
+
+def test_drive_numbers_take_toml_ints_and_floats(data_home):
+    write_config(data_home, "[drive]\nhours = 2\ncue_minutes = 12.5\n")
+    assert config.get("drive.hours", home=data_home) == 2.0
+    assert config.get("drive.cue_minutes", home=data_home) == 12.5
+    assert config.get("drive.mic", home=data_home) is None
+
+
+@pytest.mark.parametrize("body", ["hours = 0", "hours = -1.5", 'hours = "4"', "hours = true"])
+def test_drive_hours_must_be_a_number_above_0(data_home, body):
+    write_config(data_home, f"[drive]\n{body}\n")
+    with pytest.raises(DataError) as exc:
+        config.get("drive.hours", home=data_home)
+    assert exc.value.error == "bad_config" and "hours" in exc.value.cause
+
+
+@pytest.mark.parametrize("raw", ["0", "soon", "-3"])
+def test_bad_drive_env_var_is_a_usage_error(monkeypatch, raw):
+    monkeypatch.setenv("AUTODIAG_DRIVE_CUE", raw)
+    with pytest.raises(UsageError) as exc:
+        config.get("drive.cue_minutes")
+    assert "AUTODIAG_DRIVE_CUE" in exc.value.fix
