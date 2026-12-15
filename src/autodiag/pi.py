@@ -17,7 +17,6 @@ there.
 
 from __future__ import annotations
 
-import concurrent.futures
 import contextlib
 import getpass
 import os
@@ -27,6 +26,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from importlib import resources
@@ -232,8 +232,9 @@ def install(home: Path, vehicle: str | None) -> Report:
         removed.append(str(units / DRIVE_UNIT))
     steps = [("daemon-reload",), ("enable", AGENT_UNIT)]
     if vehicle:
-        # the watcher starts now; restart picks up a changed unit (a second install with another car)
-        steps += [("enable", DRIVE_UNIT), ("restart", DRIVE_UNIT)]
+        # the watcher starts now; a rewritten unit (another car) needs a restart, an unchanged one only a start
+        changed = str(units / DRIVE_UNIT) in rep.files
+        steps += [("enable", DRIVE_UNIT), ("restart" if changed else "start", DRIVE_UNIT)]
     for step in steps:
         r = _systemctl(*step)
         if r.returncode != 0:
@@ -271,7 +272,9 @@ def _prune(path: Path) -> list[str]:
     """Remove `path` and then each parent below HOME, while they are empty folders. Returns what went."""
     gone = []
     stop = Path.home()
-    while path != stop and stop in path.parents and path.is_dir() and not path.is_symlink():
+    first = True
+    while path.is_dir() and not path.is_symlink() and (first or (path != stop and stop in path.parents)):
+        first = False
         try:
             path.rmdir()
         except OSError:
@@ -286,26 +289,38 @@ def uninstall() -> Report:
     units = unit_dir()
     rep = Report()
     present = [u for u in UNITS if (units / u).exists()]
-    for u in UNITS:
-        _systemctl("disable", "--now", u)
+    # The agent session may be the one running this (from the phone): stopping the agent unit kills it. So the
+    # watcher goes first, then every file, and the agent is stopped last, without waiting for it.
+    _systemctl("disable", "--now", DRIVE_UNIT)
+    _systemctl("disable", AGENT_UNIT)
     removed = []
     for u in UNITS:
         for path in (units / WANTS / u, units / u):
             if path.is_symlink() or path.exists():
                 path.unlink()
                 removed.append(str(path))
-    _systemctl("daemon-reload")
     if log_path().exists():
         log_path().unlink()
         removed.append(str(log_path()))
     removed += _prune(units / WANTS) + _prune(cache_dir())
-    rep.data = {"units": present, "removed": removed, "power_rule": POLKIT_RULE.exists()}
+    rule = power_rule_state()
+    rep.data = {"units": present, "removed": removed, "power_rule": rule}
     rep.lines.append("Removed: " + (", ".join(removed) if removed else "nothing (not installed)") + ".")
     rep.lines.append("A drive the watcher started keeps logging until you stop it.")
     rep.lines.append(f"Linger left as it is; undo it with: sudo loginctl disable-linger {getpass.getuser()}")
-    if POLKIT_RULE.exists():
-        rep.lines.append(f"The power rule {POLKIT_RULE} is still there; remove it: autodiag pi power-remove")
+    if rule is not False:
+        rep.lines.append(f"The power rule {POLKIT_RULE} may still be there; remove it: autodiag pi power-remove")
+    _systemctl("daemon-reload")
+    _systemctl("stop", "--no-block", AGENT_UNIT)  # last: this may end the session running uninstall
     return rep
+
+
+def power_rule_state() -> bool | None:
+    """Whether the power rule is there; None when this user can't look (rules.d is often root-only)."""
+    try:
+        return POLKIT_RULE.exists() and POLKIT_RULE.is_file()
+    except OSError:
+        return None
 
 
 def _unit_state(name: str) -> dict:
@@ -350,7 +365,7 @@ def status(home: Path) -> Report:
         "agent_command": _agent_command_or_none(home),
         "session": session_running(),
         "linger": linger(),
-        "power_rule": POLKIT_RULE.exists(),
+        "power_rule": power_rule_state(),
         "last_boot": last_log_line(),
     }
     if not rep.data["systemd"]:
@@ -367,7 +382,8 @@ def status(home: Path) -> Report:
     rep.lines.append(f"agent: {rep.data['agent_command'] or 'unreadable [agent] pi_command'}")
     rep.lines.append(f"tmux '{SESSION}': {'running' if rep.data['session'] else 'not running'}")
     rep.lines.append(f"linger: {rep.data['linger']}")
-    rep.lines.append(f"password-free power: {'yes' if rep.data['power_rule'] else 'no (autodiag pi power-setup)'}")
+    rule = {True: "yes", False: "no (autodiag pi power-setup)", None: "unknown (only root can look)"}
+    rep.lines.append(f"password-free power: {rule[rep.data['power_rule']]}")
     rep.lines.append(f"last boot: {rep.data['last_boot'] or 'none'}")
     return rep
 
@@ -393,15 +409,16 @@ def log(line: str) -> str:
 
 
 def online(host: str = ONLINE_HOST, limit: float = ONLINE_TRY) -> bool:
-    """One name lookup, cut off after `limit` seconds."""
-    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-    try:
-        pool.submit(socket.getaddrinfo, host, 443).result(timeout=limit)
-        return True
-    except Exception:  # noqa: BLE001  (no answer, a failed lookup or a timeout all mean not online yet)
-        return False
-    finally:
-        pool.shutdown(wait=False)
+    """One name lookup, cut off after `limit` seconds. A daemon thread, so a hung lookup never holds up exit."""
+    found = threading.Event()
+
+    def lookup() -> None:
+        with contextlib.suppress(OSError, UnicodeError):
+            socket.getaddrinfo(host, 443)
+            found.set()
+
+    threading.Thread(target=lookup, daemon=True).start()
+    return found.wait(limit)
 
 
 def wait_online() -> bool:
@@ -455,7 +472,17 @@ def say(text: str) -> None:
 
 
 def boot(home: Path) -> Report:
-    """What `autodiag-agent.service` runs at boot. Starts the agent even when the upgrade fails."""
+    """What `autodiag-agent.service` runs at boot. Starts the agent even when the upgrade fails. A failure to start
+    it is logged and said out loud before it is raised: nobody is watching the screen."""
+    try:
+        return _boot(home)
+    except UserError as exc:
+        log(f"FAILED: {exc.cause} Fix: {exc.fix}")
+        say("autodiag failed to start. See autodiag pi status.")
+        raise
+
+
+def _boot(home: Path) -> Report:
     rep = Report()
     tmux = _need("tmux", "Install it: sudo apt install tmux")
     if session_running():
@@ -530,6 +557,7 @@ def power(action: str) -> Report:
         argv = ["reboot", "--no-ask-password"]
     r = _run([which("systemctl") or "systemctl", *argv])
     if r.returncode != 0:
+        say("Not allowed. Run power setup first.")
         raise UserError(
             "power_refused",
             f"`systemctl {argv[0]}` was refused: {_first_line(r.stderr) or f'exit {r.returncode}'}.",
@@ -582,8 +610,7 @@ def power_setup() -> Report:
 
 def power_remove() -> Report:
     sudo = _need("sudo", "Remove the file as root: " + str(POLKIT_RULE))
-    if not POLKIT_RULE.exists():
-        return Report(data={"removed": []}, lines=["No power rule to remove."])
+    # always with sudo: a normal user often can't even see the file
     r = subprocess.run([sudo, "rm", "-f", str(POLKIT_RULE)], stdout=subprocess.DEVNULL, timeout=120, env=_path_env())
     if r.returncode != 0:
         raise UserError(

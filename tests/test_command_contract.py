@@ -24,7 +24,9 @@ COMMANDS = list(all_commands().values())
 IDS = [c.name for c in COMMANDS]
 NEEDS_HOME = [c for c in COMMANDS if c.needs_home]
 # The only commands that run without a data home (ARCHITECTURE, failure handling). `commands` reads no data.
-NO_HOME_OK = {"init", "migrate", "commands", "cue"}  # cue: only --stats and --when read the home
+# cue: only --stats and --when read the home. pi: only install, status and boot (uninstall and power must work
+# after the data home is gone).
+NO_HOME_OK = {"init", "migrate", "commands", "cue", "pi"}
 
 
 @pytest.fixture(autouse=True)

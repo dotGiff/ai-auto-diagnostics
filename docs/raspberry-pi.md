@@ -3,8 +3,8 @@
 A Pi in the car starts an agent session at boot (reachable from your phone) and logs every drive by itself: the log
 starts at key on and stops after key off. `autodiag pi` sets this up with two systemd user services.
 
-Everything here runs as your normal user. Only three steps ask for your password: installing packages, turning on
-linger, and the optional password-free power off.
+Everything here runs as your normal user. Only the `sudo` steps below ask for your password: installing packages,
+the serial port group, turning on linger, and the optional password-free power off.
 
 ## Set up from a fresh card
 
@@ -119,11 +119,14 @@ install --json` lists them too, under `installed_paths`.
 linger (`sudo loginctl enable-linger`) and the packages, uv and autodiag from the setup steps.
 
 `autodiag pi uninstall` disables both services and removes both units, their links, the boot log, and each folder
-above that is left empty. It leaves linger on (undo: `sudo loginctl disable-linger $USER`) and leaves the power rule
+above that is left empty (an empty one that was there before install goes too). It stops the agent session last, so
+running it from the agent works: the session ends when uninstall is done. It leaves linger on (undo: `sudo loginctl disable-linger $USER`) and leaves the power rule
 (undo: `autodiag pi power-remove`). A drive the watcher started keeps logging until you stop it.
 
-To check a spare card: note `find ~ /etc/polkit-1 -newer /etc/hostname` before, run install, boot once, uninstall
-and `autodiag pi power-remove`, and compare.
+To check a spare card: list `find ~ | sort` and `sudo find /etc/polkit-1 | sort` before, run install, reboot once,
+then uninstall and `autodiag pi power-remove`, and list again. Expect only what the agent, tmux and any drive log
+wrote while it ran (the agent's own settings, `vehicles/<car>/logs/` in the data home); nothing from the table
+above.
 
 ## Moving from car-diag's Pi scripts
 

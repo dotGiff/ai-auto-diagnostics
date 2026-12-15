@@ -591,7 +591,7 @@ autodiag pi <action> [--vehicle <NAME>] [--no-drive] [--json]
 
 Arguments:
 
-- `action` (positional, required): install, uninstall, status, boot, update, off, reboot, . Choices: `install`, `uninstall`, `status`, `boot`, `update`, `off`, `reboot`, `power-setup`, `power-remove`.
+- `action` (positional, required): what to do (each is described above). Choices: `install`, `uninstall`, `status`, `boot`, `update`, `off`, `reboot`, `power-setup`, `power-remove`.
 - `--vehicle` (option, optional): install: the car the key-on watcher logs (default: [defaults] vehicle).
 - `--no-drive` (option, optional): install: no key-on watcher, only the agent session.
 

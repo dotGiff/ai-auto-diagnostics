@@ -166,7 +166,7 @@ def test_install_writes_enables_and_reports(box, capsys):
     assert "systemctl --user daemon-reload" in log
     assert "systemctl --user enable autodiag-agent.service" in log
     assert "systemctl --user enable autodiag-drive.service" in log
-    assert "systemctl --user restart autodiag-drive.service" in log
+    assert "systemctl --user restart autodiag-drive.service" in log  # a new unit file
     assert not any("start autodiag-agent" in c for c in log)  # the agent waits for the next boot
     assert (box.units / "default.target.wants" / pi.AGENT_UNIT).is_symlink()
 
@@ -183,9 +183,8 @@ def test_install_says_how_to_turn_on_linger(box, capsys, monkeypatch):
 
 def test_install_lists_every_path_it_can_write(box, capsys):
     rc, out = run(capsys, "install", "--vehicle", "demo-wagon")
-    listed = " ".join(out["details"]["installed_paths"])
-    for rel in tree(box.home):
-        assert str(box.home / rel) in listed, rel
+    assert out["details"]["installed_paths"] == pi.installed_paths()
+    assert {str(box.home / rel) for rel in tree(box.home)} <= listed_paths()
 
 
 def test_vehicle_from_config_default(box, capsys):
@@ -245,6 +244,8 @@ def test_second_install_is_clean(box, capsys):
     assert rc == 0
     assert out["files"] == []  # nothing changed, nothing rewritten
     assert tree(box.home) == before
+    assert calls(box)[-1] != "systemctl --user restart autodiag-drive.service"  # unchanged: a start, no restart
+    assert "systemctl --user start autodiag-drive.service" in calls(box)
     rc, out = run(capsys, "install", "--vehicle", "test-hatch")  # another car: the drive unit is rewritten
     assert out["files"] == [str(box.units / pi.DRIVE_UNIT)]
     assert pi.drive_vehicle() == "test-hatch"
@@ -281,9 +282,37 @@ def test_install_then_uninstall_leaves_nothing(box, capsys):
     assert rc == 0
     assert out["details"]["units"] == [pi.AGENT_UNIT, pi.DRIVE_UNIT]
     assert tree(box.home) == before
-    log = calls(box)
-    assert "systemctl --user disable --now autodiag-agent.service" in log
+    log = [c for c in calls(box) if c.startswith("systemctl")]
     assert "systemctl --user disable --now autodiag-drive.service" in log
+    assert "systemctl --user disable autodiag-agent.service" in log
+    # the agent session may be running uninstall: it is stopped last, after every file is gone
+    assert log[-1] == "systemctl --user stop --no-block autodiag-agent.service"
+
+
+def test_uninstall_with_only_the_drive_unit(box, capsys):
+    run(capsys, "install", "--vehicle", "demo-wagon")
+    (box.units / pi.AGENT_UNIT).unlink()
+    before_units = tree(box.units)
+    assert str(pi.AGENT_UNIT) not in before_units
+    rc, out = run(capsys, "uninstall")
+    assert rc == 0 and out["details"]["units"] == [pi.DRIVE_UNIT]
+    assert not box.units.exists()
+
+
+def test_uninstall_still_removes_files_when_systemctl_fails(box, capsys, monkeypatch):
+    run(capsys, "install", "--no-drive")
+    monkeypatch.setenv("FAKE_SYSTEMCTL_FAIL", "disable")
+    rc, _ = run(capsys, "uninstall")
+    assert rc == 0
+    assert not box.units.exists()
+
+
+def test_uninstall_works_without_a_data_home(box, capsys, monkeypatch, tmp_path):
+    run(capsys, "install", "--no-drive")
+    monkeypatch.setenv("AUTODIAG_HOME", str(tmp_path / "moved-away"))
+    rc, _ = run(capsys, "uninstall")
+    assert rc == 0 and not box.units.exists()
+    assert main(["pi", "status"]) == 4  # status reads the data home: it says to run init
 
 
 def test_uninstall_keeps_other_units_and_folders(box, capsys):
@@ -301,6 +330,30 @@ def test_uninstall_when_not_installed(box, capsys):
     rc, out = run(capsys, "uninstall")
     assert rc == 0
     assert out["details"]["removed"] == []
+
+
+def test_a_power_rule_the_user_cannot_see(box, capsys, monkeypatch, tmp_path):
+    """rules.d is often root-only: status says unknown, uninstall points at power-remove, which still runs sudo."""
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    monkeypatch.setattr(pi, "POLKIT_RULE", locked / "rules.d" / "50-autodiag-power.rules")
+    real_exists = Path.exists
+
+    def exists(path, *a, **k):
+        if path == pi.POLKIT_RULE:
+            raise PermissionError(13, "Permission denied")
+        return real_exists(path, *a, **k)
+
+    monkeypatch.setattr(Path, "exists", exists)
+    rc, out = run(capsys, "status")
+    assert rc == 0 and out["details"]["power_rule"] is None
+    main(["pi", "status"])
+    assert "password-free power: unknown" in capsys.readouterr().out
+    main(["pi", "uninstall"])
+    assert "autodiag pi power-remove" in capsys.readouterr().out
+    rc, _ = run(capsys, "power-remove")
+    assert rc == 0
+    assert f"sudo rm -f {pi.POLKIT_RULE}" in calls(box)
 
 
 def test_uninstall_points_at_a_left_power_rule(box, capsys):
@@ -433,9 +486,14 @@ def test_boot_starts_the_agent_command_from_config(box, capsys, monkeypatch):
 
 def test_boot_without_the_agent_names_the_fix(box, capsys, monkeypatch):
     monkeypatch.delenv("AUTODIAG_PI_AGENT")
+    said = []
+    monkeypatch.setattr(pi, "say", said.append)
     rc = main(["pi", "boot", "--json"])  # the default, claude, isn't on the fake PATH
     err = json.loads(capsys.readouterr().out)
     assert rc == 2 and "pi_command" in err["fix"]
+    # nobody watches a Pi's screen: the failure is in the boot log (and so in status) and said out loud
+    assert pi.last_log_line().split(" ", 2)[2].startswith("FAILED: The agent `claude`")
+    assert said == ["autodiag failed to start. See autodiag pi status."]
 
 
 def test_boot_finds_the_agent_in_local_bin(box, capsys, monkeypatch):
@@ -491,6 +549,17 @@ def test_off_and_reboot(box, capsys, monkeypatch):
     assert said == ["Shutting down. Unplug when the green light stops blinking.", "Rebooting."]
 
 
+def test_online_gives_up_on_a_hung_lookup(monkeypatch):
+    import threading
+
+    stuck = threading.Event()
+    monkeypatch.setattr(pi.socket, "getaddrinfo", lambda *a: stuck.wait(30))
+    assert pi.online(limit=0.05) is False
+    stuck.set()
+    monkeypatch.setattr(pi.socket, "getaddrinfo", lambda *a: [])
+    assert pi.online(limit=5) is True
+
+
 def test_refused_power_off_names_power_setup(box, capsys, monkeypatch):
     monkeypatch.setenv("FAKE_POWER_RC", "1")
     rc = main(["pi", "off", "--json"])
@@ -526,7 +595,15 @@ def test_every_written_path_is_listed(box, capsys):
     run(capsys, "install", "--vehicle", "demo-wagon")
     run(capsys, "boot")
     run(capsys, "power-setup")
-    listed = " ".join(pi.installed_paths())
-    for rel in tree(box.home):
-        assert str(box.home / rel) in listed, rel
-    assert str(pi.POLKIT_RULE) in listed
+    assert {str(box.home / rel) for rel in tree(box.home)} <= listed_paths()
+    assert str(pi.POLKIT_RULE) in listed_paths()
+
+
+def listed_paths() -> set[str]:
+    """Each exact path named in installed_paths() (one entry can name several, with notes after them)."""
+    out = set()
+    for entry in pi.installed_paths():
+        for word in entry.replace(",", " ").split():
+            if word.startswith("/"):
+                out.add(word.rstrip("/"))
+    return out

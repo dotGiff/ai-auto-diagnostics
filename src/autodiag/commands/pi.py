@@ -25,7 +25,7 @@ ACTIONS = ("install", "uninstall", "status", "boot", "update", "off", "reboot", 
 
 
 def _add_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("action", choices=ACTIONS, help="install, uninstall, status, boot, update, off, reboot, ...")
+    parser.add_argument("action", choices=ACTIONS, help="what to do (each is described above)")
     parser.add_argument(
         "--vehicle", metavar="NAME", help="install: the car the key-on watcher logs (default: [defaults] vehicle)"
     )
@@ -50,7 +50,8 @@ def _vehicle(ns: argparse.Namespace, h) -> str | None:
 def _run(ns: argparse.Namespace) -> Result:
     if ns.action != "install" and (ns.vehicle or ns.no_drive):
         raise UsageError("bad_usage", f"--vehicle and --no-drive are for install, not {ns.action}.", "Leave them off.")
-    h = home.require_home()
+    # Only these read the data home; uninstall, update and power must work after it is gone or moved.
+    h = home.require_home() if ns.action in ("install", "status", "boot") else None
     if ns.action == "install":
         rep = pi.install(h, _vehicle(ns, h))
     elif ns.action == "uninstall":
@@ -79,5 +80,6 @@ COMMAND = Command(
     example_argv=("status",),
     error_argv=("install", "--vehicle", "no-such-car"),
     error_exit=ExitCode.DATA,
+    needs_home=False,  # install, status and boot check it themselves
     description=__doc__.split("\n", 1)[1].strip(),
 )

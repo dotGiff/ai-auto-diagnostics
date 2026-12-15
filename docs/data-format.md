@@ -304,11 +304,13 @@ The old env vars, one for one:
 | `CAR_DIAG_VEHICLES` | the data home | `AUTODIAG_HOME` |
 | `CAR_DIAG_MIC` | `[drive] mic` | `AUTODIAG_DRIVE_MIC` |
 | `OBD_PORT` | `[adapter] port` | `AUTODIAG_PORT` |
+| `CAR_DIAG_UPDATE` (`main` or `off`) | `[pi] update` (`true` or `false`; `uv tool upgrade`, not `git pull`) | `AUTODIAG_PI_UPDATE` |
+| `CAR_DIAG_NO_PULL` | `[pi] update = false` | `AUTODIAG_PI_UPDATE` |
+| `CAR_DIAG_RC_NAME` | the session name inside `[agent] pi_command` | `AUTODIAG_PI_AGENT` |
 | `CAR_DIAG_CONFIG` | none: settings live in `config.toml` in the data home | |
 
 The old drive flags `--hours` and `--drive-cue` also have settings now: `[drive] hours` and `[drive] cue_minutes`.
-The Pi's own env vars (`CAR_DIAG_RC_NAME`, `CAR_DIAG_UPDATE`, `CAR_DIAG_NO_PULL`) belong to the Pi service and are
-not settings yet.
+The Pi's services and scripts moved to `autodiag pi`: see [raspberry-pi.md](raspberry-pi.md).
 
 ## Personal data
 
