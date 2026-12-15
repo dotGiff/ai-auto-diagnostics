@@ -47,7 +47,7 @@ SUMMARY_EVERY_S = 300
 
 # What each background process's command line contains, so a PID left in .drive.json from before a reboot
 # (or a crash) that now belongs to some other program is never signalled.
-EXPECT = {"log": ("autodiag", " log "), "watch": ("autodiag.drive.watch",), "mic": ("ffmpeg",)}
+EXPECT = {"log": ("autodiag", " log test_drive_"), "watch": ("autodiag.drive.watch",), "mic": ("ffmpeg",)}
 KEYS = ("log", "watch", "mic")
 
 DRIVE_CLOCK_RULE = (
@@ -102,7 +102,7 @@ def same_boot(then, now):
 def proc_cmdline(pid):
     """The process's command line, "" if it doesn't exist, None if unknown."""
     try:
-        r = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=10)
+        r = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=10)
         return r.stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return None
@@ -353,6 +353,7 @@ def start(
     argv += ["--port", port] if port else []
     argv += ["--enhanced"] if enhanced else []
     st["log_pid"] = spawn(argv, st["out"], vdir)
+    save(vdir, st)  # after each start, so `drive stop` finds whatever is running if a later start fails
     if watch:
         st["watch"] = str(stem) + "_watch.txt"
         st["summary"] = str(drive_watch.summary_path(csv_path))
@@ -361,10 +362,14 @@ def start(
         argv += ["--drive-cue", f"{drive_cue:g}"] if drive_cue else []
         argv += ["--no-ready-cue"] if not ready_cue else []
         st["watch_pid"] = spawn(argv, st["watch"], vdir)
+        save(vdir, st)
     if mic is not None:
         st["memo"] = str(stem) + "_memo.mka"
         st["mic_pid"] = spawn(mic_argv(mic, st["memo"]), str(stem) + "_mic.out", vdir)
         st["start_hms"] = dt.datetime.now().strftime("%H:%M:%S")  # recording starts about now
+        # when the recording started, kept with the drive: lining voice notes up with the log needs it
+        rec["recording_started"] = st["start_hms"]
+        Path(st["start_json"]).write_text(json.dumps(rec, indent=2), encoding="utf-8")
     save(vdir, st)
 
     # confirm things actually came up
@@ -407,6 +412,14 @@ def start(
         )
     print("Stop after parking: autodiag drive stop")
     save(vdir, st)
+    if not st["mic_ok"]:  # the drive runs, but say so with an error: the exit code alone must not read "recording"
+        raise UsageError(
+            "mic_failed",
+            f"The drive is logging to {csv_path}, but the mic recording failed: "
+            + (tail_text(str(stem) + "_mic.out", 400) or "ffmpeg exited"),
+            "Find the device with `autodiag drive mics`, then `autodiag drive stop` and `autodiag drive start --mic "
+            "<DEVICE>`; or carry on without the recording.",
+        )
     return st
 
 
@@ -544,7 +557,8 @@ def stop(vdir):
     print(f"  Log {st['log']}: {s['rows']} rows" + (f", {s['from']}-{s['to']}" if s.get("rows") else ""))
     d = {
         "started": st["started"],
-        "stopped": res,
+        "stopped_at": st["stopped"],
+        "processes": res,
         "log": st["log"],
         "rows": s["rows"],
         "trigger": st.get("trigger"),
@@ -578,6 +592,7 @@ def stop(vdir):
         kept = Path(memo).exists() and Path(memo).stat().st_size > 4096
         print(f"  Recording {memo}: {'kept' if kept else 'empty or missing'}")
         d["memo"] = memo if kept else None
+        d["recording_started"] = st.get("start_hms")
     return d
 
 

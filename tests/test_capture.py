@@ -1,6 +1,6 @@
 """Condition-triggered captures during a drive (old issue #86): autodiag/capture/triggers.py, the packaged
 triggers.json, and the hooks in the logger (autodiag/capture/log.py) and the file helpers. Ported from the old
-repo; the drive_watch, drive stop and cloud sync hooks come with `drive` in 0.2, so their tests are not here.
+repo; the drive_watch and drive stop hooks' tests are in test_drive_runtime.py, and cloud sync was dropped.
 
 Fixture drives run capture.log.run() against a scripted fake adapter (CAN 11-bit replies built from a scenario)
 and a fake clock: no serial port, no voice.

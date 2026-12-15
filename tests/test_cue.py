@@ -1,4 +1,4 @@
-"""Ported from the old repo's tests/test_cue.py (drive_watch tests wait for 0.2's drive/).
+"""Ported from the old repo's tests/test_cue.py (its drive_watch tests are in test_drive_runtime.py).
 
 #103: every spoken cue is also printed (so the session can write it in chat), whatever the voice does; and
 `cue --stats` speaks a summary of the newest saved scan without touching the adapter."""

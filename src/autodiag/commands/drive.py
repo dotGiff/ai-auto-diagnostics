@@ -16,6 +16,7 @@ start  Checks an adapter port exists, then starts in the background (so they kee
            agent follows); the 5-minute SUMMARY lines go only to logs/<drive>.summary.txt
          - with --mic: the cabin mic: logs/<drive>_memo.mka (Matroska audio: still readable if power is cut
            mid-drive). Narrate as you drive. Needs ffmpeg; macOS asks for microphone permission the first time.
+           If the recording fails the drive still logs, and start exits 2 with error mic_failed.
        --enhanced: the logger also reads the make profile's enhanced values (`autodiag log --enhanced`).
        --drive-cue MIN: the watcher says once "MIN minutes driven. Park when safe."
        --no-ready-cue: the watcher doesn't say "Drive when ready" (for a tool that gives its own prompts).
@@ -28,6 +29,7 @@ start  Checks an adapter port exists, then starts in the background (so they kee
 stop   Stops all three cleanly (the logger saves its file), says "Drive stopped", and summarizes: drive clock,
        alerts, and any captures (logs/<drive>_capture_*.json, saved when a new engine code appeared). A recording is
        kept as it is.
+       `stop` with no drive started is error no_drive (exit 2, a usage error: start one first).
 status What's running, drive (moving) time since the car first moved (logging time apart), the latest log row and
        the last alerts.
 mics   The microphones this computer has, as the value to pass to --mic.
@@ -89,10 +91,43 @@ def _positive(value, flag):
     return value
 
 
+START_ONLY = {
+    "mic": "--mic",
+    "hours": "--hours",
+    "no_watch": "--no-watch",
+    "evap": "--evap",
+    "enhanced": "--enhanced",
+    "drive_cue": "--drive-cue",
+    "no_ready_cue": "--no-ready-cue",
+    "trigger": "--trigger",
+    "trigger_at": "--trigger-at",
+    "trigger_note": "--trigger-note",
+    "port": "--port",
+}
+WATCH_ONLY = ("evap", "drive_cue", "no_ready_cue")
+
+
+def _check_flags(ns: argparse.Namespace) -> None:
+    """A flag the action doesn't use is an error, never silently ignored."""
+    given = [k for k in START_ONLY if getattr(ns, k) not in (None, False)]
+    if ns.action != "start" and given:
+        flag = START_ONLY[given[0]]
+        raise UsageError(
+            "bad_flag", f"{flag} is for `drive start`, not `drive {ns.action}`.", f"Run it without {flag}."
+        )
+    if ns.action == "start" and ns.no_watch and any(k in given for k in WATCH_ONLY):
+        flag = START_ONLY[next(k for k in WATCH_ONLY if k in given)]
+        raise UsageError(
+            "bad_flag", f"{flag} is the watcher's, and --no-watch turns the watcher off.", "Drop one of the two."
+        )
+
+
 def _start(ns: argparse.Namespace) -> Result:
     vdir = vehicle_dir(ns, write=True, listings=True)
     h = home.require_home()
     hours = _positive(config.get("drive.hours", ns.hours, h), "--hours")
+    if hours * 3600 < 1:
+        raise UsageError("bad_number", f"--hours {hours:g} is under a second.", "Pass e.g. --hours 4.")
     cue = _positive(config.get("drive.cue_minutes", ns.drive_cue, h), "--drive-cue")
     mic = None if ns.mic is None else (ns.mic or config.get("drive.mic", None, h) or "")
     setting, _ = port_setting(ns)
@@ -120,6 +155,7 @@ def _start(ns: argparse.Namespace) -> Result:
 
 
 def _run(ns: argparse.Namespace) -> Result:
+    _check_flags(ns)
     if ns.action == "start":
         return _start(ns)
     if ns.action == "mics":

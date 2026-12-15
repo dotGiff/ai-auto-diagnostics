@@ -49,9 +49,7 @@ def run(capsys, *argv):
 def test_replay_puts_no_summary_line_on_the_agent_stream(tmp_path):
     """A made-up drive replayed through the watcher: the overheating ALERT is on the agent stream (stdout), every
     SUMMARY line is in logs/<drive>.summary.txt and none is on the stream."""
-    log = tmp_path / "2099-01-01_test_drive_1100.csv"
-    with open(log, "w", newline="", encoding="utf-8") as f:
-        csv.writer(f).writerow(fx.REPLAY_COLUMNS)
+    log = tmp_path / "2099-01-01_test_drive_1100.csv"  # made after the watcher starts: it reads from row 1
     proc = subprocess.Popen(
         [*control.WATCHER, str(log), "--speak", "--every", "0.3", "--watch", "poll=0.05", "end=1", "stall=0.8"],
         stdout=subprocess.PIPE,
@@ -60,6 +58,8 @@ def test_replay_puts_no_summary_line_on_the_agent_stream(tmp_path):
         env=dict(os.environ, AUTODIAG_VOICE="0"),
     )
     rows = fx.replay_rows(secs=120)
+    with open(log, "w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerow(fx.REPLAY_COLUMNS)
     for i in range(0, len(rows), 60):  # in a few batches, so several summaries fall due
         time.sleep(0.4)
         with open(log, "a", newline="", encoding="utf-8") as f:
@@ -98,7 +98,7 @@ def test_start_status_stop_end_to_end(car, capsys):
     code, out = run(capsys, "stop")
     assert code == 0, out
     d = out["details"]
-    assert d["stopped"]["log"] in ("stopped", "already stopped")
+    assert d["processes"]["log"] in ("stopped", "already stopped")
     assert d["rows"] > 0 and str(log) in out["files"]
     state = control.load(car)
     assert state["stopped"] and not any(k.endswith("_pid") for k in state)
@@ -188,3 +188,33 @@ def test_mics_lists_devices(car, capsys, monkeypatch):
     monkeypatch.setattr(control, "list_mics", lambda: [("0", "Made-up USB mic")])
     code, out = run(capsys, "mics")
     assert code == 0 and out["details"] == [{"mic": "0", "name": "Made-up USB mic"}]
+
+
+def test_mic_that_fails_is_an_error_while_the_drive_keeps_logging(car, capsys, monkeypatch):
+    monkeypatch.setattr(control.shutil, "which", lambda exe: "/usr/bin/" + exe)
+    calls = spawned(monkeypatch)
+    monkeypatch.setattr(control, "alive", lambda pid: pid != 4242 + 3)  # the third start, the mic, died
+    code, out = run(capsys, "start", "--mic", "9")
+    assert code == 2 and out["error"] == "mic_failed" and "drive mics" in out["fix"]
+    assert len(calls) == 3
+    state = control.load(car)
+    assert state["log_pid"] and "stopped" not in state  # the drive itself runs on
+    assert json.loads(Path(state["start_json"]).read_text())["recording_started"] == state["start_hms"]
+
+
+@pytest.mark.parametrize(
+    "argv,flag",
+    [
+        (("status", "--hours", "1"), "--hours"),
+        (("stop", "--mic"), "--mic"),
+        (("start", "--no-watch", "--evap"), "--evap"),
+    ],
+)
+def test_flags_the_action_does_not_use_are_refused(car, capsys, argv, flag):
+    code, out = run(capsys, *argv)
+    assert code == 2 and out["error"] == "bad_flag" and flag in out["cause"]
+
+
+def test_hours_under_a_second_is_a_usage_error(car, capsys):
+    code, out = run(capsys, "start", "--hours", "0.0001")
+    assert code == 2 and out["error"] == "bad_number"
