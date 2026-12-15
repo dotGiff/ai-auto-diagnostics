@@ -2,7 +2,7 @@
 id: 31
 title: drive/ commands (start, stop, status, mics), watcher and drive clock
 release: 0.2
-status: todo
+status: done (qa passed 2026-12-15)
 depends_on: 29
 ---
 ## Why
