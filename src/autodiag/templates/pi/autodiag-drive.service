@@ -1,0 +1,19 @@
+# Written by `autodiag pi install`; removed by `autodiag pi uninstall`. Edits are lost at the next install.
+[Unit]
+Description=autodiag: start the drive log at key on, stop it at key off (${vehicle})
+After=default.target
+
+[Service]
+Type=simple
+Environment="AUTODIAG_HOME=${home}"
+Environment=PYTHONUNBUFFERED=1
+ExecStart=${autodiag} drive auto run --vehicle ${vehicle}
+Restart=on-failure
+RestartSec=10
+# Stopping or restarting the watcher never kills a drive it started; it picks that drive up again when it comes back.
+KillMode=process
+# Bad usage (2), data home (4) or the guard (5) won't fix themselves: don't restart. Adapter trouble (3) may.
+RestartPreventExitStatus=2 4 5
+
+[Install]
+WantedBy=default.target

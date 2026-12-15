@@ -60,6 +60,22 @@ SETTINGS: dict[str, Setting] = {
         Setting("defaults.vehicle", "AUTODIAG_VEHICLE", str, None, _parse_str, "vehicle used when a command gets none"),
         Setting("voice.enabled", "AUTODIAG_VOICE", bool, True, _parse_bool, "speak cues out loud"),
         Setting("adapter.port", "AUTODIAG_PORT", str, "auto", _parse_str, "serial port, or `auto` to search"),
+        Setting(
+            "pi.update",
+            "AUTODIAG_PI_UPDATE",
+            bool,
+            False,
+            _parse_bool,
+            "at each Pi boot, upgrade autodiag first (`uv tool upgrade ai-auto-diagnostics`)",
+        ),
+        Setting(
+            "agent.pi_command",
+            "AUTODIAG_PI_AGENT",
+            str,
+            "claude --remote-control autodiag",
+            _parse_str,
+            "agent session the Pi starts at boot in tmux (`autodiag pi install`)",
+        ),
         Setting("agent.command", "AUTODIAG_AGENT", str, "claude", _parse_str, "agent `autodiag go` opens at the end"),
         Setting(
             "agent.args",
