@@ -46,11 +46,12 @@ Car data is personal. The repo holds logic and config only; a user's cars live i
 - Your own cars' year, make and model stay out too: fixtures and examples use made-up cars. A public repo can't
   list those words without publishing them, so keep them in a local block list: `personal-data-blocklist.local.toml`
   at the repo root (gitignored, never committed). When it exists, the check fails on any of its `terms` (case
-  ignored) in the tree and with `--history`, and prints only the term's number. `allow` lists longer phrases
+  and Unicode look-alikes such as full-width letters, soft hyphens and zero-width characters ignored) in the tree and with `--history`, and prints only the
+  term's number. `allow` lists longer phrases
   that may hold a term, such as a cited source's URL. Without the file that part is skipped, as in CI.
   `--blocklist PATH` reads a list kept elsewhere. Printed paths and commits show a term as "term N". A list that
-  isn't valid TOML, a key that isn't a list of strings, or an `allow` entry that covers a whole term stops the
-  check with exit 2 (findings exit 1).
+  isn't valid TOML (the error names only the line), a key that isn't a list of strings, a blank term, or an
+  `allow` entry that covers a whole term stops the check with exit 2 (findings exit 1). A repeated term only warns.
 
   ```toml
   terms = ["your model", "your-year-make-model"]

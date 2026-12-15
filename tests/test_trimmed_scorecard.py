@@ -110,10 +110,11 @@ def test_previsit_inspection_compare_on_demo_car(data_home, tmp_path):
         rc, text = run(*argv)
         assert rc == 0, (argv, text)
         assert "KeyError" not in text, argv
-    # the demo car's checks map to no photo step: `next` and `status` refuse and name the fix, never a KeyError
+    # the plan added the photo checks the trimmed card lacked (ticket 29): `next` and `status` walk it, no KeyError
     for action in ("next", "status"):
         rc, text = run("inspection", action, str(a))
-        assert rc != 1 and "KeyError" not in text and "fix:" in text, text
+        assert rc == 0 and "KeyError" not in text, text
+    assert run("inspection", "next", str(a))[1].startswith("Step 1/15 · engine bay · ")
 
 
 def test_previsit_answer_that_records_nothing_adds_no_check(data_home, tmp_path):

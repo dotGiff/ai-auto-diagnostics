@@ -43,7 +43,17 @@ from autodiag.readers import (  # noqa: F401  (moved here from this module in sl
     parse_scan,
     read_scan,
 )
-from autodiag.scan_data import NOT_READ_MARK, code_gaps, load_scan, mode0a_reply, mode06_tests, not_read, not_read_from
+from autodiag.scan_data import (
+    DECODE_GAP,
+    NOT_READ_MARK,
+    code_gaps,
+    load_scan,
+    mode0a_reply,
+    mode06_tests,
+    not_read,
+    scan_files,
+    split_gap,
+)
 
 TEMPLATE = Path(__file__).resolve().parent.parent / "templates" / "purchase-report.html"
 STATUSES = ("pending", "pass", "warn", "fail", "na")
@@ -147,10 +157,40 @@ def load(d):
     f = sc_path(d)
     if not f.exists():
         sys.exit(f"no scorecard: {f}  (run init first)")
-    return json.loads(f.read_text(encoding="utf-8"))
+    return mask_vin_match(json.loads(f.read_text(encoding="utf-8")))
+
+
+FULL_VIN = re.compile(r"\b[A-HJ-NPR-Z0-9]{17}\b", re.I)
+
+
+def vin_shown(vin):
+    """A VIN as every output shows it: "…" and its last 6 characters (ticket 29). Only vehicle.vin keeps it whole."""
+    vin = str(vin or "")
+    return "…" + vin[-6:].upper() if len(vin) > 6 else vin
+
+
+def mask_vin_match(sc):
+    """Every string on the vin_match check (value, detail, overrides) with any full VIN cut to its last 6, in
+    place: a scorecard written before ticket 29 kept the scanned VIN whole there, and `scorecard set --value` may be
+    given one. vehicle.vin, which the compare needs, is left as it is."""
+
+    def cut(x):
+        if isinstance(x, str):
+            return FULL_VIN.sub(lambda m: vin_shown(m.group(0)), x)
+        if isinstance(x, list):
+            return [cut(v) for v in x]
+        if isinstance(x, dict):
+            return {k: cut(v) for k, v in x.items()}
+        return x
+
+    for ch in (sc or {}).get("checks") or []:
+        if isinstance(ch, dict) and ch.get("id") == "vin_match":
+            ch.update(cut(ch))
+    return sc
 
 
 def save(d, sc):
+    mask_vin_match(sc)  # a hand-typed `scorecard set vin_match --value <VIN>` is stored as the last 6 too
     sc_path(d).write_text(json.dumps(sc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
@@ -503,18 +543,21 @@ def vin_check(sc, ch, scan):
     the model-year check (VIN position 10 against vehicle.year), offline."""
     v = sc.setdefault("vehicle", {})
     got = scan["vin"]
+    shown = vin_shown(got)  # the value and detail show the last 6 only; vehicle.vin keeps the whole VIN (ticket 29)
     src = v.get("vin_source")
     if not v.get("vin"):
         v["vin"], v["vin_source"] = got, "scan"
-        setc(ch, "pending", got, VIN_FROM_CAR)
+        setc(ch, "pending", shown, VIN_FROM_CAR)
     elif v["vin"].upper() == got.upper():
         if src in LISTED_VIN:
-            setc(ch, "pass", got, f"The car's computer reports the same VIN as {LISTED_VIN[src]}")
+            setc(ch, "pass", shown, f"The car's computer reports the same VIN as {LISTED_VIN[src]}")
         elif ch.get("set_by") in (None, "obd"):  # a hand decision (the title compared by eye) stays
-            setc(ch, "pending", got, VIN_FROM_CAR if src == "scan" else VIN_NO_SOURCE)
+            setc(ch, "pending", shown, VIN_FROM_CAR if src == "scan" else VIN_NO_SOURCE)
     else:
         said = LISTED_VIN.get(src) or ("an earlier scan" if src == "scan" else "the listing")
-        setc(ch, "fail", got, f"The car reports {got}, but {said} says {v['vin']}")
+        listed = vin_shown(v["vin"])
+        same_tail = " (they differ before the last 6 characters)" if listed == shown else ""
+        setc(ch, "fail", shown, f"The car reports {shown}, but {said} says {listed}{same_tail}")
     set_year_warning(ch, got, v.get("year"), scan_year(scan))
 
 
@@ -674,12 +717,33 @@ def apply_scan(sc, scan, banks):
     # real, theirs unknown. Named instead of "couldn't decode", which is a different failure. Each list's note sits
     # on that list, so a silent pending read never casts doubt on a complete stored list.
     gaps = code_gaps(scan.get("record") or {})
-    silent = not_read_from(gaps)
-    no_answer = {k: f"no answer from {', '.join(silent[k])}" for k in ("stored", "pending") if k in silent}
+    split = {k: split_gap(gaps[k]) for k in ("stored", "pending") if k in gaps}
+    no_answer = {k: f"no answer from {', '.join(sl)}" for k, (base, sl) in split.items() if sl and not base}
+    garbled_silent = {  # a reply that broke off and a module that sent nothing: name both (ticket 29)
+        k: f"no answer from {', '.join(sl)}" for k, (base, sl) in split.items() if sl and base == DECODE_GAP
+    }
     note = {
-        k: (f" ({no_answer[k]}: more may be missing)" if k in no_answer else f" {PARTIAL}") if k in undec else ""
+        k: (
+            f" ({no_answer[k]}: more may be missing)"
+            if k in no_answer
+            else f" (couldn't decode the rest; {garbled_silent[k]}: more may be missing)"
+            if k in garbled_silent
+            else f" {PARTIAL}"
+        )
+        if k in undec
+        else ""
         for k in ("stored", "pending")
     }
+
+    def unknown_cause(k):
+        base, sl = split.get(k, (DECODE_GAP, []))
+        names = f"no answer from {', '.join(sl)}" if sl else ""
+        if base == "no ECU answered":
+            return "no ECU answered"
+        if base == DECODE_GAP or not base and not sl:
+            return "the reply couldn't be decoded" + (f"; {names}" if names else "")
+        return names or base
+
     if stored:
         if note["stored"] == note["pending"]:  # one cause for both lists (or none): one note at the end
             detail = ("; pending: " + ", ".join(pending) if pending else "") + note["stored"]
@@ -694,6 +758,15 @@ def apply_scan(sc, scan, banks):
         keep_unread_codes(
             C["stored_codes"], scan, " and ".join(k for k in ("stored", "pending") if k in undec) + " codes"
         )
+    elif "pending" in undec and "stored" not in undec:  # stored read in full and empty, pending unknown (ticket 29)
+        setc(
+            C["stored_codes"],
+            "pending",
+            ", ".join(pending) or None,
+            f"No stored codes; pending codes unknown ({unknown_cause('pending')})"
+            + (f", pending seen: {', '.join(pending)}" if pending else "")
+            + ". Read them with another scan tool",
+        )
     elif {"stored", "pending"} & undec:  # unknown codes: never pass or warn
         setc(
             C["stored_codes"],
@@ -702,10 +775,12 @@ def apply_scan(sc, scan, banks):
             (
                 f"The modules that answered sent no stored code, but {' and '.join(dict.fromkeys(no_answer.values()))}"
                 ": codes unknown"
-                if no_answer
+                if no_answer and not garbled_silent
                 else "No ECU answered the code read: codes unknown"
                 if all(gaps.get(k) == "no ECU answered" for k in ("stored", "pending") if k in undec)
-                else "The car answered, but its code reply couldn't be decoded: codes unknown"
+                else "The car answered, but its code reply couldn't be decoded"
+                + "".join(f" and {x}" for x in dict.fromkeys([*garbled_silent.values(), *no_answer.values()]))
+                + ": codes unknown"
             )
             + (f" (pending seen: {', '.join(pending)})" if pending else "")
             + ". Read them with another scan tool",
@@ -1013,8 +1088,8 @@ def cmd_fill_obd(a):
     sc = load(d)
     before = {c["id"]: (c["status"], c["value"]) for c in sc.setdefault("checks", [])}
     scan_p = (
-        Path(a.scan) if a.scan else max(sorted((d / "scans").glob("scan_*.md")), default=None, key=lambda p: p.name)
-    )
+        Path(a.scan) if a.scan else max(scan_files(d), default=None, key=lambda p: p.stem)
+    )  # the newest scan by name, .md or .json alone (the demo car ships .json only, ticket 29)
     log_p = (
         Path(a.log)
         if a.log
@@ -1151,8 +1226,13 @@ def cmd_init(a):
         setc(check_map(sc)["title_clean"], "fail", ts, f"{ts.capitalize()} title", by="listing")
     elif ts == "lien":
         setc(check_map(sc)["title_clean"], "warn", "lien", "Lien on the title: pay through the lender", by="listing")
+    vm = check_map(sc)["vin_match"]
+    if a.vin:  # the same model-year check as `scorecard vin` and fill-obd (ticket 29)
+        set_year_warning(vm, a.vin, a.year, dt.date.today().year)
     save(d, sc)
     print(f"created {sc_path(d)}  ({len(sc['checks'])} checks pending)")
+    if vm.get("year_warning"):
+        print(f"  warning: {vm['year_warning']}")
 
 
 SET_RANK = {"pass": 0, "na": 0, "pending": 1, "warn": 2, "fail": 3}
@@ -1349,25 +1429,27 @@ VIN_FROM_SCAN_WARNING = (
 )
 
 
-def newest_scan_vin(d):
-    """The VIN in the car's newest scan (scan_*.md or .json, by name), or None."""
-    scans = sorted((d / "scans").glob("scan_*.md")) + sorted((d / "scans").glob("scan_*.json"))
-    if not scans:
-        return None
-    try:
-        got = read_scan(max(scans, key=lambda p: p.stem))["vin"]
-    except (OSError, ValueError, KeyError):
-        return None
-    return str(got).upper() if got and VIN_RE.fullmatch(str(got).upper()) else None
+def scan_vins(d):
+    """Every VIN the car's scans read (scan_*.md or .json, one per scan), upper case: a typed VIN equal to any of
+    them may be a copy of a scan, not only the newest one (ticket 29)."""
+    out = set()
+    for p in scan_files(d):
+        try:
+            got = read_scan(p)["vin"]
+        except (OSError, ValueError, KeyError):
+            continue
+        if got and VIN_RE.fullmatch(str(got).upper()):
+            out.add(str(got).upper())
+    return out
 
 
 def vin_from_scan_warning(d, sc, vin):
-    """The warning line when a typed VIN equals one that came from a scan (vehicle.vin_source scan, or the newest
-    scan's VIN): it may have been copied from the scan, not read off the listing, title or door sticker. Else None."""
+    """The warning line when a typed VIN equals one that came from a scan (vehicle.vin_source scan, or any scan's
+    VIN): it may have been copied from the scan, not read off the listing, title or door sticker. Else None."""
     v = sc.get("vehicle") or {}
     vin = (vin or "").upper()
     copied = v.get("vin_source") == "scan" and str(v.get("vin") or "").upper() == vin
-    return VIN_FROM_SCAN_WARNING if copied or newest_scan_vin(d) == vin else None
+    return VIN_FROM_SCAN_WARNING if copied or vin in scan_vins(d) else None
 
 
 def cmd_vin(a):
@@ -1385,11 +1467,20 @@ def cmd_vin(a):
     old, old_src = v.get("vin"), v.get("vin_source")
     v["vin"], v["vin_source"] = vin, a.source
     ch = FillChecks(sc)["vin_match"]
+    same_tail = bool(old) and str(old).upper() != vin and str(old).upper()[-6:] == vin[-6:]
+    tail = vin[-6:] + (" (differs before the last 6 characters)" if same_tail else "")
     if str(old or "").upper() != vin or old_src != a.source:
-        setc(ch, "pending", None, VIN_CHANGED.format(tail=vin[-6:], said=LISTED_VIN[a.source]), by="vin")
+        setc(ch, "pending", None, VIN_CHANGED.format(tail=tail, said=LISTED_VIN[a.source]), by="vin")
     set_year_warning(ch, vin, v.get("year"), dt.date.today().year)
     save(d, sc)
-    was = f" (was …{str(old)[-6:]}" + (f" from {old_src}" if old_src else "") + ")" if old and old != vin else ""
+    was = (
+        f" (was …{str(old)[-6:]}"
+        + (f" from {old_src}" if old_src else "")
+        + (", differs before the last 6 characters" if same_tail else "")
+        + ")"
+        if old and old != vin
+        else ""
+    )
     print(f"VIN …{vin[-6:]} from {LISTED_VIN[a.source]}{was}. Run `fill-obd` to compare it with the car's VIN")
     if scan_warn:
         print(f"  warning: {scan_warn}")

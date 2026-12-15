@@ -13,7 +13,8 @@ A regex check is not proof: a person still reads the first public diff.
 Optional local block list (`personal-data-blocklist.local.toml` at the repo root, gitignored): words that name
 this owner's own things, such as their cars, which cannot be listed in a public repo without publishing them.
 When the file exists its terms are checked too, in the tree and with --history; when it does not, that part is
-skipped. CI has no list. Findings never print the term.
+skipped. CI has no list. Findings never print the term. Terms and text are compared after Unicode NFKC and case
+folding, so a full-width or compatibility look-alike of a term is caught too.
 
 Stdlib only, so CI can run it before installing anything.
 """
@@ -30,6 +31,7 @@ import subprocess
 import sys
 import threading
 import tomllib
+import unicodedata
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from fractions import Fraction
@@ -193,14 +195,38 @@ def _string_list(data: dict, key: str, shown: str) -> list[str]:
     return value
 
 
+INVISIBLE = dict.fromkeys(map(ord, "\u00ad\u180e\u200b\u200c\u200d\u2060\ufeff"))  # soft hyphen, zero-width
+
+
+def fold(text: str) -> str:
+    """Text as block-list terms are compared: soft hyphens and zero-width characters dropped, Unicode NFKC
+    (full-width and other compatibility look-alikes become the plain letters), then case folded. Confusables from
+    other scripts (a Cyrillic "о" for a Latin "o") are not folded."""
+    return unicodedata.normalize("NFKC", text.translate(INVISIBLE)).casefold()
+
+
+_MARK = 0xF0000  # private-use code points stand in for "term N" while masking, so no term matches inside one
+
+
+def _toml_line(e: Exception) -> str:
+    """ "line N" of a TOML error, never its message: tomllib quotes keys and table names, which may be terms."""
+    n = getattr(e, "lineno", None)
+    if n is None:
+        m = re.search(r"\bline (\d+)", str(e))
+        n = m.group(1) if m else None
+    return f"line {n}" if n else "position unknown"
+
+
 @dataclass(frozen=True)
 class Blocklist:
-    """Local terms that must not appear anywhere (case ignored), and longer phrases that may hold one, such as a
-    cited source's URL. Empty when the file is missing. `source` is the file as findings name it."""
+    """Local terms that must not appear anywhere (case and Unicode look-alikes ignored, see `fold`), and longer
+    phrases that may hold one, such as a cited source's URL. Empty when the file is missing. `source` is the file as
+    findings name it; `warnings` are problems that don't stop the check (a repeated term), printed by number."""
 
     terms: tuple[str, ...] = ()
     allow: tuple[str, ...] = ()
     source: str = BLOCKLIST_PATH
+    warnings: tuple[str, ...] = ()
 
     @classmethod
     def load(cls, path: Path | None, shown: str = BLOCKLIST_PATH) -> Blocklist:
@@ -208,35 +234,67 @@ class Blocklist:
             return cls(source=shown)
         try:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
-        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
-            raise BlocklistError(f"{shown}: not valid TOML ({e}). Fix: see the example in CONTRIBUTING.md.") from None
-        terms = tuple(t.lower() for t in _string_list(data, "terms", shown) if t.strip())
-        allow = [a.lower() for a in _string_list(data, "allow", shown) if a.strip()]
+        except tomllib.TOMLDecodeError as e:
+            raise BlocklistError(
+                f"{shown}: not valid TOML ({_toml_line(e)}). Fix: see the example in CONTRIBUTING.md."
+            ) from None
+        except UnicodeDecodeError:
+            raise BlocklistError(f"{shown}: not UTF-8 text. Fix: save it as UTF-8.") from None
+        raw = _string_list(data, "terms", shown)
+        said = cls(tuple(fold(t) for t in raw if fold(t).strip())).mask(shown)  # a path can hold a term too
+        for i, t in enumerate(raw, start=1):
+            if not fold(t).strip():
+                raise BlocklistError(
+                    f"{said}: term {i} is empty or only spaces, so it would match everything or nothing. "
+                    "Fix: remove it or write the word."
+                )
+        terms = tuple(fold(t) for t in raw)
+        first: dict[str, int] = {}
+        warnings = []
+        for i, t in enumerate(terms, start=1):
+            if t in first:
+                warnings.append(f"{shown}: term {i} repeats term {first[t]}. Fix: drop the copy.")
+            first.setdefault(t, i)
+        allow = [fold(a) for a in _string_list(data, "allow", said) if a.strip()]
         for i, phrase in enumerate(allow, start=1):
             rest = phrase
             for term in terms:
                 rest = rest.replace(term, "")
             if any(phrase in term for term in terms) or not any(c.isalnum() for c in rest):
                 raise BlocklistError(
-                    f"{shown}: allow entry {i} covers a whole term, so it would switch that term off. "
+                    f"{said}: allow entry {i} covers a whole term, so it would switch that term off. "
                     "Fix: allow only a longer phrase that holds the term, such as a cited URL, or drop the entry."
                 )
-        return cls(terms, tuple(sorted(allow, key=len, reverse=True)), shown)
+        return cls(terms, tuple(sorted(allow, key=len, reverse=True)), shown, tuple(warnings))
 
     def hits(self, line: str) -> list[int]:
         """1-based numbers of the terms found in `line`, after removing the allowed phrases."""
         if not self.terms:
             return []
-        low = line.lower()
+        low = fold(line)
         for phrase in self.allow:
             low = low.replace(phrase, " ")
         return [i for i, term in enumerate(self.terms, start=1) if term in low]
 
     def mask(self, text: str) -> str:
-        """`text` with every term, allowed or not, replaced by "term N", for anything printed."""
-        for i, term in enumerate(self.terms, start=1):
-            text = re.sub(re.escape(term), f"term {i}", text, flags=re.IGNORECASE)
-        return text
+        """`text` with every term, allowed or not, replaced by "term N" (its first number), for anything printed.
+        One pass, longest term first, so a term never matches inside another's "term N". A term written as a
+        look-alike prints from the folded text, so it is masked too."""
+        terms = [t for t in self.terms if t]
+        if not terms:
+            return text
+        num: dict[str, int] = {}
+        for i, t in enumerate(self.terms, start=1):
+            num.setdefault(t, i)
+        rx = re.compile("|".join(re.escape(t) for t in sorted(num, key=len, reverse=True) if t), re.IGNORECASE)
+
+        def mark(m: re.Match) -> str:
+            return chr(_MARK + num.get(fold(m.group(0)), num.get(m.group(0).lower(), 1)))
+
+        text = rx.sub(mark, text)
+        if any(t in fold(text) for t in terms):
+            text = rx.sub(mark, fold(text))
+        return re.sub(f"[{chr(_MARK + 1)}-{chr(_MARK + 0xFFFD)}]", lambda m: f"term {ord(m.group(0)) - _MARK}", text)
 
 
 def _looks_like_vin(token: str) -> bool:
@@ -346,7 +404,7 @@ def scan_text(
     )
     for lineno, line in enumerate(text.splitlines(), start=1):
         for n in block.hits(line) if block else ():
-            findings.append(Finding(where, lineno, "blocked term", f"term {n} of {block.source}"))
+            findings.append(Finding(where, lineno, "blocked term", f"term {n} of {block.mask(block.source)}"))
         for m in VIN_RE.finditer(line):
             token = m.group(1)
             if _looks_like_vin(token) and not (token.islower() and _is_hex(token)) and not allow.vin_ok(token):
@@ -596,16 +654,20 @@ def main(argv: list[str] | None = None) -> int:
     except BlocklistError as e:
         print(f"personal-data check: {e}")
         return 2
+    for w in block.warnings:
+        print(f"personal-data check: warning: {block.mask(w)}")
     count, findings = run(root, args.history, allow, block)
     scope = "history blobs" if args.history else "files"
     for f in findings:
-        print(block.mask(str(f)))  # a path or commit can hold a term too
+        # a path, commit or found value can hold a term too; the fixed words ("blocked term N") are never masked
+        shown = f.shown if f.kind == "blocked term" else block.mask(f.shown)
+        print(f"{block.mask(f.where)}:{f.line}: {f.kind}: {shown}")
     if findings:
         print(f"personal-data check: FAIL, {len(findings)} finding(s) in {count} {scope}.")
         print(
             "Fix: remove the value, mask a VIN to its last 6 characters, or add a fake VIN "
             f"or a non-personal email pattern to {ALLOWLIST_PATH}. For a blocked term, reword it, or add the "
-            f"longer phrase that holds it (a cited source) to `allow` in {block.source}."
+            f"longer phrase that holds it (a cited source) to `allow` in {block.mask(block.source)}."
         )
         return 1
     print(f"personal-data check: OK, {count} {scope} scanned.")

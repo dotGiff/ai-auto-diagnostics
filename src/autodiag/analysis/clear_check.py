@@ -25,13 +25,13 @@ from pathlib import Path
 
 from autodiag.scan_data import (
     DECODE_GAP,
-    NO_ANSWER_GAP,
     code_gaps,
     gap_groups,
     load_scan,
     not_read,
     not_read_from,
     scan_files,
+    split_gap,
     unreadable,
     unreadable_text,
 )
@@ -99,9 +99,13 @@ def _unread_what(unread, unread_sec, rec=None):
 
 def _codes_object(kinds, why):
     what = "the " + " and ".join(kinds) + " codes"
-    if why.startswith(NO_ANSWER_GAP):
-        return f"{what} from {why.removeprefix(NO_ANSWER_GAP)} (no answer)"
-    return f"{what} (the reply couldn't be decoded)" if why == DECODE_GAP else f"{what} ({why})"
+    base, silent = split_gap(why)
+    if silent and not base:
+        return f"{what} from {', '.join(silent)} (no answer)"
+    if base == DECODE_GAP:
+        tail = f"; no answer from {', '.join(silent)}" if silent else ""
+        return f"{what} (the reply couldn't be decoded{tail})"
+    return f"{what} ({why})"
 
 
 def counters_dropped(prev, cur):
@@ -211,7 +215,11 @@ def verdict(rec, prev=None):
         evidence.append(
             unreadable_text(unread, rec)[0].upper()
             + unreadable_text(unread, rec)[1:]
-            + ": permanent codes with no stored code can't be checked"
+            + (
+                ": permanent codes with no stored code can't be checked"
+                if {"stored", "permanent"} & set(unread)
+                else ": unknown, not none"  # only pending unknown: the permanent check still holds (ticket 29)
+            )
         )
     if dropped:
         evidence.append(

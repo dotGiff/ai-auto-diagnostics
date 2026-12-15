@@ -81,7 +81,16 @@ from pathlib import Path
 
 from autodiag.analysis import clear_check
 from autodiag.home import home_dir, vehicles_dir
-from autodiag.scan_data import load_scan, not_read, scan_files, unreadable, unreadable_text
+from autodiag.scan_data import (
+    DECODE_GAP,
+    code_gaps,
+    load_scan,
+    not_read,
+    scan_files,
+    split_gap,
+    unreadable,
+    unreadable_text,
+)
 
 SCHEMA = 1
 MIN_COUNT = {"current": 5.0, "avg10": 2.0}
@@ -133,6 +142,19 @@ def misfire_codes(rec):
 def code_cyl(code):
     n = int(code[3:])
     return n if 1 <= n <= 12 else None
+
+
+def rescan_if(rec):
+    """The condition for reaching for another scan tool, from why the code lists are unknown (code_gaps)."""
+    whys = set(code_gaps(rec).values())
+    silent = sorted({n for w in whys for n in split_gap(w)[1]})
+    if whys and all(split_gap(w)[1] and not split_gap(w)[0] for w in whys):
+        return f"if {' and '.join(silent)} still {'doesn' if len(silent) == 1 else 'don'}'t answer"
+    if whys == {"no ECU answered"}:
+        return "if no module answers again"
+    if whys == {DECODE_GAP}:
+        return "if the code reply still won't decode"
+    return "if the codes still can't be read"
 
 
 def analyse(rec):
@@ -229,7 +251,7 @@ def analyse(rec):
         why = "this scan couldn't read Mode 06 (adapter/read failure)"
         perm = f"Permanent misfire code {', '.join(codes['permanent'])}; " if codes["permanent"] else ""
         if not perm and unreadable(rec):  # code lists unknown too (a stopped scan): never "no misfire codes"
-            perm = f"Misfire codes unknown ({unreadable_text(unreadable(rec))}); "
+            perm = f"Misfire codes unknown ({unreadable_text(unreadable(rec), rec)}); "
         r.update(
             verdict="unknown",
             confidence="low",
@@ -247,13 +269,12 @@ def analyse(rec):
             ruled_out_basis="permanent misfire code not yet erased",
         )
     elif unreadable(rec):  # code lists unknown: "no misfire codes" can't be said (#39)
-        why = unreadable_text(unreadable(rec))
+        why = unreadable_text(unreadable(rec), rec)
         r.update(
             verdict="codes_unreadable",
             confidence="low",
             summary=f"No misfire counts flagged, but {why}, so misfires can't be ruled out.",
-            next="Re-scan (key on, engine off); if the code reply still won't decode, read codes with another "
-            "scan tool.",
+            next=f"Re-scan (key on, engine off); {rescan_if(rec)}, read codes with another scan tool.",
             ruled_out_basis=why,
         )
     elif recently_cleared:

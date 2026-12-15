@@ -101,7 +101,8 @@ def test_hand_pass_survives_a_fill(data_home, tmp_path):
 
 def test_init_records_listing_source(data_home, tmp_path):
     d = tmp_path / "new-car"
-    rc, text = run("scorecard", "init", str(d), "--year", "2012", "--make", "Ford", "--model", "Kestrel", "--vin", VIN)
+    full = "3FAFAKE01CR123456"  # made-up, allow-listed: init --vin refuses a masked VIN since ticket 29
+    rc, text = run("scorecard", "init", str(d), "--year", "2012", "--make", "Ford", "--model", "Kestrel", "--vin", full)
     assert rc == 0, text
     assert json.loads((d / "scorecard.json").read_text())["vehicle"]["vin_source"] == "listing"
 

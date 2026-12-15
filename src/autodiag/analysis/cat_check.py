@@ -100,7 +100,7 @@ from autodiag.analysis import converter_gate
 from autodiag.analysis.converter_gate import CAT_FAILS
 from autodiag.home import home_dir, vehicles_dir
 from autodiag.readers import is_cruise, load_log
-from autodiag.scan_data import load_scan, not_read, scan_files, unreadable
+from autodiag.scan_data import code_gaps, load_scan, not_read, scan_files, unreadable, unreadable_text
 
 SCHEMA = 1
 
@@ -482,6 +482,7 @@ def scan_part(d):
         "rec": rec,
         "codes": codes,
         "codes_unreadable": sorted(unreadable(rec)),
+        "codes_gaps": code_gaps(rec),
         "m06": m06,
         "readiness": {"catalyst": ready.get("CATALYST_MONITORING"), "o2": ready.get("OXYGEN_SENSOR_MONITORING")},
     }
@@ -727,6 +728,7 @@ def analyse(d, log=None, test_b=None):
         "taken_at": rec.get("taken_at"),
         "codes": (scan or {}).get("codes"),
         "codes_unreadable": (scan or {}).get("codes_unreadable") or [],
+        "codes_gaps": (scan or {}).get("codes_gaps") or {},  # {kind: why unknown} (scan_data.code_gaps)
         "readiness": (scan or {}).get("readiness"),
         "mode06": (scan or {}).get("m06", []),
         "trend": trend,
@@ -768,8 +770,9 @@ def render(r):
         )
     if r.get("codes_unreadable"):
         out.append(
-            "Codes: " + ", ".join(r["codes_unreadable"]) + " codes unreadable (the scan couldn't decode "
-            "the reply), so catalyst codes can't be ruled out."
+            "Codes: "
+            + unreadable_text(r["codes_unreadable"], gaps=r.get("codes_gaps"))
+            + ", so catalyst codes can't be ruled out."
         )
     elif not codes:
         out.append("Codes: no catalyst codes.")

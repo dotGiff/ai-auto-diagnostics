@@ -103,12 +103,10 @@ def _check_set(args: list[str], d: Path) -> None:
         )
 
 
-def _check_vin(ns: argparse.Namespace) -> None:
-    if len(ns.args) != 1:
-        raise UsageError(
-            "bad_usage", "vin takes one VIN.", "Run `autodiag scorecard vin <car> <VIN> --source listing|seller|title`."
-        )
-    vin = re.sub(r"[\s-]", "", ns.args[0]).upper()
+def _valid_vin(raw: str) -> str:
+    """`raw` without spaces or dashes, upper case, or UsageError: 17 letters and digits (no I, O or Q) and, for a
+    North American VIN, a check digit that matches. `vin` and `init --vin` share it (ticket 29)."""
+    vin = re.sub(r"[\s-]", "", raw or "").upper()
     if not VIN.fullmatch(vin):
         raise UsageError(
             "bad_vin",
@@ -121,6 +119,15 @@ def _check_vin(ns: argparse.Namespace) -> None:
             "The VIN's check digit (position 9) doesn't match: a character is likely mistyped.",
             "Compare each character with the title or the door sticker and pass it again.",
         )
+    return vin
+
+
+def _check_vin(ns: argparse.Namespace) -> None:
+    if len(ns.args) != 1:
+        raise UsageError(
+            "bad_usage", "vin takes one VIN.", "Run `autodiag scorecard vin <car> <VIN> --source listing|seller|title`."
+        )
+    vin = _valid_vin(ns.args[0])
     if ns.source not in VIN_SOURCES:
         raise UsageError(
             "bad_source",
@@ -139,6 +146,8 @@ def _run(ns: argparse.Namespace) -> Result:
             "See `autodiag scorecard --help`.",
         )
     if ns.action == "init":
+        if ns.vin is not None:
+            ns.vin = _valid_vin(ns.vin)
         d = P.new_car_dir(ns.car)
         if (d / P.SCORECARD).exists():
             raise UsageError(

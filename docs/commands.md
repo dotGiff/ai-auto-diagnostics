@@ -318,7 +318,7 @@ autodiag inspection <action> <car> [<step>] [--result <result>] [--reason <reaso
 
 Arguments:
 
-- `action` (positional, required): plan: build or refresh the checklist. next: the next unanswered step. record <step>: save one step's result. status: every step. Choices: `plan`, `next`, `record`, `status`.
+- `action` (positional, required): plan: build or refresh the checklist, adding any standard photo check the scorecard lacks (pending). next: the next unanswered step. record <step>: save one step's result. status: every step. Choices: `plan`, `next`, `record`, `status`.
 - `car` (positional, required): the car: a name in the listings or vehicles folder, or its folder.
 - `step` (positional, optional): record: the step id (from `next` or `status`).
 - `--result` (option, optional). Choices: `pass`, `concern`, `fail`, `not-checked`.
@@ -327,7 +327,7 @@ Arguments:
 - `--by-eye` (option, optional): no photo: the buyer looked and said so.
 - `--supersede` (option, optional): replace a worse earlier answer for this step.
 
-Result keys: `command`, `format`, `files`, `action`, `car`, `summary`, `steps`, `next`.
+Result keys: `command`, `format`, `files`, `action`, `car`, `summary`, `steps`, `next`, `added_checks`.
 
 ## `autodiag leak-hunt`
 

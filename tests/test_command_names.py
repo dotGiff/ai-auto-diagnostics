@@ -2,8 +2,9 @@
 
 Two guards. Every string and comment in src/ (and every text file shipped with it), the skills, docs, runbooks and
 README is free of the old command names (`obd_tool`, `./diag`, `lean_check`, `obd_log`). And every `autodiag ...`
-command written in backticks there names a real command, subcommand and options, checked against the real
-argparse parser (`autodiag.cli.build_parser`). In Python the strings are read from the syntax tree, so an f-string
+command written there (in backticks, even wrapped across two markdown lines, in single quotes, or bare when a real
+command word follows "autodiag ") names a real command, subcommand and options, checked against the real argparse
+parser (`autodiag.cli.build_parser`). In Python the strings are read from the syntax tree, so an f-string
 (each `{...}` read as `<v>`) and literals joined by the parser or by `+` are checked as the one text they make.
 Each runbook step's `command =` line is filled in and parsed by the real parser.
 """
@@ -148,7 +149,11 @@ def test_the_guard_catches_old_names():
 
 
 # ----------------------------------------------------------------------------- every `autodiag ...` is real
-COMMAND = re.compile(r"`autodiag ([^`]+)`")
+# A command in backticks or single quotes, or bare ("run autodiag scan --vehicle x") when the word after "autodiag "
+# is a real command and the word after that an option or one of its subcommands: a bare one runs to the end of its
+# clause (a word ending in . , ; : ! or ?), see _bare_spec. Prose ("the autodiag car file") is skipped.
+COMMAND = re.compile(r"`autodiag ([^`]+)`|'autodiag ([^'\n]+)'")
+BARE = re.compile(r"(?<![`'\w/.<-])autodiag ([a-z][a-z-]*(?: [^\s`'\"]+)*)")
 
 
 def _subparsers() -> dict[str, argparse.ArgumentParser]:
@@ -161,6 +166,10 @@ def _check(spec: str, parsers: dict[str, argparse.ArgumentParser]) -> str | None
     """Why `autodiag <spec>` isn't a real command, or None. Placeholders (<x>, [x], ..., a|b) end the check."""
     words = spec.split()
     name = words[0]
+    if name == HOLE:  # an f-string fills the command name in: some command must take every option (ticket 29)
+        flags = {w.split("=", 1)[0].rstrip(",.;:)") for w in words[1:] if w.startswith("-")}
+        takes = [n for n, p in parsers.items() if flags <= {o for a in p._actions for o in a.option_strings}]
+        return None if takes else f"no command takes {', '.join(sorted(flags))}"
     if name.startswith(("<", "-")) or name in ("<command>",):
         return None
     if name not in parsers:
@@ -178,19 +187,59 @@ def _check(spec: str, parsers: dict[str, argparse.ArgumentParser]) -> str | None
     return None
 
 
+def _bare_spec(spec: str) -> str:
+    """A bare command up to the end of its clause: "scan --vehicle x, then triage" -> "scan --vehicle x"."""
+    out = []
+    for w in spec.split():
+        out.append(w.rstrip(".,;:!?"))
+        if w[-1] in ".,;:!?":
+            break
+    return " ".join(out)
+
+
+def _specs(line: str, parsers) -> list[str]:
+    """Every `autodiag ...` command written in a line: backticked, single-quoted, or bare with a real command word."""
+    specs = [m.group(1) or m.group(2) for m in COMMAND.finditer(line)]
+    specs += [s for m in BARE.finditer(line) if _is_bare_command(s := _bare_spec(m.group(1)), parsers)]
+    return specs
+
+
+def _is_bare_command(spec: str, parsers) -> bool:
+    """A bare `autodiag <word> <next>` is a command only when <word> is a real command and <next> an option or one of
+    its subcommands; anything else is prose."""
+    words = spec.split()
+    if len(words) < 2 or words[0] not in parsers:
+        return False
+    sub = parsers[words[0]]
+    choices = next((a.choices for a in sub._actions if not a.option_strings and a.choices), None) or ()
+    return words[1].startswith("-") or words[1] in choices
+
+
 def _bad_commands(lines, parsers) -> list[str]:
     return [
-        f"{n}: `autodiag {m.group(1)}`: {why}"
+        f"{n}: `autodiag {spec}`: {why}"
         for n, line in lines
-        for m in COMMAND.finditer(line)
-        if (why := _check(m.group(1), parsers))
+        for spec in _specs(line, parsers)
+        if (why := _check(spec, parsers))
     ]
+
+
+def _unwrapped(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """Text lines with a backtick span that wraps onto the next line joined to it (markdown wraps long spans)."""
+    out, i = [], 0
+    while i < len(lines):
+        n, line = lines[i]
+        if line.replace("```", "").count("`") % 2 and i + 1 < len(lines):
+            line, i = line + " " + lines[i + 1][1].lstrip(), i + 1
+        out.append((n, line))
+        i += 1
+    return out
 
 
 def _hint_lines(path: Path) -> list[tuple[int, str]]:
     if path.suffix == ".py":
         return _py_strings(path.read_text(encoding="utf-8"))
-    return _lines(path)
+    return _unwrapped(_lines(path))
 
 
 def test_every_autodiag_command_in_hints_is_real():
@@ -200,7 +249,12 @@ def test_every_autodiag_command_in_hints_is_real():
 
 
 def test_the_guard_reads_the_f_string_hints_in_src():
-    n = sum(HOLE in m.group(1) for p in SRC.rglob("*.py") for _, ln in _hint_lines(p) for m in COMMAND.finditer(ln))
+    n = sum(
+        HOLE in (m.group(1) or m.group(2) or "")
+        for p in SRC.rglob("*.py")
+        for _, ln in _hint_lines(p)
+        for m in COMMAND.finditer(ln)
+    )
     assert n >= 20, n  # e.g. misfire's re-scan step, go's next steps, nhtsa's hint
 
 
@@ -218,6 +272,43 @@ def test_the_guard_reads_the_f_string_hints_in_src():
 )
 def test_the_guard_reads_whole_python_strings(source):
     assert _bad_commands(_py_strings(source), _subparsers()), source
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "\"run 'autodiag scan --vehicel x' first\"",  # a single-quoted span
+        '"run autodiag scan --vehicel x, then triage"',  # no quotes: a real command word, then an option
+        '"then autodiag lean trims --nope."',  # a real command and subcommand, then a bad option
+    ],
+    ids=["single-quoted", "bare-option", "bare-subcommand-option"],
+)
+def test_the_guard_reads_single_quoted_and_bare_commands(source):  # ticket 29
+    assert _bad_commands(_py_strings(source), _subparsers()), source
+
+
+def test_the_guard_reads_a_backtick_span_wrapped_across_markdown_lines():  # ticket 29
+    lines = list(enumerate(["Run `autodiag scan", "--vehicel x` before the drive.", "Then `autodiag triage`."], 1))
+    assert _bad_commands(_unwrapped(lines), _subparsers()) == [
+        "1: `autodiag scan --vehicel x`: scan has no option --vehicel"
+    ]
+    assert not _bad_commands(_unwrapped(list(enumerate(["Run `autodiag scan", "--vehicle x` now."], 1))), _subparsers())
+
+
+def test_the_bare_check_skips_prose_and_unknown_words():  # ticket 29
+    for ok in (
+        '"autodiag scan --vehicle x, then the car file"',  # the clause ends at the comma
+        '"the autodiag project reads cars"',  # not a command word
+        '"the autodiag car file lives in reports"',  # a command word, but prose after it
+        '"python -m autodiag.docs_gen --check"',  # a module path, not the command
+        "\"don't run 'autodiag' alone\"",
+    ):
+        assert not _bad_commands(_py_strings(ok), _subparsers()), ok
+
+
+def test_the_guard_checks_options_when_the_command_name_is_a_hole():  # ticket 29
+    assert _bad_commands(_py_strings('f"`autodiag {name} --vehicel x`"'), _subparsers())
+    assert not _bad_commands(_py_strings('f"`autodiag {name} --vehicle x --json`"'), _subparsers())
 
 
 def test_the_guard_passes_a_good_f_string():

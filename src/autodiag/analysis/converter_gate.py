@@ -297,7 +297,7 @@ def gate(d, scans=None, trims=None):
         _block(
             lean,
             "/check-engine",
-            f"newest scan ({scans[-1]['file']}): {unreadable_text(unread)}, so lean/rich "
+            f"newest scan ({scans[-1]['file']}): {unreadable_text(unread, scans[-1])}, so lean/rich "
             "codes can't be ruled out: re-scan, or read codes with another tool",
         )
     if mc["rich"]:

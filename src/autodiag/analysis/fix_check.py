@@ -62,7 +62,7 @@ from pathlib import Path
 
 from autodiag.analysis.clear_check import counters_dropped
 from autodiag.home import home_dir, vehicles_dir
-from autodiag.scan_data import load_scan, mode06_tests, not_read, scan_files, unreadable
+from autodiag.scan_data import load_scan, mode06_tests, not_read, scan_files, unreadable, unreadable_text
 
 SCHEMA = 1
 DRIVES_HELD = 3  # warm-up drives with no code before a continuous-monitor fix counts as held
@@ -471,8 +471,8 @@ def judge_code(code, fix, base, post, clear_idx, drives):
     if unread:  # the latest scan's stored/pending replies couldn't be decoded: no code list, so no "held"
         out.update(
             reason="codes_unreadable",
-            text=f"can't tell: the latest scan couldn't decode the car's {' and '.join(unread)}-code reply, "
-            "so a returned code would not show.",
+            text=f"can't tell: in the latest scan, {unreadable_text(unread, latest)}, so a returned code would not "
+            "show.",
         )
         out["missing"].append("A scan whose code replies decode (see Raw DTC replies in the scan).")
         return out

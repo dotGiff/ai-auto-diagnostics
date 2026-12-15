@@ -845,3 +845,80 @@ def test_findings_name_the_block_list_actually_read(tree, tmp_path_factory, caps
     out = capsys.readouterr().out
     assert f"term 1 of {outside}" in out
     assert cpd.BLOCKLIST_PATH not in out.split("Fix:")[0]
+
+
+# Ticket 29: look-alikes, blank and repeated terms, and a TOML error that would quote a term.
+def _fullwidth(text: str) -> str:
+    return "".join(chr(ord(c) + 0xFEE0) if "!" <= c <= "~" else c for c in text)
+
+
+def test_a_full_width_look_alike_of_a_term_fails_and_is_masked(tree, capsys):
+    write(tree, cpd.BLOCKLIST_PATH, f'terms = ["{BLOCKED}"]\n')
+    write(tree, f"{_fullwidth(BLOCKED)}.md", f"My {_fullwidth(BLOCKED)} needs brakes.\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+    out = capsys.readouterr().out
+    assert "term 1.md:1: blocked term" in out
+    assert BLOCKED.lower() not in cpd.fold(out)
+
+
+def test_a_look_alike_written_in_the_list_matches_plain_text(tree):
+    write(tree, cpd.BLOCKLIST_PATH, f'terms = ["{_fullwidth(BLOCKED.upper())}"]\n')
+    write(tree, "notes.md", f"{BLOCKED}\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+
+
+@pytest.mark.parametrize("blank", ["", "   ", "\\t"], ids=["empty", "spaces", "tab"])
+def test_a_blank_term_is_a_usage_error(tree, capsys, blank):
+    write(tree, cpd.BLOCKLIST_PATH, f'terms = ["{BLOCKED}", "{blank}"]\n')
+    assert cpd.main(["--root", str(tree)]) == 2
+    out = capsys.readouterr().out
+    assert f"{cpd.BLOCKLIST_PATH}: term 2 is empty or only spaces" in out and "Fix:" in out
+
+
+def test_a_repeated_term_warns_by_number_and_still_checks(tree, capsys):
+    write(tree, cpd.BLOCKLIST_PATH, f'terms = ["{BLOCKED}", "brakes", "{BLOCKED.upper()}"]\n')
+    write(tree, "notes.md", "fine\n")
+    assert cpd.main(["--root", str(tree)]) == 0
+    out = capsys.readouterr().out
+    assert f"personal-data check: warning: {cpd.BLOCKLIST_PATH}: term 3 repeats term 1. Fix: drop the copy." in out
+    assert BLOCKED.lower() not in out.lower()
+    write(tree, "notes.md", f"{BLOCKED}\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+
+
+def test_a_toml_error_never_echoes_a_table_name(tree, capsys):
+    write(tree, cpd.BLOCKLIST_PATH, f'terms = ["x1"]\n[{BLOCKED}]\na = 1\n[{BLOCKED}]\nb = 2\n')
+    assert cpd.main(["--root", str(tree)]) == 2
+    out = capsys.readouterr().out
+    assert out.strip() == (
+        f"personal-data check: {cpd.BLOCKLIST_PATH}: not valid TOML (line 4). Fix: see the example in CONTRIBUTING.md."
+    )
+
+
+@pytest.mark.parametrize("hidden", ["­", "​", "‍", "﻿"], ids=["soft-hyphen", "zwsp", "zwj", "bom"])
+def test_soft_hyphens_and_zero_width_characters_are_ignored(tree, capsys, hidden):
+    write(tree, cpd.BLOCKLIST_PATH, f'terms = ["{BLOCKED}"]\n')
+    write(tree, "notes.md", f"My {BLOCKED[:5]}{hidden}{BLOCKED[5:]} needs brakes.\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+    assert "notes.md:1: blocked term" in capsys.readouterr().out
+
+
+def test_masking_never_rewrites_its_own_term_n(tree, capsys):
+    write(tree, cpd.BLOCKLIST_PATH, f'terms = ["{BLOCKED}", "erm"]\n')  # "erm" sits inside every "term N"
+    write(tree, f"{BLOCKED}-notes.md", f"{BLOCKED}\n")
+    assert cpd.main(["--root", str(tree)]) == 1
+    out = capsys.readouterr().out
+    assert "term 1-notes.md:1: blocked term" in out
+    assert "tterm" not in out and "tterm 2" not in out
+
+
+def test_a_blocklist_path_holding_a_term_prints_masked(tree, tmp_path_factory, capsys):
+    outside = tmp_path_factory.mktemp("private") / BLOCKED.lower() / "list.toml"
+    outside.parent.mkdir()
+    outside.write_text(f'terms = ["{BLOCKED}", "{BLOCKED}"]\n', encoding="utf-8")
+    write(tree, "notes.md", f"{BLOCKED}\n")
+    assert cpd.main(["--root", str(tree), "--blocklist", str(outside)]) == 1
+    out = capsys.readouterr().out
+    assert "Fix:" in out and "/term 1/list.toml" in out.split("Fix:")[-1]
+    assert "warning:" in out
+    assert BLOCKED.lower() not in out.lower()
