@@ -16,6 +16,8 @@ test and a worked lesson are in `reference.md` beside this file.
   its `reason` and exact `command`, never the step's own text; `go-only` (clearing codes), never run it: say the
   plan has a clear step and the owner runs `autodiag go continue`. Every step ran: `autodiag next done` with the
   plan's `saved` stamp. Partway: leave the plan as it is.
+- **Where:** run plan steps from the data home, the `run_from` folder in `next show --json`, so a bare file name
+  in a step can't pick up a file from the folder you happen to be in.
 - **Last:** only when this session decided a next test, save it with `autodiag next set` (`--help` for its
   arguments) and tell the owner it is saved. No plan after a finished repair or when nothing was decided.
 

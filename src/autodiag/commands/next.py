@@ -30,7 +30,19 @@ from autodiag.commands.go import _car_dir, _newest_scan
 from autodiag.contract import Command, ExitCode, GuardRefusal, Result, UsageError, UserError
 
 ACTIONS = ("set", "show", "done", "drop")
-RESULT_KEYS = ("action", "vehicle", "plan", "saved", "age_days", "stale", "steps", "refused", "replaced", "cleared")
+RESULT_KEYS = (
+    "action",
+    "vehicle",
+    "plan",
+    "saved",
+    "age_days",
+    "stale",
+    "steps",
+    "refused",
+    "replaced",
+    "cleared",
+    "run_from",
+)
 
 
 def _add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -94,7 +106,24 @@ def _from_file(arg: str) -> Any:
 
 
 def _empty(action: str, vehicle: str) -> dict[str, Any]:
-    return {"action": action, "vehicle": vehicle, **dict.fromkeys(RESULT_KEYS[2:]), "steps": [], "refused": []}
+    return {
+        "action": action,
+        "vehicle": vehicle,
+        **dict.fromkeys(RESULT_KEYS[2:]),
+        "steps": [],
+        "refused": [],
+        "run_from": run_from(),
+    }
+
+
+def run_from() -> str:
+    """The folder to run plan steps from: the data home (a bare file name is looked up there first), written as
+    `~/...` when it is under the home folder, so no user name shows."""
+    h = home.require_home().resolve()
+    try:
+        return "~/" + h.relative_to(Path.home().resolve()).as_posix()
+    except ValueError:
+        return str(h)
 
 
 def _shown(data: dict[str, Any], plan: plans.Plan, vdir: Path, vehicle: str) -> None:

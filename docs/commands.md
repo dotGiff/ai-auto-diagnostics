@@ -497,7 +497,7 @@ Arguments:
 - `--from` (option, optional): set: the plan's JSON from FILE, - for stdin.
 - `--saved` (option, optional): done: the plan's `saved` stamp from `next show --json`.
 
-Result keys: `command`, `format`, `files`, `action`, `vehicle`, `plan`, `saved`, `age_days`, `stale`, `steps`, `refused`, `replaced`, `cleared`.
+Result keys: `command`, `format`, `files`, `action`, `vehicle`, `plan`, `saved`, `age_days`, `stale`, `steps`, `refused`, `replaced`, `cleared`, `run_from`.
 
 ## `autodiag nhtsa`
 

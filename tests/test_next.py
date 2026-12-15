@@ -668,3 +668,76 @@ def test_the_agent_prompt_records_a_write_step_by_its_reason_not_its_text(demo, 
     out = capsys.readouterr().out
     assert "SNEAKY" not in out and runbooks.DATA_HOME_WRITES[("scorecard", "grade")] in out
     assert plans.plan_path(demo).exists()
+
+
+# ---- fix round 3: help in a step, --port, run_from ----
+
+HELP_STEPS = ["scan -hx", "scan -hh", "scan -xh", "scan --help=x", "trend -h"]
+
+
+@pytest.mark.parametrize("command", HELP_STEPS)
+def test_a_step_asking_for_help_is_refused_at_set_without_printing_help(demo, capsys, command):
+    code, out = _set(capsys, f"run: {command}")
+    assert code == ExitCode.DATA and isinstance(out, dict), out
+    assert out["error"] == "bad_plan" and "help" in out["cause"] and out["fix"]
+    assert not plans.plan_path(demo).exists()
+
+
+def test_the_parser_never_prints_or_exits_while_checking_a_step(demo, capsys, monkeypatch):
+    # A parser action that prints and stops (help, version) is caught even without the help pre-check.
+    monkeypatch.setattr(plans, "_asks_help", lambda token: False)
+    with pytest.raises(plans.UserError) as err:
+        plans._parse(["scan", "-hx"])
+    assert err.value.error == "bad_plan" and err.value.fix
+    captured = capsys.readouterr()
+    assert captured.out == "" and captured.err == ""
+
+
+@pytest.mark.parametrize("command", HELP_STEPS)
+def test_a_hand_edited_help_step_is_refused_at_show_and_report(demo, capsys, command):
+    _write_plan(demo, [{"kind": "run", "command": command}])
+    code, out = _next(capsys, "show", "--vehicle", "demo-car", "--json")
+    assert code == 0 and isinstance(out, dict), out
+    assert out["refused"] and out["steps"] == [] and "help" in out["refused"][0]["why"]
+    assert main(["report", "demo-car"]) == 0
+    capsys.readouterr()
+    text = (demo / "reports" / "car-file.md").read_text()
+    line = next(ln for ln in text.splitlines() if ln.startswith("**Next:**"))
+    assert "Refused saved plan:" in line
+
+
+def test_a_hand_edited_help_step_falls_through_at_go_continue(demo, capsys, answers, ran):
+    _write_plan(demo, [{"kind": "run", "command": "scan -hx"}])
+    answers(*TO_MENU, "0", *AFTER_MENU)
+    assert main(["go", "continue", "--vehicle", "demo-car"]) == 0
+    out = capsys.readouterr().out
+    assert "Refused: the saved next step can't run." in out and "usage:" not in out
+    assert "1. Cold start" in out
+    assert not any("-hx" in c for c in ran)
+
+
+@pytest.mark.parametrize(
+    "step", ["run: clear --port /dev/cu.other --vehicle {vehicle}", "run: scan --port=/dev/cu.other"]
+)
+def test_port_is_refused_in_a_step(demo, capsys, step):
+    code, out = _set(capsys, step)
+    assert code == ExitCode.GUARD and out["error"] == "plan_not_allowed", out
+    assert "--port" in out["cause"] and "config.toml" in out["cause"]
+    assert not plans.plan_path(demo).exists()
+
+
+def test_port_is_refused_at_load(demo, capsys):
+    _write_plan(demo, [{"kind": "run", "command": "scan --port=/dev/cu.other"}])
+    code, out = _next(capsys, "show", "--vehicle", "demo-car", "--json")
+    assert code == 0 and out["refused"] and out["steps"] == []
+
+
+def test_show_json_gives_run_from_as_the_data_home_without_the_user_name(demo, data_home, capsys, monkeypatch):
+    _set(capsys, "run: trend")
+    code, out = _next(capsys, "show", "--vehicle", "demo-car", "--json")
+    assert code == 0 and out["run_from"] == str(data_home.resolve())
+    # Under the home folder it is written from `~`, so no user name shows.
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: data_home.parent))
+    code, out = _next(capsys, "show", "--vehicle", "demo-car", "--json")
+    assert out["run_from"] == "~/" + data_home.name
+    assert str(data_home.parent) not in json.dumps(out)

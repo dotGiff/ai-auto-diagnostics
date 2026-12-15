@@ -10,7 +10,9 @@ step runs. No VIN or other personal data: free text holding a full VIN is refuse
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
+import io
 import json
 import re
 import shlex
@@ -252,12 +254,23 @@ def _parse(argv: list[str]) -> Any:
     """`argv` parsed by the command's own parser (nothing runs). A step that doesn't parse is refused."""
     from autodiag.cli import build_parser  # here, not at the top: the CLI imports every command, `next` among them
 
-    if any(a in ("-h", "--help") or a.startswith("--help=") for a in argv):
-        raise _bad("a step can't ask for --help")
+    if any(_asks_help(a) for a in argv):
+        raise _bad("a step can't ask for help (-h or --help); run `autodiag <command> --help` by hand")
     try:
-        return build_parser().parse_args(argv)
+        # Quiet while checking: a parser that still prints (help, version) must never reach the caller's output.
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return build_parser().parse_args(argv)
     except UsageError as err:
         raise _bad(f"`autodiag {shlex.join(argv)}` doesn't parse ({err.cause})") from None
+    except SystemExit:
+        raise _bad(f"`autodiag {shlex.join(argv)}` asks the parser to print and stop, not to run") from None
+
+
+def _asks_help(token: str) -> bool:
+    """`--help` (any `=` form), or a short-option cluster holding h (`-h`, `-hx`, `-xh`)."""
+    if token.startswith("--"):
+        return token.split("=", 1)[0] == "--help"
+    return token.startswith("-") and "h" in token[1:]
 
 
 def _join(argv: list[str]) -> str:

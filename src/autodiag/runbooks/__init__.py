@@ -157,6 +157,7 @@ PLAN_REFUSED_OPTIONS = {
     "--yes": "only the person's confirm at `autodiag go` adds it",
     "--apply": "it saves a verdict, which needs an odometer reading taken when it runs, so run it by hand",
     "--odometer": "a reading saved days earlier is wrong when the step runs",
+    "--port": "the adapter's port comes from config.toml (adapter.port) when the step runs",
 }
 
 # Options refused on every command: output paths of the caller's choosing.
@@ -625,7 +626,7 @@ def check_plan_command(command: str, name: str = PLAN, confirmed: bool = False) 
 
 def classify_plan_argv(argv: list[str]) -> tuple[str, str]:
     """A saved plan step's class (`READ_ONLY`, `DATA_HOME_WRITES` or `CAR_WRITES`) and its plain-words reason.
-    Refuses (`GuardRefusal`) anything outside the three classes, and `--yes`, `--apply` and `--odometer` anywhere.
+    Refuses (`GuardRefusal`) anything outside the three classes, and every `PLAN_REFUSED_OPTIONS` flag anywhere.
     Runs at save, at load, and again with the placeholders filled in."""
     cmd = argv[0] if argv else ""
     options = {a.split("=", 1)[0] for a in argv[1:] if a.startswith("--")}

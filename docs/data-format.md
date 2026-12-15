@@ -73,12 +73,16 @@ The car's saved next step, one plan per car (a car you own or a listing), writte
   plan's own car: `--vehicle {vehicle}` (added when missing), or `{vehicle}` / `{newest_scan}` where the command
   takes the car or the scan as an argument, read from the command's own parser. Any other car is refused, and `car`
   is never in a plan. A file argument is `{newest_scan}` or a bare file name, never a path into another folder.
-- Every `run` command is in one of the allow-list's three classes (`READ_ONLY`, `DATA_HOME_WRITES`, `CAR_WRITES`:
-  only `clear` in 0.1). A step never holds `--yes`, `--apply` or `--odometer`; `raw` and `module` are refused. A file
-  that fails a check is shown refused, each bad step named, and never runs. A `saved` date in the future is
-  flagged like a plan over 30 days old: `autodiag go continue` offers it with the default no.
+- Every `run` command is in one of the allow-list's three classes (`READ_ONLY`, `DATA_HOME_WRITES`, `CAR_WRITES`: only
+  `clear` in 0.1). A step never holds `--yes`, `--apply`, `--odometer` or `--port` (the port comes from `config.toml`
+  when the step runs); `raw` and `module` are refused. A step that asks for help (`--help`, or a short-option cluster
+  holding `h`) is refused too. A file that fails a check is shown refused, each bad step named, and never runs. A
+  `saved` date in the future is flagged like a plan over 30 days old: `autodiag go continue` offers it with the
+  default no.
 - No full VIN in any text. Cleared when every step ran (through `autodiag go`, or `autodiag next done` from an agent),
   or deleted with `autodiag next drop`. A quit partway keeps the whole plan.
+- Run plan steps from the data home: `autodiag next show --json` gives it as `run_from` (`~/...` when it is under
+  your home folder). A bare file name is looked up from the working folder first.
 
 `autodiag init` writes `.autodiag-format`, `config.toml`, `AGENTS.md` and `CLAUDE.md` and creates `vehicles/` and
 `listings/`. It never overwrites a file, so running it again changes nothing and fills in only what is missing.
