@@ -124,6 +124,9 @@ commands find both.
 | `logs/<drive>_start.json` | `autodiag drive start` (why and when it started); `drive status` and `stop` add the drive clock |
 | `logs/<drive>_memo.mka` | `autodiag drive start --mic` (Matroska audio, readable if power is cut) |
 | `logs/<drive>_obd.out`, `logs/<drive>_mic.out` | `autodiag drive start`: the logger's and ffmpeg's own output |
+| `logs/<drive>_memo_notes.csv` | `autodiag drive stop` or `drive notes run`: the recording's remarks, one a row |
+| `logs/<drive>_annotated.csv` | `autodiag drive notes`: the drive log with a `note` column |
+| `reports/<date>_drive-notes.md` | `autodiag drive notes`: each remark against the data, and the readings |
 | `logs/.drive.json` | `autodiag drive`: what is running now, replaced by the next drive (written whole, never half) |
 | `logs/.auto_drive.json`, `logs/auto_drive.log` | `autodiag drive auto run`: the key-on watcher's memory and its log |
 | `photos/<name>.jpg` | `autodiag photo` (no EXIF, GPS, XMP or comments) |

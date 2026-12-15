@@ -26,6 +26,7 @@ from unittest import mock
 
 import serial
 
+from autodiag.adapter.lock import PortLock
 from autodiag.contract import DataError, UsageError
 from autodiag.drive import auto as ad
 from fake_adapter import FAKE_PORT, FakeSerial
@@ -2191,7 +2192,7 @@ class PortSafety(unittest.TestCase):
             return s
 
         self._patches = [
-            mock.patch.object(ad, "find_ports", lambda setting: [FAKE_PORT]),
+            mock.patch.object(ad.session, "find_ports", lambda setting: [FAKE_PORT]),
             mock.patch.object(ad.session, "open_serial", fake_open),
             mock.patch.object(ad.session.time, "sleep", lambda s: None),
         ]
@@ -2213,7 +2214,7 @@ class PortSafety(unittest.TestCase):
         e.close()
         self.assertEqual(self.serials[0].written, ["ATI", "ATRV", "0100"])  # no ATZ: the logger's protocol stays
         self.assertTrue(self.serials[0].closed)
-        ad.PortLock(self.lock).acquire().release()  # free again for a scan or `drive start`
+        PortLock(self.lock).acquire().release()  # free again for a scan or `drive start`
 
     def test_the_session_guard_still_refuses_writes(self):
         e = ad.open_port(FAKE_PORT, self.lock)
@@ -2225,7 +2226,7 @@ class PortSafety(unittest.TestCase):
         self.assertNotIn("04", self.serials[0].written)
 
     def test_another_autodiag_process_holding_the_adapter_is_an_oserror(self):
-        held = ad.PortLock(self.lock).acquire()
+        held = PortLock(self.lock).acquire()
         try:
             with self.assertRaises(OSError):
                 ad.open_port(FAKE_PORT, self.lock)
@@ -2237,10 +2238,10 @@ class PortSafety(unittest.TestCase):
         ex = serial.SerialException(11, "Could not exclusively lock port: [Errno 11] busy")
         with mock.patch.object(ad.session, "open_serial", side_effect=ex), self.assertRaises(OSError):
             ad.open_port(FAKE_PORT, self.lock)
-        ad.PortLock(self.lock).acquire().release()
+        PortLock(self.lock).acquire().release()
 
     def test_no_port_is_none(self):
-        with mock.patch.object(ad, "find_ports", lambda setting: []):
+        with mock.patch.object(ad.session, "find_ports", lambda setting: []):
             self.assertIsNone(ad.open_port(FAKE_PORT, self.lock))
 
     def test_port_busy_without_lsof_is_busy(self):

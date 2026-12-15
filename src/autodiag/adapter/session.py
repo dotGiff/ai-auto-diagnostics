@@ -219,6 +219,36 @@ def open_adapter(setting: str, lock_path: Path, start_ecu: bool = False) -> Elm:
         raise
 
 
+def open_for_poll(setting: str, lock_path: Path | None = None, prefer_baud: int | None = None) -> Elm | None:
+    """Open the adapter for one short poll (the key-on watcher): the adapter lock, then the first port (exclusive),
+    ATI only: no ATZ or init, so the protocol the logger found stays. None if there is no port or nothing answers.
+    A held lock raises AdapterError port_busy; a port that won't open raises its OSError. The lock is held until
+    close(). `prefer_baud`: try this rate first (the one that answered last time)."""
+    ports = find_ports(setting)
+    if not ports:
+        return None
+    lock = PortLock(lock_path).acquire() if lock_path else None
+    port = ports[0]
+    try:
+        for baud in ([prefer_baud] if prefer_baud else []) + [b for b in BAUDS if b != prefer_baud]:
+            s = open_serial(port, baud)  # busy: SerialException (an OSError), released below
+            e = Elm(s, port, baud, lock)
+            try:
+                if any("ELM" in ln or "STN" in ln for ln in e.cmd("ATI", wait=1.5)):
+                    return e
+            except OSError:
+                e.close()
+                return None
+            e._close_port()
+    except BaseException:
+        if lock is not None:
+            lock.release()
+        raise
+    if lock is not None:
+        lock.release()
+    return None
+
+
 WAIT_SAYS = {
     "no_port": "Waiting for the OBD adapter to be plugged in...",
     "no_answer": "The adapter's port is there but the adapter doesn't answer (its plug isn't in the car yet?); "

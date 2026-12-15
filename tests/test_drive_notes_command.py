@@ -1,0 +1,250 @@
+"""Ticket 32: `autodiag drive notes ...` through the CLI, and the voice notes `drive stop` makes from the cabin
+recording. A made-up car, made-up remarks and a made-up drive log in a temp data home. The speech model is faked
+(notes.speech), so these never need the voice extra, ffmpeg, audio or a microphone."""
+
+import json
+import sys
+
+import pytest
+
+from autodiag.cli import main
+from autodiag.drive import control
+from autodiag.drive import notes as dn
+from autodiag.purchase import scorecard
+
+# (seconds into the recording, made-up words)
+SPEECH = [(60.0, "Brakes. They're grinding."), (120.0, "Hard brake. It stopped."), (240.0, "AC works great")]
+
+
+@pytest.fixture
+def car(data_home, capsys):
+    assert main(["car", "new", "--year", "2001", "--make", "Testmake", "--model", "Demo", "demo-car"]) == 0
+    capsys.readouterr()
+    vdir = data_home / "vehicles" / "demo-car"
+    (vdir / "logs").mkdir(exist_ok=True)
+    with open(vdir / "logs" / "2099-01-01_test_drive_1000.csv", "w", encoding="utf-8") as f:
+        f.write("t_s,wall,rpm,speed_kph,throttle_pct\n")
+        for i in range(300):
+            f.write(f"{i}.0,{dn.s_to_hms(36000 + i)},750,0.0,15\n")
+    sc = {"vehicle": {}, "listing": {}, "checks": [scorecard.new_check(r) for r in scorecard.STANDARD_CHECKS]}
+    for c in sc["checks"]:
+        if c["id"] in ("brakes", "electrics_ac"):
+            c["status"], c["value"], c["detail"] = "pending", None, ""
+    (vdir / "scorecard.json").write_text(json.dumps(sc), encoding="utf-8")
+    (vdir / "memo.m4a").write_bytes(b"made-up audio, never decoded")
+    return vdir
+
+
+@pytest.fixture
+def speech(monkeypatch):
+    calls = []
+
+    def fake(audio, model="small.en"):
+        calls.append((str(audio), model))
+        return [(a, a + 2, text) for a, text in SPEECH], 300.0
+
+    monkeypatch.setattr(dn, "speech", fake)
+    return calls
+
+
+def run(capsys, *argv):
+    code = main(["drive", *argv, "--json"])
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_run_pending_decide_through_the_cli(car, speech, capsys):
+    memo = str(car / "memo.m4a")
+    code, out = run(
+        capsys, "notes", "run", memo, "--start", "10:00:00", "--apply", "--align", "none", "--vehicle", "demo-car"
+    )
+    assert code == 0, out
+    d = out["details"]
+    assert d["sub"] == "run" and d["applied"] is True
+    assert [r["wall"] for r in d["remarks"]] == ["10:01:00", "10:02:00", "10:04:00"]
+    assert all(r["in_log"] for r in d["remarks"])
+    notes_csv = car / "logs" / f"{d['notes'].rsplit('/', 1)[-1]}"
+    assert notes_csv.exists() and d["notes"] in out["files"]
+    assert str(car / "scorecard.json") in out["files"]
+    assert any(f.endswith("_drive-notes.md") for f in out["files"])
+    assert any(f.endswith("_annotated.csv") for f in out["files"])
+    assert speech == [(memo, dn.default_model())]
+
+    code, out = run(capsys, "notes", "pending", "--vehicle", "demo-car")
+    assert code == 0 and len(out["details"]["remarks"]) == 3
+    ac = next(r for r in out["details"]["pending"] if r["check"] == "electrics_ac")
+    assert ac["command"].startswith("autodiag drive notes decide --vehicle demo-car --at 10:04:00")
+    assert out["files"] == []
+
+    code, out = run(
+        capsys,
+        "notes",
+        "decide",
+        "--vehicle",
+        "demo-car",
+        "--at",
+        "10:01:00",
+        "--check",
+        "brakes",
+        "--as",
+        "warn",
+        "--quote",
+        "grinding",
+        "--reason",
+        "they = the brakes",
+    )
+    assert code == 0, out
+    assert out["details"]["decision"]["as"] == "warn" and out["details"]["decision"]["by"] == "agent"
+    assert str(car / "scorecard.json") in out["files"]
+    ch = scorecard.check_map(scorecard.load(car))["brakes"]
+    assert (ch["status"], ch["value"]) == ("warn", "driver noticed")
+
+    code, out = run(
+        capsys,
+        "notes",
+        "decide",
+        "--vehicle",
+        "demo-car",
+        "--at",
+        "10:01:00",
+        "--check",
+        "brakes",
+        "--as",
+        "warn",
+        "--quote",
+        "squealing",
+    )
+    assert (code, out["error"]) == (2, "quote_not_found") and "Brakes. They're grinding." in out["fix"]
+
+
+def test_transcribe_writes_the_remarks(car, speech, capsys, tmp_path):
+    out_csv = tmp_path / "n.csv"
+    code, out = run(
+        capsys,
+        "notes",
+        "transcribe",
+        str(car / "memo.m4a"),
+        "--out",
+        str(out_csv),
+        "--start",
+        "10:00:00",
+        "--model",
+        "base.en",
+    )
+    assert code == 0, out
+    assert out["files"] == [str(out_csv)] and speech[-1][1] == "base.en"
+    assert "10:01:00,60.0,62.0,Brakes. They're grinding." in out_csv.read_text()
+
+
+def test_without_the_voice_extra_the_error_names_the_install(car, capsys, monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "faster_whisper", None)  # import fails as if not installed
+    code, out = run(
+        capsys, "notes", "transcribe", str(car / "memo.m4a"), "--out", str(tmp_path / "n.csv"), "--start", "10:00:00"
+    )
+    assert (code, out["error"]) == (2, "voice_missing")
+    assert "pip install 'ai-auto-diagnostics[voice]'" in out["fix"]
+    assert not (tmp_path / "n.csv").exists()
+
+
+def test_analyze_pending_decide_need_no_voice_extra(car, capsys, monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "faster_whisper", None)
+    notes_csv = tmp_path / "n.csv"
+    notes_csv.write_text("wall,text,label,checks,polarity,kind\n10:02:00,AC works great,,,ok,remark\n")
+    code, out = run(capsys, "notes", "analyze", "--notes", str(notes_csv), "--apply", "--vehicle", "demo-car")
+    assert code == 0, out
+    code, out = run(capsys, "notes", "pending", "--vehicle", "demo-car")
+    assert code == 0 and out["details"]["pending"][0]["check"] == "electrics_ac"
+
+
+@pytest.mark.parametrize(
+    "argv, error",
+    [
+        (("notes",), "bad_usage"),
+        (("notes", "listen"), "bad_usage"),
+        (("notes", "run"), "bad_usage"),
+        (("notes", "pending", "extra"), "bad_usage"),
+        (("notes", "transcribe", "a.m4a"), "bad_usage"),  # no --out
+        (("notes", "decide", "--at", "10:00:00"), "bad_usage"),  # no --check/--as/--quote
+        (("notes", "pending", "--at", "10:00:00"), "bad_flag"),
+        (("notes", "pending", "--hours", "2"), "bad_flag"),
+        (("start", "--apply"), "bad_flag"),
+        (("status", "--no-notes"), "bad_flag"),
+        (("stop", "--quote", "x"), "bad_flag"),
+        (("auto", "status", "--model", "base.en"), "bad_flag"),
+    ],
+)
+def test_bad_usage_names_the_fix(car, capsys, argv, error):
+    code, out = run(capsys, *argv, "--vehicle", "demo-car")
+    assert (code, out["error"]) == (2, error), out
+    assert out["fix"]
+
+
+def test_a_decide_with_no_notes_names_the_step_before(car, capsys):
+    code, out = run(
+        capsys,
+        "notes",
+        "decide",
+        "--vehicle",
+        "demo-car",
+        "--at",
+        "10:01:00",
+        "--check",
+        "brakes",
+        "--as",
+        "ok",
+        "--quote",
+        "x",
+    )
+    assert (code, out["error"]) == (4, "no_drive_notes") and "drive notes run" in out["fix"]
+
+
+def stopped(car, memo=True, rows=300):
+    return {
+        "started": "2099-01-01 10:00:00",
+        "stopped_at": "2099-01-01 10:05:00",
+        "processes": {},
+        "log": str(car / "logs" / "2099-01-01_test_drive_1000.csv"),
+        "rows": rows,
+        **({"memo": str(car / "memo.m4a"), "recording_started": "10:00:00"} if memo else {}),
+    }
+
+
+def test_stop_transcribes_the_cabin_recording(car, speech, capsys, monkeypatch):
+    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car))
+    code, out = run(capsys, "stop", "--apply", "--model", "tiny.en", "--vehicle", "demo-car")
+    assert code == 0, out
+    n = out["details"]["notes"]
+    assert n["status"] == "done" and n["applied"] is True
+    assert speech == [(str(car / "memo.m4a"), "tiny.en")]
+    assert n["notes"] in out["files"] and str(car / "scorecard.json") in out["files"]
+    assert len(scorecard.load(car)["drive"]["notes"]) == 3
+    # the recording's own start time lines the remarks up: no --start needed
+    assert "10:01:00" in json.dumps(scorecard.load(car)["drive"]["notes"])
+
+
+def test_stop_without_apply_leaves_the_scorecard(car, speech, capsys, monkeypatch):
+    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car))
+    code, out = run(capsys, "stop", "--vehicle", "demo-car")
+    assert code == 0 and out["details"]["notes"]["status"] == "done"
+    assert "drive" not in scorecard.load(car)
+
+
+def test_stop_no_notes_and_no_recording(car, speech, capsys, monkeypatch):
+    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car))
+    code, out = run(capsys, "stop", "--no-notes", "--vehicle", "demo-car")
+    assert code == 0 and out["details"]["notes"] == {"status": "skipped"} and speech == []
+    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car, memo=False))
+    code, out = run(capsys, "stop", "--vehicle", "demo-car")
+    assert code == 0 and "notes" not in out["details"] and speech == []
+    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car, rows=0))
+    code, out = run(capsys, "stop", "--vehicle", "demo-car")
+    assert code == 0 and out["details"]["notes"] == {"status": "no_log"} and speech == []
+
+
+def test_stop_without_the_voice_extra_still_stops(car, capsys, monkeypatch):
+    """The drive is stopped either way; the notes that couldn't be made say how to fix it."""
+    monkeypatch.setitem(sys.modules, "faster_whisper", None)
+    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car))
+    code, out = run(capsys, "stop", "--vehicle", "demo-car")
+    assert code == 0, out
+    n = out["details"]["notes"]
+    assert (n["status"], n["error"]) == ("failed", "voice_missing") and "[voice]" in n["fix"]

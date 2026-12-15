@@ -4,10 +4,16 @@ recording, in the background.
   autodiag drive start [--mic [DEVICE]] [--hours 4] [--no-watch] [--evap] [--enhanced] [--drive-cue MIN]
                        [--no-ready-cue] [--trigger REASON --trigger-at "YYYY-MM-DD HH:MM:SS" --trigger-note TEXT]
   autodiag drive status
-  autodiag drive stop
+  autodiag drive stop [--no-notes] [--apply] [--model base.en|small.en]
   autodiag drive mics                      # list microphones for --mic
   autodiag drive auto run|status           # the key-on watcher: starts and stops drives by itself
   autodiag drive auto settings [KEY=VALUE ...]
+  autodiag drive notes run AUDIO [--start HH:MM:SS] [--log CSV] [--apply]   # transcribe + analyze
+  autodiag drive notes transcribe AUDIO --out CSV [--start HH:MM:SS]
+  autodiag drive notes analyze --notes CSV [--log CSV] [--align auto|none] [--apply]
+  autodiag drive notes pending             # undecided readings, each with a ready `decide` command
+  autodiag drive notes decide --at HH:MM:SS --check ID --as warn|ok|neutral --quote "their words"
+                              [--reason TEXT] [--supersede WHY]
 
 start  Checks an adapter port exists, then starts in the background (so they keep running if the terminal or SSH
        session drops):
@@ -30,7 +36,9 @@ start  Checks an adapter port exists, then starts in the background (so they kee
        `status` and `stop` report it with moving time and logging time apart, and add those to <drive>_start.json.
 stop   Stops all three cleanly (the logger saves its file), says "Drive stopped", and summarizes: drive clock,
        alerts, and any captures (logs/<drive>_capture_*.json, saved when a new engine code appeared). A recording is
-       kept as it is.
+       kept as it is, then transcribed and lined up with the log (`notes run`, with the recording's own start
+       time): --apply also saves the remarks into scorecard.json, --model picks the speech model, --no-notes skips
+       it. Without the voice extra the drive still stops, and the result's notes say how to install it.
        `stop` with no drive started is error no_drive (exit 2, a usage error: start one first).
 status What's running, drive (moving) time since the car first moved (logging time apart), the latest log row and
        the last alerts.
@@ -43,14 +51,21 @@ auto   The key-on watcher (what the Pi service runs). `run` polls the battery vo
        `settings` shows the thresholds, or changes them ([drive.auto] in config.toml; see docs/data-format.md).
        The only request it sends the car is 0100, through the read-only guard, at most a few times an hour with the
        key off (the caps in [drive.auto]).
+notes  Voice notes from a recording (the cabin mic's, or a phone's voice memo): `transcribe` writes each remark with
+       its wall-clock time; `analyze` lines them up with the drive log (by up to 120 s, from events the data can
+       see), checks each spoken event against the data, and writes reports/<date>_drive-notes.md and
+       <log>_annotated.csv. --apply saves the remarks into scorecard.json with a suggested reading per check; words
+       never set a check by themselves. `pending` lists the undecided readings; `decide` records one (the remark
+       at --at, quoting its own words) and settles the check. Transcribing needs the voice extra
+       (pip install 'ai-auto-diagnostics[voice]') and ffmpeg; analyze, pending and decide don't.
 
 Settings ([drive] in config.toml, each with an AUTODIAG_* env var): `mic` (the device --mic records when given no
 DEVICE: a macOS AVFoundation audio index, default 0, or a Linux ALSA device, default "default"; a USB mic on a Pi is
 usually plughw:<card>,0), `hours` (how long the logger runs at most, default 4), `cue_minutes` (the --drive-cue
 default; unset: no cue).
 
-Read-only with respect to the car: only the logger talks to the adapter, through the read-only guard, and it only
-reads. Nothing is sent anywhere.
+Read-only with respect to the car: only the logger and the key-on watcher talk to the adapter, through the
+read-only guard, and they only read. Nothing is sent anywhere; speech is transcribed on this computer.
 """
 
 from __future__ import annotations
@@ -61,19 +76,27 @@ import math
 from autodiag import config, home
 from autodiag.adapter import add_port_argument, port_setting
 from autodiag.adapter.ports import find_ports, no_port_help
-from autodiag.commands import _drive_auto
+from autodiag.commands import _drive_auto, _drive_notes
 from autodiag.commands._common import add_vehicle_argument, live_output, text_of, vehicle_dir
 from autodiag.contract import AdapterError, Command, ExitCode, Result, UsageError
 from autodiag.drive import control
 
-ACTIONS = ("start", "stop", "status", "mics", "auto")
+ACTIONS = ("start", "stop", "status", "mics", "auto", "notes")
 
 
 def _add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
-        "action", choices=ACTIONS, help="start, stop, status, mics (list microphones), or auto (the key-on watcher)"
+        "action",
+        choices=ACTIONS,
+        help="start, stop, status, mics (list microphones), auto (the key-on watcher), or notes (voice notes)",
     )
-    parser.add_argument("args", nargs="*", metavar="ARG", help="auto: run, status, or settings [KEY=VALUE ...]")
+    parser.add_argument(
+        "args",
+        nargs="*",
+        metavar="ARG",
+        help="auto: run, status, or settings [KEY=VALUE ...]; notes: run AUDIO, transcribe AUDIO, analyze, pending, "
+        "or decide",
+    )
     parser.add_argument(
         "--mic",
         nargs="?",
@@ -98,6 +121,7 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--trigger-note", metavar="TEXT", help="start: the reason in words, for the report")
     add_vehicle_argument(parser)
     add_port_argument(parser)
+    _drive_notes.add_arguments(parser)
 
 
 def _positive(value, flag):
@@ -127,7 +151,8 @@ ALSO = {"port": ("auto",)}  # START_ONLY flags another action takes too
 
 def _check_flags(ns: argparse.Namespace) -> None:
     """A flag the action doesn't use is an error, never silently ignored."""
-    if ns.args and ns.action not in ("auto",):
+    _drive_notes.check_flags(ns)
+    if ns.args and ns.action not in ("auto", "notes"):
         raise UsageError(
             "bad_usage", f"`drive {ns.action}` takes no extra arguments: {' '.join(ns.args)}.", "Run it without them."
         )
@@ -190,6 +215,8 @@ def _run(ns: argparse.Namespace) -> Result:
         return _start(ns)
     if ns.action == "auto":
         return _drive_auto.run(ns)
+    if ns.action == "notes":
+        return _drive_notes.run(ns)
     if ns.action == "mics":
         with live_output() as tee:
             mics = control.list_mics()
@@ -207,6 +234,9 @@ def _run(ns: argparse.Namespace) -> Result:
         else:
             details = control.stop(vdir)
             files = [*control.files_of(details), str(control.state_path(vdir))]
+            made = _drive_notes.after_stop(vdir, details, ns, files)
+            if made:
+                details["notes"] = made
     return Result(data={"action": ns.action, "details": details}, text=text_of(tee), files=files)
 
 

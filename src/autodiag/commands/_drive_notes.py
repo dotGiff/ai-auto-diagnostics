@@ -1,0 +1,150 @@
+"""`autodiag drive notes ...` (autodiag.drive.notes) as `drive`'s `notes` action, and the voice notes `drive stop`
+makes from the cabin recording."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from autodiag.commands._common import live_output, text_of, vehicle_dir
+from autodiag.contract import Result, UsageError, UserError
+from autodiag.drive import notes
+
+SUBS = ("run", "transcribe", "analyze", "pending", "decide")
+HELP = "Run `autodiag drive notes run|transcribe|analyze|pending|decide` (see `autodiag drive --help`)."
+# dest: (flag, the `drive notes` subs that take it; "stop" = `drive stop`)
+FLAGS = {
+    "out": ("--out", ("transcribe",)),
+    "start_at": ("--start", ("transcribe", "run")),
+    "model": ("--model", ("transcribe", "run", "stop")),
+    "notes": ("--notes", ("analyze",)),
+    "log": ("--log", ("analyze", "run")),
+    "align": ("--align", ("analyze", "run")),
+    "apply": ("--apply", ("analyze", "run", "stop")),
+    "at": ("--at", ("decide",)),
+    "check": ("--check", ("decide",)),
+    "as_": ("--as", ("decide",)),
+    "quote": ("--quote", ("decide",)),
+    "reason": ("--reason", ("decide",)),
+    "supersede": ("--supersede", ("decide",)),
+    "no_notes": ("--no-notes", ("stop",)),
+}
+REQUIRED = {"transcribe": ("out",), "analyze": ("notes",), "decide": ("at", "check", "as_", "quote")}
+AUDIO = ("transcribe", "run")  # the subs that take the recording as an argument
+
+
+def add_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--out", metavar="CSV", help="notes transcribe: where to write the remarks")
+    parser.add_argument(
+        "--start",
+        dest="start_at",
+        metavar="HH:MM:SS",
+        help="notes transcribe/run: when the recording started (default: the file's own time)",
+    )
+    parser.add_argument(
+        "--model", help="notes transcribe/run, stop: the speech model (default: small.en; a Pi base.en)"
+    )
+    parser.add_argument("--notes", metavar="CSV", help="notes analyze: the remarks `notes transcribe` wrote")
+    parser.add_argument("--log", metavar="CSV", help="notes analyze/run: the drive log (default: the newest)")
+    parser.add_argument(
+        "--align", choices=("auto", "none"), help="notes analyze/run: line the remarks up with the data (default auto)"
+    )
+    parser.add_argument(
+        "--apply", action="store_true", help="notes analyze/run, stop: save the remarks into scorecard.json"
+    )
+    parser.add_argument("--at", metavar="HH:MM:SS", help="notes decide: the remark's time, as `pending` shows it")
+    parser.add_argument("--check", metavar="ID", help="notes decide: a scorecard check id")
+    parser.add_argument("--as", dest="as_", choices=("warn", "ok", "neutral"), help="notes decide: the reading")
+    parser.add_argument("--quote", metavar="TEXT", help="notes decide: the remark's own words that show the reading")
+    parser.add_argument("--reason", metavar="TEXT", help="notes decide: why, in a few words")
+    parser.add_argument(
+        "--supersede",
+        metavar="WHY",
+        help="notes decide: make an earlier warn milder after someone else wrote the check",
+    )
+    parser.add_argument("--no-notes", action="store_true", help="stop: don't transcribe the cabin recording")
+
+
+def _given(ns: argparse.Namespace, dest: str) -> bool:
+    v = getattr(ns, dest)
+    return v is not None and v is not False
+
+
+def check_flags(ns: argparse.Namespace) -> None:
+    """A notes flag on an action or sub that doesn't take it is an error, never silently ignored."""
+    where = ns.args[0] if ns.action == "notes" and ns.args else ns.action
+    for dest, (flag, subs) in FLAGS.items():
+        if _given(ns, dest) and where not in subs:
+            takes = ", ".join(("`drive stop`" if s == "stop" else f"`drive notes {s}`") for s in subs)
+            raise UsageError("bad_flag", f"{flag} is for {takes}, not `drive {ns.action}`.", f"Run it without {flag}.")
+
+
+def run(ns: argparse.Namespace) -> Result:
+    sub, rest = (ns.args[0], ns.args[1:]) if ns.args else (None, [])
+    if sub not in SUBS:
+        raise UsageError("bad_usage", f"`drive notes` takes {', '.join(SUBS)}, not {sub or 'nothing'}.", HELP)
+    want = 1 if sub in AUDIO else 0
+    if len(rest) != want:
+        msg = "takes the recording's path" if want else "takes no extra arguments"
+        raise UsageError("bad_usage", f"`drive notes {sub}` {msg}.", HELP)
+    missing = [FLAGS[k][0] for k in REQUIRED.get(sub, ()) if getattr(ns, k) is None]
+    if missing:
+        raise UsageError("bad_usage", f"`drive notes {sub}` needs {' '.join(missing)}.", HELP)
+    model = ns.model or notes.default_model()
+    align = ns.align or "auto"
+    written: list[str] = []
+    with live_output() as tee:
+        if sub == "transcribe":
+            out = notes.transcribe(rest[0], ns.out, ns.start_at, model)
+            details = {"notes": str(out)}
+            written.append(str(out))
+        elif sub == "pending":
+            vdir = vehicle_dir(ns, listings=True)
+            remarks, rows = notes.pending(vdir)
+            notes.print_pending(vdir, remarks, rows)
+            details = {"remarks": remarks, "pending": rows}
+        elif sub == "decide":
+            vdir = vehicle_dir(ns, write=True, listings=True)
+            entry = notes.decide(
+                vdir, ns.at, ns.check, ns.as_, ns.quote, ns.reason, supersede=ns.supersede, written=written
+            )
+            details = {"check": ns.check, "decision": entry}
+        else:
+            vdir = vehicle_dir(ns, write=True, listings=True)
+            if sub == "run":
+                path, results = notes.run(vdir, rest[0], ns.start_at, ns.log, model, align, ns.apply, written)
+            else:
+                path, results = ns.notes, notes.analyze(vdir, ns.notes, ns.log, align, ns.apply, written)
+            details = {"notes": str(path), "applied": ns.apply, "remarks": _remarks(results)}
+    return Result(data={"action": "notes", "details": {"sub": sub, **details}}, text=text_of(tee), files=written)
+
+
+def _remarks(results: list[dict]) -> list[dict]:
+    keys = ("wall", "text", "label", "kind", "in_log", "suggested", "flags", "data")
+    return [{k: r.get(k) for k in keys} for r in results]
+
+
+def after_stop(vdir: Path, details: dict, ns: argparse.Namespace, written: list[str]) -> dict | None:
+    """What `drive stop` does with the cabin recording: transcribe it and line it up with the log (the old
+    `drive stop` behaviour; --no-notes skips it, --apply saves the remarks, --model picks the speech model).
+    The drive is already stopped, so a failure here is reported in the result, not raised."""
+    memo = details.get("memo")
+    if not memo:
+        return None
+    if ns.no_notes:
+        print(f"  Recording {memo}: skipped (--no-notes)")
+        return {"status": "skipped"}
+    if not details.get("rows"):
+        print("  Recording kept, but the log is empty, so there's nothing to line it up with.")
+        return {"status": "no_log"}
+    model = ns.model or notes.default_model()
+    print(f"  Transcribing {memo} ({model}; a few minutes on a Pi)…")
+    before = len(written)
+    try:
+        path, _ = notes.run(
+            vdir, memo, details.get("recording_started"), details["log"], model, "auto", ns.apply, written
+        )
+    except UserError as err:
+        print(f"  Voice notes not made: {err.cause}\n  fix: {err.fix}")
+        return {"status": "failed", "error": err.error, "cause": err.cause, "fix": err.fix}
+    return {"status": "done", "notes": str(path), "applied": ns.apply, "files": written[before:]}

@@ -5,7 +5,7 @@ Sample photos in tests/fixtures/inspection/ are synthetic (flat-color drawings m
 metadata stripped): towel (oil on a paper towel), tread, coolant (overflow tank) and dark (too dark to read).
 
 Ported from the old repo's tests/test_inspection.py; changes: imports, fixture paths, the GPS plant made non-
-numeric; two drive_notes tests skipped (drive is 0.2).
+numeric. The two drive notes tests use autodiag.drive.notes (ticket 32).
 
 Run: python -m unittest discover -s tests
 """
@@ -1789,10 +1789,9 @@ class TestSetOverrulesPhoto(Base):
         self.assertIn("Photo overruled", r.stdout)
         self.assertIn("(retest after an oil change)", r.stdout)
 
-    @unittest.skip("drive_notes moves with drive in 0.2 (not in autodiag 0.1)")
     def test_drive_notes_keeps_override_text_on_the_override(self):
         # round 6 (dn): drive_notes --apply after an override with --detail: its text never reaches the check or base
-        import drive_notes
+        from autodiag.drive import notes as drive_notes
 
         run(
             [
@@ -1825,10 +1824,9 @@ class TestSetOverrulesPhoto(Base):
         self.assertEqual(shown.count(mech), 1)
         self.assertEqual(self.shown_in_report(ch), shown)
 
-    @unittest.skip("drive_notes moves with drive in 0.2 (not in autodiag 0.1)")
     def test_drive_notes_quote_after_walkthrough_survives_replan(self):
         # round 6 (dn0): a quote drive_notes appends after the walkthrough segment is not cut by the next plan
-        import drive_notes
+        from autodiag.drive import notes as drive_notes
 
         for st in ("engine_top", "under_engine"):
             run(
@@ -1845,7 +1843,7 @@ class TestSetOverrulesPhoto(Base):
         self.assertEqual(inspection.strip_walkthrough("a · Walkthrough: x. y; q"), "a")  # unknown segment: as before
 
     def drive_notes_issue(self, drive_notes):
-        """drive_notes --apply with one remark, then Claude's decision that it flags leaks (no audio, no alignment)."""
+        """drive notes --apply with one remark, then the agent's decision: it flags leaks (no audio or alignment)."""
         logs = self.d / "logs"
         logs.mkdir(exist_ok=True)
         (logs / "2026-12-02_test_drive.csv").write_text(

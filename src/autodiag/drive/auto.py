@@ -71,7 +71,6 @@ from pathlib import Path
 
 from autodiag import config, home
 from autodiag.adapter import session
-from autodiag.adapter.lock import PortLock
 from autodiag.adapter.ports import IS_LINUX, IS_WIN, find_ports
 from autodiag.capture.log import ECU_OK
 from autodiag.contract import AdapterError, DataError, UsageError
@@ -1130,39 +1129,16 @@ _baud = [None]
 
 
 def open_port(setting=config.SETTINGS["adapter.port"].default, lock_path=None):
-    """Open the adapter for one poll: the adapter lock, then the port (exclusive), ATI only (no ATZ: keeps the
-    protocol the logger found). None if nothing answers. A busy lock or port raises OSError, which the watcher
-    reports and retries. The returned session holds the lock until close(). Every write goes through the session's
-    read-only guard as well as Guarded's allow-list."""
-    ports = find_ports(setting)
-    if not ports:
-        return None
-    lock = PortLock(lock_path) if lock_path else None
-    if lock is not None:
-        try:
-            lock.acquire()
-        except AdapterError as ex:  # another autodiag process (a scan, `drive start`'s logger) has the adapter
-            raise OSError(ex.cause) from None
-    port = ports[0]
+    """Open the adapter for one poll (session.open_for_poll: the adapter lock, then the port, exclusive, ATI only).
+    None if nothing answers. A busy lock or port raises OSError, which the watcher reports and retries. Every write
+    goes through the session's read-only guard as well as Guarded's allow-list."""
     try:
-        for baud in ([_baud[0]] if _baud[0] else []) + [b for b in session.BAUDS if b != _baud[0]]:
-            s = session.open_serial(port, baud)  # busy: SerialException (an OSError), released below
-            e = session.Elm(s, port, baud, lock)
-            try:
-                if any("ELM" in ln or "STN" in ln for ln in e.cmd("ATI", wait=1.5)):
-                    _baud[0] = baud
-                    return e
-            except OSError:
-                e.close()
-                return None
-            e._close_port()
-    except BaseException:
-        if lock is not None:
-            lock.release()
-        raise
-    if lock is not None:
-        lock.release()
-    return None
+        e = session.open_for_poll(setting, lock_path, _baud[0])
+    except AdapterError as ex:  # another autodiag process (a scan, `drive start`'s logger) has the adapter
+        raise OSError(ex.cause) from None
+    if e is not None:
+        _baud[0] = e.baud
+    return e
 
 
 def port_busy(

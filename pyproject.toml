@@ -23,6 +23,9 @@ classifiers = [
 [project.optional-dependencies]
 # Pillow (and pillow-heif for iPhone HEIC) for `autodiag photo` off macOS; macOS uses the built-in `sips`.
 photo = ["pillow>=10", "pillow-heif>=0.16"]
+# faster-whisper (speech to text, it brings PyAV) and numpy for `autodiag drive notes` and the notes `drive stop`
+# makes; ffmpeg must be on PATH too.
+voice = ["faster-whisper>=1.0", "numpy>=1.24"]
 dev = ["pytest>=8", "ruff>=0.6"]
 
 [project.scripts]

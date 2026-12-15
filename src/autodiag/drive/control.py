@@ -194,7 +194,7 @@ def free_stem(logs, now):
     the same minute must never overwrite the earlier log, watch file or recording)."""
     base = Path(logs) / f"{now:%Y-%m-%d}_test_drive_{now:%H%M}"
     n = 1
-    exts = (".csv", "_obd.out", "_watch.txt", ".summary.txt", "_memo.mka", "_mic.out", "_start.json")
+    exts = (".csv", "_obd.out", "_watch.txt", "_watch.err", ".summary.txt", "_memo.mka", "_mic.out", "_start.json")
     while True:
         stem = Path(str(base) + (f"_{n}" if n > 1 else ""))
         if not any(Path(str(stem) + ext).exists() for ext in exts):
