@@ -2,7 +2,7 @@
 id: 29
 title: Low findings parked from the 2026-12-14 bug sweep (15, 21-24, 16, 17, 28)
 release: 0.1
-status: todo
+status: done
 depends_on: 16 17 22 24
 ---
 ## Scope
@@ -33,3 +33,52 @@ Not caught: commands without backticks, `"".join([...])`, `+=` across statements
 
 ## Done when
 Each item fixed with a test, or closed with a reason in this file.
+
+## Result (2026-12-15)
+Tests are in `tests/test_parked_lows.py` unless named otherwise.
+
+**Wording (ticket 16 readers)**
+- Scorecard stored none, pending unknown: fixed (`test_scorecard_says_stored_none_pending_unknown`).
+- Car file with a partly decoded stored reply: fixed (`test_report_car_file_shows_the_codes_a_broken_reply_gave`).
+- Clear-check evidence with only pending unknown: fixed
+  (`test_clear_check_evidence_with_only_pending_unknown_keeps_the_permanent_check`).
+- cue --stats with no ECU answering: fixed (`test_cue_stats_says_no_ecu_answered`).
+- Garbled PCM reply plus silent TCM: fixed, `code_gaps` names both
+  (`test_code_gaps_names_a_broken_reply_and_a_silent_module_together`, `..._cue_stats_..._names_both`,
+  `..._scorecard_..._names_both`).
+- converter_gate, misfire, cat_check, evap_check, fix_check: fixed, each names the cause from `code_gaps`
+  (`test_analysis_readers_name_the_silent_module`, `test_converter_gate_names_the_silent_module`,
+  `test_fix_check_names_the_silent_module`).
+- `ecus.<silent>.stored = []`: closed. Changing the scan record format is out of scope, and nothing reads that
+  list as "none": `dtc_undecoded` plus the raw 0100 and 03/07 replies already mark the list unknown, and every
+  reader goes through `code_gaps`. An added marker would only repeat what `silent_ecus` derives.
+
+**Command-name guard (ticket 17)** (`tests/test_command_names.py`)
+- Single-quoted spans, bare commands ("autodiag " plus a real command word, to the end of the clause), and
+  backtick spans wrapped across two markdown lines: fixed (`test_the_guard_reads_single_quoted_and_bare_commands`,
+  `test_the_guard_reads_a_backtick_span_wrapped_across_markdown_lines`, `test_the_bare_check_skips_prose_and_unknown_words`).
+- `"".join([...])` and `+=` across statements: closed. Following them means data flow through the code, not reading
+  one string expression; no hint is built that way today.
+- f-string whose command name is `{}`: closed. The name is only known at run time; the guard checks the rest of
+  the command's words and `test_command_contract.py` runs every command.
+
+**Purchase (tickets 22, 24)**
+- History checklist for a symptom issue: fixed, "Any repair for <area>"
+  (`test_history_checklist_asks_about_repairs_for_a_symptom`).
+- Year check on `init --vin`: fixed (`test_init_vin_runs_the_year_check`).
+- Full scanned VIN in `vin_match`: fixed, value and detail show `…` plus the last 6; an older scorecard is cut on
+  load and in `scorecard --json`; `vehicle.vin` stays whole (`test_scanned_vin_shows_the_last_6_only`,
+  `test_a_mismatched_vin_detail_shows_the_last_6_only`, `test_an_older_scorecard_with_a_whole_vin_prints_the_last_6`).
+- Scan-copy warning on the newest scan only: fixed, every scan (`test_scan_copy_warning_checks_every_scan`).
+
+**Other**
+- fill-obd on a .json-only scan: fixed (`test_fill_obd_picks_a_json_only_scan`).
+- `inspection plan` on the demo car: fixed, the plan adds the standard checks a trimmed scorecard lacks
+  (`test_inspection_plan_on_the_demo_car_has_photo_steps`).
+- Block list (`tests/test_check_personal_data.py`): Unicode look-alikes fixed with NFKC plus casefold
+  (`test_a_full_width_look_alike_of_a_term_fails_and_is_masked`, `test_a_look_alike_written_in_the_list_matches_plain_text`);
+  blank term is an error (`test_a_blank_term_is_a_usage_error`); repeated term warns
+  (`test_a_repeated_term_warns_by_number_and_still_checks`); TOML errors print only the line
+  (`test_a_toml_error_never_echoes_a_table_name`).
+- Terms split across a path separator: closed. Terms match as written; add the separated form ("make/model") as its
+  own term if a folder layout could split one. Joining path parts would flag ordinary folder pairs.
