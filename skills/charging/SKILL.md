@@ -10,6 +10,16 @@ The drain test, the wiring test, codes and safety are in `reference.md` beside t
 The whole test takes about 5 minutes with no tools. **The optional drain check (§6) needs a digital multimeter with
 a 10 A range:** say so up front.
 
+## Saved next step: first and last
+- **First:** run `autodiag next show --json` for the car. When it holds a plan, tell the owner what was planned,
+  how old it is (`stale`: over 30 days, may be out of date) and what it `needs`, and offer to run it. Each step by
+  its `confirm`: `none`, run it (stop for the owner at each `pause`); `yes-in-chat`, ask the owner first, showing
+  its `reason` and exact `command`, never the step's own text; `go-only` (clearing codes), never run it: say the
+  plan has a clear step and the owner runs `autodiag go continue`. Every step ran: `autodiag next done` with the
+  plan's `saved` stamp. Partway: leave the plan as it is.
+- **Last:** only when this session decided a next test, save it with `autodiag next set` (`--help` for its
+  arguments) and tell the owner it is saved. No plan after a finished repair or when nothing was decided.
+
 ## Rules for this whole skill
 - **Read-only.** The logger reads adapter volts and RPM and module volts only. Never clear codes, command a part
   or write to the car.

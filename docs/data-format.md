@@ -26,7 +26,7 @@ like. It never goes inside a code checkout, and `autodiag init` refuses a folder
       scans/  logs/  reports/  docs/  photos/
       repair-log.csv  maintenance.json  parts.json  fixes.json  scorecard.json  history.csv
       reports/car-file.md
-      runs/            agent prompts saved by `autodiag go` (<date>-<runbook>-prompt.md) and answers.toml
+      runs/            agent prompts saved by `autodiag go` (<date>-<runbook>-prompt.md), answers.toml, next.json
   listings/            cars being considered for purchase
     <name>/            one folder per car, created by `autodiag scorecard init <name>`
       scorecard.json
@@ -49,6 +49,32 @@ answer (always asked fresh), an ask with `remember = false`, and any answer hold
 row, even inside a URL (only the last 6 characters are ever asked for). A car not
 made yet has no answers file; a runbook with no car keeps its answers in the data home's `runs/`. Edit or delete it
 freely.
+
+### runs/next.json
+
+The car's saved next step, one plan per car (a car you own or a listing), written by `autodiag next set` or by
+`autodiag go` when a test picked from a menu didn't finish. JSON:
+
+```json
+{"version": 1,
+ "reason": "one line",
+ "needs": ["engine cold since last night"],
+ "steps": [{"kind": "pause", "text": "Key off, have the key ready."},
+           {"kind": "run", "text": "Judge the cold start.", "command": "cold --vehicle {vehicle}"}],
+ "saved": "2026-12-14T21:05:00",
+ "saved_by": "agent",
+ "source": null}
+```
+
+- `saved_by` is `agent` or `runbook:<name>`; `source` is `{"runbook": ..., "option": ...}` for a plan a runbook saved,
+  else null. `saved` is the stamp `autodiag next done --saved` must match.
+- Steps are `run` (an autodiag command without the leading `autodiag`) and `pause`, at most 20, with no other keys.
+  Only `{vehicle}` and `{newest_scan}` may appear; they are filled when the step runs.
+- Every `run` command is in one of the allow-list's three classes (`READ_ONLY`, `DATA_HOME_WRITES`, `CAR_WRITES`:
+  only `clear` in 0.1). A step never holds `--yes`, `--apply` or `--odometer`; `raw` and `module` are refused. A file
+  that fails a check is shown refused and never runs.
+- No full VIN in any text. Cleared when every step ran (through `autodiag go`, or `autodiag next done` from an agent),
+  or deleted with `autodiag next drop`. A quit partway keeps the whole plan.
 
 `autodiag init` writes `.autodiag-format`, `config.toml`, `AGENTS.md` and `CLAUDE.md` and creates `vehicles/` and
 `listings/`. It never overwrites a file, so running it again changes nothing and fills in only what is missing.

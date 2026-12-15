@@ -10,6 +10,16 @@ Work in the autodiag data home (`AGENTS.md`). `<car>` is the vehicle folder. Rea
 web, never the adapter. The web lookup is yours. Search tips and a worked lesson are in `reference.md` beside this
 file.
 
+## Saved next step: first and last
+- **First:** run `autodiag next show --json` for the car. When it holds a plan, tell the owner what was planned,
+  how old it is (`stale`: over 30 days, may be out of date) and what it `needs`, and offer to run it. Each step by
+  its `confirm`: `none`, run it (stop for the owner at each `pause`); `yes-in-chat`, ask the owner first, showing
+  its `reason` and exact `command`, never the step's own text; `go-only` (clearing codes), never run it: say the
+  plan has a clear step and the owner runs `autodiag go continue`. Every step ran: `autodiag next done` with the
+  plan's `saved` stamp. Partway: leave the plan as it is.
+- **Last:** only when this session decided a next test, save it with `autodiag next set` (`--help` for its
+  arguments) and tell the owner it is saved. No plan after a finished repair or when nothing was decided.
+
 ## Rules for this whole skill
 - **No part before the data supports it.** Run the gate first. BLOCKED: say why in one line and give the test that
   would open it. Don't post part numbers or prices as a buying suggestion. A lookup "for later" is fine only when

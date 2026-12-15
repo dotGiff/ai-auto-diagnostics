@@ -5,7 +5,12 @@ Interactive only: it needs a terminal, and `--json` is refused. `--plan` prints 
 `--json`, a list of steps; asks show as asks). Agents call the plain commands. Runbooks are data
 (autodiag/runbooks/*.toml). A step may only call a command on the runbook allow-list: commands that read, and named
 writes to the data home (never to the car). Answers to a runbook's questions are kept per car in
-`runs/answers.toml` and offered next time, except the odometer and prices; a full VIN is never kept."""
+`runs/answers.toml` and offered next time, except the odometer and prices; a full VIN is never kept.
+
+The car's saved next step (`runs/next.json`, `autodiag next`): a test picked from a menu that didn't finish is saved
+as the plan, and the same test run to the end clears it. `go continue` offers the plan before its menu; a step that
+writes asks first (y/N for the data home, a typed "yes" for the car), showing the exact command and the allow-list's
+reason, and only then gets its approval flag. Every step ran: the plan is cleared. Otherwise it is kept whole."""
 
 from __future__ import annotations
 
@@ -23,7 +28,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from autodiag import config, home, report, runbooks
+from autodiag import config, home, plans, report, runbooks
 from autodiag.contract import Command, DataError, ExitCode, GuardRefusal, Result, UsageError, UserError
 from autodiag.runbooks import Runbook, Step
 from autodiag.skill_files import skills_dir
@@ -31,6 +36,7 @@ from autodiag.skill_files import skills_dir
 RESULT_KEYS = ("runbook", "vehicle", "mode", "steps", "prompt_file", "agent")
 ANSWERS_FILE = "answers.toml"
 PAUSE_KEYS = "Press Enter (nothing typed) when done, s to skip, q to quit"
+PLAN_RUNBOOK = "continue"  # the runbook whose menu offers the car's saved plan first
 
 
 class _Quit(Exception):
@@ -145,7 +151,11 @@ def _plan_steps(steps: tuple[Step, ...], values: dict[str, Any]) -> list[dict[st
             item["key"] = s.key
             item["steps"] = _plan_steps(s.steps, values)
         if s.kind == "choose":
-            item["options"] = [{"label": label, "steps": _plan_steps(sub, values)} for label, sub in s.options]
+            needs = s.option_needs or ((),) * len(s.options)
+            item["options"] = [
+                {"label": label, "needs": list(need), "steps": _plan_steps(sub, values)}
+                for (label, sub), need in zip(s.options, needs, strict=True)
+            ]
         if s.kind == "show":
             item["show"] = s.show
         if s.kind == "agent":
@@ -180,7 +190,8 @@ def _plan_text(rb: Runbook, steps: list[dict[str, Any]], vehicle: str | None) ->
                 lines.append(f"{indent}   only if {cond}:")
                 add(item["steps"], indent + "   ", False)
             for opt in item.get("options", []):
-                lines.append(f"{indent}   option: {opt['label']}")
+                need = f" (needs: {'; '.join(opt['needs'])})" if opt["needs"] else ""
+                lines.append(f"{indent}   option: {opt['label']}{need}")
                 add(opt["steps"], indent + "     ", False)
             if item["kind"] == "choose":
                 lines.append(f"{indent}   option: none, hand off to the agent")
@@ -388,6 +399,7 @@ class _Run:
         self.answers: dict[str, str | list[str] | None] = {}
         self.asks: dict[str, Step] = {}  # the asks reached, in order
         self.task: str | None = None
+        self.run_status: dict[int, str] = {}  # id of each `run` step reached -> how it ended
 
     # where things go: the car's folder, or (no car in a `car = "none"` runbook) the data home
     def runs_dir(self) -> Path:
@@ -421,6 +433,8 @@ class _Run:
 
     def record(self, step: Step, status: str, command: str | None = None) -> None:
         self.done.append({"text": self.text(step), "command": command, "status": status})
+        if step.kind == "run":
+            self.run_status[id(step)] = status
         if command is not None and step.command and step.command.split()[0] == "scan":
             self.scan_status = status
 
@@ -555,6 +569,10 @@ class _Run:
                 say("  Skipped.")
                 self.record(step, "skipped: not confirmed", shown)
                 return
+        self.execute(step, argv, shown)
+
+    def execute(self, step: Step, argv: list[str], shown: str) -> None:
+        """Run the command, retrying or skipping on failure as the person says, and record how it ended."""
         while True:
             say(f"$ {shown}")
             try:
@@ -620,9 +638,12 @@ class _Run:
         return f"Today's scan did not run ({self.scan_status}), so this uses {which}."
 
     def choose(self, step: Step) -> None:
+        if self.rb.name == PLAN_RUNBOOK and self.vdir is not None and self.offer_plan():
+            return
         self.header(step)
-        for i, (label, _) in enumerate(step.options, 1):
-            say(f"  {i}. {label}")
+        needs = step.option_needs or ((),) * len(step.options)
+        for i, ((label, _), need) in enumerate(zip(step.options, needs, strict=True), 1):
+            say(f"  {i}. {label}" + (f" (needs: {'; '.join(need)})" if need else ""))
         say("  0. None, hand off to the agent")
         n = len(step.options)
         valid = f"Type a number from 0 to {n}, or q to quit"
@@ -635,7 +656,134 @@ class _Run:
             return
         label, sub = step.options[int(answer) - 1]
         self.record(step, f"chose {label}")
-        self.steps(sub)
+        try:
+            self.steps(sub)
+        finally:
+            self.after_option(label, needs[int(answer) - 1], sub)
+
+    def after_option(self, label: str, needs: tuple[str, ...], sub: tuple[Step, ...]) -> None:
+        """After a menu option: every `run` step ran, so a plan saved from this same option is done and cleared;
+        otherwise (quit, skip, Ctrl-C, failed then skipped) the whole option is saved as the car's next step."""
+        runs = [s for s in runbooks.walk(sub) if s.kind == "run"]
+        if self.vdir is None or not runs:
+            return
+        source = {"runbook": self.rb.name, "option": label}
+        if all(self.run_status.get(id(s)) == "ran" for s in runs):
+            try:
+                saved = plans.read(self.vdir)
+            except UserError:
+                return
+            if saved is not None and saved.source == source:
+                plans.remove(self.vdir)
+                say(f"  The saved next step ({label}) is done, so it is cleared.")
+            return
+        try:
+            plan = plans.from_option(self.rb.name, label, needs, sub, self.answers)
+        except UserError as err:
+            say(f"  Not saved as the next step: {err.cause}")
+            return
+        plans.save(self.vdir, plan)
+        say(f"  Saved as the next step for {self.vehicle}: {label}. `autodiag go continue` offers it next time.")
+
+    # ---- the car's saved plan ----
+
+    def offer_plan(self) -> bool:
+        """Offer the car's saved plan before the menu. True if it ran (the menu is skipped)."""
+        assert self.vdir is not None
+        try:
+            plan = plans.read(self.vdir)
+            if plan is not None:
+                plans.describe(plan, self.vehicle or "", self.values()["newest_scan"])  # each step filled, checked
+        except UserError as err:
+            say("")
+            say(f"Refused: the saved next step can't run. {err.cause} {err.fix}")
+            return False
+        if plan is None:
+            return False
+        say("")
+        say(f"Last time you planned: {plan.reason} ({plans.age_text(plan)}).")
+        if plan.needs:
+            say(f"Needs: {'; '.join(plan.needs)}.")
+        say(f"Asks first: {plans.asks_line(plan)}.")
+        ok = ("", "y", "yes", "n", "no", "q")
+        if plan.stale():
+            say(f"It is over {plans.STALE_DAYS} days old, so it may be out of date.")
+            prompt, yes = "Run it now? [y/N] ", ("y", "yes")
+        else:
+            prompt, yes = "Run it now? [Y/n] ", ("", "y", "yes")
+        answer = _until(prompt, lambda a: a.lower() in ok, "Type y or n, or q to quit").lower()
+        if answer == "q":
+            raise _Quit
+        if answer not in yes:
+            return False
+        self.run_plan(plan)
+        return True
+
+    def run_plan(self, plan: plans.Plan) -> None:
+        assert self.vdir is not None
+        runs = [s for s in plan.steps if s.kind == "run"]
+        for s in plan.steps:
+            if s.kind == "pause":
+                self.step(s)
+            else:
+                self.plan_step(s)
+        if all(self.run_status.get(id(s)) == "ran" for s in runs):
+            try:
+                still = plans.read(self.vdir)
+            except UserError:
+                still = None
+            if still is not None and still.saved == plan.saved:
+                plans.remove(self.vdir)
+            say("")
+            say("Every step of the saved plan ran, so it is cleared.")
+        else:
+            say("")
+            say("Not every step of the saved plan ran, so the whole plan is kept for next time.")
+
+    def plan_step(self, step: Step) -> None:
+        """A saved plan's `run` step: checked again filled in; a write asks first, showing the exact command and the
+        allow-list's reason (never the step's own text); the approval flag is added only after a yes."""
+        self.count += 1
+        values = self.values()
+        try:
+            info = plans.fill(step, self.vehicle or "", values["newest_scan"])
+        except UserError as err:
+            self.header(step)
+            say(f"  Refused: {err.cause} {err.fix}")
+            self.record(step, "refused by the allow-list", _shown(step, values))
+            return
+        if info["class"] == "READ_ONLY":
+            self.header(step)
+        else:  # a step that writes shows only the command and the allow-list's reason, never its own text
+            say("")
+            say(f"Step {self.count}: a saved step that asks first.")
+        if info["command"] is None:
+            say(f"  Skipped: {info['missing']}.")
+            self.record(step, f"skipped: {info['missing']}", _shown(step, values))
+            return
+        argv = step.argv(self.vehicle, values["newest_scan"])
+        if info["class"] != "READ_ONLY":
+            what = "writes to the car" if info["class"] == "CAR_WRITES" else "changes the car's records"
+            say(f"  This step {what}: {info['reason']}.")
+            say(f"  $ {info['command_after_yes']}")
+            if info["class"] == "CAR_WRITES":
+                answer = ask("  Type yes to run it; anything else skips it, q quits: ").lower()
+                ok = answer == "yes"
+            else:
+                keys = "Type y to go ahead; n or Enter to skip; q to quit"
+                choices = ("", "y", "yes", "n", "no", "q")
+                answer = _until("  Run it? [y/N] ", lambda a: a.lower() in choices, keys).lower()
+                ok = answer in ("y", "yes")
+            if answer == "q":
+                self.record(step, "quit", info["command"])
+                raise _Quit
+            if not ok:
+                say("  Skipped: not confirmed.")
+                self.record(step, "skipped: not confirmed", info["command"])
+                return
+            flag = runbooks.CONFIRM_FLAGS.get(argv[0])
+            argv = argv + ([flag] if flag else [])
+        self.execute(step, argv, "autodiag " + shlex.join(argv))
 
     def show(self, what: str) -> None:
         assert self.vdir is not None
@@ -752,6 +900,7 @@ def build_prompt(run: _Run, ended: str) -> str:
         *(_step_line(d) for d in run.done),
         "",
         *(["## Answers", "", *answers, ""] if answers else []),
+        *_plan_prompt_lines(run),
         "## Pick up from here",
         "",
         *([f"Start with this: {run.task}", ""] if run.task else []),
@@ -760,6 +909,28 @@ def build_prompt(run: _Run, ended: str) -> str:
         "Something not read is unknown, never none. Quote at most the last 6 characters of a VIN.",
     ]
     return runbooks.mask_vins("\n".join(lines) + "\n")
+
+
+def _plan_prompt_lines(run: _Run) -> list[str]:
+    """The car's saved next step for the agent: reason, age, needs and each step with what it asks."""
+    if run.vdir is None:
+        return []
+    lines = plans.summary_lines(run.vdir)
+    if not lines:
+        return []
+    out = ["## Saved next step", "", *lines]
+    try:
+        plan = plans.read(run.vdir)
+        steps = plans.describe(plan, run.vehicle or "", run.values()["newest_scan"]) if plan else []
+    except UserError:
+        steps = []
+    for s in steps:
+        if s["kind"] == "pause":
+            out.append(f"- pause: {s['text']}")
+        else:
+            out.append(f"- run `{s['command'] or 'autodiag ' + str(s['saved_command'])}` (confirm: {s['confirm']})")
+    out += ["", "`autodiag next show --json` has it in full; run it as the skills say.", ""]
+    return out
 
 
 def _read_first(run: _Run) -> str:

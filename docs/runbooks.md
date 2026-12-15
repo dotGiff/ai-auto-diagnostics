@@ -7,7 +7,8 @@ runbooks come with 0.2. Run commands from `~/autodiag` with the venv active:
 
 Every command takes `--help` and `--json`. Where a step says **agent**, you can type the quoted sentence to
 Claude (started with `claude --plugin-dir ~/personal/ai-auto-diagnostics` from `~/autodiag`) and the matching
-skill runs the commands and asks for each physical step. Read-only throughout: nothing here clears codes.
+skill runs the commands and asks for each physical step. Read-only throughout: nothing here clears codes, except a
+saved `clear` step the owner types "yes" to in `autodiag go continue`.
 
 ---
 
@@ -86,8 +87,16 @@ open one. `autodiag go continue --plan` prints the steps without running anythin
    - Whatever the car file lists under open items.
 6. **Close out:** `autodiag report` to rewrite the car file. Record the odometer from the car, not from memory.
 
+**The saved next step.** When a session decides the next test, the agent saves it with `autodiag next set`; a test
+picked from this menu that didn't finish is saved too (with what it needs, like a cold engine). Next time
+`autodiag go continue` asks "Last time you planned: ... Run it now?" before the menu (over 30 days old, the default
+is no). A step that changes the car's records asks y/N; `clear` asks for a typed "yes". Each shows the exact command
+and why it asks. Every step ran: the plan is cleared; a quit or skip keeps it whole. `autodiag next show` prints it,
+`autodiag next drop` deletes it, and the car file's **Next** line shows it.
+
 **Agent:** "continue yesterday's tests on my car" (skill `check-engine`, `fix-check` or the family skill the
-car file points to).
+car file points to). Every skill starts with `autodiag next show --json` and offers the saved plan; it never runs a
+`clear` step (that is `autodiag go continue`, the owner at the terminal).
 
 ---
 

@@ -1,4 +1,4 @@
-# Runbook 2 in docs/runbooks.md. `autodiag go continue` runs it. Step kinds: see autodiag/runbooks/__init__.py.
+# Runbook 2 in docs/runbooks.md. `autodiag go continue` runs it, offering a saved next step (`autodiag next`) first.
 name = "continue"
 title = "Continue last night's tests on your car, this morning"
 summary = "Where you left off, the morning-after scan, what last night set up, the next test, then an agent."
@@ -54,7 +54,8 @@ kind = "choose"
 text = "Run the next test?"
 
   [[steps.options]]
-  label = "Cold start (engine cold since last night)"
+  label = "Cold start"
+  needs = ["engine cold since last night (6+ hours off)"]
 
     [[steps.options.steps]]
     kind = "pause"
@@ -71,7 +72,8 @@ text = "Run the next test?"
     command = "cold --vehicle {vehicle}"
 
   [[steps.options]]
-  label = "Charging (best after an hour parked)"
+  label = "Charging"
+  needs = ["parked an hour or more", "a second terminal for the charging log"]
 
     [[steps.options.steps]]
     kind = "pause"
@@ -89,6 +91,7 @@ text = "Run the next test?"
 
   [[steps.options]]
   label = "Warm idle at 2,500 rpm"
+  needs = ["engine at full warm-up"]
 
     [[steps.options.steps]]
     kind = "run"
@@ -97,6 +100,7 @@ text = "Run the next test?"
 
   [[steps.options]]
   label = "Cruise drive for fuel trims"
+  needs = ["a road for 10+ minutes at steady speed", "a passenger or nobody on the laptop"]
 
     [[steps.options.steps]]
     kind = "run"

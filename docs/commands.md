@@ -479,6 +479,26 @@ Arguments:
 
 Result keys: `command`, `format`, `files`, `action`, `make`, `chosen_by`, `adapter_restored`, `details`.
 
+## `autodiag next`
+
+The car's saved next step: set, show, done (an agent ran it) or drop; `go continue` offers it first.
+
+```
+autodiag next <action> [--vehicle <NAME>] [--reason <reason>] [--needs <TEXT>] [--step <STEP>] [--from <FILE>] [--saved <STAMP>] [--json]
+```
+
+Arguments:
+
+- `action` (positional, required): set, show, done or drop. Choices: `set`, `show`, `done`, `drop`.
+- `--vehicle` (option, optional): car or listing folder name (default: [defaults] vehicle).
+- `--reason` (option, optional): set: one line, why this is the next step.
+- `--needs` (option, optional): set: setup it needs (repeat). Default: `[]`.
+- `--step` (option, optional): set: "run: <autodiag command>" or "pause: <what to do>" (repeat, in order). Default: `[]`.
+- `--from` (option, optional): set: the plan's JSON from FILE, - for stdin.
+- `--saved` (option, optional): done: the plan's `saved` stamp from `next show --json`.
+
+Result keys: `command`, `format`, `files`, `action`, `vehicle`, `plan`, `saved`, `age_days`, `stale`, `steps`, `refused`, `replaced`, `cleared`.
+
 ## `autodiag nhtsa`
 
 Public NHTSA data: decode a VIN, list recalls and complaints for a make, model and year.

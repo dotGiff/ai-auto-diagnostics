@@ -79,7 +79,10 @@ Nothing in a make profile, `config.toml` or a command argument can widen these l
 passes, in this order:
 
 1. **The owner's yes.** Without `--yes` it refuses (`clear_not_confirmed`) before the port is opened. `--yes`
-   stands for the owner's yes in this session, and is never used on a car they don't own.
+   stands for the owner's yes in this session, and is never used on a car they don't own. A car's saved next step
+   (`autodiag next`) may hold a `clear` step but never `--yes`: only `autodiag go continue` runs it, after the
+   person at the terminal types "yes" to a prompt that shows the exact command and what a clear erases. An agent
+   may save a clear step but never runs it, and `autodiag next done` refuses a plan that holds one.
 2. **No module header set.** A session that still addresses one module is refused (`clear_header_set`).
 3. **Key on, engine off,** read by the session itself: the ECU must answer 0100 (`clear_no_ecu`), RPM and battery
    voltage must be readable (`clear_unconfirmed_engine_off`), and the engine must be off: RPM 0 and port voltage
