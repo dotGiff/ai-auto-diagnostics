@@ -80,7 +80,7 @@ import sys
 from pathlib import Path
 
 from autodiag.analysis import clear_check
-from autodiag.home import home_dir, listings_dir, vehicles_dir
+from autodiag.home import home_dir, vehicles_dir
 from autodiag.scan_data import load_scan, not_read, scan_files, unreadable, unreadable_text
 
 SCHEMA = 1
@@ -423,13 +423,10 @@ def profile_coil_type(d):
 
 
 def vehicle_arg(d):
-    """How to name dir d for `--vehicle`: its name when it sits in the data home's vehicles or listings folder,
-    else the "<vehicle>" placeholder (`--vehicle` takes a name, never a path)."""
+    """How to name dir d for `--vehicle`: its name when it sits in the data home's vehicles folder, else the
+    "<vehicle>" placeholder. `--vehicle` takes a vehicles-folder name, never a path or a listing."""
     d = Path(d).resolve()
-    for base in (vehicles_dir(home_dir()), listings_dir(home_dir())):
-        if d.parent == base.resolve():
-            return d.name
-    return "<vehicle>"
+    return d.name if d.parent == vehicles_dir(home_dir()).resolve() else "<vehicle>"
 
 
 def build_steps(cyl, moves, layout, coil_type="unknown", veh="<vehicle>"):

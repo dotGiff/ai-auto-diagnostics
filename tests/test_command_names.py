@@ -3,11 +3,14 @@
 Two guards. Every string and comment in src/ (and every text file shipped with it), the skills, docs, runbooks and
 README is free of the old command names (`obd_tool`, `./diag`, `lean_check`, `obd_log`). And every `autodiag ...`
 command written in backticks there names a real command, subcommand and options, checked against the real
-argparse parser (`autodiag.cli.build_parser`).
+argparse parser (`autodiag.cli.build_parser`). In Python the strings are read from the syntax tree, so an f-string
+(each `{...}` read as `<v>`) and literals joined by the parser or by `+` are checked as the one text they make.
+Each runbook step's `command =` line is filled in and parsed by the real parser.
 """
 
 import argparse
 import ast
+import contextlib
 import io
 import re
 import tokenize
@@ -15,7 +18,9 @@ from pathlib import Path
 
 import pytest
 
+from autodiag import runbooks
 from autodiag.cli import build_parser
+from autodiag.contract import UsageError
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "autodiag"
@@ -46,6 +51,57 @@ def _py_text(path: Path) -> list[tuple[int, str]]:
             for i, line in enumerate(tok.string.splitlines()):
                 out.append((tok.start[0] + i, line))
     return out
+
+
+HOLE = "<v>"  # what an f-string's {...} (or a non-string joined with +) reads as
+
+
+def _joined(node: ast.AST) -> str | None:
+    """The text a string expression makes, each value filled in as HOLE; None when it isn't a string."""
+    if isinstance(node, ast.Constant):
+        return node.value if isinstance(node.value, str) else None
+    if isinstance(node, ast.JoinedStr):
+        return "".join(v.value if isinstance(v, ast.Constant) else HOLE for v in node.values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _joined(node.left), _joined(node.right)
+        if left is None and right is None:
+            return None
+        return (HOLE if left is None else left) + (HOLE if right is None else right)
+    return None
+
+
+def _py_strings(source: str) -> list[tuple[int, str]]:
+    """(line, text) of every whole string in Python source: adjacent literals, f-strings and `+` joins read as one
+    text, each line of it on its own. Strings inside an f-string's values or a `+` operand are read too."""
+    out: list[tuple[int, str]] = []
+
+    def visit(node: ast.AST) -> None:
+        text = _joined(node)
+        if text is None:
+            for child in ast.iter_child_nodes(node):
+                visit(child)
+            return
+        out.extend((node.lineno + i, line) for i, line in enumerate(text.splitlines()))
+        if isinstance(node, ast.JoinedStr):
+            for v in node.values:
+                if isinstance(v, ast.FormattedValue):
+                    visit(v.value)
+        elif isinstance(node, ast.BinOp):
+            for side in (node.left, node.right):
+                if _joined(side) is None:
+                    visit(side)
+                elif isinstance(side, ast.BinOp | ast.JoinedStr):  # a value inside a nested join
+                    for child in ast.walk(side):
+                        if isinstance(child, ast.FormattedValue):
+                            visit(child.value)
+
+    visit(ast.parse(source))
+    comments = [
+        (t.start[0], t.string)
+        for t in tokenize.generate_tokens(io.StringIO(source).readline)
+        if t.type == tokenize.COMMENT
+    ]
+    return out + comments
 
 
 def _files():
@@ -122,16 +178,93 @@ def _check(spec: str, parsers: dict[str, argparse.ArgumentParser]) -> str | None
     return None
 
 
+def _bad_commands(lines, parsers) -> list[str]:
+    return [
+        f"{n}: `autodiag {m.group(1)}`: {why}"
+        for n, line in lines
+        for m in COMMAND.finditer(line)
+        if (why := _check(m.group(1), parsers))
+    ]
+
+
+def _hint_lines(path: Path) -> list[tuple[int, str]]:
+    if path.suffix == ".py":
+        return _py_strings(path.read_text(encoding="utf-8"))
+    return _lines(path)
+
+
 def test_every_autodiag_command_in_hints_is_real():
     parsers = _subparsers()
-    bad = []
-    for path in _files():
-        for n, line in _lines(path):
-            for m in COMMAND.finditer(line):
-                why = _check(m.group(1), parsers)
-                if why:
-                    bad.append(f"{path.relative_to(ROOT)}:{n}: `autodiag {m.group(1)}`: {why}")
+    bad = [f"{path.relative_to(ROOT)}:{b}" for path in _files() for b in _bad_commands(_hint_lines(path), parsers)]
     assert not bad, "\n".join(bad)
+
+
+def test_the_guard_reads_the_f_string_hints_in_src():
+    n = sum(HOLE in m.group(1) for p in SRC.rglob("*.py") for _, ln in _hint_lines(p) for m in COMMAND.finditer(ln))
+    assert n >= 20, n  # e.g. misfire's re-scan step, go's next steps, nhtsa's hint
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'f"run `autodiag misfire verdikt --vehicle {veh}`"',  # an f-string: {veh} read as <v>
+        'f"run `autodiag scan --vehicel {veh}`"',
+        '("run `autodiag lean "\n "check --vehicle x`")',  # a span split across joined literals
+        '"run `autodiag scan " + "--vehicel x`"',  # joined with +
+        '"run `autodiag scan --vehicle " + name + " --nope`"',  # a variable in the middle
+        "f\"{'`autodiag lean check`' if x else ''}\"",  # a string inside an f-string's value
+    ],
+    ids=["f-string-sub", "f-string-option", "joined", "plus", "plus-variable", "inside-value"],
+)
+def test_the_guard_reads_whole_python_strings(source):
+    assert _bad_commands(_py_strings(source), _subparsers()), source
+
+
+def test_the_guard_passes_a_good_f_string():
+    assert not _bad_commands(_py_strings('f"`autodiag misfire verdict --vehicle {veh}`"'), _subparsers())
+    assert not _bad_commands(_py_strings('f"`autodiag {name} --help`"'), _subparsers())
+
+
+# ----------------------------------------------------------------------------- runbook `command =` lines
+SAMPLE = {"vehicle": "fixture-car", "newest_scan": "scan_2026-01-01_0900.json", "year": "2014", "odometer": "90000"}
+
+
+def _argv_error(argv: list[str]) -> str | None:
+    """The parser's complaint about argv, or None when it parses."""
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(err):
+            build_parser().parse_args(argv)
+    except UsageError as e:
+        return str(e)
+    except SystemExit as e:  # argparse's own exit (--help)
+        return err.getvalue().strip() or None if e.code else None
+    return None
+
+
+def _runbook_argv(step: runbooks.Step) -> list[str]:
+    names = set(runbooks.PLACEHOLDER.findall(step.command or ""))
+    answers = {n: SAMPLE.get(n, "123456" if "vin" in n else "1") for n in names}  # "1" parses as a name or number
+    return step.argv(SAMPLE["vehicle"], SAMPLE["newest_scan"], answers)
+
+
+def test_every_runbook_command_parses():
+    bad, checked = [], 0
+    for rb in runbooks.all_runbooks():
+        for step in runbooks.walk(rb.steps):
+            if step.command:
+                checked += 1
+                if why := _argv_error(_runbook_argv(step)):
+                    bad.append(f"{rb.name}: {step.command}: {why}")
+    assert checked > 20, checked  # the walk reached the steps (nested ones too)
+    assert not bad, "\n".join(bad)
+
+
+def test_the_runbook_check_catches_a_bad_command():
+    assert _argv_error(["scan", "--vehicel", "fixture-car"])
+    assert _argv_error(["triage", "--nope", "scan_x.json"])
+    assert _argv_error(["lean", "check"])
+    assert _argv_error(["scan", "--vehicle", "fixture-car"]) is None
 
 
 @pytest.mark.parametrize(

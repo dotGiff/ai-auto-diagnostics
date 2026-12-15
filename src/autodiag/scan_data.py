@@ -501,7 +501,7 @@ def not_read_from(gaps):
     return {k: why.removeprefix(NO_ANSWER_GAP).split(", ") for k, why in gaps.items() if why.startswith(NO_ANSWER_GAP)}
 
 
-def _gap_groups(gaps):
+def gap_groups(gaps):
     """[(kinds, why)] from `code_gaps`, kinds with the same cause together, in kind order."""
     by_why = {}
     for kind, why in gaps.items():
@@ -523,7 +523,7 @@ def code_gaps_text(gaps, codes=None):
     unknown, not none." With `codes` ({kind: codes}), a kind that still has codes says those are only the ones
     read. [] when gaps is empty."""
     out = []
-    for kinds, why in _gap_groups(gaps):
+    for kinds, why in gap_groups(gaps):
         clause = _gap_clause(kinds, why)
         line = f"{clause[0].upper()}{clause[1:]}: unknown, not none."
         some = [k for k in kinds if (codes or {}).get(k)]
@@ -541,7 +541,7 @@ def unreadable_text(kinds, rec=None):
     ks = [k for k in ("stored", "pending", "permanent") if k in kinds]
     if rec is not None and ks:
         gaps = code_gaps(rec)
-        return "; ".join(_gap_clause(g, why) for g, why in _gap_groups({k: gaps.get(k, DECODE_GAP) for k in ks}))
+        return "; ".join(_gap_clause(g, why) for g, why in gap_groups({k: gaps.get(k, DECODE_GAP) for k in ks}))
     return f"{' and '.join(ks)} codes unreadable (the scan couldn't decode the reply)" if ks else ""
 
 

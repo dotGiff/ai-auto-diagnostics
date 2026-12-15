@@ -164,3 +164,132 @@ ROSTER = {"0100": ["7E8 06 41 00 BF BB 80 13", "7E9 06 41 00 88 18 00 00"]}
 def test_code_gaps_names_each_cause(rec, gaps):
     assert sd.code_gaps(rec) == {"stored": gaps}
     assert sd.code_gaps({"dtc_undecoded": []}) == {}
+
+
+# QA round on ticket 16: the clear-check and scorecard sentences around an unread list, checked as whole text.
+
+DONE = {
+    "MISFIRE_MONITORING": "complete",
+    "CATALYST_MONITORING": "complete",
+    "EVAPORATIVE_SYSTEM_MONITORING": "complete",
+}
+
+
+def silent_tcm_rec(km=None, warmups=None, readiness=DONE, not_read=()):
+    """A scan record: the PCM sent P0420 on 03 and nothing on 07, the TCM (on the roster) answered neither."""
+    return {
+        "file": "scan_synthetic",
+        "taken_at": "2026-12-02T09:00",
+        "since_clear": {"distance_km": km, "warmups": warmups, "minutes": None},
+        "readiness": dict(readiness),
+        "codes": {"stored": ["P0420"], "pending": [], "permanent": []},
+        "dtc_undecoded": ["03", "07"],
+        "raw_dtc": {"03": ["7E8 04 43 01 04 20"], "07": ["7E8 02 47 00"]},
+        "raw_replies": ROSTER,
+        "not_read": list(not_read),
+    }
+
+
+def test_clear_check_not_judged_reads_as_a_sentence():
+    from autodiag.analysis import clear_check as cc
+
+    r = cc.verdict(silent_tcm_rec(km=5000, warmups=120))
+    assert r["verdict"] == "not_judged"
+    assert r["text"]["buyer"] == (
+        "Not judged: the counters say 3,107 mi and 120 warm-ups since the last clear, but this scan couldn't read "
+        "the stored and pending codes from TCM (no answer), so a fault or a recent clear may not show. "
+        "Re-scan with the key on."
+    )
+
+
+def test_clear_check_not_judged_with_monitors_too_reads_as_a_sentence():
+    from autodiag.analysis import clear_check as cc
+
+    r = cc.verdict(silent_tcm_rec(km=5000, warmups=120, readiness={}, not_read=["readiness"]))
+    assert r["verdict"] == "not_judged"
+    assert (
+        "but this scan couldn't read the stored and pending codes from TCM (no answer) and the monitor status, "
+        in (r["text"]["buyer"])
+    )
+
+
+def test_clear_check_unknown_reads_as_a_sentence():
+    from autodiag.analysis import clear_check as cc
+
+    r = cc.verdict(silent_tcm_rec(readiness={**DONE, "CATALYST_MONITORING": "incomplete"}))
+    assert r["verdict"] == "unknown"
+    assert r["text"]["buyer"] == (
+        "Can't tell if the codes were cleared: the car doesn't report miles since the clear, some monitors aren't "
+        "done, and this scan couldn't read the stored and pending codes from TCM (no answer)."
+    )
+
+
+def test_clear_check_unknown_names_a_bad_reply_as_a_sentence():
+    from autodiag.analysis import clear_check as cc
+
+    rec = silent_tcm_rec(readiness={**DONE, "CATALYST_MONITORING": "incomplete"})
+    rec["raw_dtc"]["03"] = ["7E8 04 43 01 04 20", "CAN ERROR"]
+    rec["dtc_undecoded"] = ["03"]
+    assert cc.verdict(rec)["text"]["buyer"].endswith(
+        "and this scan couldn't read the stored codes (the reply couldn't be decoded)."
+    )
+
+
+def fill_listing(capsys, data_home, car):
+    """Scan the listing (replacing any earlier scan) and fill its scorecard. -> {check id: check}."""
+    folder = data_home / "listings" / LISTING
+    for f in (folder / "scans").glob("scan_*"):
+        f.unlink()
+    scan_into(folder, car)
+    run_text(capsys, "scorecard", "fill-obd", LISTING)
+    sc = json.loads((folder / "scorecard.json").read_text(encoding="utf-8"))
+    return {c["id"]: c for c in sc["checks"]}
+
+
+def with_replies(car, **modes):
+    return {**car, "replies": {**car["replies"], **modes}}
+
+
+@pytest.fixture
+def listing(data_home, capsys, monkeypatch):
+    monkeypatch.setenv("AUTODIAG_VOICE", "0")
+    assert main(["scorecard", "init", LISTING, "--year", "2014", "--make", "Fixture", "--model", "Car"]) == 0
+    capsys.readouterr()
+
+
+def test_scorecard_scan_note_reads_as_a_sentence(listing, capsys, data_home):
+    first = fill_listing(capsys, data_home, SCENARIOS["can11_spark"])["codes_not_cleared"]
+    assert first["status"] != "pending"
+    old = with_replies(  # old counters (5,000 km, 120 warm-ups), monitors done but evap, a silent TCM: not judged
+        tcm_silent("43 01 04 20"),
+        **{
+            "0131": {"7E8": "41 31 13 88"},
+            "0130": {"7E8": "41 30 78"},
+            "0101": {"7E8": "41 01 83 07 E5 04", "7E9": "41 01 00 00 00 00"},
+        },
+    )
+    ch = fill_listing(capsys, data_home, old)["codes_not_cleared"]
+    assert (ch["status"], ch["value"]) == (first["status"], first["value"])
+    assert ch["scan_note"].endswith(
+        " couldn't read the stored and pending codes from TCM (no answer); kept previous result"
+    ), ch["scan_note"]
+
+
+def test_scorecard_puts_the_silent_note_on_the_pending_list_only(listing, capsys, data_home):
+    car = SCENARIOS["can11_spark"]  # both modules answer 03 (PCM P0420, TCM none); only the PCM answers 07
+    car = with_replies(
+        car, **{"03": {"7E8": "43 01 04 20", "7E9": "43 00"}, "07": {"7E8": car["replies"]["07"]["7E8"]}}
+    )
+    ch = fill_listing(capsys, data_home, car)["stored_codes"]
+    assert ch["status"] == "fail"
+    assert ch["value"] == "P0420"
+    assert ch["detail"] == (
+        "Stored: P0420; pending: none from the modules that answered (no answer from TCM: more may be missing)"
+    )
+
+
+def test_scorecard_no_ecu_answered_never_says_the_car_answered(listing, capsys, data_home):
+    car = with_replies(SCENARIOS["can11_spark"], **{"03": {}, "07": {}})
+    ch = fill_listing(capsys, data_home, car)["stored_codes"]
+    assert ch["status"] == "pending"
+    assert ch["detail"] == "No ECU answered the code read: codes unknown. Read them with another scan tool"

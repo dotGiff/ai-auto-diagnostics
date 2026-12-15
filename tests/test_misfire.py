@@ -297,9 +297,10 @@ class Swap(unittest.TestCase):
         car = home.vehicles_dir(home.home_dir()) / "2012-ford-kestrel"
         car.mkdir(parents=True)
         self.assertEqual(misfire.vehicle_arg(car), "2012-ford-kestrel")
-        listing = home.listings_dir(home.home_dir()) / "fixture-listing"  # a car you are looking at: its name too
+        # A listing: `autodiag misfire --vehicle` resolves only vehicles-folder cars, so a listing's name would fail
+        listing = home.listings_dir(home.home_dir()) / "fixture-listing"
         listing.mkdir(parents=True)
-        self.assertEqual(misfire.vehicle_arg(listing), "fixture-listing")
+        self.assertEqual(misfire.vehicle_arg(listing), "<vehicle>")
 
     def test_coil_type_unknown_does_not_claim_cop(self):
         d = self.copy("one_cylinder")

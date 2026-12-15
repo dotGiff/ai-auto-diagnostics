@@ -24,8 +24,10 @@ import sys
 from pathlib import Path
 
 from autodiag.scan_data import (
+    DECODE_GAP,
     NO_ANSWER_GAP,
     code_gaps,
+    gap_groups,
     load_scan,
     not_read,
     not_read_from,
@@ -84,15 +86,22 @@ def _since(mi, wu):
 
 
 def _unread_what(unread, unread_sec, rec=None):
-    """'stored and pending codes and the monitor status': what a scan couldn't read, for the not_judged text. With
-    the record, a list some modules didn't answer names them: 'stored codes not read from TCM (no answer)'."""
-    gaps = {k: why for k, why in code_gaps(rec or {}).items() if k in unread and why.startswith(NO_ANSWER_GAP)}
-    rest = [k for k in ("stored", "pending", "permanent") if k in unread and k not in gaps]
-    parts = [unreadable_text(gaps, rec)] if gaps else []
-    parts += [unreadable_text(rest).split(" codes unreadable")[0] + " codes"] if rest else []
+    """What a scan couldn't read, as the object of "this scan couldn't read ...": 'the stored and pending codes
+    (the scan couldn't decode the reply) and the monitor status'. With the record, each list names its cause from
+    `code_gaps`: 'the stored codes from TCM (no answer)'."""
+    ks = [k for k in ("stored", "pending", "permanent") if k in unread]
+    gaps = code_gaps(rec or {})
+    parts = [_codes_object(kinds, why) for kinds, why in gap_groups({k: gaps.get(k, DECODE_GAP) for k in ks})]
     if "readiness" in unread_sec:
-        parts.append("monitor status")
-    return " and the ".join(parts)
+        parts.append("the monitor status")
+    return parts[0] if len(parts) < 2 else ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
+def _codes_object(kinds, why):
+    what = "the " + " and ".join(kinds) + " codes"
+    if why.startswith(NO_ANSWER_GAP):
+        return f"{what} from {why.removeprefix(NO_ANSWER_GAP)} (no answer)"
+    return f"{what} (the reply couldn't be decoded)" if why == DECODE_GAP else f"{what} ({why})"
 
 
 def counters_dropped(prev, cur):
@@ -159,8 +168,9 @@ def verdict(rec, prev=None):
         v, level = "recent", "warn"
     elif unread and inc:  # a permanent code with no stored one would make this "recent"; can't see the codes
         v, level = "unknown", None
-        reason = "the car doesn't report miles since the clear, some monitors aren't done, and its " + unreadable_text(
-            unread, rec
+        reason = (
+            "the car doesn't report miles since the clear, some monitors aren't done, and this scan couldn't read "
+            + _unread_what(unread, (), rec)
         )
     else:
         v, level = "unknown", None
@@ -258,7 +268,7 @@ def verdict(rec, prev=None):
         say_b = say_o = "No recent code clear."
     elif v == "not_judged":
         buyer = (
-            f"Not judged: the counters say {since} since the last clear, but this scan couldn't read the {reason}, "
+            f"Not judged: the counters say {since} since the last clear, but this scan couldn't read {reason}, "
             "so a fault or a recent clear may not show. Re-scan with the key on."
         )
         owner = buyer
