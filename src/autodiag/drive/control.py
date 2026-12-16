@@ -7,6 +7,7 @@ restart, so no earlier drive is ever overwritten):
   <stem>.csv            the drive log (`autodiag log`, speed and throttle every row, new-code captures)
   <stem>_obd.out        the logger's own output
   <stem>_watch.txt      the watcher's agent stream (ALERT, WATCH, CUE, RESUMED, ENDED)
+  <stem>_watch.err      the watcher's own notes and errors (kept off the agent stream)
   <stem>.summary.txt    the watcher's routine lines (WATCHING, MOVING, SUMMARY every 5 min)
   <stem>_memo.mka       with --mic: the cabin recording (Matroska audio: still readable if power is cut)
   <stem>_mic.out        ffmpeg's own output
@@ -31,7 +32,7 @@ import time
 from pathlib import Path
 
 from autodiag.capture import triggers as capture
-from autodiag.contract import AdapterError, UsageError
+from autodiag.contract import AdapterError, DataError, UsageError
 from autodiag.drive import clock as drive_clock
 from autodiag.drive import watch as drive_watch
 from autodiag.voice import say_cue
@@ -62,28 +63,28 @@ def state_path(vdir):
 
 
 # ---------------------------------------------------------------------------- process helpers
-def spawn(argv, out_path, cwd):
-    """Start a background process that survives this one; stdout+stderr go to out_path."""
-    with open(out_path, "ab") as out:  # the child keeps its own handle
+def child_env():
+    """The environment for an autodiag child run in the car's folder: UTF-8, unbuffered, and an absolute data home
+    (a relative AUTODIAG_HOME would resolve inside the car's folder)."""
+    env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+    if os.environ.get("AUTODIAG_HOME"):
+        env["AUTODIAG_HOME"] = str(Path(os.environ["AUTODIAG_HOME"]).resolve())
+    return env
+
+
+def spawn(argv, out_path, cwd, err_path=None):
+    """Start a background process that survives this one; stdout goes to out_path, stderr there too or to
+    err_path."""
+    with open(out_path, "ab") as out, open(err_path or os.devnull, "ab") as err:  # the child keeps its own handles
         return subprocess.Popen(
             argv,
             stdout=out,
-            stderr=subprocess.STDOUT,
+            stderr=err if err_path else subprocess.STDOUT,
             stdin=subprocess.DEVNULL,
             cwd=str(cwd),
             # -P in AUTODIAG/WATCHER: no .py in the car's folder is ever imported; an absolute data home, since
             # the children run in the car's folder
-            env=dict(
-                os.environ,
-                PYTHONUTF8="1",
-                PYTHONIOENCODING="utf-8",
-                PYTHONUNBUFFERED="1",
-                **(
-                    {"AUTODIAG_HOME": str(Path(os.environ["AUTODIAG_HOME"]).resolve())}
-                    if os.environ.get("AUTODIAG_HOME")
-                    else {}
-                ),
-            ),
+            env=child_env(),
             start_new_session=True,
             # a parent that ignores SIGINT (some background shells) would leave Python/ffmpeg ignoring it too
             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
@@ -192,7 +193,7 @@ def free_stem(logs, now):
     the same minute must never overwrite the earlier log, watch file or recording)."""
     base = Path(logs) / f"{now:%Y-%m-%d}_test_drive_{now:%H%M}"
     n = 1
-    exts = (".csv", "_obd.out", "_watch.txt", ".summary.txt", "_memo.mka", "_mic.out", "_start.json")
+    exts = (".csv", "_obd.out", "_watch.txt", "_watch.err", ".summary.txt", "_memo.mka", "_mic.out", "_start.json")
     while True:
         stem = Path(str(base) + (f"_{n}" if n > 1 else ""))
         if not any(Path(str(stem) + ext).exists() for ext in exts):
@@ -288,14 +289,35 @@ def list_mics():
 
 # ---------------------------------------------------------------------------- state
 def load(vdir):
+    """The running drive's state, or None if no drive was ever started here. A file that won't read is a DataError
+    naming the fix, never "no drive": a drive may still be running, and a second logger must not start."""
+    path = state_path(vdir)
     try:
-        return json.loads(state_path(vdir).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        st = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
         return None
+    except (OSError, ValueError) as ex:
+        st = ex
+    if not isinstance(st, dict):
+        raise DataError(
+            "bad_drive_state",
+            f"{path} can't be read ({st if isinstance(st, Exception) else 'not a JSON object'}), so whether a drive is "
+            "running is unknown.",
+            "Stop any drive processes still running (`autodiag log`, `autodiag.drive.watch`, ffmpeg for this car), "
+            f"then delete {path} and retry.",
+        )
+    return st
 
 
 def save(vdir, st):
-    state_path(vdir).write_text(json.dumps(st, indent=2), encoding="utf-8")
+    """Atomically: a temp file then os.replace, so a crash or power cut mid-write leaves the last whole state."""
+    path = state_path(vdir)
+    tmp = path.with_name("." + path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(json.dumps(st, indent=2))
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
 
 
 def running(st):
@@ -373,7 +395,9 @@ def start(
         argv += ["--evap"] if evap else []
         argv += ["--drive-cue", f"{drive_cue:g}"] if drive_cue else []
         argv += ["--no-ready-cue"] if not ready_cue else []
-        st["watch_pid"] = spawn(argv, st["watch"], vdir)
+        # only the agent stream on stdout: the watcher's notes and any traceback go to their own file
+        st["watch_err"] = str(stem) + "_watch.err"
+        st["watch_pid"] = spawn(argv, st["watch"], vdir, err_path=st["watch_err"])
         save(vdir, st)
     if mic is not None:
         st["memo"] = str(stem) + "_memo.mka"
@@ -590,7 +614,7 @@ def stop(vdir):
         alerts = alerts_in(st["watch"])
         print(f"  Alerts during the drive: {len(alerts)}" + "".join(f"\n    {ln}" for ln in alerts[-10:]))
         d["alerts"] = alerts
-        d["watch"], d["summary"] = st["watch"], st.get("summary")
+        d["watch"], d["summary"], d["watch_err"] = st["watch"], st.get("summary"), st.get("watch_err")
     caps = capture.finish_open(st["log"])  # a logger that was killed leaves one "collecting": cut it short
     if caps:
         print(f"  Captures: {len(caps)}" + "".join(f"\n    {capture.describe(r)}: {p}" for p, r in caps))
@@ -614,6 +638,6 @@ def stop(vdir):
 def files_of(st_or_details):
     """The drive's files that exist, for a result's `files` (stop lists them all, written by the drive's children
     or by stop itself; the caller adds logs/.drive.json)."""
-    keys = ("log", "watch", "summary", "memo", "start_json", "out", "mic_out")
+    keys = ("log", "watch", "watch_err", "summary", "memo", "start_json", "out", "mic_out")
     files = [str(st_or_details[k]) for k in keys if st_or_details.get(k) and Path(st_or_details[k]).exists()]
     return files + [str(p) for p in st_or_details.get("captures") or []]

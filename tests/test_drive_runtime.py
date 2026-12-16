@@ -123,7 +123,7 @@ def test_free_stem_skips_any_existing_drive_file(vdir):
 def test_start_logger_writes_the_file_the_watcher_watches(vdir):
     calls = []
 
-    def fake_spawn(argv, out_path, cwd):
+    def fake_spawn(argv, out_path, cwd, err_path=None):
         calls.append(argv)
         if "--out" in argv:  # the logger: write where it's told
             Path(argv[argv.index("--out") + 1]).write_text("t_s,wall\n" + "1,10:59:00\n" * 40)

@@ -119,11 +119,16 @@ commands find both.
 | `logs/<date>_<HHMM>_leak_hunt.csv` | `autodiag leak-hunt` |
 | `logs/<date>_test_drive_<HHMM>.csv`, then `_2`, `_3` on a same-minute restart | `autodiag drive start` (the logger, `autodiag log --out`) |
 | `logs/<drive>_watch.txt` | `autodiag drive start`: the watcher's agent stream (ALERT, WATCH, CUE, RESUMED, ENDED) |
+| `logs/<drive>_watch.err` | `autodiag drive start`: the watcher's own notes and errors, kept off the agent stream |
 | `logs/<drive>.summary.txt` | `autodiag drive start`: the watcher's WATCHING, MOVING and 5-minute SUMMARY lines, only here |
 | `logs/<drive>_start.json` | `autodiag drive start` (why and when it started); `drive status` and `stop` add the drive clock |
 | `logs/<drive>_memo.mka` | `autodiag drive start --mic` (Matroska audio, readable if power is cut) |
 | `logs/<drive>_obd.out`, `logs/<drive>_mic.out` | `autodiag drive start`: the logger's and ffmpeg's own output |
-| `logs/.drive.json` | `autodiag drive`: what is running now, replaced by the next drive |
+| `logs/<drive>_memo_notes.csv` | `autodiag drive stop` or `drive notes run`: the recording's remarks, one a row |
+| `logs/<drive>_annotated.csv` | `autodiag drive notes`: the drive log with a `note` column |
+| `reports/<date>_drive-notes.md` | `autodiag drive notes`: each remark against the data, and the readings |
+| `logs/.drive.json` | `autodiag drive`: what is running now, replaced by the next drive (written whole, never half) |
+| `logs/.auto_drive.json`, `logs/auto_drive.log` | `autodiag drive auto run`: the key-on watcher's memory and its log |
 | `photos/<name>.jpg` | `autodiag photo` (no EXIF, GPS, XMP or comments) |
 | `scorecard.json` | `autodiag scorecard`, `previsit` and `inspection` (the one file they update in place) |
 | `reports/<date>_purchase-report.html` | `autodiag scorecard render` |
@@ -265,6 +270,36 @@ cue_minutes = 15               # say once "15 minutes driven. Park when safe."; 
 `[drive] mic` is a macOS AVFoundation audio index (default `0`) or a Linux ALSA device (default `default`; a USB mic
 on a Pi is usually `plughw:<card>,0`). `autodiag drive mics` lists them. `hours` and `cue_minutes` are numbers above
 0; the flags `--hours` and `--drive-cue` win over them.
+
+`[drive.auto]` holds the key-on watcher's thresholds (`autodiag drive auto`). Every key is optional; `autodiag drive
+auto settings KEY=VALUE` checks and writes them, and `autodiag drive auto settings` shows them all with their
+defaults. They have no env vars. A bad value stops `drive auto run` with exit 4 before it touches the adapter.
+
+```toml
+[drive.auto]
+poll_s = 5                # read the battery voltage (ATRV) this often while parked
+start_v = 13.2            # at or above, with the engine answering 0100: engine running, start (9-16 V)
+stop_v = 12.8             # RPM 0 and under this for stop_after_s: stop (under start_v)
+stop_after_s = 60         # start-stop cars: 600
+no_answer_s = 60          # no new RPM in the log this long: stop (key off, or the logger stalled)
+wake_drop_v = 0.15        # this far under the resting voltage ...
+wake_polls = 2            # ... for this many polls in a row: the car is waking, ask 0100
+probe_tries = 1           # 0100 requests per wake
+probe_gap_s = 2
+probe_backoff_s = 30      # after a wake with no answer, no new probe for this long
+probe_cap_per_h = 4       # most 0100s on voltage drops an hour
+probe_every_s = 0         # also ask 0100 this often while parked (0: never; 300 for a smart alternator)
+settle_s = 60             # after a stop, ignore voltage drops this long
+start_retry_s = 60        # after a failed `drive start`
+confirm_cap_per_h = 6     # most unanswered 0100s an hour asking whether the car is on
+offcheck_every_s = 300    # after a stop with the engine still answering, ask again after this long
+charger_check_s = 1200    # a charger's level held: ask 0100 this often anyway
+max_restarts = 3          # restarts in a row after the log stalled with the engine running
+charger_clear_polls = 1   # polls under start_v that end a charger back-off
+drive_args = []           # extra `drive start` arguments, for example ["--mic", "plughw:2,0"]
+```
+
+In car-diag these were the `auto_drive` object in `.car-diag.json`, with the same keys.
 
 `autodiag go` fills `{plugin_dir}` (the folder that holds `skills/`) and `{prompt}` (the saved prompt's text) into
 `args` and starts the agent in the data home. For another agent, set both, for example `command = "my-agent"` and

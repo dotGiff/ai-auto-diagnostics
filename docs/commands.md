@@ -237,12 +237,13 @@ Result keys: `command`, `format`, `files`, `cues`.
 Start, stop and check a logged drive: logger, spoken alerts and an optional cabin recording.
 
 ```
-autodiag drive <action> [--mic <DEVICE>] [--hours <hours>] [--no-watch] [--evap] [--enhanced] [--drive-cue <MIN>] [--no-ready-cue] [--trigger <trigger>] [--trigger-at <TIME>] [--trigger-note <TEXT>] [--vehicle <NAME>] [--port <port>] [--json]
+autodiag drive <action> [<ARG>...] [--mic <DEVICE>] [--hours <hours>] [--no-watch] [--evap] [--enhanced] [--drive-cue <MIN>] [--no-ready-cue] [--trigger <trigger>] [--trigger-at <TIME>] [--trigger-note <TEXT>] [--vehicle <NAME>] [--port <port>] [--out <CSV>] [--start <HH:MM:SS>] [--model <model>] [--notes <CSV>] [--log <CSV>] [--align <align>] [--apply] [--at <HH:MM:SS>] [--check <ID>] [--as <as_>] [--quote <TEXT>] [--reason <TEXT>] [--supersede <WHY>] [--no-notes] [--json]
 ```
 
 Arguments:
 
-- `action` (positional, required): start, stop, status, or mics (list microphones). Choices: `start`, `stop`, `status`, `mics`.
+- `action` (positional, required): start, stop, status, mics (list microphones), auto (the key-on watcher), or notes (voice notes). Choices: `start`, `stop`, `status`, `mics`, `auto`, `notes`.
+- `args` (positional, optional): auto: run, status, or settings [KEY=VALUE ...]; notes: run AUDIO, transcribe AUDIO, analyze, pending, or decide.
 - `--mic` (option, optional): start: also record the cabin mic (default device: [drive] mic in config.toml; see `drive mics`).
 - `--hours` (option, optional): start: log at most this long (default: [drive] hours, 4).
 - `--no-watch` (option, optional): start: no watcher and no spoken alerts.
@@ -255,6 +256,20 @@ Arguments:
 - `--trigger-note` (option, optional): start: the reason in words, for the report.
 - `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
+- `--out` (option, optional): notes transcribe: where to write the remarks.
+- `--start` (option, optional): notes transcribe/run: when the recording started (default: the file's own time).
+- `--model` (option, optional): notes transcribe/run, stop: the speech model (default: small.en; a Pi base.en).
+- `--notes` (option, optional): notes analyze: the remarks `notes transcribe` wrote.
+- `--log` (option, optional): notes analyze/run: the drive log (default: the newest).
+- `--align` (option, optional): notes analyze/run: line the remarks up with the data (default auto). Choices: `auto`, `none`.
+- `--apply` (option, optional): notes analyze/run, stop: save the remarks into scorecard.json.
+- `--at` (option, optional): notes decide: the remark's time, as `pending` shows it.
+- `--check` (option, optional): notes decide: a scorecard check id.
+- `--as` (option, optional): notes decide: the reading. Choices: `warn`, `ok`, `neutral`.
+- `--quote` (option, optional): notes decide: the remark's own words that show the reading.
+- `--reason` (option, optional): notes decide: why, in a few words.
+- `--supersede` (option, optional): notes decide: make an earlier warn milder after someone else wrote the check.
+- `--no-notes` (option, optional): stop: don't transcribe the cabin recording.
 
 Result keys: `command`, `format`, `files`, `action`, `details`.
 
