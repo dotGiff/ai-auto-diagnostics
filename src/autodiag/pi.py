@@ -289,11 +289,16 @@ def install(home: Path, vehicle: str | None) -> Report:
 
 def _prune(path: Path, root: Path) -> list[str]:
     """Remove `path` and then each parent, while they are empty folders, stopping at HOME, or at `root` (an
-    `$XDG_*_HOME` outside HOME, which is the user's own). Returns what went."""
+    `$XDG_*_HOME` outside HOME, or a link inside HOME to a folder outside it: the user's own). Returns what went."""
     # ".." is folded away first and the real paths are compared too, so a link or an XDG value like
-    # `~/../elsewhere` can never take pruning above HOME or the XDG root.
+    # `~/../elsewhere` can never take pruning above HOME or the XDG root. A link is never removed (rmdir can't).
     home, root, path = (Path(os.path.normpath(p)) for p in (Path.home(), root, path))
-    stop = home if home in root.parents or root == home else root
+    real_home, real_root = home.resolve(), root.resolve()
+
+    def under(p: Path, top: Path) -> bool:
+        return p == top or top in p.parents
+
+    stop = home if under(root, home) and under(real_root, real_home) else root
     real_stop = stop.resolve()
 
     def inside(p: Path) -> bool:
