@@ -1,7 +1,7 @@
 # Laptop runbooks
 
 Step-by-step runbooks for using autodiag from a laptop (0.1): at home or plugged into a car. Pi and drive
-runbooks come with 0.2. Run commands from `~/autodiag` with the venv active:
+runbooks: see [raspberry-pi.md](raspberry-pi.md) and `autodiag drive --help`. Run commands from `~/autodiag` with the venv active:
 
     source ~/personal/ai-auto-diagnostics/.venv/bin/activate
 
