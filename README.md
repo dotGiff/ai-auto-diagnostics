@@ -5,7 +5,8 @@ Read-only OBD-II car diagnostics from the command line, for people and for any A
 
 Plug an ELM327 or OBDLink adapter into the car, and autodiag reads codes, readiness monitors, freeze frame, Mode 06
 test results and live data, saves them as plain files in a folder of your own, and writes reports from them. It
-only reads from the car (see [Safety](#safety)). Every command takes `--json`, so an agent can drive it.
+only reads from the car (see [Safety](#safety)). Every command takes `--json`, so an agent can drive it. On a
+terminal the output is in colour; `--plain` or `NO_COLOR=1` turns that off, and piped output is always plain.
 
 ## Install
 
