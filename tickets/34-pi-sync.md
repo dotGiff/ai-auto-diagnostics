@@ -2,7 +2,7 @@
 id: 34
 title: Get drive logs from the Pi to the Mac (owner's setup)
 release: 0.2
-status: built
+status: built, qa fixes in 2026-12-15; owner sets up the private repo and runs it on the Pi
 depends_on: 33
 ---
 ## Why
