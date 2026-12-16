@@ -1,0 +1,151 @@
+"""autodiag.term (ticket 30): when output is styled, what styling does to errors and live progress, and that the
+plain path never loads Rich. The golden tests (test_golden_output.py) cover every command's output."""
+
+import io
+import json
+import re
+import subprocess
+import sys
+
+import pytest
+
+from autodiag import term
+from autodiag.cli import main
+from autodiag.commands._common import _Tee, live_output, text_of
+from autodiag.contract import Result, UsageError
+
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+class _Stream(io.StringIO):
+    def __init__(self, tty: bool) -> None:
+        super().__init__()
+        self.tty = tty
+
+    def isatty(self) -> bool:
+        return self.tty
+
+
+@pytest.fixture
+def tty():
+    out, err = io.StringIO(), io.StringIO()
+    term.use(
+        term.make_console(file=out, force_terminal=True, width=100, color_system="standard"),
+        term.make_console(stderr=True, file=err, force_terminal=True, width=100, color_system="standard"),
+    )
+    return out, err
+
+
+@pytest.mark.parametrize(
+    ("tty_", "plain", "env", "want"),
+    [
+        (True, False, {}, True),
+        (False, False, {}, False),  # piped
+        (True, True, {}, False),  # --plain
+        (True, False, {"NO_COLOR": "1"}, False),
+        (True, False, {"NO_COLOR": ""}, True),  # no-color.org: only a non-empty value counts
+        (True, False, {"TERM": "dumb"}, False),
+    ],
+)
+def test_wants_style(tty_, plain, env, want, monkeypatch):
+    monkeypatch.delenv("TERM", raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    assert term.wants_style(plain, _Stream(tty_)) is want
+
+
+def test_plain_run_never_imports_rich(tmp_path):
+    code = (
+        "import sys; from autodiag.cli import main; main(['commands']); main(['commands', '--json']);"
+        "main(['no-such-command']); print(sorted(m for m in sys.modules if m.startswith('rich')), file=sys.stderr)"
+    )
+    env = {"AUTODIAG_HOME": str(tmp_path / "home"), "PATH": "/usr/bin:/bin"}
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, check=False)
+    assert done.stderr.strip().endswith("[]"), done.stderr
+
+
+def test_error_is_cause_in_red_and_fix_in_green(data_home, capsys, tty):
+    assert main(["scan", "--vehicle", "no-such-car"]) == 4
+    assert capsys.readouterr() == ("", "")
+    err = tty[1].getvalue()
+    cause, fix = err.rstrip("\n").split("\n")
+    assert "\x1b[31m" in cause and ANSI.sub("", cause).startswith("autodiag: ")
+    assert "\x1b[32m" in fix and ANSI.sub("", fix).startswith("fix: ")
+
+
+def test_error_with_json_on_a_terminal_stays_json(data_home, capsys, tty):
+    assert main(["scan", "--vehicle", "no-such-car", "--json"]) == 4
+    assert json.loads(capsys.readouterr().out)["error"]
+    assert tty[0].getvalue() == tty[1].getvalue() == ""
+
+
+def test_usage_error_with_plain_flag_is_plain(capsys, tty):
+    assert main(["--plain", "no-such-command"]) == 2
+    out, err = capsys.readouterr()
+    assert err.startswith("autodiag: ") and "\x1b[" not in err
+    assert tty[1].getvalue() == ""
+
+
+def test_plain_flag_is_not_a_command_argument(capsys):
+    """`--plain` is about the terminal: `--help` lists it, the catalog (and so `commands --json`) does not."""
+    with pytest.raises(SystemExit):
+        main(["scan", "--help"])
+    assert "--plain" in capsys.readouterr().out
+    assert main(["commands", "--json"]) == 0
+    assert "--plain" not in capsys.readouterr().out
+
+
+def test_help_is_styled_on_a_terminal(capsys, tty, monkeypatch):
+    monkeypatch.setenv("FORCE_COLOR", "1")  # rich-argparse draws on its own Console, on sys.stdout
+    with pytest.raises(SystemExit) as exc:
+        main(["scan", "--help"])
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+    assert "\x1b[" in out and "--vehicle" in ANSI.sub("", out)
+
+
+def test_result_view_is_used_only_on_a_terminal(capsys, tty, monkeypatch):
+    from autodiag import cli
+
+    def view():
+        from rich.text import Text
+
+        return Text("THE VIEW")
+
+    monkeypatch.setattr(cli, "_run", lambda command, ns: Result(data={"k": 1}, text="the text", view=view))
+    assert main(["triage", "--codes", "P0171"]) == 0
+    assert "THE VIEW" in tty[0].getvalue() and "the text" not in tty[0].getvalue()
+    assert main(["triage", "--codes", "P0171", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"command": "triage", "format": 1, "k": 1, "files": []}
+    assert main(["--plain", "triage", "--codes", "P0171"]) == 0
+    assert capsys.readouterr().out == "the text\n"
+
+
+def test_live_panel_replaces_raw_lines_and_passes_bells(tty):
+    term.start(True, title="autodiag test")
+    with live_output() as tee:
+        print("first line")
+        print("\a>> a cue")
+    assert text_of(tee) == "first line\n>> a cue"
+    assert "\a" in tty[1].getvalue()  # the cue's bell still rings
+    assert tty[0].getvalue() == ""  # nothing on stdout: the result comes after
+
+
+def test_live_panel_leaves_the_lines_on_screen_when_it_stops_on_an_error(tty):
+    term.start(True)
+    with pytest.raises(UsageError), live_output():
+        print("read the codes")
+        raise UsageError("x", "it broke", "fix it")
+    assert "read the codes" in ANSI.sub("", tty[1].getvalue()).splitlines()
+
+
+def test_progress_is_a_no_op_in_plain_mode(capsys):
+    tee = _Tee(sys.stderr)
+    with term.progress(tee):
+        tee.write("hello\n")
+    assert capsys.readouterr().err == "hello\n"
+
+
+def test_styled_text_keeps_every_character():
+    text = "# Scan 2026\nMIL: off\nStored (confirmed)   PCM: P0171 pending\n  `autodiag report demo-car` [y/N]"
+    assert term.styled(text).plain == text

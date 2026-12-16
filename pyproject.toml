@@ -12,7 +12,8 @@ license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "dotGiff" }]
 # Oldest Python on Raspberry Pi OS Bookworm (the Pi target in 0.2).
 requires-python = ">=3.11"
-dependencies = ["pyserial>=3.5"]
+# Rich and rich-argparse: colour, tables and live progress on a terminal only (autodiag.term); imported lazily.
+dependencies = ["pyserial>=3.5", "rich>=15.0", "rich-argparse>=1.8"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Operating System :: MacOS",

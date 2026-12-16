@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import Any
 
@@ -69,11 +69,15 @@ class GuardRefusal(UserError):
 
 @dataclass(frozen=True)
 class Result:
-    """What a command returns. `data` holds the command's `result_keys`; `files` lists every file it wrote."""
+    """What a command returns. `data` holds the command's `result_keys`; `files` lists every file it wrote.
+
+    `view`: optional, a function returning a Rich renderable for a terminal (`autodiag.term`). Never used for
+    `--json` or plain text, and called only on a terminal, so Rich is imported only there."""
 
     data: Mapping[str, Any]
     text: str | None = None
     files: Sequence[str] = ()
+    view: Callable[[], Any] | None = field(default=None, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         clash = sorted(set(BASE_KEYS) & set(self.data))

@@ -23,6 +23,7 @@ from types import ModuleType
 from typing import Any
 from unittest import mock
 
+from autodiag import term
 from autodiag.commands._common import _Tee, add_vehicle_argument, text_of, vehicle_dir
 from autodiag.contract import DataError, Result
 
@@ -127,6 +128,8 @@ def run_old(
     before = _snapshot(vdir) if vdir else {}
     status: int | None
     with contextlib.ExitStack() as stack:
+        if live:
+            stack.enter_context(term.progress(out))
         stack.enter_context(contextlib.redirect_stdout(out))
         stack.enter_context(contextlib.redirect_stderr(err))
         stack.enter_context(_record(module, record, box))

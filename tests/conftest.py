@@ -20,6 +20,17 @@ def temp_home(tmp_path_factory, monkeypatch) -> Path:
     return path
 
 
+@pytest.fixture(autouse=True)
+def plain_terminal(monkeypatch):
+    """Every test starts plain, whatever the shell sets; a test that styles (term.use) is undone after it."""
+    from autodiag import term
+
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    term.reset()
+    yield
+    term.reset()
+
+
 SPEECH_EXES = {"say", "spd-say", "espeak", "espeak-ng"}
 # Programs that act on the real machine. autodiag.pi finds none of them in any test; tests/test_pi.py puts its own
 # fakes back on a PATH that holds nothing else.

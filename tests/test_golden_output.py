@@ -9,6 +9,7 @@ the diff: a changed `--json` golden breaks agents.
 """
 
 import datetime as dt
+import io
 import json
 import os
 import re
@@ -161,11 +162,11 @@ def _normal(text: str, name: str, home: Path, work: Path) -> str:
 
 def run(argv: list[str], capsys, where: tuple[Path, Path]) -> tuple[int, str, str]:
     """Exit code, stdout and stderr of `autodiag <argv>`, with the temp folders, date and clock replaced."""
-    if argv[:1] == ["init"]:
+    name = argv[0] if argv[0] != "--plain" else argv[1]
+    if name == "init":
         shutil.rmtree(where[0])  # init makes the data home itself
     code = main(argv)
     out, err = capsys.readouterr()
-    name = argv[0] if argv[0] != "--plain" else argv[1]
     return code, _normal(out, name, *where), _normal(err, name, *where)
 
 
@@ -198,3 +199,61 @@ def test_plain_text_is_unchanged_when_piped(name, golden_home, capsys):
     """stdout is not a terminal under pytest: the plain text, exactly as before."""
     code, out, err = run([name, *ARGV[name]], capsys, golden_home)
     check(GOLDEN / f"{name}.text.txt", pinned(code, out, err))
+
+
+# ---- ticket 30: the same goldens with a terminal in front ----
+
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+@pytest.fixture
+def tty():
+    """A terminal: Rich Consoles writing to buffers, forced to colour, 100 columns."""
+    from autodiag import term
+
+    out, err = io.StringIO(), io.StringIO()
+    term.use(
+        term.make_console(file=out, force_terminal=True, width=100, color_system="standard"),
+        term.make_console(stderr=True, file=err, force_terminal=True, width=100, color_system="standard"),
+    )
+    return out, err
+
+
+@pytest.mark.parametrize("name", sorted(ARGV))
+def test_json_is_byte_identical_on_a_terminal(name, golden_home, capsys, tty):
+    code, out, err = run([name, *ARGV[name], "--json"], capsys, golden_home)
+    check(GOLDEN / f"{name}.json.txt", pinned(code, out, err))
+    assert tty[0].getvalue() == ""
+
+
+@pytest.mark.parametrize("name", sorted(ARGV))
+def test_plain_flag_gives_the_plain_text_on_a_terminal(name, golden_home, capsys, tty):
+    code, out, err = run(["--plain", name, *ARGV[name]], capsys, golden_home)
+    check(GOLDEN / f"{name}.text.txt", pinned(code, out, err))
+    assert tty[0].getvalue() == tty[1].getvalue() == ""
+
+
+@pytest.mark.parametrize("name", sorted(ARGV))
+def test_no_color_gives_the_plain_text_on_a_terminal(name, golden_home, capsys, tty, monkeypatch):
+    monkeypatch.setenv("NO_COLOR", "1")
+    code, out, err = run([name, *ARGV[name]], capsys, golden_home)
+    check(GOLDEN / f"{name}.text.txt", pinned(code, out, err))
+    assert tty[0].getvalue() == tty[1].getvalue() == ""
+
+
+@pytest.mark.parametrize("name", sorted(ARGV))
+def test_terminal_output_is_coloured_with_the_same_exit_code(name, golden_home, capsys, tty):
+    """On a terminal: the same exit code, colour, and for a command without a view of its own the same words."""
+    code, out, err = run([name, *ARGV[name]], capsys, golden_home)
+    golden = (GOLDEN / f"{name}.text.txt").read_text(encoding="utf-8")
+    assert golden.startswith(f"exit {code}\n")
+    assert out == "", "a styled run prints through Rich only"
+    drawn = tty[0].getvalue() if code == 0 else tty[1].getvalue()
+    assert "\x1b[" in drawn
+    plain = _normal(ANSI.sub("", drawn), name, *golden_home)
+    if name not in VIEWS:
+        assert f"exit {code}\n" + (plain if code == 0 else f"--- stderr\n{plain}") == golden
+
+
+# Commands that draw their own view on a terminal (tables, panels); their words may differ from the plain text.
+VIEWS: set[str] = set()
