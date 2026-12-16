@@ -145,6 +145,8 @@ def run_old(
             # A file the module read is corrupt, binary or missing. The old tools crashed with a traceback here.
             # Anything else (a bug) goes on to the cli's internal-error handler.
             raise DataError("unreadable_file", f"{type(ex).__name__}: {ex}", UNREADABLE_FIX) from ex
+        if live and (status if isinstance(status, int) or status is None else 0) not in ok:
+            out.keep = True  # it ends in an error: the live panel leaves its lines on screen (term.progress)
     returned = status if not isinstance(status, int) else None
     status = status if isinstance(status, int) or status is None else 0
     printed = text_of(out) if live else out.getvalue().rstrip()

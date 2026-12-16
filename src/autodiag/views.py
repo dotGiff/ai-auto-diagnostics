@@ -75,11 +75,16 @@ def scan(rec: Mapping[str, Any], text: str) -> Any:
         if bits:
             line.append(": " + ", ".join(bits))
         parts += [line, Text()]
+    modules = _module_lines(lines)
+    if modules:
+        parts += [Text("Other modules", style="bold"), *(term.styled(ln) for ln in modules), Text()]
+    elif rec.get("module_codes"):
+        parts += [Text("Other modules' codes (--modules): in the saved scan.", style="yellow")]
+    warnings = [ln for ln in lines if ln.startswith(("couldn't read:", "WARNING:")) and ln not in modules]
+    parts += [Text(ln, style="bold yellow") for ln in warnings]
     not_read = [k for k in rec.get("not_read") or [] if k != "codes"]
     if not_read:
-        parts += [Text(f"Not read: {', '.join(not_read)} (the scan stopped; see the saved scan).", style="yellow")]
-    if rec.get("module_codes"):
-        parts += [Text("Other modules' codes (--modules): in the saved scan.", style="yellow")]
+        parts += [Text(f"Not read: {', '.join(not_read)} (see the saved scan).", style="yellow")]
     readiness = rec.get("readiness") or {}
     if readiness:
         table = _table("Monitor", "Status", title="Readiness")
@@ -102,6 +107,19 @@ def scan(rec: Mapping[str, Any], text: str) -> Any:
     parts += [Text(), Text("Everything read is in the saved scan; add --plain to print it all here.", style="dim")]
     title = f"[bold]Scan {_escape(str(rec.get('file') or ''))}[/]"
     return Panel(Group(*parts), title=title, title_align="left", expand=False)
+
+
+def _module_lines(lines: Sequence[str]) -> list[str]:
+    """`scan --modules`: its "Module codes (...)" line, every module line under it, and its warning, as printed."""
+    out: list[str] = []
+    for ln in lines:
+        if ln.startswith("Module codes ("):
+            out.append(ln)
+        elif out and (ln.startswith("  ") or ln.startswith("WARNING: couldn't confirm the adapter")):
+            out.append(ln)
+        elif out:
+            break
+    return out
 
 
 def _section(lines: Sequence[str], heading: str) -> list[str]:
@@ -221,12 +239,13 @@ def graded_panel(text: str, letter: str | None) -> Any:
 
 def report(data: Mapping[str, Any], text: str) -> Any:
     """The car file's status line in a panel: red when the car has any stored, pending or permanent code, yellow
-    when a code list is unknown (not read, or no scan yet), green only when all three were read and are empty."""
+    when a code list is unknown (not read, or no scan yet), otherwise neutral: the status line is the verdict, and
+    the frame never says all clear (the light, a recent clear or the grade can still be bad)."""
     from rich.panel import Panel
 
     codes = data.get("codes") or {}
     lists = [codes.get(k) for k, _ in CODE_KINDS]
-    style = "red" if any(lists) else "yellow" if any(v is None for v in lists) else "green"
+    style = "red" if any(lists) else "yellow" if any(v is None for v in lists) else "cyan"
     body = term.styled(text.replace("**Status:** ", "Status: ", 1))
     return Panel(body, title=f"[bold]{_escape(str(data.get('vehicle')))}[/]", title_align="left", border_style=style)
 

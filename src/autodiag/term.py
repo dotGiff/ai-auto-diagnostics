@@ -44,11 +44,11 @@ STYLES = {
 PATTERNS = (
     r"(?P<number>(?<![\w.-])[-+]?\d+(?:\.\d+)?\s?(?:V|mV|A|°C|°F|kPa|Pa|rpm|RPM|%|km/h|kph|mph|g/s|ms|s|Hz|°)(?!\w))",
     r"(?P<code>\b[PBCU][0-3][0-9A-F]{3}\b)",
-    r"(?P<good>\b(?:complete|ready|PASS(?:ED)?|[Pp]assed|OK|ok|(?<!not )none|done|good|Good|GO|ran|saved|Saved|"
-    r"healthy)\b)",
+    r"(?<!not )(?<!Not )(?<!n't )(?<!never )(?<!no )(?<!No )"
+    r"(?P<good>\b(?:complete|ready|PASS(?:ED)?|[Pp]assed|OK|ok|none|done|good|Good|GO|ran|saved|Saved|healthy)\b)",
     r"(?P<warn>\b(?:[Pp]ending|WARN(?:ING)?|[Ww]arn(?:ing)?|WATCH|[Ww]atch|[Ss]kipped|[Ss]tale|unknown|n/a|\?)\b)",
-    r"(?P<bad>\b(?:incomplete|not ready|not complete|FAIL(?:ED)?|[Ff]ail(?:ed|s)?|[Rr]efused|[Ee]rror|STOP|NO.GO|"
-    r"[Ss]topped|[Bb]ad|[Mm]isfire)\b)",
+    r"(?P<bad>\b(?:[Ii]ncomplete|INCOMPLETE|NOT READY|[Nn]ot ready|[Nn]ot complete|FAIL(?:ED)?|[Ff]ail(?:ed|s)?|"
+    r"[Rr]efused|[Ee]rror|STOP|NO.GO|[Ss]topped|[Bb]ad|[Mm]isfire)\b)",
     r"(?P<path>(?:<HOME>|~|\.{0,2}/)[^\s`'\"]*\.(?:md|json|csv|svg|html|txt|toml|jpg|png))",
     r"(?P<command>`[^`\n]+`)",
     r"(?P<good>✓)|(?P<bad>✕)|(?P<warn>(?<!\w)[!?](?=\d| ))",
@@ -171,8 +171,15 @@ def print_result(result: Any) -> None:
     from rich.text import Text
 
     out = console()
+    view = None
     if result.view is not None:
-        out.print(result.view())
+        try:
+            view = result.view()
+        except Exception:  # the command worked: a view that can't draw falls back to the text, same exit code
+            if os.environ.get("AUTODIAG_DEBUG"):
+                raise
+    if view is not None:
+        out.print(view)
     else:
         from autodiag.contract import Result, render_text
 
@@ -279,8 +286,8 @@ class _Bells:
 @contextlib.contextmanager
 def progress(tee: Any) -> Iterator[None]:
     """While a command runs: on a terminal, a live panel on stderr in place of the raw lines `tee` gets. The panel
-    goes away at the end, since the result shows the same lines; if the command stops on an error, the lines so far
-    stay on screen above it. Plain mode: nothing changes."""
+    goes away at the end, since the result shows the same lines; if the command stops on an error (or sets
+    `tee.keep` because it will report one), the lines so far stay on screen above it. Plain mode: nothing changes."""
     # The stream is fixed now: the wrapped code may redirect sys.stderr (to capture what it prints), and the panel
     # must not draw into that. A stderr that isn't a terminal (`2>file`) gets the raw lines, as in plain mode.
     stream = sys.stderr
@@ -299,7 +306,7 @@ def progress(tee: Any) -> Iterator[None]:
         ok = True
     finally:
         tee.out = old_out
-        if not ok:
+        if not ok or getattr(tee, "keep", False):
             kept = "\n".join(_all_lines(tee))
             if kept:
                 from rich.text import Text

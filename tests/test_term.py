@@ -221,3 +221,22 @@ def test_ctrl_c_in_a_live_command_leaves_its_lines_then_the_note(capsys, tty, mo
     assert main(["triage", "--codes", "P0171"]) == cli.INTERRUPTED
     lines = ANSI.sub("", tty[1].getvalue()).splitlines()
     assert lines.index("read the codes") < lines.index("Stopped (Ctrl-C). Files already written are kept.")
+
+
+def test_a_live_guide_that_ends_in_an_error_keeps_its_lines(tty, data_home):
+    import types
+
+    from autodiag.commands import _analysis
+    from autodiag.contract import DataError
+
+    guide = types.ModuleType("guide")
+
+    def run(argv):
+        print("step 1: key on")
+        return 3
+
+    guide.main = run
+    term.start(True)
+    with pytest.raises(DataError):
+        _analysis.run_old(guide, [], error="guide_failed", fix="fix it", live=True)
+    assert "step 1: key on" in ANSI.sub("", tty[1].getvalue()).splitlines()

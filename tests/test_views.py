@@ -154,7 +154,7 @@ def test_scan_view_never_says_no_codes_when_a_list_was_not_read():
 def test_scan_view_points_to_module_codes_and_escapes_its_title():
     rec = {"file": "scan_[bold]x[/]", "ecus": {}, "codes": {"stored": [], "pending": [], "permanent": []}}
     rec["module_codes"] = {"ABS": {"codes": ["C1234"]}}
-    plain = ANSI.sub("", _draw(views.scan(rec, "")))
+    plain = ANSI.sub("", _draw(views.scan(rec, "")))  # no module lines in the text: point at the saved scan
     assert "Scan scan_[bold]x[/]" in plain and "Other modules' codes (--modules): in the saved scan." in plain
 
 
@@ -217,10 +217,10 @@ def test_scan_view_shows_the_car_shopping_lines():
     [
         ({"stored": ["P0171"], "pending": [], "permanent": []}, "\x1b[31m"),
         ({"stored": None, "pending": None, "permanent": None}, "\x1b[33m"),
-        ({"stored": [], "pending": [], "permanent": []}, "\x1b[32m"),
+        ({"stored": [], "pending": [], "permanent": []}, "\x1b[36m"),  # never green: not an all-clear
     ],
 )
-def test_report_frame_is_yellow_when_codes_are_unknown(codes, frame):
+def test_report_frame_is_red_yellow_or_neutral_never_green(codes, frame):
     drawn = _draw(views.report({"vehicle": "demo-car", "codes": codes}, "Status: x"))
     assert drawn.startswith(frame)
 
@@ -228,3 +228,55 @@ def test_report_frame_is_yellow_when_codes_are_unknown(codes, frame):
 def test_none_after_not_is_not_green():
     drawn = _draw(term.styled("Stored codes not read from TCM: unknown, not none. Pending: none"))
     assert drawn.count("32mnone") == 1 and drawn.index("32mnone") > drawn.index("Pending")
+
+
+def test_scan_view_shows_module_codes_and_the_adapter_warning_as_printed():
+    text = "\n".join(
+        [
+            "Module codes (Example profile, profile.md make):",
+            "  HS-CAN  ABS      stored: C1234",
+            "  MS-CAN  BCM      no answer",
+            "  No module answered on MS-CAN: the bus may not be wired or reachable here; its codes are unknown.",
+            "WARNING: couldn't confirm the adapter was restored (ATSH). Unplug and replug the adapter.",
+            "couldn't read: the adapter wasn't confirmed restored after the module read (unplug and replug it)",
+            "## Readiness monitors & live snapshot",
+        ]
+    )
+    rec = {"ecus": {}, "codes": {"stored": [], "pending": [], "permanent": []}, "module_codes": {"x": 1}}
+    rec["not_read"] = ["readiness"]
+    plain = " ".join(ANSI.sub("", _draw(views.scan(rec, text))).replace("│", " ").split())
+    assert "HS-CAN ABS stored: C1234" in plain and "its codes are unknown" in plain
+    assert "Unplug and replug the adapter" in plain and "couldn't read: the adapter wasn't confirmed" in plain
+    assert "the scan stopped" not in plain
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "hasn't passed since the repair",
+        "monitors aren't done",
+        "The engine never ran in this log",
+        "Not ready",
+        "not ok",
+        "not saved",
+        "no good",
+    ],
+)
+def test_negated_verdict_words_are_not_green(phrase):
+    assert "\x1b[32m" not in _draw(term.styled("x\n" + phrase))
+
+
+def test_uppercase_incomplete_is_red():
+    assert "\x1b[1;31mINCOMPLETE" in _draw(term.styled("x\n  EVAP INCOMPLETE"))
+
+
+def test_a_view_that_breaks_falls_back_to_the_text(data_home, capsys, tty, monkeypatch):
+    from autodiag import cli
+    from autodiag.contract import Result
+
+    def broken():
+        raise KeyError("x")
+
+    monkeypatch.setattr(cli, "_run", lambda command, ns: Result(data={}, text="the text", view=broken))
+    assert main(["triage", "--codes", "P0171"]) == 0
+    assert "the text" in ANSI.sub("", tty[0].getvalue())
