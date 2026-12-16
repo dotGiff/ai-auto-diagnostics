@@ -481,6 +481,45 @@ def test_uninstall_under_xdg_folders(box, capsys, monkeypatch, tmp_path):
     assert not (tmp_path / "xdg-config" / "systemd").exists()
 
 
+def test_uninstall_under_xdg_links_inside_home_to_folders_outside(box, capsys, monkeypatch, tmp_path):
+    """Each XDG folder a link inside HOME to a folder outside it: the empty folders install made go; the links,
+    their targets, and a folder holding something else stay."""
+    for name in ("cfg", "cache"):
+        (tmp_path / "elsewhere" / name).mkdir(parents=True)
+        (box.home / name).symlink_to(tmp_path / "elsewhere" / name)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(box.home / "cfg"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(box.home / "cache"))
+    run(capsys, "install", "--no-drive")
+    run(capsys, "boot")
+    real_cfg, real_cache = tmp_path / "elsewhere" / "cfg", tmp_path / "elsewhere" / "cache"
+    assert (real_cfg / "systemd" / "user" / pi.AGENT_UNIT).exists()
+    assert (real_cache / "autodiag" / "pi-boot.log").exists()
+    rc, out = run(capsys, "uninstall")
+    assert rc == 0
+    assert not (real_cfg / "systemd").exists() and not (real_cache / "autodiag").exists()
+    assert (box.home / "cfg").is_symlink() and (box.home / "cache").is_symlink()
+    assert real_cfg.is_dir() and real_cache.is_dir()
+    removed = out["details"]["removed"]
+    assert f"{box.home / 'cfg' / 'systemd'}/" in removed and f"{box.home / 'cache' / 'autodiag'}/" in removed
+    assert not any(r.rstrip("/") in (str(box.home / "cfg"), str(box.home / "cache")) for r in removed)
+
+    # a folder holding something else stays, and so does everything above it
+    run(capsys, "install", "--no-drive")
+    (real_cfg / "systemd" / "user" / "other.service").write_text("[Unit]\n")
+    run(capsys, "uninstall")
+    assert (real_cfg / "systemd" / "user" / "other.service").exists()
+    assert not (real_cfg / "systemd" / "user" / pi.AGENT_UNIT).exists()
+    assert not (real_cfg / "systemd" / "user" / "default.target.wants").exists()
+
+
+def test_prune_never_removes_an_xdg_link_inside_home(box, tmp_path):
+    (tmp_path / "elsewhere" / "deep").mkdir(parents=True)
+    (box.home / "cfg").symlink_to(tmp_path / "elsewhere")
+    gone = pi._prune(box.home / "cfg" / "deep", box.home / "cfg")
+    assert gone == [f"{box.home / 'cfg' / 'deep'}/"]
+    assert (box.home / "cfg").is_symlink() and (tmp_path / "elsewhere").is_dir()
+
+
 def test_uninstall_with_only_the_drive_unit(box, capsys):
     run(capsys, "install", "--vehicle", "demo-wagon")
     (box.units / pi.AGENT_UNIT).unlink()

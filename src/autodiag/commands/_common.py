@@ -9,6 +9,7 @@ kept for the result's text, so stdout carries only the rendered result. `old_exi
 from __future__ import annotations
 
 import argparse
+import collections
 import contextlib
 import io
 import sys
@@ -37,10 +38,13 @@ class _Tee(io.TextIOBase):
     def __init__(self, out) -> None:
         self.out = out
         self.buf = io.StringIO()
+        self.fresh: collections.deque[str] | None = None  # set by the live panel: the text it hasn't read yet
 
     def write(self, s: str) -> int:
         self.out.write(s)
         self.buf.write(s)
+        if self.fresh is not None:
+            self.fresh.append(s)
         return len(s)
 
     def flush(self) -> None:

@@ -30,7 +30,9 @@ Agent stream (one notification per line, flushed per line):
   RESUMED ...   rows started arriving again after a stall alert
   ENDED ...     no new rows for 180 s (logger stopped): whole-watch totals (drive and moving time
                 from the first moving row), then exit 0. Not while the logger is alive and retrying an adapter
-                that isn't answering (its heartbeat file)
+                that isn't answering (its heartbeat file). Also once on SIGINT (`autodiag drive stop`):
+                "ENDED drive stopped; ..." with the same totals, or "ENDED drive stopped before any rows
+                arrived"
 
 Summary file:
   WATCHING ...  once at start
@@ -66,6 +68,7 @@ from __future__ import annotations
 import argparse
 import csv
 import os
+import signal
 import statistics
 import sys
 import time
@@ -94,9 +97,16 @@ BANKS = (
 )
 
 
+_emit_open = False  # a line is being written: a SIGINT now may have cut it short (at worst, a spare blank line)
+
+
 def emit(s):
-    """One line on the agent stream (stdout)."""
-    print(s, flush=True)
+    """One line on the agent stream (stdout), in one write."""
+    global _emit_open
+    _emit_open = True
+    sys.stdout.write(s + "\n")
+    _emit_open = False  # whole in the buffer now: an interrupted flush keeps it
+    sys.stdout.flush()
 
 
 def summary_path(log):
@@ -407,9 +417,12 @@ class Watch:
         ]
         self.side(" | ".join(parts))
 
-    def ended(self, quiet):
+    def ended(self, quiet, stopped=False):
+        """The ENDED line: after `quiet` seconds without rows, or (stopped) when `drive stop` ends the watch."""
         T = self.tot
         if not self.n_all:
+            if stopped:
+                return "ENDED drive stopped before any rows arrived"
             return f"ENDED no rows arrived in {quiet:.0f}s (logger never started?)"
         v = f"{T['vmin']:.1f}-{T['vmax']:.1f} V" if T["vmin"] is not None else "V -"
         cool = f"{T['cool']:.0f}" if T["cool"] is not None else "-"
@@ -418,8 +431,9 @@ class Watch:
             if self.move_t is not None
             else "never moved"
         )
+        why = "drive stopped" if stopped else f"no new rows for {quiet:.0f}s"
         return (
-            f"ENDED no new rows for {quiet:.0f}s; watched {self.first_wall}-{self.last_wall}, {moved}, "
+            f"ENDED {why}; watched {self.first_wall}-{self.last_wall}, {moved}, "
             f"{self.n_all} rows, max {T['mph']:.0f} mph, max {T['rpm']:.0f} rpm, "
             f"coolant max {cool}C, {v}, {self.alerts} alerts"
         )
@@ -460,18 +474,30 @@ def parser():
 
 
 def main(argv=None):
-    a = parser().parse_args(argv)
-    th = parse_overrides(a.watch)
-    side = file_writer(a.summary or summary_path(a.csv))
-    tail, w = Tail(a.csv), Watch(th, evap=a.evap, speak=a.speak, drive_cue=a.drive_cue, side=side)
-    if tail.ready() and tail.from_end:  # re-armed on a saved log: its drive clock comes from the saved rows,
-        w.seed(drive_clock.clock(a.csv, upto=tail.pos))  # only those before the tail's start (no row twice)
-    caps = capture.CaptureWatch(a.csv)  # only captures written after the watch starts
-    side(
-        f"WATCHING {a.csv} ({'from current end' if tail.header else 'waiting for file'}); "
-        f"SUMMARY every {a.every:.0f}s, ENDED after {th['end']:.0f}s without rows "
-        f"(up to {th['first']:.0f}s for the first row)"
-    )
+    w = None
+    try:
+        a = parser().parse_args(argv)  # bad arguments still exit 2 (SystemExit), never an ENDED line
+        th = parse_overrides(a.watch)
+        side = file_writer(a.summary or summary_path(a.csv))
+        tail, w = Tail(a.csv), Watch(th, evap=a.evap, speak=a.speak, drive_cue=a.drive_cue, side=side)
+        if tail.ready() and tail.from_end:  # re-armed on a saved log: its drive clock comes from the saved rows,
+            w.seed(drive_clock.clock(a.csv, upto=tail.pos))  # only those before the tail's start (no row twice)
+        caps = capture.CaptureWatch(a.csv)  # only captures written after the watch starts
+        side(
+            f"WATCHING {a.csv} ({'from current end' if tail.header else 'waiting for file'}); "
+            f"SUMMARY every {a.every:.0f}s, ENDED after {th['end']:.0f}s without rows "
+            f"(up to {th['first']:.0f}s for the first row)"
+        )
+        return _watch(a, th, tail, w, caps)
+    except KeyboardInterrupt:  # `drive stop` (SIGINT): the ENDED line, as on the other endings
+        signal.signal(signal.SIGINT, signal.SIG_IGN)  # a second SIGINT can't cut the line short or repeat it
+        line = w.ended(0, stopped=True) if w else "ENDED drive stopped before any rows arrived"
+        emit(("\n" if _emit_open else "") + line)  # never glued onto a line cut short
+        return 0
+
+
+def _watch(a, th, tail, w, caps):
+    """Follow the log until it ends (ENDED, then 0). `drive stop` ends it sooner, with SIGINT."""
     now = time.time()
     last_row = last_sum = now
     stalled, flowing = False, False

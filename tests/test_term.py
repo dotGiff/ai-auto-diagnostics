@@ -240,3 +240,49 @@ def test_a_live_guide_that_ends_in_an_error_keeps_its_lines(tty, data_home):
     with pytest.raises(DataError):
         _analysis.run_old(guide, [], error="guide_failed", fix="fix it", live=True)
     assert "step 1: key on" in ANSI.sub("", tty[1].getvalue()).splitlines()
+
+
+def test_live_panel_lines_match_the_whole_buffer_split_as_text_arrives():
+    """The panel splits only the text printed since its last redraw: after each piece its lines are the same as
+    splitting the whole buffer, through bells, carriage-return updates and lines cut across writes."""
+    tee = _Tee(io.StringIO())
+    panel = term._Tail(tee, "demo")
+    pieces = [
+        "",
+        "start\n",
+        "read ",
+        "the codes\n\n",
+        "progress 1%\r",
+        "progress 50%\rprogress 100%\n",
+        "\a bell line\n",
+        "  trailing spaces   \n",
+        "cut",
+        " across\r",
+        "\n",
+        "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n",
+        "no newline yet",
+        "\r",
+        "last\r\n",
+        "end",
+    ]
+    for piece in pieces:
+        tee.write(piece)
+        assert panel.lines() == term._all_lines(tee)[-term._Tail.LINES :], repr(piece)
+        assert panel.lines() == term._all_lines(tee)[-term._Tail.LINES :]  # a redraw with no new text: the same
+
+
+def test_live_panel_does_not_split_old_text_again(monkeypatch):
+    tee = _Tee(io.StringIO())
+    panel = term._Tail(tee, "demo")
+    tee.write("".join(f"line {i}\n" for i in range(1000)))
+    assert len(panel.lines()) == term._Tail.LINES
+    seen = []
+    real = term._line
+    monkeypatch.setattr(term, "_line", lambda ln: (seen.append(ln), real(ln))[1])
+    tee.write("one more\n")
+    assert panel.lines()[-1] == "one more"
+    assert seen == ["one more", ""]  # the new line, then the empty tail after it: no old line again
+    seen.clear()
+    tee.write("progress 1%\rprogress 2%\r" * 500 + "progress 100%")
+    panel.lines()
+    assert seen == ["progress 100%"]  # a line still being written: only its last update is kept
