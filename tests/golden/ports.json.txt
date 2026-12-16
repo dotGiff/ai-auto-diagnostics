@@ -8,20 +8,6 @@ exit 0
   ],
   "ports": [
     {
-      "device": "/dev/cu.Bluetooth-Incoming-Port",
-      "vid_pid": null,
-      "chip": "",
-      "description": "n/a",
-      "candidate": false
-    },
-    {
-      "device": "/dev/cu.debug-console",
-      "vid_pid": null,
-      "chip": "",
-      "description": "n/a",
-      "candidate": false
-    },
-    {
       "device": "/dev/autodiag-fake-obd",
       "vid_pid": null,
       "chip": "",

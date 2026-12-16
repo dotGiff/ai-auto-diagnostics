@@ -19,6 +19,8 @@ from pathlib import Path
 
 import pytest
 
+from autodiag import pi
+from autodiag.adapter import ports
 from autodiag.capture import photo
 from autodiag.cli import main
 from autodiag.purchase import nhtsa
@@ -80,7 +82,7 @@ ARGV: dict[str, tuple[str, ...]] = {
 # Clock readings and counts that depend on how fast the test runs, per command.
 RUN_TIME = {
     "leak-hunt": re.compile(r'(?<="rows": )\d+'),
-    "log": re.compile(r"(?m)^ +\d+s(?= rpm)"),
+    "log": re.compile(r"(?m)^ +\d+s(?= rpm)|\d+\.\d(?= Hz)|(?<=\"seconds\": )\d+\.\d+|(?<= in )\d+s(?= \()"),
 }
 CLOCK = re.compile(r"\b(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\b")
 
@@ -146,6 +148,9 @@ def golden_home(data_home, tmp_path, monkeypatch):
     install_fake_adapter(monkeypatch, REPLIES, can_headers=True)
     monkeypatch.setattr(photo, "CONVERTERS", (lambda src, dst, mx: dst.write_bytes(src.read_bytes()) or True,))
     monkeypatch.setattr(nhtsa, "get", lambda url: {"results": [], "Results": [{}]})
+    # the machine's own serial ports and power rule differ from Mac to Linux: the golden holds neither
+    monkeypatch.setattr(ports, "comports", lambda: [])
+    monkeypatch.setattr(pi, "power_rule_state", lambda: False)
     return data_home, work
 
 

@@ -309,7 +309,7 @@ class Watcher(unittest.TestCase):
         side = drive_watch.summary_path(p)
         started = (side.read_text(encoding="utf-8") if side.exists() else "").count("WATCHING")
         proc = subprocess.Popen(
-            [*drive.WATCHER, str(p), "--every", "1", "--watch", "poll=0.05", "end=0.5", "stall=0.4", *extra],
+            [*drive.WATCHER, str(p), "--every", "1", "--watch", "poll=0.05", "end=1.5", "stall=0.4", *extra],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,

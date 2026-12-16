@@ -4,7 +4,7 @@ exit 0
   "format": 1,
   "log": "<HOME>/vehicles/demo-car/logs/<NOW>_warm_idle.csv",
   "rows": 2,
-  "seconds": 1.0,
+  "seconds": <N>,
   "captures": [],
   "files": [
     "<HOME>/vehicles/demo-car/logs/<NOW>_warm_idle.csv"
