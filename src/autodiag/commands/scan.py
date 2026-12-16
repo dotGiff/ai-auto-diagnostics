@@ -69,7 +69,7 @@ def _run(ns: argparse.Namespace) -> Result:
     md, js = saved
     rec = json.loads(js.read_text(encoding="utf-8"))
     return Result(
-        data={"scan": rec}, text=text_of(tee), files=[str(md), str(js)], view=partial(views.scan, rec, str(md))
+        data={"scan": rec}, text=text_of(tee), files=[str(md), str(js)], view=partial(views.scan, rec, text_of(tee))
     )
 
 

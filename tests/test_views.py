@@ -46,21 +46,22 @@ def _draw(renderable) -> str:
 
 
 def test_scan_view_shows_codes_with_titles_readiness_and_the_saved_file():
-    drawn = _draw(views.scan(json.loads(DEMO_SCAN.read_text(encoding="utf-8")), "scans/scan_x.md"))
+    drawn = _draw(views.scan(json.loads(DEMO_SCAN.read_text(encoding="utf-8")), "Calibration ID: PCM DEMO-CAL-1\n"))
     plain = ANSI.sub("", drawn)
     assert "Check engine light on" in plain and "VIN ending 100023" in plain
     for row in ("Stored      P0171   System Too Lean Bank 1", "Pending     P0174", "Permanent   P0171"):
         assert row in plain
     assert re.search(r"Evaporative system\s+incomplete", plain)
     assert "Freeze frame P0171" in plain
-    assert "scans/scan_x.md" in plain
+    assert "Calibration ID: PCM DEMO-CAL-1" in plain and "Since codes cleared:" in plain
+    assert "add --plain to print it all here" in plain
     assert "\x1b[1;31m" in drawn  # the light on, the stored code kinds: bold red
 
 
 def test_scan_view_with_no_codes_says_so():
     rec = {"ecus": {"PCM": {"stored": [], "pending": [], "permanent": []}}, "codes": {}, "mil": False}
     rec["codes"] = {"stored": [], "pending": [], "permanent": []}
-    assert "No trouble codes." in ANSI.sub("", _draw(views.scan(rec, "s.md")))
+    assert "No trouble codes." in ANSI.sub("", _draw(views.scan(rec, "")))
 
 
 def test_triage_view_puts_a_safety_code_first_in_a_red_panel(data_home, capsys, tty):
@@ -144,7 +145,7 @@ def test_scan_view_never_says_no_codes_when_a_list_was_not_read():
         "dtc_undecoded": ["03", "07"],
         "not_read": ["codes", "readiness"],
     }
-    plain = ANSI.sub("", _draw(views.scan(rec, "s.md")))
+    plain = ANSI.sub("", _draw(views.scan(rec, "")))
     assert "No trouble codes." not in plain
     assert re.search(r"Stored\s+unknown\s+not read:", plain) and re.search(r"Permanent\s+unknown", plain)
     assert "Not read: readiness" in plain
@@ -153,7 +154,7 @@ def test_scan_view_never_says_no_codes_when_a_list_was_not_read():
 def test_scan_view_points_to_module_codes_and_escapes_its_title():
     rec = {"file": "scan_[bold]x[/]", "ecus": {}, "codes": {"stored": [], "pending": [], "permanent": []}}
     rec["module_codes"] = {"ABS": {"codes": ["C1234"]}}
-    plain = ANSI.sub("", _draw(views.scan(rec, "s.md")))
+    plain = ANSI.sub("", _draw(views.scan(rec, "")))
     assert "Scan scan_[bold]x[/]" in plain and "Other modules' codes (--modules): in the saved scan." in plain
 
 
@@ -179,3 +180,51 @@ def test_go_steps_are_plain_when_go_is(monkeypatch, tmp_path):
     term.start(True)
     assert go.run_command(["ports"], tmp_path) == 0
     assert "NO_COLOR" not in seen[-1]
+
+
+def _m6(value, lo, hi, status):
+    return {
+        "mid": 0x3A,
+        "mid_name": "EVAP 0.090 Leak",
+        "tid": 1,
+        "tid_name": None,
+        "index": 0,
+        "value": value,
+        "min": lo,
+        "max": hi,
+        "units": "Pa",
+        "status": status,
+    }
+
+
+def test_scan_view_merges_an_evap_split_pair_before_calling_it_failed():
+    rec = {"ecus": {}, "codes": {"stored": [], "pending": [], "permanent": []}}
+    rec["mode06"] = [_m6(-2400.0, -1992.5, 8191.75, "FAIL"), _m6(-2400.0, -8192.0, -1992.5, "PASS")]
+    assert "outside their limits" not in ANSI.sub("", _draw(views.scan(rec, "")))
+    rec["mode06"] = [_m6(-519.0, -1992.5, 8191.75, "PASS"), _m6(-519.0, -8192.0, -1992.5, "FAIL")]
+    assert "outside their limits" in ANSI.sub("", _draw(views.scan(rec, "")))
+
+
+def test_scan_view_shows_the_car_shopping_lines():
+    text = "## Car shopping\n  Odometer (01 A6): PCM: 64,000 mi\nFlags: none\n\n## Raw replies\n  0100: x"
+    rec = {"ecus": {}, "codes": {"stored": [], "pending": [], "permanent": []}}
+    plain = ANSI.sub("", _draw(views.scan(rec, text)))
+    assert "Odometer (01 A6): PCM: 64,000 mi" in plain and "Flags: none" in plain and "0100: x" not in plain
+
+
+@pytest.mark.parametrize(
+    ("codes", "frame"),
+    [
+        ({"stored": ["P0171"], "pending": [], "permanent": []}, "\x1b[31m"),
+        ({"stored": None, "pending": None, "permanent": None}, "\x1b[33m"),
+        ({"stored": [], "pending": [], "permanent": []}, "\x1b[32m"),
+    ],
+)
+def test_report_frame_is_yellow_when_codes_are_unknown(codes, frame):
+    drawn = _draw(views.report({"vehicle": "demo-car", "codes": codes}, "Status: x"))
+    assert drawn.startswith(frame)
+
+
+def test_none_after_not_is_not_green():
+    drawn = _draw(term.styled("Stored codes not read from TCM: unknown, not none. Pending: none"))
+    assert drawn.count("32mnone") == 1 and drawn.index("32mnone") > drawn.index("Pending")

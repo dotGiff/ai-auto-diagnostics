@@ -63,7 +63,12 @@ def build_parser(styled: bool = False) -> argparse.ArgumentParser:
     if styled:
         from rich_argparse import RichHelpFormatter
 
-        kwargs["formatter_class"] = RichHelpFormatter
+        class _Help(RichHelpFormatter):
+            # Help text holds literal brackets ([defaults], [seconds]): never read it as Rich markup.
+            help_markup = False
+            text_markup = False
+
+        kwargs["formatter_class"] = _Help
     parser = _Parser(prog="autodiag", description="Read-only OBD-II car diagnostics.", **kwargs)
     parser.add_argument("--version", action="version", version=f"autodiag {__version__}")
     add_json_flag(parser, False)

@@ -187,3 +187,37 @@ def test_a_styled_run_does_not_style_the_next_one(monkeypatch):
     term.console()  # made on the first styled print
     term.stop()
     assert term.wants_style(False, _Stream(False)) is False
+
+
+def test_styled_help_keeps_every_word_of_the_plain_help(capsys, monkeypatch):
+    """rich-argparse must not read help text as markup: `[defaults]` and `[seconds]` stay."""
+    from autodiag.registry import all_commands
+
+    monkeypatch.setenv("COLUMNS", "300")
+    for name in all_commands():
+        plain = " ".join(main_help(name, capsys).split())
+        term.use(term.make_console(file=io.StringIO(), force_terminal=True, width=300))
+        styled = " ".join(ANSI.sub("", main_help(name, capsys)).split())
+        term.reset()
+        for word in re.findall(r"\[[a-z.]+\]", plain):
+            assert word in styled, (name, word)
+
+
+def main_help(name, capsys) -> str:
+    with pytest.raises(SystemExit):
+        main([name, "--help"])
+    return capsys.readouterr().out
+
+
+def test_ctrl_c_in_a_live_command_leaves_its_lines_then_the_note(capsys, tty, monkeypatch):
+    from autodiag import cli
+
+    def run(ns):
+        with live_output():
+            print("read the codes")
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "_run", lambda command, ns: run(ns))
+    assert main(["triage", "--codes", "P0171"]) == cli.INTERRUPTED
+    lines = ANSI.sub("", tty[1].getvalue()).splitlines()
+    assert lines.index("read the codes") < lines.index("Stopped (Ctrl-C). Files already written are kept.")

@@ -15,6 +15,7 @@ Tests call `use(out, err)` with Consoles that write to a buffer (`force_terminal
 from __future__ import annotations
 
 import contextlib
+import functools
 import os
 import sys
 import time
@@ -43,7 +44,8 @@ STYLES = {
 PATTERNS = (
     r"(?P<number>(?<![\w.-])[-+]?\d+(?:\.\d+)?\s?(?:V|mV|A|°C|°F|kPa|Pa|rpm|RPM|%|km/h|kph|mph|g/s|ms|s|Hz|°)(?!\w))",
     r"(?P<code>\b[PBCU][0-3][0-9A-F]{3}\b)",
-    r"(?P<good>\b(?:complete|ready|PASS(?:ED)?|[Pp]assed|OK|ok|none|done|good|Good|GO|ran|saved|Saved|healthy)\b)",
+    r"(?P<good>\b(?:complete|ready|PASS(?:ED)?|[Pp]assed|OK|ok|(?<!not )none|done|good|Good|GO|ran|saved|Saved|"
+    r"healthy)\b)",
     r"(?P<warn>\b(?:[Pp]ending|WARN(?:ING)?|[Ww]arn(?:ing)?|WATCH|[Ww]atch|[Ss]kipped|[Ss]tale|unknown|n/a|\?)\b)",
     r"(?P<bad>\b(?:incomplete|not ready|not complete|FAIL(?:ED)?|[Ff]ail(?:ed|s)?|[Rr]efused|[Ee]rror|STOP|NO.GO|"
     r"[Ss]topped|[Bb]ad|[Mm]isfire)\b)",
@@ -119,6 +121,7 @@ def console(stderr: bool = False) -> Any:
     return _state[key]
 
 
+@functools.cache
 def highlighter() -> Any:
     from rich.highlighter import RegexHighlighter
 

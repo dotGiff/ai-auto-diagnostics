@@ -39,12 +39,15 @@ def _yes_no(on: bool | None, bad_when_on: bool = True) -> Any:
 # ---- scan ----
 
 
-def scan(rec: Mapping[str, Any], md_path: str) -> Any:
-    """A scan at a glance: the car's state, the codes with their titles, readiness, failed Mode 6 tests and flags.
+def scan(rec: Mapping[str, Any], text: str) -> Any:
+    """A scan at a glance: the car's state, the codes with their titles, the freeze frame, readiness, failed Mode 6
+    tests, the car-shopping lines and flags. `text` is the scan's plain text, for the lines it shares with the view.
     The full read stays in the saved scan; `--plain` prints all of it."""
     from rich.console import Group
     from rich.panel import Panel
     from rich.text import Text
+
+    from autodiag import report
 
     head = Text.assemble(
         ("Check engine light ", "bold"),
@@ -56,8 +59,11 @@ def scan(rec: Mapping[str, Any], md_path: str) -> Any:
     )
     if rec.get("vin_last6"):
         head.append_text(Text.assemble(("   VIN ending ", "bold"), (str(rec["vin_last6"]), "")))
-    parts: list[Any] = [head, Text()]
-    parts.append(_codes_table(rec))
+    lines = text.split("\n")
+    ids = [ln for ln in lines if ln.startswith(("Calibration ID:", "CVN:"))]
+    parts: list[Any] = [head, *(term.styled(ln) for ln in ids)]
+    parts += [Text.assemble(("Since codes cleared: ", "bold"), report._since_clear(dict(rec))), Text()]
+    parts += [_codes_table(rec), Text()]
     frame = rec.get("freeze_frame") or {}
     if frame.get("dtc"):
         bits = [
@@ -81,7 +87,7 @@ def scan(rec: Mapping[str, Any], md_path: str) -> Any:
             label, style = READINESS.get(status, (str(status).replace("_", " "), "dim"))
             table.add_row(_monitor(name), Text(label, style=style))
         parts.append(table)
-    failed = [m for m in rec.get("mode06") or [] if m.get("status") == "FAIL"]
+    failed = [t for t in sd.mode06_tests(dict(rec)) if t.get("status") == "FAIL"]  # evap split pairs merged
     if failed:
         table = _table("Test", "Value", "Limits", title="Mode 6 tests outside their limits")
         for m in failed:
@@ -90,15 +96,24 @@ def scan(rec: Mapping[str, Any], md_path: str) -> Any:
             value = Text(f"{m.get('value')} {m.get('units') or ''}".rstrip(), style="bold red")
             table.add_row(Text(str(name)), value, Text(limits))
         parts.append(table)
-    flags = rec.get("flags") or []
-    if flags:
-        parts.append(Text("Flags", style="bold"))
-        parts += [term.styled(f"  {f.get('ecu') or ''} {f.get('text') or f.get('flag')}".rstrip()) for f in flags]
-    foot = Text("Everything read is in the saved scan (add --plain to print it all here):\n", style="dim")
-    foot.append(md_path, style="blue")
-    parts += [Text(), foot]
+    shopping = _section(lines, "## Car shopping")
+    if shopping:
+        parts += [Text("Car shopping", style="bold"), *(term.styled(ln) for ln in shopping)]
+    parts += [Text(), Text("Everything read is in the saved scan; add --plain to print it all here.", style="dim")]
     title = f"[bold]Scan {_escape(str(rec.get('file') or ''))}[/]"
     return Panel(Group(*parts), title=title, title_align="left", expand=False)
+
+
+def _section(lines: Sequence[str], heading: str) -> list[str]:
+    """The lines under a `## heading` of the scan text, up to the next blank line, heading or raw-replies line."""
+    if heading not in lines:
+        return []
+    out = []
+    for ln in lines[lines.index(heading) + 1 :]:
+        if not ln.strip() or ln.startswith(("## ", "(Raw replies")):
+            break
+        out.append(ln)
+    return out
 
 
 def _unit(units: Any) -> str:
@@ -176,6 +191,8 @@ def triage(data: Mapping[str, Any], headline: str, gap_lines: Sequence[str]) -> 
         parts.append(table)
     if gap_lines:
         parts.append(Panel(term.styled("\n".join(gap_lines)), title="Not read", border_style="yellow", expand=False))
+    elif data.get("unread"):
+        parts.append(Text(f"Not read: {', '.join(data['unread'])}.", style="yellow"))
     elif not codes and data.get("no_codes"):
         parts.append(term.styled(str(data["no_codes"])))
     if stops:
@@ -203,12 +220,13 @@ def graded_panel(text: str, letter: str | None) -> Any:
 
 
 def report(data: Mapping[str, Any], text: str) -> Any:
-    """The car file's status line in a panel: red when the car has any stored, pending or permanent code."""
+    """The car file's status line in a panel: red when the car has any stored, pending or permanent code, yellow
+    when a code list is unknown (not read, or no scan yet), green only when all three were read and are empty."""
     from rich.panel import Panel
 
     codes = data.get("codes") or {}
-    has_codes = any(codes.get(k) for k, _ in CODE_KINDS)
-    style = "red" if has_codes else "green"
+    lists = [codes.get(k) for k, _ in CODE_KINDS]
+    style = "red" if any(lists) else "yellow" if any(v is None for v in lists) else "green"
     body = term.styled(text.replace("**Status:** ", "Status: ", 1))
     return Panel(body, title=f"[bold]{_escape(str(data.get('vehicle')))}[/]", title_align="left", border_style=style)
 
@@ -222,8 +240,10 @@ def next_plan(lines: Sequence[str], steps: Sequence[Mapping[str, Any]]) -> Any:
     from rich.text import Text
 
     asks = {"none": ("runs", "green"), "yes-in-chat": ("asks y/N", "yellow"), "go-only": ("typed yes in go", "red")}
-    head = [ln for ln in lines if not ln.startswith(" ") and not ln.startswith("Saved stamp:")]
-    stamp = [ln for ln in lines if ln.startswith("Saved stamp:")]
+    head = [
+        ln for ln in lines if not ln.startswith(" ") and not ln.startswith(("Saved stamp:", "It replaced", "There was"))
+    ]
+    tail = [ln for ln in lines if ln.startswith(("Saved stamp:", "It replaced", "There was"))]
     table = _table("#", "Step", "Asks", "Why")
     for s in steps:
         if s.get("kind") == "pause":
@@ -233,7 +253,7 @@ def next_plan(lines: Sequence[str], steps: Sequence[Mapping[str, Any]]) -> Any:
         label, style = asks.get(str(s.get("confirm")), (str(s.get("confirm")), ""))
         reason = Text(str(s.get("reason") or ""))
         table.add_row(str(s.get("step")), Text(command, style="cyan"), Text(label, style=style), reason)
-    return Group(*(term.styled(ln) for ln in head), table, *(Text(ln, style="dim") for ln in stamp))
+    return Group(*(term.styled(ln) for ln in head), table, *(term.styled(ln) for ln in tail))
 
 
 def _escape(text: str) -> str:
