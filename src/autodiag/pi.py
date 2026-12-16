@@ -326,9 +326,9 @@ def uninstall() -> Report:
         if r.returncode != 0 and not (args[0] == "stop" and "not loaded" in r.stderr):
             failed.append(f"systemctl --user {' '.join(args)}: {_first_line(r.stderr) or f'exit {r.returncode}'}")
 
-    # Asked before anything changes. A unit that is inactive or failed is not stopped at the end: after disable,
-    # reload and file removal systemd unloads it, and the stop would fail "not loaded". Any other answer, or none,
-    # still stops it.
+    # Asked before anything changes. An inactive or failed agent is not stopped at the end: nothing is running, and
+    # after disable, reload and file removal systemd unloads an inactive unit, so the stop would fail "not loaded".
+    # Any other answer, or none, still stops it.
     stop_agent = AGENT_UNIT in present and _first_line(_systemctl("is-active", AGENT_UNIT).stdout) not in (
         "inactive",
         "failed",
@@ -366,11 +366,13 @@ def uninstall() -> Report:
         step("stop", "--no-block", AGENT_UNIT)  # last: this may end the session running uninstall
     if failed:
         rep.lines += [f"Failed: {f}" for f in failed]
-        installed = " ".join(u for u in (DRIVE_UNIT, AGENT_UNIT) if u in present)
-        rep.lines.append(
-            f"The files are gone, but the services may still run until a reboot; stop them by hand: "
-            f"systemctl --user stop {installed}"
+        installed = [u for u in (DRIVE_UNIT, AGENT_UNIT) if u in present]
+        what = (
+            "the services may still run until a reboot; stop them"
+            if len(installed) > 1
+            else "the service may still run until a reboot; stop it"
         )
+        rep.lines.append(f"The files are gone, but {what} by hand: systemctl --user stop {' '.join(installed)}")
     return rep
 
 

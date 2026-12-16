@@ -506,7 +506,9 @@ def test_uninstall_still_removes_files_when_systemctl_fails(box, capsys, monkeyp
     run(capsys, "install", "--no-drive")
     main(["pi", "uninstall"])
     out = capsys.readouterr().out
-    assert "stop them by hand: systemctl --user stop autodiag-agent.service\n" in out  # only what was installed
+    assert (
+        "service may still run until a reboot; stop it by hand: systemctl --user stop autodiag-agent.service\n" in out
+    )  # only what was installed
     assert "autodiag-drive.service" not in out
     run(capsys, "install", "--vehicle", "demo-wagon")
     main(["pi", "uninstall"])
