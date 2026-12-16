@@ -1,0 +1,228 @@
+exit 0
+{
+  "command": "brief",
+  "format": 1,
+  "details": {
+    "idle-2500": {
+      "title": "Test B: warm idle \u2192 2,500 \u2192 idle",
+      "time": "about 10 min (plus warm-up if cold)",
+      "car": "warm: coolant 85 \u00b0C / 185 \u00b0F or more; accessories off",
+      "tools": [],
+      "consumables": [],
+      "helper": "no: you sit in the driver's seat, foot on the pedal",
+      "optional": [],
+      "safety": "Outdoors or door wide open, parking brake on, in Park (manual: neutral).",
+      "skills": [
+        "check-engine",
+        "lean-vacuum"
+      ],
+      "planned": [],
+      "source": "check-engine SKILL \u00a74 + reference \u00a7Tests (B)"
+    },
+    "cruise": {
+      "title": "Test C: cruise drive",
+      "time": "about 25 min (10+ min drive, 5+ min steady at 45\u201365 mph)",
+      "car": "warm or cold; a road where you can hold 45\u201365 mph",
+      "tools": [],
+      "consumables": [],
+      "helper": "a passenger helps (marks the steady part, handles the laptop); none is fine",
+      "optional": [],
+      "safety": "Nobody touches the laptop while driving: start the logger parked.",
+      "skills": [
+        "catalyst",
+        "check-engine"
+      ],
+      "planned": [],
+      "source": "check-engine SKILL \u00a74 + reference \u00a7Tests (C)"
+    },
+    "leak-hunt": {
+      "title": "Leak hunt with carb cleaner",
+      "time": "about 30 min at warm idle",
+      "car": "warm idle: coolant 85 \u00b0C / 185 \u00b0F or more",
+      "tools": [
+        "fire extinguisher (ABC)",
+        "flashlight"
+      ],
+      "consumables": [
+        "carb or throttle-body cleaner with its straw",
+        "painter's tape"
+      ],
+      "helper": "optional: one sprays while the other watches the screen (the laptop also speaks SPRAY and hits)",
+      "optional": [
+        "phone camera for each hit spot"
+      ],
+      "safety": "Short bursts, away from exhaust manifolds and belts; outdoors.",
+      "skills": [
+        "check-engine",
+        "lean-vacuum"
+      ],
+      "planned": [],
+      "source": "check-engine SKILL \u00a74 + reference \u00a7Tests (LH); lean-vacuum SKILL + reference"
+    },
+    "misfire-swap": {
+      "title": "Coil (and plug) swap test",
+      "time": "about 15 min swap + a 20 min drive + a scan",
+      "car": "engine off and cool, key out",
+      "tools": [
+        "ratchet + socket for the coil bolts (size for this engine)",
+        "flashlight"
+      ],
+      "consumables": [
+        "tape + marker to label each coil"
+      ],
+      "helper": "no",
+      "optional": [
+        "spark plug socket + extension if the plug moves too",
+        "phone photo before unplugging anything"
+      ],
+      "safety": "Engine cool before pulling plugs. Light flashing: no drive, idle only.",
+      "skills": [
+        "check-engine",
+        "misfire"
+      ],
+      "planned": [],
+      "source": "check-engine SKILL \u00a74 (M6); misfire SKILL"
+    },
+    "cold-start": {
+      "title": "Cold start",
+      "time": "about 20 min (scan + 15 min log)",
+      "car": "sat 6+ h (overnight is best); key-on scan before anything starts",
+      "tools": [],
+      "consumables": [],
+      "helper": "optional: one watches the tailpipe while you crank",
+      "optional": [
+        "speaker on ([voice] enabled in config.toml), or keep this chat open for CRANK NOW"
+      ],
+      "safety": "Outdoors or door wide open, brake on, in Park; hands away from belts and fan.",
+      "skills": [
+        "cold-start"
+      ],
+      "planned": [],
+      "source": "cold-start SKILL Rules + \u00a71 to \u00a74"
+    },
+    "charging": {
+      "title": "Battery and alternator test",
+      "time": "about 5 min (best after 1+ h parked)",
+      "car": "parked 1+ h, or headlights on 1 min then off; everything off",
+      "tools": [],
+      "consumables": [],
+      "helper": "no: the laptop speaks each step",
+      "optional": [
+        "multimeter (only for the drain or voltage-drop checks)"
+      ],
+      "safety": "Outdoors, brake on, in Park; hands and sleeves away from belt and fan.",
+      "skills": [
+        "charging"
+      ],
+      "planned": [],
+      "source": "charging SKILL Rules + \u00a71 to \u00a73"
+    },
+    "charging-drain": {
+      "title": "Parasitic drain (battery dies overnight)",
+      "time": "about 1 h (modules take 20\u201360 min to sleep)",
+      "car": "battery fully charged, key out, fob 5+ m away, windows up",
+      "tools": [
+        "digital multimeter with a 10 A range",
+        "wrench for the negative battery clamp",
+        "screwdriver to latch the door latches shut"
+      ],
+      "consumables": [],
+      "helper": "no (a helper to crank only for the voltage-drop test)",
+      "optional": [
+        "fuse puller"
+      ],
+      "safety": "Meter on 10 A in series: never open a door, turn the key or crank.",
+      "skills": [
+        "charging"
+      ],
+      "planned": [],
+      "source": "charging SKILL \u00a76 + reference \u00a7Drain, \u00a7Wiring"
+    },
+    "evap": {
+      "title": "Evap leak check",
+      "time": "about 10 min checks + a 15\u201330 min drive",
+      "car": "fuel between \u00bc and \u00be",
+      "tools": [
+        "flashlight"
+      ],
+      "consumables": [],
+      "helper": "only for tank-side checks: ramps or jack stands + a helper (or a shop lift)",
+      "optional": [
+        "the maker's capless funnel (capless filler)"
+      ],
+      "safety": "No sparks near the filler; under the car only on stands (never a jack alone), engine cool; never shop air.",
+      "skills": [
+        "evap-leak"
+      ],
+      "planned": [],
+      "source": "evap-leak SKILL \u00a72 to \u00a75"
+    },
+    "cooling": {
+      "title": "Cooling: warm-up, drive and parked idle",
+      "time": "about 40 min (idle 5, drive 10+, idle 10)",
+      "car": "cold if possible (6+ h soak tests the sensor); coolant level checked cold",
+      "tools": [
+        "flashlight"
+      ],
+      "consumables": [
+        "coolant of the type this car takes, only if the cold level is low"
+      ],
+      "helper": "optional passenger for the drive; nobody touches the laptop while driving",
+      "optional": [
+        "IR thermometer for the upper hose"
+      ],
+      "safety": "Never open a hot cap; engine off at 110 \u00b0C / 230 \u00b0F; hands away from the fan.",
+      "skills": [
+        "cooling"
+      ],
+      "planned": [],
+      "source": "cooling SKILL \u00a72 to \u00a75"
+    },
+    "test-drive": {
+      "title": "Used-car test drive",
+      "time": "about 1 h (scan, cold start, 20+ min drive, inspection)",
+      "car": "ask the seller not to start it before you arrive",
+      "tools": [
+        "flashlight"
+      ],
+      "consumables": [
+        "paper towels (oil and transmission dipsticks)"
+      ],
+      "helper": "optional: one drives while the other watches the data",
+      "optional": [
+        "phone recorder app to narrate the drive"
+      ],
+      "safety": "Nobody touches the laptop while driving; never open a hot radiator cap.",
+      "skills": [
+        "test-drive"
+      ],
+      "planned": [],
+      "source": "car-intake SKILL \u00a79 (Bring) + test-drive SKILL \u00a71 to \u00a75"
+    },
+    "inspection": {
+      "title": "Inspection photo walkthrough",
+      "time": "about 20 min (15\u201318 photo steps)",
+      "car": "parked level, engine off; fluids read cool or from the overflow tank only",
+      "tools": [
+        "flashlight",
+        "phone with camera"
+      ],
+      "consumables": [
+        "white paper towels or a rag (dipstick)"
+      ],
+      "helper": "no: you take the photos, the agent reads them",
+      "optional": [
+        "gloves",
+        "a coin for tread depth",
+        "something to kneel on for the underside photos"
+      ],
+      "safety": "Never open a hot radiator cap; never reach under a car held up by a jack alone.",
+      "skills": [
+        "test-drive"
+      ],
+      "planned": [],
+      "source": "test-drive SKILL \u00a75 + inspection.md; purchase/inspection.py STANDARD_STEPS"
+    }
+  },
+  "files": []
+}

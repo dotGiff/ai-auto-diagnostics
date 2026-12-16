@@ -1,0 +1,12 @@
+exit 0
+idle-2500       about 10 min (plus warm-up if cold)                check-engine, lean-vacuum
+cruise          about 25 min (10+ min drive, 5+ min steady at 45–65 mph) catalyst, check-engine
+leak-hunt       about 30 min at warm idle                          check-engine, lean-vacuum
+misfire-swap    about 15 min swap + a 20 min drive + a scan        check-engine, misfire
+cold-start      about 20 min (scan + 15 min log)                   cold-start
+charging        about 5 min (best after 1+ h parked)               charging
+charging-drain  about 1 h (modules take 20–60 min to sleep)        charging
+evap            about 10 min checks + a 15–30 min drive            evap-leak
+cooling         about 40 min (idle 5, drive 10+, idle 10)          cooling
+test-drive      about 1 h (scan, cold start, 20+ min drive, inspection) test-drive
+inspection      about 20 min (15–18 photo steps)                   test-drive

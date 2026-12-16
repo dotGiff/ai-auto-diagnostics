@@ -1,0 +1,28 @@
+exit 0
+{
+  "command": "migrate",
+  "format": 1,
+  "home": "<HOME>",
+  "old_checkout": "<CWD>/car-diag",
+  "counts": [
+    {
+      "name": "demo-wagon",
+      "old_files": 3,
+      "in_home": 3,
+      "copied": 3,
+      "already_there": 0,
+      "differ": [],
+      "failed": [],
+      "skipped": 0
+    }
+  ],
+  "changed": true,
+  "voice": "no voice setting to carry over",
+  "env_vars": [],
+  "notes": [],
+  "files": [
+    "<HOME>/vehicles/demo-wagon/profile.md",
+    "<HOME>/vehicles/demo-wagon/repair-log.csv",
+    "<HOME>/vehicles/demo-wagon/scans/scan_2026-01-02_0930.md"
+  ]
+}

@@ -1,0 +1,7 @@
+exit 0
+CUE <CLOCK> Leak detector ready
+>> Leak detector ready
+Logging to <HOME>/vehicles/demo-car/logs/<NOW>_leak_hunt.csv
+CUE <CLOCK> Leak detector stopped
+>> Leak detector stopped
+wrote <HOME>/vehicles/demo-car/logs/<NOW>_leak_hunt.csv

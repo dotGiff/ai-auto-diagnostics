@@ -1,0 +1,74 @@
+exit 0
+{
+  "command": "charging",
+  "format": 1,
+  "action": "check",
+  "details": {
+    "log": "<HOME>/vehicles/demo-car/logs/2026-11-02_demo_drive.csv",
+    "marks": null,
+    "rows": 600,
+    "steps": {
+      "idle": {
+        "n": 199,
+        "median": 14.3,
+        "min": 14.3,
+        "max": 14.3,
+        "rpm": 900
+      },
+      "running": {
+        "n": 590,
+        "median": 14.3,
+        "min": 14.3,
+        "max": 14.3
+      }
+    },
+    "verdicts": {
+      "battery": {
+        "status": "na",
+        "text": "no key-off rest or crank in this log (was the engine already running?)"
+      },
+      "alternator": {
+        "status": "ok",
+        "text": "idle 14.3 V: charging"
+      },
+      "overcharging": {
+        "status": "ok",
+        "text": "running 14.3\u201314.3 V"
+      },
+      "wiring": {
+        "status": "na",
+        "text": "not measured (needs both batt_V and module_V while running)"
+      }
+    },
+    "verdict": [
+      "Battery: not measured. No key-off rest or crank in this log (was the engine already running?).",
+      "Alternator: OK. Idle 14.3 V: charging.",
+      "Overcharging: none. Running 14.3\u201314.3 V."
+    ],
+    "notes": [
+      "No marks file: steps inferred from RPM (no loaded-idle step). For the full test run `charging log` with `charging guide`."
+    ],
+    "thresholds": {
+      "rest_ok": 12.4,
+      "rest_low": 12.2,
+      "surface": 12.9,
+      "crank_ok": 10.0,
+      "crank_bad": 9.6,
+      "idle_ok": 13.5,
+      "idle_low": 13.2,
+      "idle_high": 14.8,
+      "loaded_ok": 13.0,
+      "loaded_bad": 12.6,
+      "high_ok": 13.5,
+      "high_bad": 13.0,
+      "over_warn": 14.8,
+      "over_bad": 15.0,
+      "over_spike": 15.5,
+      "no_charge_gap": 0.3,
+      "wiring_gap": 0.5
+    },
+    "volts_column": "module_V",
+    "step_source": "inferred"
+  },
+  "files": []
+}

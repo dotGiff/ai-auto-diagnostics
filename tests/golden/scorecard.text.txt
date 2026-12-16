@@ -1,0 +1,11 @@
+exit 0
+2016 Example Demo Wagon · 64,000 mi · VIN …100023
+Grade now: D · provisional
+✓1 pass · !0 warn · ✕2 fail · ?2 pending · –0 n/a
+Red flags:
+ ✕ Stored codes: P0171
+ ✕ Check engine light on: on
+Still to check (high):
+ ? Clean title
+Still to check:
+ ? Test drive (medium)

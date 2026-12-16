@@ -1,0 +1,21 @@
+exit 0
+{
+  "command": "init",
+  "format": 1,
+  "home": "<HOME>",
+  "data_format": 1,
+  "already_set_up": false,
+  "env_line": null,
+  "plugin_install": [
+    "Claude Code: /plugin marketplace add dotGiff/ai-auto-diagnostics",
+    "Claude Code: /plugin install autodiag@ai-auto-diagnostics",
+    "Any other agent: start it in the data home; it reads AGENTS.md; `autodiag commands` prints the skills folder."
+  ],
+  "skills_dir": "<REPO>/skills",
+  "files": [
+    "<HOME>/.autodiag-format",
+    "<HOME>/config.toml",
+    "<HOME>/AGENTS.md",
+    "<HOME>/CLAUDE.md"
+  ]
+}

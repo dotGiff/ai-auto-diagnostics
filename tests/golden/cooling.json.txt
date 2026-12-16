@@ -1,0 +1,105 @@
+exit 0
+{
+  "command": "cooling",
+  "format": 1,
+  "details": {
+    "log": "<HOME>/vehicles/demo-car/logs/2026-11-02_demo_drive.csv",
+    "rows": 600,
+    "start": {
+      "first_row_wall": "<CLOCK>",
+      "first_rpm": 1100.0,
+      "coolant_C": 20.0,
+      "iat_C": 18.0,
+      "kind": "already_running"
+    },
+    "verdict": [
+      "No fault seen so far. Not judged yet: fan. The full test is a warm-up, a 10 min drive with 5 min at 40+ mph, then 10 min parked at idle.",
+      "Coolant sensor plausible. No key-on rows before the start, so the soak check (coolant vs intake air) wasn't possible; judged from the running data only. Running reading moved smoothly (20\u201390 \u00b0C).",
+      "Thermostat OK: warmed 20 \u2192 85 \u00b0C in 4.3 min (15.1 \u00b0C/min; the engine was already running at the first row), then held 89\u201390 \u00b0C (192\u2013194 \u00b0F).",
+      "Fan not judged: only 40 s of parked idle at 85 \u00b0C+ in this log. Idle parked 10 min after the drive (or switch the A/C on: on most cars that runs the fan).",
+      "No overheating: 90 \u00b0C (194 \u00b0F) at speed, peak 90 \u00b0C (194 \u00b0F); normal is up to 105 \u00b0C."
+    ],
+    "notes": [
+      "The engine was already running or warm at the first row: the cold warm-up rate and the soak check need a log that starts key-on after a 6+ h soak (/cold-start)."
+    ],
+    "has_speed": true,
+    "running_s": 599.0,
+    "sensor": {
+      "verdict": "ok",
+      "reasons": [],
+      "notes": [
+        "No key-on rows before the start, so the soak check (coolant vs intake air) wasn't possible; judged from the running data only.",
+        "Running reading moved smoothly (20\u201390 \u00b0C)."
+      ],
+      "min_C": 20.0,
+      "max_C": 90.0,
+      "text": "Coolant sensor plausible. No key-on rows before the start, so the soak check (coolant vs intake air) wasn't possible; judged from the running data only. Running reading moved smoothly (20\u201390 \u00b0C)."
+    },
+    "thermostat": {
+      "verdict": "ok",
+      "curve": {
+        "start_C": 20.0,
+        "end_C": 90.0,
+        "max_C": 90.0,
+        "rate_C_per_min": 15.1,
+        "to_80C_s": 238.0,
+        "to_85C_s": 259.0,
+        "rise_last_3min_C": 0.0,
+        "minutes": 10.0,
+        "thermostat": "holds",
+        "slow_warmup": false
+      },
+      "held_C": [
+        89,
+        90
+      ],
+      "held_at_speed_C": [
+        90,
+        90
+      ],
+      "cruise_s": 299,
+      "plateau_low_C": null,
+      "text": "Thermostat OK: warmed 20 \u2192 85 \u00b0C in 4.3 min (15.1 \u00b0C/min; the engine was already running at the first row), then held 89\u201390 \u00b0C (192\u2013194 \u00b0F)."
+    },
+    "fan": {
+      "verdict": "no_idle",
+      "warm_idle_s": 40,
+      "cycles": [],
+      "idle_ups": 0,
+      "stops": [
+        {
+          "t0": 259.0,
+          "t1": 299.0,
+          "cycles": 0,
+          "dead": false,
+          "end_unclear": false,
+          "top_after_C": 90.0,
+          "over_105_after_last_cycle_s": 0
+        }
+      ],
+      "text": "Fan not judged: only 40 s of parked idle at 85 \u00b0C+ in this log. Idle parked 10 min after the drive (or switch the A/C on: on most cars that runs the fan)."
+    },
+    "load": {
+      "verdict": "ok",
+      "peak_C": 90.0,
+      "peak_wall": "<CLOCK>",
+      "over_105_s": 0,
+      "over_110_s": 0,
+      "at_speed_C": [
+        90,
+        90
+      ],
+      "peak_at_speed_C": 90.0,
+      "peak_under_load_C": 90.0,
+      "peak_parked_idle_C": 90.0,
+      "moving_s": 300,
+      "over_105_speed_s": 0,
+      "over_105_parked_s": 0,
+      "over_105_parked_unexcused_s": 0,
+      "peak_at_speed_own_C": 90.0,
+      "text": "No overheating: 90 \u00b0C (194 \u00b0F) at speed, peak 90 \u00b0C (194 \u00b0F); normal is up to 105 \u00b0C."
+    },
+    "overall": "No fault seen so far. Not judged yet: fan. The full test is a warm-up, a 10 min drive with 5 min at 40+ mph, then 10 min parked at idle."
+  },
+  "files": []
+}

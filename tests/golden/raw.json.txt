@@ -1,0 +1,20 @@
+exit 0
+{
+  "command": "raw",
+  "format": 1,
+  "replies": [
+    {
+      "command": "ATRV",
+      "reply": [
+        "12.4V"
+      ]
+    },
+    {
+      "command": "0100",
+      "reply": [
+        "41 00 BF 3F A8 13"
+      ]
+    }
+  ],
+  "files": []
+}

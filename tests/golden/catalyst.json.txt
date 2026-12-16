@@ -1,0 +1,159 @@
+exit 0
+{
+  "command": "catalyst",
+  "format": 1,
+  "details": {
+    "schema": 1,
+    "tool": "cat_check",
+    "vehicle": "demo-car",
+    "scan": "scan_2026-10-12_1740",
+    "taken_at": "2026-10-12T17:40",
+    "codes": {
+      "stored": [],
+      "pending": [],
+      "permanent": []
+    },
+    "codes_unreadable": [],
+    "codes_gaps": {},
+    "readiness": {
+      "catalyst": "complete",
+      "o2": "complete"
+    },
+    "mode06": [
+      {
+        "bank": 1,
+        "mid": 33,
+        "tid": 128,
+        "index": 0,
+        "value": 0.52,
+        "limit": 0.75,
+        "status": "PASS",
+        "used_pct": 69
+      }
+    ],
+    "trend": [
+      {
+        "bank": 1,
+        "id": "mode06:0x21:0",
+        "latest": 0.52,
+        "limit": 0.75,
+        "points": [
+          {
+            "date": "2026-09-05",
+            "value": 0.38,
+            "status": "pass",
+            "source": "scan"
+          },
+          {
+            "date": "2026-10-12",
+            "value": 0.52,
+            "status": "pass",
+            "source": "scan"
+          }
+        ],
+        "headroom": 0.23,
+        "used_pct": 69,
+        "verdict": "worse",
+        "flag": true
+      }
+    ],
+    "mode06_not_read": false,
+    "readiness_not_read": false,
+    "o2": {
+      "log": "2026-11-02_demo_drive.csv",
+      "cruise_s": 299.0,
+      "segments": 1,
+      "banks": [
+        {
+          "bank": 1,
+          "upstream": null,
+          "downstream": {
+            "col": "o2_b1s2_V",
+            "crossings": 0,
+            "per_min": 0.0,
+            "median_V": 0.7,
+            "low_share": 0.0
+          },
+          "ratio": null,
+          "verdict": "no_upstream"
+        }
+      ],
+      "compare": null,
+      "note": null
+    },
+    "cat_temp": null,
+    "banks": [
+      {
+        "bank": 1,
+        "position": null,
+        "verdict": "ok",
+        "evidence": [
+          "Mode 06 TID 0x80 0.520 vs limit 0.750 (PASS)"
+        ]
+      }
+    ],
+    "gate": {
+      "clear": false,
+      "fix_first": "/misfire",
+      "order": [
+        "misfire",
+        "lean"
+      ],
+      "misfire": {
+        "status": "blocked",
+        "verdict": "no_data",
+        "route": "/misfire",
+        "summary": "No per-cylinder misfire counts on this car: can't rule out misfires from Mode 06. Clear misfire codes and a smooth idle aren't proof; get a shop misfire check.",
+        "reasons": [
+          "no per-cylinder misfire counts on this car: can't rule out misfires from Mode 06. Clear misfire codes and a smooth idle aren't proof; get a shop misfire check"
+        ],
+        "evidence": [
+          "scan_2026-10-12_1740: misfire verdict no_data (no misfire codes (no per-cylinder counts on this car)), confidence low"
+        ],
+        "cautions": [],
+        "scan": "scan_2026-10-12_1740"
+      },
+      "lean": {
+        "status": "blocked",
+        "pattern": "not_tested",
+        "confidence": null,
+        "lean": null,
+        "log": null,
+        "route": "/lean-vacuum",
+        "summary": "Lean running not checked: no test B log (warm idle \u2192 2,500 \u2192 idle).",
+        "reasons": [
+          "no test B log (warm idle \u2192 2,500 \u2192 idle): run /lean-vacuum \u00a73 first",
+          "lean code P0171, P0174 on the newest scan (scan_2026-10-12_1740), newer than test B can vouch for: fix the lean running first (/lean-vacuum)"
+        ],
+        "evidence": []
+      },
+      "test_b": null,
+      "since": "",
+      "reasons": [
+        "no test B log (warm idle \u2192 2,500 \u2192 idle): run /lean-vacuum \u00a73 first",
+        "lean code P0171, P0174 on the newest scan (scan_2026-10-12_1740), newer than test B can vouch for: fix the lean running first (/lean-vacuum)",
+        "no per-cylinder misfire counts on this car: can't rule out misfires from Mode 06. Clear misfire codes and a smooth idle aren't proof; get a shop misfire check"
+      ],
+      "evidence": [
+        "scan_2026-10-12_1740: misfire verdict no_data (no misfire codes (no per-cylinder counts on this car)), confidence low"
+      ],
+      "cautions": []
+    },
+    "converter": {
+      "recommend": false,
+      "banks": [],
+      "location": null,
+      "location_kind": null,
+      "profile_lines": [],
+      "dealer": null,
+      "confirmed_fails": {},
+      "need_fails": 2,
+      "since": null,
+      "text": "No converter needed: no bank is failing."
+    },
+    "summary": "Converters OK.",
+    "next": "Converters look OK, but /misfire has work to do first.",
+    "after": "Re-run cat_check after that fix."
+  },
+  "files": []
+}

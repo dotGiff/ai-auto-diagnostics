@@ -1,0 +1,10 @@
+exit 0
+{
+  "command": "drive",
+  "format": 1,
+  "action": "status",
+  "details": {
+    "state": "none"
+  },
+  "files": []
+}

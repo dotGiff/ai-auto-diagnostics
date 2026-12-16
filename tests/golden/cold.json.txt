@@ -1,0 +1,158 @@
+exit 0
+{
+  "command": "cold",
+  "format": 1,
+  "details": {
+    "log": "<HOME>/vehicles/demo-car/logs/2026-11-02_demo_drive.csv",
+    "columns": [
+      "t_s",
+      "wall",
+      "rpm",
+      "maf_gps",
+      "stft1_pct",
+      "ltft1_pct",
+      "coolant_C",
+      "map_kPa",
+      "load_pct",
+      "speed_kph",
+      "iat_C",
+      "throttle_pct",
+      "o2_b1s2_V",
+      "module_V",
+      "cat_b1_C"
+    ],
+    "rows": 600,
+    "verdict": [
+      "START NOT CAPTURED: the engine was already running at the first row (1100 RPM, coolant 20 \u00b0C / 68 \u00b0F vs intake air 18 \u00b0C / 64 \u00b0F). The logger started after the engine, so cranking, flare and time to closed loop can't be judged; the warm-up and trims below still count.",
+      "Coolant 20 \u2192 90 \u00b0C (68 \u2192 194 \u00b0F) in 10.0 min, 15.1 \u00b0C/min early on; reached 85 \u00b0C at 4.3 min and held about 90 \u00b0C: the thermostat opens and holds normally.",
+      "Closed loop: already in closed loop at the first row.",
+      "Trims at cold idle (closed loop, extra fuel the computer adds): B1 +2%, B2 n/a. Within normal.",
+      "Warm idle later in this log: B1 +2%, B2 n/a.",
+      "Charging 14.3 V running (range 14.3\u201314.3 V): normal."
+    ],
+    "notes": [
+      "The car moved during this log (300 rows above 0 mph); phases below use the stationary rows only.",
+      "Misfire can't be read from this log: re-scan after the test (Mode 06 per-cylinder counts, pending P0300\u2013P0306 / P0316)."
+    ],
+    "has": {
+      "fuel_sys": false,
+      "run_s": false,
+      "iat_C": true,
+      "module_V": true,
+      "speed_kph": true,
+      "b1s1_lambda": false,
+      "stft2_pct": false
+    },
+    "duration_s": 599.0,
+    "start": {
+      "first_row_wall": "<CLOCK>",
+      "first_rpm": 1100.0,
+      "coolant_C": 20.0,
+      "iat_C": 18.0,
+      "kind": "already_running"
+    },
+    "running_s": 599.0,
+    "rpm": {
+      "p10_p90_after_30s": [
+        827,
+        1044
+      ]
+    },
+    "coolant": {
+      "start_C": 20.0,
+      "end_C": 90.0,
+      "max_C": 90.0,
+      "rate_C_per_min": 15.1,
+      "to_80C_s": 238.0,
+      "to_85C_s": 259.0,
+      "rise_last_3min_C": 0.0,
+      "minutes": 10.0,
+      "thermostat": "holds",
+      "slow_warmup": false
+    },
+    "loop": {
+      "source": "STFT inferred",
+      "closed_at_s": 0.0
+    },
+    "phases": {
+      "cold (<60 \u00b0C)": {
+        "rows": 158,
+        "secs": 157.0,
+        "rpm": 1021.5,
+        "maf_gps": 3.0,
+        "coolant_C": [
+          20.0,
+          59.0
+        ],
+        "B1": {
+          "total_pct": 2.3,
+          "stft_pct": 0.0,
+          "ltft_pct": 2.3,
+          "stft_max": 3.0,
+          "lambda": null
+        },
+        "B2": {
+          "total_pct": null,
+          "stft_pct": null,
+          "ltft_pct": null,
+          "stft_max": null,
+          "lambda": null
+        }
+      },
+      "warming (60\u201380 \u00b0C)": {
+        "rows": 80,
+        "secs": 79.0,
+        "rpm": 902.5,
+        "maf_gps": 3.0,
+        "coolant_C": [
+          60.0,
+          79.0
+        ],
+        "B1": {
+          "total_pct": 2.3,
+          "stft_pct": 0.0,
+          "ltft_pct": 2.3,
+          "stft_max": 3.0,
+          "lambda": null
+        },
+        "B2": {
+          "total_pct": null,
+          "stft_pct": null,
+          "ltft_pct": null,
+          "stft_max": null,
+          "lambda": null
+        }
+      },
+      "warm (\u226580 \u00b0C)": {
+        "rows": 62,
+        "secs": 61.0,
+        "rpm": 831.5,
+        "maf_gps": 3.0,
+        "coolant_C": [
+          80.0,
+          90.0
+        ],
+        "B1": {
+          "total_pct": 2.3,
+          "stft_pct": 0.0,
+          "ltft_pct": 2.3,
+          "stft_max": 3.0,
+          "lambda": null
+        },
+        "B2": {
+          "total_pct": null,
+          "stft_pct": null,
+          "ltft_pct": null,
+          "stft_max": null,
+          "lambda": null
+        }
+      }
+    },
+    "volts": {
+      "median": 14.3,
+      "min": 14.3,
+      "max": 14.3
+    }
+  },
+  "files": []
+}

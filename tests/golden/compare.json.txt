@@ -1,0 +1,111 @@
+exit 0
+{
+  "command": "compare",
+  "format": 1,
+  "comparison": {
+    "rule": "Ranked by true cost = price + shop repairs, lowest midpoint first. Walk-aways last. A provisional car (anything unchecked, unpriced or assumed) wins only if the top of its range is below the low end of every fully checked car.",
+    "tie_usd": 100,
+    "cars": [
+      {
+        "dir": "<HOME>/listings/blue-wagon",
+        "label": "<HOME>/listings/blue-wagon",
+        "name": "2016 Example Demo Wagon (blue-wagon)",
+        "base_name": "2016 Example Demo Wagon",
+        "mileage": 64000,
+        "trim": null,
+        "letter": "D",
+        "grade_label": "Serious problems found",
+        "price": null,
+        "basis": null,
+        "price_note": null,
+        "repairs": {
+          "diy": [
+            0,
+            0
+          ],
+          "shop": [
+            0,
+            0
+          ],
+          "counted": [
+            0,
+            0
+          ],
+          "shop_unknown": [],
+          "unpriced": []
+        },
+        "diy_only": [],
+        "diy_only_cost": [
+          0,
+          0
+        ],
+        "true_cost": null,
+        "true_mid": null,
+        "status": "no_price",
+        "pending": [
+          "Clean title not checked",
+          "codes with no repair priced: P0171"
+        ],
+        "flags": [
+          "Codes with no repair priced: P0171"
+        ],
+        "dealbreakers": [],
+        "rank": 1
+      },
+      {
+        "dir": "<HOME>/listings/red-hatch",
+        "label": "<HOME>/listings/red-hatch",
+        "name": "2016 Example Demo Wagon (red-hatch)",
+        "base_name": "2016 Example Demo Wagon",
+        "mileage": 64000,
+        "trim": null,
+        "letter": "D",
+        "grade_label": "Serious problems found",
+        "price": null,
+        "basis": null,
+        "price_note": null,
+        "repairs": {
+          "diy": [
+            0,
+            0
+          ],
+          "shop": [
+            0,
+            0
+          ],
+          "counted": [
+            0,
+            0
+          ],
+          "shop_unknown": [],
+          "unpriced": []
+        },
+        "diy_only": [],
+        "diy_only_cost": [
+          0,
+          0
+        ],
+        "true_cost": null,
+        "true_mid": null,
+        "status": "no_price",
+        "pending": [
+          "Clean title not checked",
+          "codes with no repair priced: P0171"
+        ],
+        "flags": [
+          "Codes with no repair priced: P0171"
+        ],
+        "dealbreakers": [],
+        "rank": 2
+      }
+    ],
+    "verdict": {
+      "kind": "none",
+      "pick": null,
+      "pick_rank": null,
+      "line": "No pick: every car is a walk-away or has no price yet."
+    },
+    "notes": []
+  },
+  "files": []
+}

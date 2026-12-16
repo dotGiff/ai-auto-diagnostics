@@ -1,0 +1,10 @@
+exit 0
+{
+  "command": "photo",
+  "format": 1,
+  "photo": "<HOME>/vehicles/demo-car/photos/photo.jpg",
+  "converter": "<lambda>",
+  "files": [
+    "<HOME>/vehicles/demo-car/photos/photo.jpg"
+  ]
+}

@@ -1,0 +1,14 @@
+exit 0
+Codes given: P0171. Check engine light: not read.
+
+P0171 (given): rank 4, Fuel trim, lean/rich
+  System lean, bank 1 / 2. Usual causes: vacuum leak, MAF dirty or under-reading, weak fuel pump or filter, exhaust leak before the O2 sensor. First test: B, then the lean-vacuum skill
+  First move: Test B; lean codes or high idle trims: the lean-vacuum skill
+
+Before any test, stop if:
+- Flashing MIL: Active misfire. Unburned fuel overheats the catalytic converter. No driving except gently to a safe spot. Idle-only tests.
+- Temperature gauge high, steam, sweet smell, coolant on the ground: Engine off. Never open a hot radiator or reservoir cap. Test A only once it's cold, with coolant topped up.
+- Oil-pressure light, or a knock that rises with RPM: Engine off. Check the oil level. Don't restart until it's understood (OBD can't see oil pressure on most cars).
+- Battery light, dimming lights, under 12.8 V running: Short trips only. The car will die when the battery runs flat. Go to the charging skill.
+- Strong raw-fuel smell or dripping fuel: Don't run it. Tow it or fix the leak first.
+- Rotten-egg smell plus power loss: The converter may be glowing or clogged. Avoid long idling and hard driving.

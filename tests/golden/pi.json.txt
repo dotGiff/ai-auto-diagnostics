@@ -1,0 +1,29 @@
+exit 0
+{
+  "command": "pi",
+  "format": 1,
+  "action": "status",
+  "details": {
+    "systemd": false,
+    "units": {
+      "autodiag-agent.service": {
+        "installed": false,
+        "enabled": "unknown",
+        "active": "unknown"
+      },
+      "autodiag-drive.service": {
+        "installed": false,
+        "enabled": "unknown",
+        "active": "unknown"
+      }
+    },
+    "vehicle": null,
+    "update": false,
+    "agent_command": "claude --remote-control autodiag",
+    "session": false,
+    "linger": "unknown",
+    "power_rule": false,
+    "last_boot": null
+  },
+  "files": []
+}

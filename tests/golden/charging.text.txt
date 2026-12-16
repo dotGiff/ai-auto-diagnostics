@@ -1,0 +1,12 @@
+exit 0
+Charging check: 2026-11-02_demo_drive.csv
+• Battery: not measured. No key-off rest or crank in this log (was the engine already running?).
+• Alternator: OK. Idle 14.3 V: charging.
+• Overcharging: none. Running 14.3–14.3 V.
+
+Details
+  step         reads  median V  min V  max V    rpm
+  idle           199     14.30  14.30  14.30    900
+  running        590     14.30  14.30  14.30       
+  volts from module_V, steps inferred
+  Note: No marks file: steps inferred from RPM (no loaded-idle step). For the full test run `charging log` with `charging guide`.

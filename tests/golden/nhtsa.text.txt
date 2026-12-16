@@ -1,0 +1,3 @@
+exit 0
+0 recall campaign(s) for the 2016 Example Wagon.
+Model-year recalls. Whether each is still open on a given car: check the VIN at nhtsa.gov/recalls.

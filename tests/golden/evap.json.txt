@@ -1,0 +1,73 @@
+exit 0
+{
+  "command": "evap",
+  "format": 1,
+  "action": "scan",
+  "details": {
+    "scan": "<HOME>/vehicles/demo-car/scans/scan_2026-10-12_1740.json",
+    "scan_time": "2026-10-12T17:40:00",
+    "vin": "9ZZFAKE0XGA100023",
+    "mil": true,
+    "codes": {
+      "stored": [],
+      "pending": [],
+      "permanent": []
+    },
+    "all_codes": {
+      "stored": [
+        "P0171"
+      ],
+      "pending": [
+        "P0174"
+      ],
+      "permanent": [
+        "P0171"
+      ]
+    },
+    "codes_unreadable": [],
+    "codes_gaps": {},
+    "code_meanings": {},
+    "evap_readiness": "incomplete",
+    "warmups_since_clear": 48,
+    "distance_since_clear_km": 1319.662,
+    "mode06_evap": [
+      {
+        "mid": 60,
+        "test": "0.020\" leak",
+        "tid": 128,
+        "index": 0,
+        "value": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "unit": "",
+        "status": "NOT RUN",
+        "split": false,
+        "boundary": null,
+        "rows": [
+          0
+        ]
+      }
+    ],
+    "mode06_evap_rows": [
+      {
+        "mid": 60,
+        "test": "0.020\" leak",
+        "tid": 128,
+        "index": 0,
+        "value": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "unit": "",
+        "status": "NOT RUN"
+      }
+    ],
+    "mode06_verdict": {
+      "0.020\" leak": "NOT RUN"
+    },
+    "interpretation": "Evap tests all zeros \u2192 not run since the last clear. Not a pass.",
+    "not_read": [],
+    "clears_on_or_after_scan": [],
+    "possible_clears_on_or_after_scan": []
+  },
+  "files": []
+}

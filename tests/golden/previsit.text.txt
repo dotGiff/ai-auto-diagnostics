@@ -1,0 +1,33 @@
+exit 0
+SELLER MESSAGE (copy and send):
+
+Hi! I'm interested in your 2016 Example Demo Wagon. A few quick questions before I come see it:
+1. Has the check engine light been on lately, or were codes cleared or the battery disconnected? When?
+2. Do you have service records?
+3. Any known problems, warning lights, leaks or noises?
+4. Is the title clean and in your name, with no lien? Any accidents?
+Also, please don't start it before I get there: I'd like to see a cold start. Thanks!
+
+(441 characters)
+
+HISTORY CHECKLIST (title + history report, e.g. NMVTIS ~$4 at vehiclehistory.gov):
+ ? Title brands: Salvage, rebuilt, flood, junk, lemon or total-loss brand on the paper title or in the NMVTIS report, from any state (check with your state's DMV (title brands and lien checks vary by state))
+     Deal-breaker: Any brand: walk away (severe past damage; hard to insure and resell)
+ ? Title in the seller's name, VIN matches: Seller's name on the title; title VIN = dash and door-jamb VIN (check with your state's DMV (title brands and lien checks vary by state))
+     Deal-breaker: No title, or a name the seller can't explain
+ ? Lienholder on the title: A lender listed on the title, and whether it has signed a release (check with your state's DMV (title brands and lien checks vary by state))
+     Deal-breaker: Not by itself: pay through the lender and get the release. Walk if the seller won't
+ ? Odometer history: Each reading higher than the last and close to the listing's 64,000 mi; 'not actual' or 'exempt' brands
+     Deal-breaker: A past reading higher than today's, or a not-actual-mileage brand
+ ? Total loss, flood or theft records: Insurance total-loss and junk/salvage records (NMVTIS); the free NICB check for flood and theft
+     Deal-breaker: Any total-loss, flood or theft record
+ ? Accidents and damage: Airbag deployment, frame or structural damage, repeat damage reports
+     Deal-breaker: Airbags deployed or frame damage, unless a known shop's repair papers come with it
+ ? Open safety recalls by VIN: Open campaigns for this VIN (history reports don't list recalls: check the maker or NHTSA by VIN)
+     Deal-breaker: No: recall repairs are free at a dealer
+Sources:
+  - Title and lien rules: your state's DMV (title brands and lien checks vary by state)
+  - NMVTIS: understanding a vehicle history report: https://vehiclehistory.bja.ojp.gov/nmvtis_understandingvhr
+  - NMVTIS: used car buying tips (NICB free flood/theft check): https://vehiclehistory.bja.ojp.gov/nmvtis_buyingtips
+  - FTC: Buying a Used Car (history report vs inspection, recalls): https://www.bulkorder.ftc.gov/sites/bulkorder.ftc.gov/files/publications/539a_buying_a_used_car_en_aug2023_508.pdf
+wrote <HOME>/listings/blue-wagon/scorecard.json

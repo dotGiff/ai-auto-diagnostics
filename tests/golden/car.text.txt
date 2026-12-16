@@ -1,0 +1,5 @@
+exit 0
+Created <HOME>/vehicles/golden-wagon
+Pass --vehicle golden-wagon to commands, or set it as the default under [defaults] in config.toml.
+VIN ending: not set. `autodiag scan` reads it; add the last 6 to profile.md.
+wrote <HOME>/vehicles/golden-wagon/profile.md

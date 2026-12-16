@@ -1,0 +1,43 @@
+exit 0
+brief        What to bring for a hands-on test: tools, time, a helper and the safety steps.
+car          Create a car you own: its folder in the vehicles folder and its profile.md. Never overwrites one.
+cat-temp     Check whether the two catalyst temps are one shared PCM value (read-only capture).
+catalyst     Catalytic converter verdict from saved scans and logs, and the gate before replacing one.
+charging     Battery and alternator: a fast volts logger, a spoken guide, and the verdict from a saved log.
+clear        Clear diagnostic codes (owner's yes, engine off): save a scan first, clear, read back what is left.
+clear-check  Were the codes cleared recently? Miles and warm-ups since the clear, from the newest scan.
+cold         Cold-start verdict from a saved key-on log: sensors after a soak, warm-up, cold fuel trims.
+commands     List every command with its arguments and result keys.
+compare      Rank two or more cars you are looking at by true cost: price plus the shop repairs found.
+cooling      Cooling-system verdict from a saved log: sensor, thermostat, fan, temperature under load.
+cue          Speak a cue for a hands-on step (and print it as a CUE line), optionally after waiting on a log.
+drive        Start, stop and check a logged drive: logger, spoken alerts and an optional cabin recording.
+evap         EVAP verdicts: a scan's evap tests, a drive log's purge, and why the evap monitor hasn't run.
+fix-check    Did the repair hold? Record a repair, then judge each code from the scans since.
+go           Guided runbook for a person at a terminal: asks, runs the steps, pauses, then hands off to an agent.
+init         Create the data home (~/autodiag, or AUTODIAG_HOME). Safe to run again.
+inspection   Photo walkthrough at the car: the next photo to take, record each result, see what is still unchecked.
+leak-hunt    Hunt for a vacuum leak at idle: says when the fuel trims drop as you spray (logs every sample).
+lean         Lean and vacuum-leak verdicts from saved logs: test B trims, spray-test hits, spray marks.
+live         Print coolant, RPM and fuel trims once a second (nothing saved).
+log          Log Mode 01 live data to logs/<date>_<test>.csv (optionally the make profile's enhanced columns).
+maintenance  Service due at the owner's odometer, from the car's schedule and repair log; log a done service.
+migrate      Copy cars and settings from an old car-diag checkout into the data home. Safe to run again.
+misfire      Misfire check from the newest scan, and a coil/plug swap test: plan it, then judge it.
+module       Read-only manufacturer module reads (info, discover, probe, read) through the car's make profile.
+next         The car's saved next step: set, show, done (an agent ran it) or drop; `go continue` offers it first.
+nhtsa        Public NHTSA data: decode a VIN, list recalls and complaints for a make, model and year.
+parts        Parts lookups gated on the diagnosis: may you buy this part yet, and save a sourced lookup.
+photo        Convert a photo or screenshot to a small JPEG with no metadata (no GPS), into the vehicle's photos/.
+pi           Set up a Raspberry Pi: agent session at boot, drive log at key on, updates, power off and reboot.
+ports        List serial ports and which look like an OBD adapter. Never opens a port.
+previsit     Before the visit: seller message, history-report checklist, and recording the seller's answers.
+probe        Check the OBD adapter answers: firmware, device and battery voltage. Reads nothing from the car.
+raw          Send read-only OBD requests and adapter commands; print the raw replies.
+report       Rewrite the car file (reports/car-file.md): status, codes, last scan, open repairs, trends, grade.
+scan         Ignition ON: read codes, readiness, freeze frame, Mode 6 and every supported value; save a scan.
+scorecard    Used-car purchase scorecard: create, fill from a scan, record checks, grade, report, offer sheet.
+trend        Trends across a car's scans and logs: Mode 06 results and fuel trims moving toward a limit.
+triage       Sort a scan's trouble codes into families, safety first, with the first test for each.
+
+Skills: <REPO>/skills

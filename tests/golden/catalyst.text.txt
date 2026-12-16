@@ -1,0 +1,19 @@
+exit 0
+Catalyst check: demo-car  (scan scan_2026-10-12_1740, log 2026-11-02_demo_drive.csv)
+Codes: no catalyst codes.
+
+Mode 06 catalyst (lower is better; over the limit = FAIL):
+  Bank 1: 0.520 vs limit 0.750 = 69% of the limit (newest scan TID 0x80: 0.520 PASS), 0.230 headroom. Trend worse: 0.380 → 0.520 (2026-09-05 → 2026-10-12)
+
+O2 switching at steady cruise (5.0 min at 45–75 mph, warm, closed loop):
+  Bank 1: downstream 0: no upstream sensor logged. Downstream median 0.70 V.
+
+Verdict: Converters OK. Bank 1 ok (Mode 06 TID 0x80 0.520 vs limit 0.750 (PASS))
+
+Gate (root causes before any converter):
+  Misfires: NOT clear. No per-cylinder misfire counts on this car: can't rule out misfires from Mode 06. Clear misfire codes and a smooth idle aren't proof; get a shop misfire check.
+  Lean running: NOT clear. Lean running not checked: no test B log (warm idle → 2,500 → idle).
+
+Converter: No converter needed: no bank is failing.
+Next: Converters look OK, but /misfire has work to do first.
+After that: Re-run cat_check after that fix.

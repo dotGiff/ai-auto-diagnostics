@@ -1,0 +1,11 @@
+exit 0
+{
+  "command": "leak-hunt",
+  "format": 1,
+  "log": "<HOME>/vehicles/demo-car/logs/<NOW>_leak_hunt.csv",
+  "rows": <N>,
+  "hits": 0,
+  "files": [
+    "<HOME>/vehicles/demo-car/logs/<NOW>_leak_hunt.csv"
+  ]
+}

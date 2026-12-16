@@ -1,0 +1,7 @@
+exit 4
+{
+  "error": "no_make_profile",
+  "cause": "No make profile for this car (make Example from profile.md: no make profile): generic OBD-II only, no enhanced reads.",
+  "fix": "Add `- Make: <make>` to the vehicle's profile.md if autodiag has a profile for it (only Ford so far)."
+}
+--- stderr
