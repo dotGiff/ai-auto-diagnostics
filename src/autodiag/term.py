@@ -322,10 +322,9 @@ def progress(tee: Any) -> Iterator[None]:
 
     err = _state["err"] if _state["forced"] else make_console(stderr=True, file=stream)
     old_out, tee.out = tee.out, _Bells(err.file)
-    live = Live(_Tail(tee, _state["title"]), console=err, transient=True, redirect_stdout=False)
     ok = False
     try:
-        with live:
+        with Live(_Tail(tee, _state["title"]), console=err, transient=True, redirect_stdout=False):
             yield
         ok = True
     finally:

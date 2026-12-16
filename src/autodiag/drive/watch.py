@@ -97,7 +97,7 @@ BANKS = (
 )
 
 
-_emit_open = False  # a line is being written: a SIGINT now may have cut it short
+_emit_open = False  # a line is being written: a SIGINT now may have cut it short (at worst, a spare blank line)
 
 
 def emit(s):

@@ -579,7 +579,13 @@ def stop(vdir):
         raise UsageError("no_drive", "No drive was started for this vehicle.", "Start one with `autodiag drive start`.")
     if st.get("stopped") and not any(st.get(k + "_pid") for k in KEYS):  # stopped before: nothing to do
         print(f"No drive is running. The last one, started {st['started']}, stopped ({st['stopped']}).")
-        return {"state": "stopped", "started": st["started"], "stopped_at": st["stopped"], "log": st["log"]}
+        return {
+            "state": "stopped",
+            "running": {},
+            "started": st["started"],
+            "stopped_at": st["stopped"],
+            "log": st["log"],
+        }
     res = {}
     try:
         for k in ("mic", "log", "watch"):  # mic first so the recording doesn't outlast the log by much
