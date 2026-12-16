@@ -492,7 +492,8 @@ class Watcher:
                 self.last_answer, self.off_since = self.saved_answer, self.saved_off
             self.saved_answer = self.saved_off = None
         else:
-            self.log("A drive started by hand is running: leaving it alone until it's stopped.")
+            if not getattr(self.drive, "said_unreadable", False):  # an unreadable .drive.json logs its own line
+                self.log("A drive started by hand is running: leaving it alone until it's stopped.")
             self.state = "manual"
 
     def _driving_from(self, t):
@@ -1308,19 +1309,52 @@ def _toml_value(v):
     return repr(v)
 
 
+def _key_line(line, k, v):
+    """`k = v` for an existing line of key k, keeping the line's own inline comment when that still parses."""
+    import tomllib
+
+    new = f"{k} = {_toml_value(v)}"
+    hashes = [n for n, ch in enumerate(line) if ch == "#"]
+    for n in hashes:  # the first # that leaves a line which parses back to the old value starts the comment
+        try:
+            tomllib.loads(line[:n])
+        except tomllib.TOMLDecodeError:
+            continue
+        indent = line[: len(line) - len(line.lstrip())]
+        return f"{indent}{new}  {line[n:].strip()}" if tomllib.loads(new + "  " + line[n:]) == {k: v} else new
+    return new
+
+
 def section_text(text, over):
-    """config.toml's text with the [drive.auto] table replaced by `over` (added at the end if there was none).
-    The rest of the file, comments included, is kept as it is."""
+    """config.toml's text with the [drive.auto] table set to `over` (added at the end if there was none). The
+    rest of the file is kept as it is, and so are comments and blank lines inside the table: a key already there is
+    rewritten in place (its inline comment kept), a key no longer set is dropped, a new key goes after the last."""
+    import re
+
     lines = text.split("\n") if text else []
-    block = [f"[{SECTION}]"] + [f"{k} = {_toml_value(v)}" for k, v in over.items()]
     start = next((i for i, ln in enumerate(lines) if ln.strip() == f"[{SECTION}]"), None)
     if start is None:
         while lines and not lines[-1].strip():
             lines.pop()
+        block = [f"[{SECTION}]"] + [f"{k} = {_toml_value(v)}" for k, v in over.items()]
         return "\n".join(lines + ([""] if lines else []) + block) + "\n"
     end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
-    tail = lines[end:]
-    return "\n".join(lines[:start] + block + ([""] + tail if tail else [])).rstrip("\n") + "\n"
+    body, done, last = [], set(), 0
+    for ln in lines[start + 1 : end]:
+        m = re.match(r"\s*([A-Za-z0-9_]+)\s*=", ln)
+        if m is None:  # a comment, a blank line (or something tomllib will refuse in the check that follows)
+            body.append(ln)
+            continue
+        k = m.group(1)
+        if k in over and k not in done:
+            body.append(_key_line(ln, k, over[k]))
+            done.add(k)
+            last = len(body)
+    new = [f"{k} = {_toml_value(v)}" for k, v in over.items() if k not in done]
+    if not done:  # no key kept: new keys go right under the header, before any trailing blank lines
+        last = len(body) - next((n for n, ln in enumerate(reversed(body)) if ln.strip()), len(body))
+    body[last:last] = new
+    return "\n".join(lines[: start + 1] + body + lines[end:]).rstrip("\n") + "\n"
 
 
 def save_settings(h, over):

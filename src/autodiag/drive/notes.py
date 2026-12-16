@@ -463,9 +463,9 @@ def default_model():
     return "base.en" if arm and sys.platform.startswith("linux") else "small.en"
 
 
-def speech(audio, model="small.en"):
-    """The remarks in a recording: [(start_s, end_s, text)] and its length in seconds. The one place that needs the
-    voice extra and ffmpeg; tests replace it."""
+def load_voice():
+    """The voice extra's pieces (numpy, WhisperModel, VadOptions, get_speech_timestamps), checked before anything
+    is printed or read. Raises voice_missing or no_ffmpeg naming the fix. Tests replace it."""
     try:
         import numpy as np
         from faster_whisper import WhisperModel
@@ -475,12 +475,20 @@ def speech(audio, model="small.en"):
             "voice_missing", f"Transcribing needs the voice extra ({ex.name} is not installed).", VOICE_FIX
         ) from None
     import shutil
-    import subprocess
 
     if not shutil.which("ffmpeg"):
         raise UsageError(
             "no_ffmpeg", "ffmpeg was not found on PATH; transcribing decodes the audio with it.", FFMPEG_FIX
         )
+    return np, WhisperModel, VadOptions, get_speech_timestamps
+
+
+def speech(audio, model="small.en", voice=None):
+    """The remarks in a recording: [(start_s, end_s, text)] and its length in seconds. `voice`: load_voice()'s
+    pieces. Tests replace it."""
+    import subprocess
+
+    np, WhisperModel, VadOptions, get_speech_timestamps = voice or load_voice()
     try:
         m = WhisperModel(model, device="cpu", compute_type="int8")
     except Exception as ex:  # noqa: BLE001  (an unknown model name, or the first-run download failing offline)
@@ -532,9 +540,10 @@ def speech(audio, model="small.en"):
 def transcribe(audio, out, start=None, model="small.en"):
     if not Path(audio).is_file():
         raise UsageError("no_audio", f"No audio file at {audio}.", "Pass the path of the recording.")
+    voice = load_voice()  # before any output: no metadata note or "Transcribing" line when it can't run
     t0, day, how = audio_start(audio, start)
     print(f"Recording start {s_to_hms(t0)} ({how}). Transcribing with {model}…", file=sys.stderr)
-    remarks, duration = speech(audio, model)
+    remarks, duration = speech(audio, model, voice)
     rows = []
     for a, b, text in remarks:
         label, checks, pol, kind = classify(text)

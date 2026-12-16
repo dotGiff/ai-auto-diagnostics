@@ -3,9 +3,10 @@ tool suggests, the agent decides), --apply saving remarks without setting checks
 midnight-crossing drives, --log paths, and scorecard fill-obd keeping the drive notes and decisions. All offline:
 made-up notes and logs, no audio, no adapter.
 
-Changes from the old file: refusals are UserErrors naming the fix (not SystemExit); the old example car's scans and
-logs are the made-up demo car's (tests/fixtures/kestrel); the `pending --json` check runs through the CLI (in
-tests/test_drive_notes_command.py); a decision's `by` is "agent".
+Changes from the old file: refusals are UserErrors naming the fix (not SystemExit); the old example car's scans
+and logs are replaced by made-up ones (examples/demo-car's scans, from examples/make_demo_car.py, and a drive log
+from write_log); the `pending --json` check runs through the CLI (in tests/test_drive_notes_command.py); a
+decision's `by` is "agent".
 """
 
 import contextlib
@@ -22,7 +23,7 @@ from autodiag.contract import UserError
 from autodiag.drive import notes as dn
 from autodiag.purchase import scorecard
 
-KESTREL = Path(__file__).resolve().parent / "fixtures" / "kestrel"  # the made-up demo car
+DEMO = Path(__file__).resolve().parents[1] / "examples" / "demo-car"  # made up by examples/make_demo_car.py
 FIELDS = ["wall", "audio_s", "end_s", "text", "label", "checks", "polarity", "kind"]
 
 
@@ -720,7 +721,7 @@ class DecideAndPending(unittest.TestCase):
         self.assertEqual(self.note("10:01:00")["decisions"]["brakes"]["as"], "warn")
         self.assertEqual(self.note("10:04:00")["decisions"]["electrics_ac"]["as"], "ok")
         self.assertEqual(self.C("brakes")["status"], "warn")
-        shutil.copytree(KESTREL / "scans", self.tmp / "scans")
+        shutil.copytree(DEMO / "scans", self.tmp / "scans")
         quiet(scorecard.cmd_fill_obd, mock.Mock(dir=str(self.tmp), scan=None, log=str(self.log)))
         self.assertEqual(self.note("10:01:00")["decisions"]["brakes"]["as"], "warn")
         self.decide("10:01:00", "brakes", "neutral", "grinding")  # still owned: the undo still works
@@ -763,9 +764,9 @@ class FillObdKeepsNotes(unittest.TestCase):
     def test_notes_survive_fill_obd(self):
         tmp = Path(tempfile.mkdtemp())
         try:
-            shutil.copytree(KESTREL / "scans", tmp / "scans")
+            shutil.copytree(DEMO / "scans", tmp / "scans")
             (tmp / "logs").mkdir()
-            shutil.copy(KESTREL / "logs" / "2026-12-01_test_drive.csv", tmp / "logs")
+            write_log(tmp / "logs" / "2099-01-01_test_drive.csv", 16 * 3600 + 30 * 60, 900, mph=30)
             sc = card({})
             dec = {
                 "steering_suspension": {
@@ -793,13 +794,13 @@ class FillObdKeepsNotes(unittest.TestCase):
                 "lambda_cruise": [9.9, 9.9],
             }  # stale log key
             (tmp / "scorecard.json").write_text(json.dumps(sc), encoding="utf-8")
-            args = mock.Mock(dir=str(tmp), scan=None, log=str(tmp / "logs" / "2026-12-01_test_drive.csv"))
+            args = mock.Mock(dir=str(tmp), scan=None, log=str(tmp / "logs" / "2099-01-01_test_drive.csv"))
             quiet(scorecard.cmd_fill_obd, args)
             d = json.loads((tmp / "scorecard.json").read_text(encoding="utf-8"))["drive"]
             self.assertEqual(d["notes"], notes)
             self.assertEqual(d["notes_file"], "n.csv")
             self.assertEqual(d["notes_checks"], own)  # what decisions wrote, so a re-decide can still undo it
-            self.assertEqual(d["log"], "logs/2026-12-01_test_drive.csv")
+            self.assertEqual(d["log"], "logs/2099-01-01_test_drive.csv")
             self.assertNotEqual(d.get("lambda_cruise"), [9.9, 9.9])  # log keys come from the new log only
         finally:
             shutil.rmtree(tmp)

@@ -179,13 +179,18 @@ def after_stop(vdir: Path, details: dict, ns: argparse.Namespace, written: list[
         if kept:
             retry = f"`autodiag drive notes analyze --notes {kept} --log {details['log']} --vehicle {vdir.name}`"
             fix += f" The remarks were kept in {kept}: retry with {retry}."
-        elif error == "internal":
+        else:  # the drive is stopped, so retrying `drive stop` can't help: name the notes command to run
             start = details.get("recording_started")
-            fix = (
-                f"Retry with `autodiag drive notes run {memo} --vehicle {vdir.name} --log {details['log']}"
+            retry = (
+                f"`autodiag drive notes run {memo} --vehicle {vdir.name} --log {details['log']}"
                 + (f" --start {start}" if start else "")
-                + "`; if it fails again, file an issue."
+                + (" --apply" if ns.apply else "")
+                + "`"
             )
+            if error == "internal":
+                fix = f"Retry with {retry}; if it fails again, file an issue."
+            else:
+                fix = f"{fix.removesuffix(', then retry.').rstrip('.')}, then run {retry}."
         print(f"  Voice notes not made: {cause}\n  fix: {fix}")
         res = {"status": "failed", "error": error, "cause": cause, "fix": fix}
         return {**res, "notes": kept} if kept else res

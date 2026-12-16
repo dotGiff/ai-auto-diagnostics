@@ -39,11 +39,12 @@ def car(data_home, capsys):
 def speech(monkeypatch):
     calls = []
 
-    def fake(audio, model="small.en"):
+    def fake(audio, model="small.en", voice=None):
         calls.append((str(audio), model))
         return [(a, a + 2, text) for a, text in SPEECH], 300.0
 
     monkeypatch.setattr(dn, "speech", fake)
+    monkeypatch.setattr(dn, "load_voice", lambda: None)
     return calls
 
 
@@ -350,3 +351,24 @@ def test_stop_that_transcribed_then_failed_points_at_the_kept_remarks(car, speec
 def test_wrong_sub_flag_names_the_sub(car, capsys):
     code, out = run(capsys, "notes", "analyze", "--notes", "n.csv", "--model", "base.en", "--vehicle", "demo-car")
     assert (code, out["error"]) == (2, "bad_flag") and "not `drive notes analyze`" in out["cause"]
+
+
+def test_voice_missing_prints_nothing_first(car, capsys, monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "faster_whisper", None)
+    code = main(["drive", "notes", "transcribe", str(car / "memo.m4a"), "--out", str(tmp_path / "n.csv")])
+    err = capsys.readouterr().err
+    assert code == 2 and "voice extra" in err
+    assert "Transcribing with" not in err and "metadata" not in err
+
+
+def test_stop_voice_missing_names_the_notes_command(car, capsys, monkeypatch):
+    monkeypatch.setitem(sys.modules, "faster_whisper", None)
+    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car))
+    code, out = run(capsys, "stop", "--apply", "--vehicle", "demo-car")
+    fix = out["details"]["notes"]["fix"]
+    want = (
+        f"autodiag drive notes run {car / 'memo.m4a'} --vehicle demo-car "
+        f"--log {car / 'logs' / '2099-01-01_test_drive_1000.csv'} --start 10:00:00 --apply"
+    )
+    assert code == 0 and "pip install 'ai-auto-diagnostics[voice]'" in fix and want in fix
+    assert "then retry" not in fix

@@ -358,6 +358,21 @@ class Settings(unittest.TestCase):
             )
             self.assertEqual(ad.settings_of(Path(d))["stop_after_s"], 600)
 
+    def test_settings_rewrite_keeps_comments_inside_the_table(self):
+        text = (
+            "[drive.auto]\n# the alternator on this made-up car runs low\nstart_v = 13.0  # was 13.2\n\n"
+            '# start-stop\nstop_after_s = 600\n\n[adapter]\nport = "auto"\n'
+        )
+        new = ad.section_text(text, {"start_v": 13.1, "stop_after_s": 600, "poll_s": 10})
+        self.assertIn("# the alternator on this made-up car runs low", new)
+        self.assertIn("# start-stop", new)
+        self.assertIn("start_v = 13.1  # was 13.2", new)
+        self.assertEqual(tomllib.loads(new)["drive"]["auto"], {"start_v": 13.1, "stop_after_s": 600, "poll_s": 10})
+        self.assertEqual(tomllib.loads(new)["adapter"], {"port": "auto"})
+        new = ad.section_text(new, {"poll_s": 10})  # a key no longer set is dropped; the comments stay
+        self.assertEqual(tomllib.loads(new)["drive"]["auto"], {"poll_s": 10})
+        self.assertIn("# start-stop", new)
+
 
 # ------------------------------------------------------------------------------------------- drive marks
 class DriveMarks(unittest.TestCase):

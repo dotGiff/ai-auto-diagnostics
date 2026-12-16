@@ -128,3 +128,19 @@ def test_stop_lists_the_watch_err_file(car, monkeypatch):
     monkeypatch.setattr(control, "say_cue", lambda *a, **k: None)
     d = control.stop(car)
     assert str(err) in control.files_of(d)
+
+
+def test_an_unreadable_drive_state_is_the_only_line_the_watcher_logs(car):
+    control.state_path(car).write_text("{")
+    lines = []
+    w = auto.Watcher(
+        dict(auto.DEFAULTS),
+        open_adapter=lambda: None,
+        drive=auto.DriveControl(car, log=lines.append),
+        log=lines.append,
+        port_busy=lambda: False,
+    )
+    w.tick()
+    assert w.state == "manual"
+    assert len(lines) == 1 and "can't be read" in lines[0], lines
+    assert not any("started by hand" in ln for ln in lines), lines
