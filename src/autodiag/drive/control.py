@@ -573,19 +573,14 @@ def status(vdir, wrote=None):
 
 def stop(vdir):
     """Stop the mic, the logger and the watcher; say "Drive stopped."; summarize. Prints; returns the details.
-    A drive already stopped: says no drive is running, changes nothing, returns state "stopped"."""
+    A drive already stopped: says no drive is running, changes nothing, returns what `status` returns for it."""
     st = load(vdir)
     if not st:
         raise UsageError("no_drive", "No drive was started for this vehicle.", "Start one with `autodiag drive start`.")
     if st.get("stopped") and not any(st.get(k + "_pid") for k in KEYS):  # stopped before: nothing to do
         print(f"No drive is running. The last one, started {st['started']}, stopped ({st['stopped']}).")
-        return {
-            "state": "stopped",
-            "running": {},
-            "started": st["started"],
-            "stopped_at": st["stopped"],
-            "log": st["log"],
-        }
+        d = {"started": st.get("started"), "trigger": st.get("trigger"), "log": st.get("log"), "running": {}}
+        return {"state": "stopped", "stopped": st["stopped"], **d}  # the shape `status` gives a stopped drive
     res = {}
     try:
         for k in ("mic", "log", "watch"):  # mic first so the recording doesn't outlast the log by much
