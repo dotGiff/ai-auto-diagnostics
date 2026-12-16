@@ -12,6 +12,8 @@ import plistlib
 import re
 import shutil
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -54,17 +56,19 @@ def git_env(home: Path) -> dict[str, str]:
         GIT_CONFIG_GLOBAL=os.devnull,
         GIT_CONFIG_NOSYSTEM="1",
         GIT_TERMINAL_PROMPT="0",
-        GIT_AUTHOR_NAME="test",
-        GIT_AUTHOR_EMAIL="test@example.com",
-        GIT_COMMITTER_NAME="test",
-        GIT_COMMITTER_EMAIL="test@example.com",
+        # no name or email made up from the host: each machine's identity must come from the doc's own steps
+        GIT_CONFIG_COUNT="1",
+        GIT_CONFIG_KEY_0="user.useConfigOnly",
+        GIT_CONFIG_VALUE_0="true",
         AUTODIAG_HOME=str(home / "autodiag"),
+        PATH=f"{home / '.local/bin'}{os.pathsep}{os.environ.get('PATH', '')}",
     )
     return env
 
 
 def run_block(text: str, home: Path, remote: Path) -> subprocess.CompletedProcess:
     script = text.replace(EXAMPLE_REMOTE, str(remote)).replace("~/", f"{home}/")
+    script = script.replace("autodiag init", f'"{sys.executable}" -m autodiag init')
     return subprocess.run(
         ["sh", "-ec", script], cwd=home, env=git_env(home), capture_output=True, text=True, check=False
     )
@@ -82,9 +86,19 @@ def git(home: Path, *args: str) -> subprocess.CompletedProcess:
     )
 
 
-def write(path: Path, text: str) -> None:
+def write(path: Path, text: str, fresh: bool = False) -> None:
+    """Write a file dated 10 minutes ago (finished), or now with `fresh` (a drive still writing it)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
+    if not fresh:
+        old = time.time() - 600
+        os.utime(path, (old, old))
+
+
+def age_all(root: Path) -> None:
+    for f in root.rglob("*"):
+        if f.is_file() and ".git" not in f.parts:
+            os.utime(f, (time.time() - 600, time.time() - 600))
 
 
 @pytest.fixture
@@ -95,20 +109,22 @@ def machines(tmp_path):
     pi, mac = tmp_path / "pi", tmp_path / "mac"
     for home in (pi, mac):
         home.mkdir()
-    # what `autodiag init` and `car new` leave on the Pi (made-up car)
-    write(pi / "autodiag/.autodiag-format", "1\n")
-    write(pi / "autodiag/config.toml", '[drive]\nmic = "plughw:2,0"\n')
+    # the Pi's data home: `autodiag init`, a mic setting of its own, and a made-up car
+    r = run_block("autodiag init", pi, remote)
+    assert r.returncode == 0, r.stderr
+    with (pi / "autodiag/config.toml").open("a", encoding="utf-8") as f:
+        f.write("# pi only\n")
     write(pi / f"autodiag/{CAR}/profile.md", "# Demo Wagon\n")
+    age_all(pi / "autodiag")
     install = block("cat > ~/.local/bin/autodiag-sync")
     for home in (pi, mac):
         r = run_block(install, home, remote)
         assert r.returncode == 0, r.stderr
     r = run_block(block("git init -b main"), pi, remote)
     assert r.returncode == 0, r.stderr
-    r = subprocess.run(
-        ["git", "clone", "-q", str(remote), str(mac / "autodiag")], env=git_env(mac), capture_output=True, text=True
-    )
+    r = run_block(block("git clone"), mac, remote)
     assert r.returncode == 0, r.stderr
+    age_all(mac / "autodiag")
     return pi, mac, remote
 
 
@@ -120,6 +136,7 @@ def test_a_drive_log_written_on_the_pi_shows_up_on_the_mac(machines):
     write(logs / "2026-01-02_test_drive_0930_memo.mka", "made-up audio bytes")
     write(logs / ".drive.json", '{"running": true}')
     write(logs / ".auto_drive.json", "{}")
+    write(logs / "auto_drive.log", "watching\n")
     write(pi / "autodiag/.adapter.lock", "")
 
     r = sync(pi)
@@ -130,9 +147,11 @@ def test_a_drive_log_written_on_the_pi_shows_up_on_the_mac(machines):
     got = mac / "autodiag" / CAR / "logs"
     assert (got / "2026-01-02_test_drive_0930.csv").read_text() == "t_s,wall,RPM\n0.0,09:30:00,800\n"
     assert (got / "2026-01-02_test_drive_0930_memo_notes.csv").exists()
-    for left_out in ("2026-01-02_test_drive_0930_memo.mka", ".drive.json", ".auto_drive.json"):
+    for left_out in ("2026-01-02_test_drive_0930_memo.mka", ".drive.json", ".auto_drive.json", "auto_drive.log"):
         assert not (got / left_out).exists(), left_out
-    assert not (mac / "autodiag/config.toml").exists()
+    # the Mac keeps the config.toml its own `autodiag init` wrote
+    assert "# pi only" not in (mac / "autodiag/config.toml").read_text()
+    assert git(mac, "ls-files", "config.toml").stdout == ""
     assert not (mac / "autodiag/.adapter.lock").exists()
     assert (mac / "autodiag/.gitignore").exists()
 
@@ -168,20 +187,41 @@ def test_a_conflict_stops_without_losing_anything_and_the_doc_steps_fix_it(machi
     # a second run before the fix fails the same way, still losing nothing
     assert sync(mac).returncode == 1
 
-    # the doc's fix, keeping this machine's copy
-    fix = section()
-    for step in ("git pull --rebase", "git checkout --theirs", "git add", "git -c core.editor=true rebase --continue"):
-        assert step in fix, step
-    assert git(mac, "pull", "--rebase").returncode != 0
-    assert card in git(mac, "status").stdout
-    assert git(mac, "checkout", "--theirs", card).returncode == 0
-    assert git(mac, "add", card).returncode == 0
-    r = git(mac, "-c", "core.editor=true", "rebase", "--continue")
+    # the doc's fix, as written, keeping this machine's copy
+    r = run_block(block("git pull --rebase\ngit status"), mac, Path("unused"))
+    assert r.returncode != 0
+    assert "both modified" in git(mac, "status").stdout
+    keep_mine = re.search(r"keep this machine's: `([^`]+)`", section()).group(1).replace("<file>", card)
+    r = subprocess.run(
+        ["sh", "-ec", keep_mine], cwd=mac / "autodiag", env=git_env(mac), capture_output=True, text=True, check=False
+    )
     assert r.returncode == 0, r.stderr
-    assert sync(mac).returncode == 0
+    r = run_block(
+        block("git add <file>").replace("<file>", card).replace("git add", "cd ~/autodiag\ngit add"),
+        mac,
+        Path("unused"),
+    )
+    assert r.returncode == 0, r.stderr
     assert sync(pi).returncode == 0
     assert (pi / "autodiag" / card).read_text() == '{"note": "from the mac"}\n'
     assert (pi / "autodiag" / CAR / "scans/scan_2026-01-04_0800.md").exists()
+
+
+def test_it_waits_while_a_drive_is_still_writing(machines):
+    pi, mac, _ = machines
+    head = git(pi, "rev-parse", "HEAD").stdout
+    write(pi / "autodiag" / CAR / "logs/2026-01-07_test_drive_0900.csv", "t_s\n0\n", fresh=True)
+    r = sync(pi)
+    assert r.returncode == 0
+    assert "still being written" in r.stdout
+    assert git(pi, "rev-parse", "HEAD").stdout == head
+    # a fresh file the .gitignore leaves out (the memo audio, the watcher's log) doesn't hold the sync up
+    write(pi / "autodiag" / CAR / "logs/2026-01-07_test_drive_0900.csv", "t_s\n0\n1\n")
+    write(pi / "autodiag" / CAR / "logs/2026-01-07_test_drive_0900_memo.mka", "audio", fresh=True)
+    write(pi / "autodiag" / CAR / "logs/auto_drive.log", "watching\n", fresh=True)
+    assert sync(pi).returncode == 0
+    assert sync(mac).returncode == 0
+    assert (mac / "autodiag" / CAR / "logs/2026-01-07_test_drive_0900.csv").read_text() == "t_s\n0\n1\n"
 
 
 def test_offline_keeps_the_commit_and_sends_it_next_time(machines):
