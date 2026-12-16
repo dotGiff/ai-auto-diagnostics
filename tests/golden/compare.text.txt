@@ -1,0 +1,16 @@
+exit 0
+          #1 2016 Example Demo Wagon  #2 2016 Example Demo Wagon
+          (blue-wagon)                (red-hatch)
+Status    NO PRICE                    NO PRICE
+Grade     D (serious problems found)  D (serious problems found)
+Price     no price                    no price
+Repairs   shop repairs $0 (all DIY    shop repairs $0 (all DIY
+          $0)                         $0)
+True cost –                           –
+Flag 1    Codes with no repair        Codes with no repair
+          priced: P0171               priced: P0171
+Flag 2
+Flag 3
+
+Rule: Ranked by true cost = price + shop repairs, lowest midpoint first. Walk-aways last. A provisional car (anything unchecked, unpriced or assumed) wins only if the top of its range is below the low end of every fully checked car.
+No pick: every car is a walk-away or has no price yet.

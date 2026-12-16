@@ -15,7 +15,7 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
-from autodiag import config, home
+from autodiag import config, home, term
 from autodiag.contract import ExitCode, UserError
 
 
@@ -50,9 +50,10 @@ class _Tee(io.TextIOBase):
 
 @contextlib.contextmanager
 def live_output() -> Iterator[_Tee]:
-    """Send what the wrapped code prints to stderr as it happens, and keep a copy (`.buf.getvalue()`)."""
+    """Send what the wrapped code prints to stderr as it happens, and keep a copy (`.buf.getvalue()`). On a terminal
+    a live panel shows the newest lines instead (`term.progress`)."""
     tee = _Tee(sys.stderr)
-    with contextlib.redirect_stdout(tee):
+    with term.progress(tee), contextlib.redirect_stdout(tee):
         yield tee
 
 

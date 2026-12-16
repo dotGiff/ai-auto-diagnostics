@@ -1,0 +1,13 @@
+exit 0
+EVAP from scan_2026-10-12_1740.json
+• Codes: no evap codes stored/pending
+• Evap monitor: INCOMPLETE
+• Evap tests all zeros → not run since the last clear. Not a pass.
+
+Details
+  Stored     P0171
+  Pending    P0174
+  Permanent  P0171
+  Since last clear: 48 warm-ups, 820 mi
+  Mode 06 evap tests (MID / TID: value, limits, result):
+    3C 0.020" leak      TID 80  0   limits 0 to 0  NOT RUN

@@ -1,0 +1,15 @@
+exit 0
+{
+  "command": "nhtsa",
+  "format": 1,
+  "action": "recalls",
+  "details": {
+    "make": "Example",
+    "model": "Wagon",
+    "year": 2016,
+    "count": 0,
+    "recalls": [],
+    "note": "Model-year recalls. Whether each is still open on a given car: check the VIN at nhtsa.gov/recalls."
+  },
+  "files": []
+}

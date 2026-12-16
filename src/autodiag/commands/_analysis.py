@@ -23,6 +23,7 @@ from types import ModuleType
 from typing import Any
 from unittest import mock
 
+from autodiag import term
 from autodiag.commands._common import _Tee, add_vehicle_argument, text_of, vehicle_dir
 from autodiag.contract import DataError, Result
 
@@ -127,6 +128,8 @@ def run_old(
     before = _snapshot(vdir) if vdir else {}
     status: int | None
     with contextlib.ExitStack() as stack:
+        if live:
+            stack.enter_context(term.progress(out))
         stack.enter_context(contextlib.redirect_stdout(out))
         stack.enter_context(contextlib.redirect_stderr(err))
         stack.enter_context(_record(module, record, box))
@@ -142,6 +145,8 @@ def run_old(
             # A file the module read is corrupt, binary or missing. The old tools crashed with a traceback here.
             # Anything else (a bug) goes on to the cli's internal-error handler.
             raise DataError("unreadable_file", f"{type(ex).__name__}: {ex}", UNREADABLE_FIX) from ex
+        if live and (status if isinstance(status, int) or status is None else 0) not in ok:
+            out.keep = True  # it ends in an error: the live panel leaves its lines on screen (term.progress)
     returned = status if not isinstance(status, int) else None
     status = status if isinstance(status, int) or status is None else 0
     printed = text_of(out) if live else out.getvalue().rstrip()

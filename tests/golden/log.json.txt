@@ -1,0 +1,12 @@
+exit 0
+{
+  "command": "log",
+  "format": 1,
+  "log": "<HOME>/vehicles/demo-car/logs/<NOW>_warm_idle.csv",
+  "rows": 2,
+  "seconds": 1.0,
+  "captures": [],
+  "files": [
+    "<HOME>/vehicles/demo-car/logs/<NOW>_warm_idle.csv"
+  ]
+}

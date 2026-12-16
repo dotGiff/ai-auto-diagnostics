@@ -1,0 +1,21 @@
+exit 0
+{
+  "command": "clear",
+  "format": 1,
+  "rpm": 0.0,
+  "volts": 12.4,
+  "saved_scan": "<HOME>/vehicles/demo-car/scans/scan_<NOW>.md",
+  "result": {
+    "PCM": "ok"
+  },
+  "left": {
+    "stored": [],
+    "pending": [],
+    "permanent": []
+  },
+  "mil_on": false,
+  "files": [
+    "<HOME>/vehicles/demo-car/scans/scan_<NOW>.md",
+    "<HOME>/vehicles/demo-car/scans/scan_<NOW>.json"
+  ]
+}

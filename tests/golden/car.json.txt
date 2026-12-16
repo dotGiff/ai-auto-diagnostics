@@ -1,0 +1,17 @@
+exit 0
+{
+  "command": "car",
+  "format": 1,
+  "car": "<HOME>/vehicles/golden-wagon",
+  "name": "golden-wagon",
+  "profile": "<HOME>/vehicles/golden-wagon/profile.md",
+  "year": 2016,
+  "make": "Example",
+  "model": "Demo Wagon",
+  "trim": null,
+  "vin_ending": null,
+  "default_set": false,
+  "files": [
+    "<HOME>/vehicles/golden-wagon/profile.md"
+  ]
+}

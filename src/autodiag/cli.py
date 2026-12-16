@@ -2,6 +2,9 @@
 
 Builds one subcommand per registered `Command`, runs it, and renders its `Result` as text or `--json`. User errors
 become `{error, cause, fix}` with the exit codes in `autodiag.contract.ExitCode`.
+
+Text goes out styled on a terminal and plain otherwise (`autodiag.term`): piped output, NO_COLOR and `--plain` get
+exactly `render_text`. `--json` is never styled.
 """
 
 from __future__ import annotations
@@ -12,7 +15,7 @@ import sys
 from collections.abc import Sequence
 from typing import Any, NoReturn
 
-from autodiag import __version__, home
+from autodiag import __version__, home, term
 from autodiag.contract import (
     Command,
     ExitCode,
@@ -45,27 +48,57 @@ class _Parser(argparse.ArgumentParser):
         raise UsageError("bad_usage", message, f"Run `{self.prog} --help` to see the arguments.")
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = _Parser(prog="autodiag", description="Read-only OBD-II car diagnostics.")
+PLAIN_HELP = "plain text, no colour (the default when the output is not a terminal, or NO_COLOR is set)"
+
+
+def _add_plain_flag(parser: argparse.ArgumentParser, default: Any) -> None:
+    # Added here, not in `add_command_arguments`: it is about this terminal, not the command, so the catalog and
+    # `autodiag commands --json` leave it out.
+    parser.add_argument("--plain", action="store_true", default=default, help=PLAIN_HELP)
+
+
+def build_parser(styled: bool = False) -> argparse.ArgumentParser:
+    """The parser. `styled`: coloured `--help` (rich-argparse); only on a terminal, so Rich loads only there."""
+    kwargs: dict[str, Any] = {}
+    if styled:
+        from rich_argparse import RichHelpFormatter
+
+        class _Help(RichHelpFormatter):
+            # Help text holds literal brackets ([defaults], [seconds]): never read it as Rich markup.
+            help_markup = False
+            text_markup = False
+
+        kwargs["formatter_class"] = _Help
+    parser = _Parser(prog="autodiag", description="Read-only OBD-II car diagnostics.", **kwargs)
     parser.add_argument("--version", action="version", version=f"autodiag {__version__}")
     add_json_flag(parser, False)
+    _add_plain_flag(parser, False)
     sub = parser.add_subparsers(title="commands", metavar="<command>")
     for command in all_commands().values():
         # argparse %-formats help strings, so a literal `%` in a summary must be doubled.
         help_text = command.summary.replace("%", "%%")
-        child = sub.add_parser(command.name, help=help_text, description=command.description or command.summary)
+        child = sub.add_parser(
+            command.name, help=help_text, description=command.description or command.summary, **kwargs
+        )
         add_command_arguments(command, child)
+        _add_plain_flag(child, argparse.SUPPRESS)
     return parser
+
+
+def _flag_given(args: Sequence[str], flag: str) -> bool:
+    """Whether `flag` is on the command line, before any `--`. Used before argparse has parsed, so a usage error
+    still comes out as JSON (`--json`) or plain (`--plain`)."""
+    for arg in args:
+        if arg == "--":
+            return False
+        if arg == flag:
+            return True
+    return False
 
 
 def _json_requested(args: Sequence[str]) -> bool:
     """Whether `--json` is on the command line. Used only when parsing fails before argparse can say."""
-    for arg in args:
-        if arg == "--":
-            return False
-        if arg == "--json":
-            return True
-    return False
+    return _flag_given(args, "--json")
 
 
 def _run(command: Command, ns: argparse.Namespace) -> Result:
@@ -83,6 +116,8 @@ def _run(command: Command, ns: argparse.Namespace) -> Result:
 def _emit_error(err: UserError, as_json: bool) -> int:
     if as_json:
         print(render_error_json(err))
+    elif term.active():
+        term.print_error(err)
     else:
         print(render_error_text(err), file=sys.stderr)
     return int(err.exit_code)
@@ -99,12 +134,24 @@ def _from_a_bug(err: UserError) -> bool:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    as_json = _json_requested(args)
     try:
-        parser = build_parser()
+        return _main(args)
+    finally:
+        term.stop()
+
+
+def _main(args: list[str]) -> int:
+    as_json = _json_requested(args)
+    term.start(not as_json and term.wants_style(_flag_given(args, "--plain")))
+    try:
+        parser = build_parser(styled=term.active())
         ns, extras = parser.parse_known_args(args)
         as_json = ns.json
         command: Command | None = getattr(ns, "_command", None)
+        if as_json:
+            term.start(False)
+        elif command is not None:
+            term.start(term.active(), title=f"autodiag {command.name}")
         if extras:
             # Name the subcommand in the error, not the top-level parser that collected the leftovers.
             prog = f"autodiag {command.name}" if command else "autodiag"
@@ -118,6 +165,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return int(ExitCode.OK)
         result = _run(command, ns)
         # Render inside the try so data that cannot be rendered is an internal error, not a traceback.
+        if term.active():
+            term.print_result(result)
+            return int(ExitCode.OK)
         output = render_json(command.name, result) if as_json else render_text(result)
     except UserError as err:
         if os.environ.get("AUTODIAG_DEBUG") and _from_a_bug(err):
@@ -125,7 +175,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _emit_error(err, as_json)
     except KeyboardInterrupt:
         # Ctrl-C: the command's `with` blocks have already closed the port and released the adapter lock.
-        print("Stopped (Ctrl-C). Files already written are kept.", file=sys.stderr)
+        stopped = "Stopped (Ctrl-C). Files already written are kept."
+        if term.active():
+            term.print_note(stopped)
+        else:
+            print(stopped, file=sys.stderr)
         return INTERRUPTED
     except Exception as exc:
         if os.environ.get("AUTODIAG_DEBUG"):

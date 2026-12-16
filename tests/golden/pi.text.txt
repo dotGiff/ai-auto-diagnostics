@@ -1,0 +1,11 @@
+exit 0
+systemd: not found on this machine (`autodiag pi` is for the Pi)
+autodiag-agent.service: not installed, unknown
+autodiag-drive.service: not installed, unknown
+vehicle: none
+boot updates: off (change: `update = true` or `false` under [pi] in config.toml)
+agent: claude --remote-control autodiag
+tmux 'autodiag': not running
+linger: unknown
+password-free power: no (autodiag pi power-setup)
+last boot: none

@@ -1,0 +1,2 @@
+exit 0
+coolant None°C  rpm None  total trim B1 +0.0%  B2 +0.0%

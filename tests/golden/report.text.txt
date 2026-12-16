@@ -1,0 +1,3 @@
+exit 0
+**Status:** 1 stored (P0171), 1 pending (P0174), 1 permanent (P0171); check engine light on; clear check no recent clear; 1 open repair; purchase grade D (provisional, 2 pending). Last scan scan_2026-10-12_1740 (2026-10-12T17:40).
+wrote <HOME>/vehicles/demo-car/reports/car-file.md

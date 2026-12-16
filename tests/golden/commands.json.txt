@@ -1,0 +1,3673 @@
+exit 0
+{
+  "command": "commands",
+  "format": 1,
+  "commands": [
+    {
+      "name": "brief",
+      "summary": "What to bring for a hands-on test: tools, time, a helper and the safety steps.",
+      "usage": "autodiag brief <TEST>...",
+      "arguments": [
+        {
+          "name": "what",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": "+",
+          "metavar": "TEST",
+          "help": "test id(s), or `list`, or `check`",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "details"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "car",
+      "summary": "Create a car you own: its folder in the vehicles folder and its profile.md. Never overwrites one.",
+      "usage": "autodiag car <action> [<name>] --year <year> --make <make> --model <model> [--trim <trim>] [--vin-ending <XXXXXX>] [--set-default]",
+      "arguments": [
+        {
+          "name": "action",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "action",
+          "help": "new: create the car's folder and profile.md",
+          "default": null,
+          "choices": [
+            "new"
+          ]
+        },
+        {
+          "name": "name",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "name",
+          "help": "folder name (default: <year>-<make>-<model>, lowercase, hyphens)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--year",
+          "positional": false,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "year",
+          "help": "model year, like 2015",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--make",
+          "positional": false,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "make",
+          "help": "maker, like Example",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--model",
+          "positional": false,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "model",
+          "help": "model, like \"Demo Wagon\"",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--trim",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "trim",
+          "help": "trim, like Base (default: not set)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--vin-ending",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "XXXXXX",
+          "help": "the last 6 characters of the VIN, never the full VIN (default: not set)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--set-default",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "set_default",
+          "help": "also set [defaults] vehicle in config.toml to this car",
+          "default": false,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "car",
+        "name",
+        "profile",
+        "year",
+        "make",
+        "model",
+        "trim",
+        "vin_ending",
+        "default_set"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "cat-temp",
+      "summary": "Check whether the two catalyst temps are one shared PCM value (read-only capture).",
+      "usage": "autodiag cat-temp [--rounds <rounds>] [--verdict <FILE>] [--vehicle <NAME>] [--port <port>]",
+      "arguments": [
+        {
+          "name": "--rounds",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "rounds",
+          "help": "rounds of 013C, 013D, 013C3D (default 3)",
+          "default": 3,
+          "choices": null
+        },
+        {
+          "name": "--verdict",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "FILE",
+          "help": "read a saved capture instead (no adapter)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--port",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "port",
+          "help": "serial port to use (default: adapter.port in config.toml, else search)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "capture",
+        "verdict",
+        "rounds",
+        "paired",
+        "singles",
+        "reason"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "catalyst",
+      "summary": "Catalytic converter verdict from saved scans and logs, and the gate before replacing one.",
+      "usage": "autodiag catalyst [<file>] [--test-b <LOG>] [--vehicle <NAME>]",
+      "arguments": [
+        {
+          "name": "file",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "file",
+          "help": "a cruise log.csv for O2 switching (default: the newest one in the vehicle folder)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--test-b",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "LOG",
+          "help": "test B log for the lean gate (default: newest *2500* log)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "details"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "charging",
+      "summary": "Battery and alternator: a fast volts logger, a spoken guide, and the verdict from a saved log.",
+      "usage": "autodiag charging <action> [<arg>] [--wait <S>] [--marks <FILE>] [--log <GLOB>] [--vehicle <NAME>] [--port <port>]",
+      "arguments": [
+        {
+          "name": "action",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "action",
+          "help": "log (at the car), guide, check (offline)",
+          "default": null,
+          "choices": [
+            "log",
+            "guide",
+            "check"
+          ]
+        },
+        {
+          "name": "arg",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "arg",
+          "help": "log: seconds (default 600); check: a log.csv (default: the newest)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--wait",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "S",
+          "help": "log: wait up to S s for the adapter",
+          "default": 0,
+          "choices": null
+        },
+        {
+          "name": "--marks",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "FILE",
+          "help": "check: step marks (default <log>_marks.txt beside the log)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--log",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "GLOB",
+          "help": "guide: the log to follow",
+          "default": "logs/*charging*.csv",
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--port",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "port",
+          "help": "serial port to use (default: adapter.port in config.toml, else search)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "action",
+        "details"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "clear",
+      "summary": "Clear diagnostic codes (owner's yes, engine off): save a scan first, clear, read back what is left.",
+      "usage": "autodiag clear [--yes] [--vehicle <NAME>] [--port <port>]",
+      "arguments": [
+        {
+          "name": "--yes",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "yes",
+          "help": "the owner approved clearing this car's codes",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--port",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "port",
+          "help": "serial port to use (default: adapter.port in config.toml, else search)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "rpm",
+        "volts",
+        "saved_scan",
+        "result",
+        "left",
+        "mil_on"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "clear-check",
+      "summary": "Were the codes cleared recently? Miles and warm-ups since the clear, from the newest scan.",
+      "usage": "autodiag clear-check [<file>] [--for <audience>] [--speak] [--vehicle <NAME>]",
+      "arguments": [
+        {
+          "name": "file",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "file",
+          "help": "a scan file (default: the newest one in the vehicle folder)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--for",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "audience",
+          "help": "word the verdict for a buyer (default) or the owner",
+          "default": "buyer",
+          "choices": [
+            "buyer",
+            "owner"
+          ]
+        },
+        {
+          "name": "--speak",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "speak",
+          "help": "say the short verdict (only when voice is on)",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "details"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "cold",
+      "summary": "Cold-start verdict from a saved key-on log: sensors after a soak, warm-up, cold fuel trims.",
+      "usage": "autodiag cold [<file>] [--warm <CSV>] [--vehicle <NAME>]",
+      "arguments": [
+        {
+          "name": "file",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "file",
+          "help": "a cold-start log.csv (default: the newest one in the vehicle folder)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--warm",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "CSV",
+          "help": "a warm-idle log to compare trims with (e.g. test B)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "details"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "commands",
+      "summary": "List every command with its arguments and result keys.",
+      "usage": "autodiag commands [<name>]",
+      "arguments": [
+        {
+          "name": "name",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "name",
+          "help": "show only this command",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "commands",
+        "skills_dir"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "compare",
+      "summary": "Rank two or more cars you are looking at by true cost: price plus the shop repairs found.",
+      "usage": "autodiag compare <car>... [--offer <CAR=PRICE>] [--out <out>]",
+      "arguments": [
+        {
+          "name": "cars",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": "+",
+          "metavar": "car",
+          "help": "two or more cars: names in the listings or vehicles folder",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--offer",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "CAR=PRICE",
+          "help": "grade this car at your offer instead of its asking price (repeatable)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--out",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "out",
+          "help": "also write a phone-friendly HTML page here",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "comparison"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "cooling",
+      "summary": "Cooling-system verdict from a saved log: sensor, thermostat, fan, temperature under load.",
+      "usage": "autodiag cooling [<file>] [--soak-hours <H>] [--ambient <C>] [--vehicle <NAME>]",
+      "arguments": [
+        {
+          "name": "file",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "file",
+          "help": "a log.csv (default: the newest *cool*, *cold*, *drive* or *warm* log) (default: the newest one in the vehicle folder)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--soak-hours",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "H",
+          "help": "hours the car sat before key-on (owner)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--ambient",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "C",
+          "help": "outside air in \u00b0C: names the sensor that's off",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "details"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "cue",
+      "summary": "Speak a cue for a hands-on step (and print it as a CUE line), optionally after waiting on a log.",
+      "usage": "autodiag cue [<text>] [--stats] [--when <GLOB>] [--active] [--until <COND>] [--timeout <S>] [--delay <S>] [--for <S>] [--then <then>] [--confirm <COND>] [--repeat <S>] [--poll <S>] [--vehicle <NAME>]",
+      "arguments": [
+        {
+          "name": "text",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "text",
+          "help": "what to say",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--stats",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "stats",
+          "help": "say a summary of the newest (key-on) scan (read-only)",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--when",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "GLOB",
+          "help": "wait until a file matching GLOB (in the vehicle folder) exists",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--active",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "active",
+          "help": "...and was written in the last 15 s",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--until",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "COND",
+          "help": "...and its last row meets COND",
+          "default": [],
+          "choices": null
+        },
+        {
+          "name": "--timeout",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "S",
+          "help": "give up after S seconds",
+          "default": 0,
+          "choices": null
+        },
+        {
+          "name": "--delay",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "S",
+          "help": "then wait S more seconds",
+          "default": 0,
+          "choices": null
+        },
+        {
+          "name": "--for",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "S",
+          "help": "count down S seconds",
+          "default": 0,
+          "choices": null
+        },
+        {
+          "name": "--then",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "then",
+          "help": "say this at the end",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--confirm",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "COND",
+          "help": "repeat TEXT until COND",
+          "default": [],
+          "choices": null
+        },
+        {
+          "name": "--repeat",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "S",
+          "help": "seconds between repeats (--confirm)",
+          "default": 10,
+          "choices": null
+        },
+        {
+          "name": "--poll",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "S",
+          "help": "seconds between file checks",
+          "default": 0.5,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "cues"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "drive",
+      "summary": "Start, stop and check a logged drive: logger, spoken alerts and an optional cabin recording.",
+      "usage": "autodiag drive <action> [<ARG>...] [--mic <DEVICE>] [--hours <hours>] [--no-watch] [--evap] [--enhanced] [--drive-cue <MIN>] [--no-ready-cue] [--trigger <trigger>] [--trigger-at <TIME>] [--trigger-note <TEXT>] [--vehicle <NAME>] [--port <port>] [--out <CSV>] [--start <HH:MM:SS>] [--model <model>] [--notes <CSV>] [--log <CSV>] [--align <align>] [--apply] [--at <HH:MM:SS>] [--check <ID>] [--as <as_>] [--quote <TEXT>] [--reason <TEXT>] [--supersede <WHY>] [--no-notes]",
+      "arguments": [
+        {
+          "name": "action",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "action",
+          "help": "start, stop, status, mics (list microphones), auto (the key-on watcher), or notes (voice notes)",
+          "default": null,
+          "choices": [
+            "start",
+            "stop",
+            "status",
+            "mics",
+            "auto",
+            "notes"
+          ]
+        },
+        {
+          "name": "args",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "*",
+          "metavar": "ARG",
+          "help": "auto: run, status, or settings [KEY=VALUE ...]; notes: run AUDIO, transcribe AUDIO, analyze, pending, or decide",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--mic",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "DEVICE",
+          "help": "start: also record the cabin mic (default device: [drive] mic in config.toml; see `drive mics`)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--hours",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "hours",
+          "help": "start: log at most this long (default: [drive] hours, 4)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--no-watch",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "no_watch",
+          "help": "start: no watcher and no spoken alerts",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--evap",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "evap",
+          "help": "start: also warn when fuel leaves 25-75%",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--enhanced",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "enhanced",
+          "help": "start: also log the make profile's enhanced values",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--drive-cue",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "MIN",
+          "help": "start: say once \"MIN minutes driven. Park when safe.\" (default: [drive] cue_minutes)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--no-ready-cue",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "no_ready_cue",
+          "help": "start: don't say \"Drive when ready\"",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--trigger",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "trigger",
+          "help": "start: why it started (key_on, engine_running, booted_running, car_on)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--trigger-at",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "TIME",
+          "help": "start: when the trigger happened, YYYY-MM-DD HH:MM:SS",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--trigger-note",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "TEXT",
+          "help": "start: the reason in words, for the report",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--port",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "port",
+          "help": "serial port to use (default: adapter.port in config.toml, else search)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--out",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "CSV",
+          "help": "notes transcribe: where to write the remarks",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--start",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "HH:MM:SS",
+          "help": "notes transcribe/run: when the recording started (default: the file's own time)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--model",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "model",
+          "help": "notes transcribe/run, stop: the speech model (default: small.en; a Pi base.en)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--notes",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "CSV",
+          "help": "notes analyze: the remarks `notes transcribe` wrote",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--log",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "CSV",
+          "help": "notes analyze/run: the drive log (default: the newest)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--align",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "align",
+          "help": "notes analyze/run: line the remarks up with the data (default auto)",
+          "default": null,
+          "choices": [
+            "auto",
+            "none"
+          ]
+        },
+        {
+          "name": "--apply",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "apply",
+          "help": "notes analyze/run, stop: save the remarks into scorecard.json",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--at",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "HH:MM:SS",
+          "help": "notes decide: the remark's time, as `pending` shows it",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--check",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "ID",
+          "help": "notes decide: a scorecard check id",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--as",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "as_",
+          "help": "notes decide: the reading",
+          "default": null,
+          "choices": [
+            "warn",
+            "ok",
+            "neutral"
+          ]
+        },
+        {
+          "name": "--quote",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "TEXT",
+          "help": "notes decide: the remark's own words that show the reading",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--reason",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "TEXT",
+          "help": "notes decide: why, in a few words",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--supersede",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "WHY",
+          "help": "notes decide: make an earlier warn milder after someone else wrote the check",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--no-notes",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "no_notes",
+          "help": "stop: don't transcribe the cabin recording",
+          "default": false,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "action",
+        "details"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "evap",
+      "summary": "EVAP verdicts: a scan's evap tests, a drive log's purge, and why the evap monitor hasn't run.",
+      "usage": "autodiag evap <action> [<file>] [--vehicle <NAME>]",
+      "arguments": [
+        {
+          "name": "action",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "action",
+          "help": "scan, log or monitor",
+          "default": null,
+          "choices": [
+            "scan",
+            "log",
+            "monitor"
+          ]
+        },
+        {
+          "name": "file",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "file",
+          "help": "scan: a scan file; log: a log.csv (default: the newest)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "action",
+        "details"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "fix-check",
+      "summary": "Did the repair hold? Record a repair, then judge each code from the scans since.",
+      "usage": "autodiag fix-check <action> [<CODE>...] [--odometer <odometer>] [--work <work>] [--date <date>] [--baseline <baseline>] [--cleared] [--parts-cost <parts_cost>] [--no-log] [--anyway] [--fix <fix>] [--at <at>] [--scan <scan>] [--drives <drives>] [--apply] [--vehicle <NAME>]",
+      "arguments": [
+        {
+          "name": "action",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "action",
+          "help": "start, cleared, status, recipe",
+          "default": null,
+          "choices": [
+            "start",
+            "cleared",
+            "status",
+            "recipe"
+          ]
+        },
+        {
+          "name": "codes",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "*",
+          "metavar": "CODE",
+          "help": "start/recipe: the trouble codes, e.g. P0420",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--odometer",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "odometer",
+          "help": "start/status --apply: miles now, from the owner (never a guess)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--work",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "work",
+          "help": "start: what was done",
+          "default": "",
+          "choices": null
+        },
+        {
+          "name": "--date",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "date",
+          "help": "start: YYYY-MM-DD (default today)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--baseline",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "baseline",
+          "help": "start: scan stem or file (default: newest scan)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--cleared",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "cleared",
+          "help": "start: codes were cleared at the repair",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--parts-cost",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "parts_cost",
+          "help": "start: parts cost",
+          "default": 0.0,
+          "choices": null
+        },
+        {
+          "name": "--no-log",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "no_log",
+          "help": "start: don't add a repair-log row (it exists)",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--anyway",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "anyway",
+          "help": "start: use a baseline that couldn't read some parts",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--fix",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "fix",
+          "help": "cleared/status: the fix id (default: the newest open one)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--at",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "at",
+          "help": "cleared: YYYY-MM-DDTHH:MM (default: at the repair)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--scan",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "scan",
+          "help": "status: judge as of this scan (default: newest)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--drives",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "drives",
+          "help": "status: warm-up drives since the repair, when the car has no count",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--apply",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "apply",
+          "help": "status: save to fixes.json, profile.md, repair-log.csv",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "action",
+        "details"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "go",
+      "summary": "Guided runbook for a person at a terminal: asks, runs the steps, pauses, then hands off to an agent.",
+      "usage": "autodiag go [<runbook>] [--vehicle <NAME>] [--plan] [--no-agent]",
+      "arguments": [
+        {
+          "name": "runbook",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "runbook",
+          "help": "which runbook (runbooks: after-repair, buy, compare, continue, drain, friend, light, new-car, sell, shop)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--plan",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "plan",
+          "help": "print the steps and run nothing",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--no-agent",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "no_agent",
+          "help": "save the agent prompt but don't offer to open it",
+          "default": false,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "runbook",
+        "vehicle",
+        "mode",
+        "steps",
+        "prompt_file",
+        "agent"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "init",
+      "summary": "Create the data home (~/autodiag, or AUTODIAG_HOME). Safe to run again.",
+      "usage": "autodiag init [<path>]",
+      "arguments": [
+        {
+          "name": "path",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "path",
+          "help": "folder to use (default: $AUTODIAG_HOME, else ~/autodiag)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "home",
+        "data_format",
+        "already_set_up",
+        "env_line",
+        "plugin_install",
+        "skills_dir"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "inspection",
+      "summary": "Photo walkthrough at the car: the next photo to take, record each result, see what is still unchecked.",
+      "usage": "autodiag inspection <action> <car> [<step>] [--result <result>] [--reason <reason>] [--photo <photo>] [--by-eye] [--supersede <WHY>]",
+      "arguments": [
+        {
+          "name": "action",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "action",
+          "help": "plan: build or refresh the checklist, adding any standard photo check the scorecard lacks (pending). next: the next unanswered step. record <step>: save one step's result. status: every step",
+          "default": null,
+          "choices": [
+            "plan",
+            "next",
+            "record",
+            "status"
+          ]
+        },
+        {
+          "name": "car",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "car",
+          "help": "the car: a name in the listings or vehicles folder, or its folder",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "step",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "step",
+          "help": "record: the step id (from `next` or `status`)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--result",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "result",
+          "help": "",
+          "default": null,
+          "choices": [
+            "pass",
+            "concern",
+            "fail",
+            "not-checked"
+          ]
+        },
+        {
+          "name": "--reason",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "reason",
+          "help": "one line: what the photo shows, or why it couldn't be checked",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--photo",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "photo",
+          "help": "the JPEG you looked at (convert HEIC/PNG first with `autodiag photo`)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--by-eye",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "by_eye",
+          "help": "no photo: the buyer looked and said so",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--supersede",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "WHY",
+          "help": "replace a worse earlier answer for this step",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "action",
+        "car",
+        "summary",
+        "steps",
+        "next",
+        "added_checks"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "leak-hunt",
+      "summary": "Hunt for a vacuum leak at idle: says when the fuel trims drop as you spray (logs every sample).",
+      "usage": "autodiag leak-hunt [<minutes>] [--vehicle <NAME>] [--port <port>]",
+      "arguments": [
+        {
+          "name": "minutes",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "minutes",
+          "help": "how long to hunt (default 30)",
+          "default": 30.0,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--port",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "port",
+          "help": "serial port to use (default: adapter.port in config.toml, else search)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "log",
+        "rows",
+        "hits"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "lean",
+      "summary": "Lean and vacuum-leak verdicts from saved logs: test B trims, spray-test hits, spray marks.",
+      "usage": "autodiag lean <action> [<ARG>...] [--marks <FILE>] [--at <HH:MM:SS>] [--vehicle <NAME>]",
+      "arguments": [
+        {
+          "name": "action",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "action",
+          "help": "trims: test B verdict. spray: hits in a leak-hunt log. mark: note a sprayed spot now (or --at)",
+          "default": null,
+          "choices": [
+            "trims",
+            "spray",
+            "mark"
+          ]
+        },
+        {
+          "name": "args",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "*",
+          "metavar": "ARG",
+          "help": "trims/spray: a log.csv (default: the newest matching log); mark: label",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--marks",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "FILE",
+          "help": "spray: a marks file (repeatable)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--at",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "HH:MM:SS",
+          "help": "mark: the time of the mark (default now)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "action",
+        "details"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "live",
+      "summary": "Print coolant, RPM and fuel trims once a second (nothing saved).",
+      "usage": "autodiag live [<seconds>] [--vehicle <NAME>] [--port <port>]",
+      "arguments": [
+        {
+          "name": "seconds",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "seconds",
+          "help": "how long to watch (default: until Ctrl-C)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--port",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "port",
+          "help": "serial port to use (default: adapter.port in config.toml, else search)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "readings",
+        "last"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "log",
+      "summary": "Log Mode 01 live data to logs/<date>_<test>.csv (optionally the make profile's enhanced columns).",
+      "usage": "autodiag log <test> [<seconds>] [--wait <S>] [--cue <TEXT>] [--out <PATH>] [--enhanced] [--vehicle <NAME>] [--port <port>]",
+      "arguments": [
+        {
+          "name": "test",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "test",
+          "help": "test name, used in the file name (e.g. warm_idle_2500, test_drive)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "seconds",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "seconds",
+          "help": "how long to log (default 300)",
+          "default": 300.0,
+          "choices": null
+        },
+        {
+          "name": "--wait",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "S",
+          "help": "wait up to S seconds (default 600) for the adapter and key on before logging",
+          "default": 0.0,
+          "choices": null
+        },
+        {
+          "name": "--cue",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "TEXT",
+          "help": "say TEXT once the first row is saved",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--out",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "PATH",
+          "help": "write exactly this CSV (refuses to overwrite)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--enhanced",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "enhanced",
+          "help": "also log the make profile's Mode 22 columns",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--port",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "port",
+          "help": "serial port to use (default: adapter.port in config.toml, else search)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "log",
+        "rows",
+        "seconds",
+        "captures"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "maintenance",
+      "summary": "Service due at the owner's odometer, from the car's schedule and repair log; log a done service.",
+      "usage": "autodiag maintenance <action> [<item>] [--odometer <odometer>] [--date <date>] [--severe] [--explain] [--note <note>] [--schedule <schedule>] [--log <log>] [--vehicle <NAME>]",
+      "arguments": [
+        {
+          "name": "action",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "action",
+          "help": "due, log (a done service) or show",
+          "default": null,
+          "choices": [
+            "due",
+            "log",
+            "show"
+          ]
+        },
+        {
+          "name": "item",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "item",
+          "help": "log: the item id from `maintenance show`",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--odometer",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "odometer",
+          "help": "due/log: miles, from the owner or the receipt (required)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--date",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "date",
+          "help": "due: today; log: the date the work was done (YYYY-MM-DD, default today)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--severe",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "severe",
+          "help": "due: use the special operating conditions schedule",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--explain",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "explain",
+          "help": "due: show which repair-log row each item matched",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--note",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "note",
+          "help": "log: free text for the notes column (shop, parts, price)",
+          "default": "",
+          "choices": null
+        },
+        {
+          "name": "--schedule",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "schedule",
+          "help": "schedule JSON (default: the vehicle's maintenance.json)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--log",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "log",
+          "help": "repair log CSV (default: the vehicle's repair-log.csv)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "action",
+        "details"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "migrate",
+      "summary": "Copy cars and settings from an old car-diag checkout into the data home. Safe to run again.",
+      "usage": "autodiag migrate <old_checkout>",
+      "arguments": [
+        {
+          "name": "old_checkout",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "old_checkout",
+          "help": "the car-diag checkout folder, the one that holds vehicles/",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "home",
+        "old_checkout",
+        "counts",
+        "changed",
+        "voice",
+        "env_vars",
+        "notes"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "misfire",
+      "summary": "Misfire check from the newest scan, and a coil/plug swap test: plan it, then judge it.",
+      "usage": "autodiag misfire <action> [<arg>] [--cyl <cyl>] [--parts <parts>] [--coil-type <coil_type>] [--coil-to <coil_to>] [--plug-to <plug_to>] [--wire-to <wire_to>] [--injector-to <injector_to>] [--banks <banks>] [--vehicle <NAME>]",
+      "arguments": [
+        {
+          "name": "action",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "action",
+          "help": "check, swap (plan it), verdict (after it), say N",
+          "default": null,
+          "choices": [
+            "check",
+            "swap",
+            "verdict",
+            "say"
+          ]
+        },
+        {
+          "name": "arg",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "arg",
+          "help": "check/swap/verdict: a scan file (default: the newest); say: step N",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--cyl",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "cyl",
+          "help": "swap: the misfiring cylinder (default: the worst one)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--parts",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "parts",
+          "help": "swap: parts to move, from coil, plug, wire, injector (default by coil type)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--coil-type",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "coil_type",
+          "help": "swap: cop, waste, distributor or unknown",
+          "default": null,
+          "choices": [
+            "cop",
+            "waste",
+            "distributor",
+            "unknown"
+          ]
+        },
+        {
+          "name": "--coil-to",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "coil_to",
+          "help": "swap: move the coil to this cylinder",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--plug-to",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "plug_to",
+          "help": "swap: move the plug to this cylinder",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--wire-to",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "wire_to",
+          "help": "swap: move the wire to this cylinder",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--injector-to",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "injector_to",
+          "help": "swap: move the injector to this cylinder",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--banks",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "banks",
+          "help": "swap: cylinders per bank, e.g. '1-3/4-6' or '1,3,5/2,4,6'",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "action",
+        "details"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "module",
+      "summary": "Read-only manufacturer module reads (info, discover, probe, read) through the car's make profile.",
+      "usage": "autodiag module <action> [<DID>...] [--all] [--vehicle <NAME>] [--port <port>]",
+      "arguments": [
+        {
+          "name": "action",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "action",
+          "help": "info: the make profile, its modules and DIDs and what the last probe and discovery found (no adapter). discover: parked, key on, which modules answer (saves module_inventory.json and scans/modules_<stamp>.md + .json). probe: key on, ask every DID once (saves module_support.json). read: read the DIDs the probe found supported, or the ones named.",
+          "default": null,
+          "choices": [
+            "info",
+            "discover",
+            "probe",
+            "read"
+          ]
+        },
+        {
+          "name": "dids",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "*",
+          "metavar": "DID",
+          "help": "read: these DIDs only (from `module info`)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--all",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "all",
+          "help": "probe/read: also ask modules discovery found silent",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--port",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "port",
+          "help": "serial port to use (default: adapter.port in config.toml, else search)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "action",
+        "make",
+        "chosen_by",
+        "adapter_restored",
+        "details"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "next",
+      "summary": "The car's saved next step: set, show, done (an agent ran it) or drop; `go continue` offers it first.",
+      "usage": "autodiag next <action> [--vehicle <NAME>] [--reason <reason>] [--needs <TEXT>] [--step <STEP>] [--from <FILE>] [--saved <STAMP>]",
+      "arguments": [
+        {
+          "name": "action",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "action",
+          "help": "set, show, done or drop",
+          "default": null,
+          "choices": [
+            "set",
+            "show",
+            "done",
+            "drop"
+          ]
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "car or listing folder name (default: [defaults] vehicle)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--reason",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "reason",
+          "help": "set: one line, why this is the next step",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--needs",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "TEXT",
+          "help": "set: setup it needs (repeat)",
+          "default": [],
+          "choices": null
+        },
+        {
+          "name": "--step",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "STEP",
+          "help": "set: \"run: <autodiag command>\" or \"pause: <what to do>\" (repeat, in order)",
+          "default": [],
+          "choices": null
+        },
+        {
+          "name": "--from",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "FILE",
+          "help": "set: the plan's JSON from FILE, - for stdin",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--saved",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "STAMP",
+          "help": "done: the plan's `saved` stamp from `next show --json`",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "action",
+        "vehicle",
+        "plan",
+        "saved",
+        "age_days",
+        "stale",
+        "steps",
+        "refused",
+        "replaced",
+        "cleared",
+        "run_from"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "nhtsa",
+      "summary": "Public NHTSA data: decode a VIN, list recalls and complaints for a make, model and year.",
+      "usage": "autodiag nhtsa <action> <ARG>... [--top <top>]",
+      "arguments": [
+        {
+          "name": "action",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "action",
+          "help": "decode <VIN>, recalls <make> <model> <year>, complaints <make> <model> <year>",
+          "default": null,
+          "choices": [
+            "decode",
+            "recalls",
+            "complaints"
+          ]
+        },
+        {
+          "name": "args",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": "+",
+          "metavar": "ARG",
+          "help": "",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--top",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "top",
+          "help": "complaints: how many components to list (default 8)",
+          "default": 8,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "action",
+        "details"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "parts",
+      "summary": "Parts lookups gated on the diagnosis: may you buy this part yet, and save a sourced lookup.",
+      "usage": "autodiag parts <action> [<file>] [--part <part>] [--confirmed <confirmed>] [--supported-by <supported_by>] [--evidence <evidence>] [--trims-log <trims_log>] [--category <category>] [--research] [--vehicle <NAME>]",
+      "arguments": [
+        {
+          "name": "action",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "action",
+          "help": "gate, template, check, add or show",
+          "default": null,
+          "choices": [
+            "gate",
+            "template",
+            "check",
+            "add",
+            "show"
+          ]
+        },
+        {
+          "name": "file",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "file",
+          "help": "check/add: the lookup JSON",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--part",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "part",
+          "help": "gate/template/add: the part, e.g. 'bank 2 manifold catalytic converter'",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--confirmed",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "confirmed",
+          "help": "a physical check that confirmed it",
+          "default": [],
+          "choices": null
+        },
+        {
+          "name": "--supported-by",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "supported_by",
+          "help": "the diagnosis verdict in words",
+          "default": [],
+          "choices": null
+        },
+        {
+          "name": "--evidence",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "evidence",
+          "help": "file the verdict came from",
+          "default": [],
+          "choices": null
+        },
+        {
+          "name": "--trims-log",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "trims_log",
+          "help": "test B log for the lean check (default: newest *2500* log)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--category",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "category",
+          "help": "state the kind; can only make it stricter",
+          "default": null,
+          "choices": [
+            "intake_leak",
+            "catalyst",
+            "other"
+          ]
+        },
+        {
+          "name": "--research",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "research",
+          "help": "add: save even when blocked, as research only",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "action",
+        "details"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "photo",
+      "summary": "Convert a photo or screenshot to a small JPEG with no metadata (no GPS), into the vehicle's photos/.",
+      "usage": "autodiag photo <image> [--out <PATH>] [--max <max>] [--vehicle <NAME>]",
+      "arguments": [
+        {
+          "name": "image",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "image",
+          "help": "the photo or screenshot to convert",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--out",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "PATH",
+          "help": "write exactly this JPEG (refuses to overwrite)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--max",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "max",
+          "help": "longest side in pixels (default 1400)",
+          "default": 1400,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "photo",
+        "converter"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "pi",
+      "summary": "Set up a Raspberry Pi: agent session at boot, drive log at key on, updates, power off and reboot.",
+      "usage": "autodiag pi <action> [--vehicle <NAME>] [--no-drive]",
+      "arguments": [
+        {
+          "name": "action",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "action",
+          "help": "what to do; `autodiag pi --help` describes each",
+          "default": null,
+          "choices": [
+            "install",
+            "uninstall",
+            "status",
+            "boot",
+            "update",
+            "off",
+            "reboot",
+            "power-setup",
+            "power-remove"
+          ]
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "install: the car the key-on watcher logs (default: [defaults] vehicle)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--no-drive",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "no_drive",
+          "help": "install: no key-on watcher, only the agent session",
+          "default": false,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "action",
+        "details"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "ports",
+      "summary": "List serial ports and which look like an OBD adapter. Never opens a port.",
+      "usage": "autodiag ports [--port <port>]",
+      "arguments": [
+        {
+          "name": "--port",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "port",
+          "help": "serial port to use (default: adapter.port in config.toml, else search)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "port_setting",
+        "candidates",
+        "ports"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "previsit",
+      "summary": "Before the visit: seller message, history-report checklist, and recording the seller's answers.",
+      "usage": "autodiag previsit <action> <car> [<text>...] [--from <origin>] [--quote <quote>] [--title <title>] [--accidents <accidents>] [--loss-record <loss_record>] [--cleared-days <cleared_days>] [--cleared <cleared>] [--mil <mil>] [--price <price>] [--issue <issue> <issue>] [--symptom <symptom>] [--price-repair] [--records <records>] [--odometer-ok <odometer_ok>]",
+      "arguments": [
+        {
+          "name": "action",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "action",
+          "help": "draft: seller message and history checklist. answer: record facts and re-grade. suggest <text>: suggest answer lines for a pasted reply",
+          "default": null,
+          "choices": [
+            "draft",
+            "answer",
+            "suggest"
+          ]
+        },
+        {
+          "name": "car",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "car",
+          "help": "the car: a name in the listings or vehicles folder, or its folder",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "text",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "*",
+          "metavar": "text",
+          "help": "suggest: the pasted reply (default: read from stdin)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--from",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "origin",
+          "help": "",
+          "default": null,
+          "choices": [
+            "seller",
+            "report"
+          ]
+        },
+        {
+          "name": "--quote",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "quote",
+          "help": "the seller's (or report's) own words for these facts",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--title",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "title",
+          "help": "",
+          "default": null,
+          "choices": [
+            "clean",
+            "salvage",
+            "rebuilt",
+            "flood",
+            "lemon",
+            "missing",
+            "lien",
+            "not-in-name"
+          ]
+        },
+        {
+          "name": "--accidents",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "accidents",
+          "help": "",
+          "default": null,
+          "choices": [
+            "none",
+            "minor",
+            "major",
+            "unknown"
+          ]
+        },
+        {
+          "name": "--loss-record",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "loss_record",
+          "help": "",
+          "default": null,
+          "choices": [
+            "none",
+            "total-loss",
+            "flood",
+            "theft"
+          ]
+        },
+        {
+          "name": "--cleared-days",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "cleared_days",
+          "help": "days since the codes were cleared, by their account",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--cleared",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "cleared",
+          "help": "",
+          "default": null,
+          "choices": [
+            "never",
+            "unknown"
+          ]
+        },
+        {
+          "name": "--mil",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "mil",
+          "help": "",
+          "default": null,
+          "choices": [
+            "on",
+            "off"
+          ]
+        },
+        {
+          "name": "--price",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "price",
+          "help": "the seller's asking or will-accept price (--from seller)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--issue",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": 2,
+          "metavar": "issue",
+          "help": "",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--symptom",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "symptom",
+          "help": "the seller's description (recorded only, never matched)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--price-repair",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "price_repair",
+          "help": "with --issue <id> yes: add that issue's repair",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--records",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "records",
+          "help": "",
+          "default": null,
+          "choices": [
+            "yes",
+            "no",
+            "partial"
+          ]
+        },
+        {
+          "name": "--odometer-ok",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "odometer_ok",
+          "help": "",
+          "default": null,
+          "choices": [
+            "yes",
+            "no",
+            "tmu"
+          ]
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "action",
+        "car",
+        "grade",
+        "checks",
+        "previsit"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "probe",
+      "summary": "Check the OBD adapter answers: firmware, device and battery voltage. Reads nothing from the car.",
+      "usage": "autodiag probe [--port <port>]",
+      "arguments": [
+        {
+          "name": "--port",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "port",
+          "help": "serial port to use (default: adapter.port in config.toml, else search)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "port",
+        "baud",
+        "elm_id",
+        "stn_firmware",
+        "device",
+        "battery"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "raw",
+      "summary": "Send read-only OBD requests and adapter commands; print the raw replies.",
+      "usage": "autodiag raw <command>... [--wait <S>] [--port <port>]",
+      "arguments": [
+        {
+          "name": "commands",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": "+",
+          "metavar": "command",
+          "help": "an OBD request (modes 01 02 03 05 06 07 09 0A) or AT/ST command",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--wait",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "S",
+          "help": "key off: keep asking for up to S seconds",
+          "default": 0.0,
+          "choices": null
+        },
+        {
+          "name": "--port",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "port",
+          "help": "serial port to use (default: adapter.port in config.toml, else search)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "replies"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "report",
+      "summary": "Rewrite the car file (reports/car-file.md): status, codes, last scan, open repairs, trends, grade.",
+      "usage": "autodiag report [<vehicle>] [--out <PATH>]",
+      "arguments": [
+        {
+          "name": "vehicle",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "vehicle",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--out",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "PATH",
+          "help": "write the car file to this exact path instead (relative to the current folder). Refuses a file that isn't a car file written by `autodiag report`.",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "vehicle",
+        "path",
+        "changed",
+        "status",
+        "codes",
+        "last_scan",
+        "open_repairs",
+        "purchase_grade"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "scan",
+      "summary": "Ignition ON: read codes, readiness, freeze frame, Mode 6 and every supported value; save a scan.",
+      "usage": "autodiag scan [--modules] [--all] [--vehicle <NAME>] [--port <port>]",
+      "arguments": [
+        {
+          "name": "--modules",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "modules",
+          "help": "also read trouble codes from every module the make profile lists (UDS 19 02, read-only)",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--all",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "all",
+          "help": "with --modules: also ask modules discovery found silent",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--port",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "port",
+          "help": "serial port to use (default: adapter.port in config.toml, else search)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "scan"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "scorecard",
+      "summary": "Used-car purchase scorecard: create, fill from a scan, record checks, grade, report, offer sheet.",
+      "usage": "autodiag scorecard <action> <car> [<ARG>...] [--year <year>] [--make <make>] [--model <model>] [--trim <trim>] [--engine <engine>] [--transmission <transmission>] [--drivetrain <drivetrain>] [--vin <vin>] [--url <url>] [--source <source>] [--location <location>] [--title-status <title_status>] [--mileage <mileage>] [--price <price>] [--scan <scan>] [--log <log>] [--value <value>] [--detail <detail>] [--supersede <WHY>] [--all] [--out <out>]",
+      "arguments": [
+        {
+          "name": "action",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "action",
+          "help": "init: create the scorecard (all checks pending). fill-obd: fill the OBD checks from a scan (default: the newest) and a drive log. set <check_id> <status>: record one check by hand. vin <VIN> --source listing|seller|title: record the VIN the scan is compared with and where it came from. status: what is still unknown. grade: compute and save the grade. render: the full HTML report. sheet: the phone offer sheet. handoff: the one-page mechanic handoff (.html + .txt).",
+          "default": null,
+          "choices": [
+            "init",
+            "fill-obd",
+            "set",
+            "vin",
+            "status",
+            "grade",
+            "render",
+            "sheet",
+            "handoff"
+          ]
+        },
+        {
+          "name": "car",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "car",
+          "help": "the car: a name in the listings or vehicles folder, or its folder",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "args",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "*",
+          "metavar": "ARG",
+          "help": "set: <check_id> <status>. vin: <VIN>",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--year",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "year",
+          "help": "",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--make",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "make",
+          "help": "",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--model",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "model",
+          "help": "",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--trim",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "trim",
+          "help": "",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--engine",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "engine",
+          "help": "",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--transmission",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "transmission",
+          "help": "",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--drivetrain",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "drivetrain",
+          "help": "",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--vin",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "vin",
+          "help": "",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--url",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "url",
+          "help": "",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--source",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "source",
+          "help": "init: where the listing is from. vin: listing, seller or title",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--location",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "location",
+          "help": "",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--title-status",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "title_status",
+          "help": "",
+          "default": null,
+          "choices": [
+            "clean",
+            "salvage",
+            "rebuilt",
+            "lien",
+            "unknown"
+          ]
+        },
+        {
+          "name": "--mileage",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "mileage",
+          "help": "",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--price",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "price",
+          "help": "asking price",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--scan",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "scan",
+          "help": "a scan file (.md or .json; default: the newest in the car's scans/)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--log",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "log",
+          "help": "a drive log.csv",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--value",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "value",
+          "help": "",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--detail",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "detail",
+          "help": "",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--supersede",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "WHY",
+          "help": "why a photo-backed concern/fail is overruled",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--all",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "all",
+          "help": "status: list every pending check",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--out",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "out",
+          "help": "render/sheet/handoff: write this exact path instead",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "action",
+        "car",
+        "grade",
+        "checks"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "trend",
+      "summary": "Trends across a car's scans and logs: Mode 06 results and fuel trims moving toward a limit.",
+      "usage": "autodiag trend [--all] [--measure <TEXT>] [--chart <OUT>] [--vehicle <NAME>]",
+      "arguments": [
+        {
+          "name": "--all",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "all",
+          "help": "show every Mode 06 result, not just moving or failing ones",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--measure",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "TEXT",
+          "help": "only measures whose id or name contains TEXT (repeatable), e.g. catalyst, 0x22, idle",
+          "default": [],
+          "choices": null
+        },
+        {
+          "name": "--chart",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "OUT",
+          "help": "write a chart: .svg or .html (relative to the vehicle folder)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "details"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
+      "name": "triage",
+      "summary": "Sort a scan's trouble codes into families, safety first, with the first test for each.",
+      "usage": "autodiag triage [<scan>] [--codes <codes>]",
+      "arguments": [
+        {
+          "name": "scan",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "scan",
+          "help": "scan_*.json file to triage (the .md beside it works too)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--codes",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "codes",
+          "help": "triage these codes instead of a scan, like P0171,P0300",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "scan",
+        "mil",
+        "codes",
+        "unread",
+        "not_read_from",
+        "safety",
+        "safety_stops",
+        "no_codes"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    }
+  ],
+  "skills_dir": "<REPO>/skills",
+  "files": []
+}

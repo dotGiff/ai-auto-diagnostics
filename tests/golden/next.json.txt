@@ -1,0 +1,17 @@
+exit 0
+{
+  "command": "next",
+  "format": 1,
+  "action": "show",
+  "vehicle": "demo-car",
+  "plan": null,
+  "saved": null,
+  "age_days": null,
+  "stale": null,
+  "steps": [],
+  "refused": [],
+  "replaced": null,
+  "cleared": null,
+  "run_from": "<HOME>",
+  "files": []
+}

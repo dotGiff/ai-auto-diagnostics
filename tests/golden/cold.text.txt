@@ -1,0 +1,18 @@
+exit 0
+Cold start check: 2026-11-02_demo_drive.csv
+• START NOT CAPTURED: the engine was already running at the first row (1100 RPM, coolant 20 °C / 68 °F vs intake air 18 °C / 64 °F). The logger started after the engine, so cranking, flare and time to closed loop can't be judged; the warm-up and trims below still count.
+• Coolant 20 → 90 °C (68 → 194 °F) in 10.0 min, 15.1 °C/min early on; reached 85 °C at 4.3 min and held about 90 °C: the thermostat opens and holds normally.
+• Closed loop: already in closed loop at the first row.
+• Trims at cold idle (closed loop, extra fuel the computer adds): B1 +2%, B2 n/a. Within normal.
+• Warm idle later in this log: B1 +2%, B2 n/a.
+• Charging 14.3 V running (range 14.3–14.3 V): normal.
+
+Details
+  Start: already_running  first row <CLOCK>  logged 599 s, running 599 s
+  Columns not in this log: fuel_sys, run_s, b1s1_lambda, stft2_pct
+  phase (closed-loop idle)               rows   rpm   maf   B1 tot/st/lt %   B2 tot/st/lt %     λ B1/B2
+  cold (<60 °C)                           158  1022   3.0         +2/+0/+2            -/-/-         -/-
+  warming (60–80 °C)                       80   902   3.0         +2/+0/+2            -/-/-         -/-
+  warm (≥80 °C)                            62   832   3.0         +2/+0/+2            -/-/-         -/-
+  Note: The car moved during this log (300 rows above 0 mph); phases below use the stationary rows only.
+  Note: Misfire can't be read from this log: re-scan after the test (Mode 06 per-cylinder counts, pending P0300–P0306 / P0316).

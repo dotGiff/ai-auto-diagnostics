@@ -1,0 +1,30 @@
+exit 0
+2016 Example Demo Wagon: 15 photo steps
+added check: oil_condition (pending)
+added check: coolant_condition (pending)
+added check: leaks (pending)
+added check: tires (pending)
+added check: brakes (pending)
+added check: body_accident (pending)
+added check: rust (pending)
+added check: electrics_ac (pending)
+Engine bay:
+  1.   Engine oil on the dipstick  [oil_dipstick → oil_condition]
+  2.   Underside of the oil cap  [oil_cap → oil_condition]
+  3.   Coolant overflow tank  [coolant_tank → coolant_condition]
+  4.   Engine from above  [engine_top → leaks]
+Outside:
+  5.   Front tire tread  [tire_front → tires]
+  6.   Rear tire tread  [tire_rear → tires]
+  7.   Tire date code  [tire_date → tires]
+  8.   Front brake rotor  [brake_rotor → brakes, partial]
+  9.   Body sides  [body_sides → body_accident]
+ 10.   Panel gaps  [panel_gaps → body_accident]
+Underneath:
+ 11.   Ground where it was parked  [ground_spot → leaks]
+ 12.   Under the engine and transmission  [under_engine → leaks]
+ 13.   Rocker panels and wheel arches  [rust_rockers → rust]
+ 14.   Subframe and brake lines  [rust_subframe → rust]
+Inside:
+ 15.   Dash warning lights  [dash_lights → electrics_ac, partial]
+wrote <HOME>/listings/blue-wagon/scorecard.json

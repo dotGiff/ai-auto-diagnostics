@@ -1,0 +1,67 @@
+exit 0
+{
+  "command": "triage",
+  "format": 1,
+  "scan": null,
+  "mil": null,
+  "codes": [
+    {
+      "code": "P0171",
+      "family": {
+        "id": "lean",
+        "meaning": "System lean, bank 1 / 2",
+        "causes": "vacuum leak, MAF dirty or under-reading, weak fuel pump or filter, exhaust leak before the O2 sensor",
+        "first_test": "B, then the lean-vacuum skill"
+      },
+      "triage": {
+        "rank": 4,
+        "id": "fuel_trim",
+        "name": "Fuel trim, lean/rich",
+        "first_move": "Test B; lean codes or high idle trims: the lean-vacuum skill"
+      },
+      "safety": false,
+      "safety_stop": null,
+      "note": null,
+      "found_in": [
+        "given"
+      ]
+    }
+  ],
+  "unread": [],
+  "not_read_from": {},
+  "safety": false,
+  "safety_stops": [
+    {
+      "id": "flashing_mil",
+      "sign": "Flashing MIL",
+      "action": "Active misfire. Unburned fuel overheats the catalytic converter. No driving except gently to a safe spot. Idle-only tests"
+    },
+    {
+      "id": "overheating",
+      "sign": "Temperature gauge high, steam, sweet smell, coolant on the ground",
+      "action": "Engine off. Never open a hot radiator or reservoir cap. Test A only once it's cold, with coolant topped up"
+    },
+    {
+      "id": "oil_pressure",
+      "sign": "Oil-pressure light, or a knock that rises with RPM",
+      "action": "Engine off. Check the oil level. Don't restart until it's understood (OBD can't see oil pressure on most cars)"
+    },
+    {
+      "id": "charging",
+      "sign": "Battery light, dimming lights, under 12.8 V running",
+      "action": "Short trips only. The car will die when the battery runs flat. Go to the charging skill"
+    },
+    {
+      "id": "raw_fuel",
+      "sign": "Strong raw-fuel smell or dripping fuel",
+      "action": "Don't run it. Tow it or fix the leak first"
+    },
+    {
+      "id": "rotten_egg",
+      "sign": "Rotten-egg smell plus power loss",
+      "action": "The converter may be glowing or clogged. Avoid long idling and hard driving"
+    }
+  ],
+  "no_codes": null,
+  "files": []
+}

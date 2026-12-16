@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import argparse
 import re
+from functools import partial
 from pathlib import Path
 
+from autodiag import views
 from autodiag.commands import _purchase as P
 from autodiag.commands.car import vin_check_digit_ok
 from autodiag.commands.nhtsa import VIN
@@ -177,7 +179,10 @@ def _run(ns: argparse.Namespace) -> Result:
     data = {"action": ns.action, "car": str(d), **P.scorecard_data(d)}
     if ns.action == "vin":  # the last 6 only, never the full VIN
         data.update(vin_ending=ns.args[0][-6:], vin_source=ns.source, warning=vin_warning)
-    return Result(data=data, text=run.text, files=run.files)
+    view = None
+    if ns.action in ("status", "grade") and run.text:
+        view = partial(views.graded_panel, run.text, (data.get("grade") or {}).get("letter"))
+    return Result(data=data, text=run.text, files=run.files, view=view)
 
 
 COMMAND = Command(

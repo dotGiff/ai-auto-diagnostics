@@ -1,0 +1,4 @@
+exit 4
+--- stderr
+autodiag: no logs/*2500*.csv in <HOME>/vehicles/demo-car: run test B first: `autodiag log warm_idle_2500 330 --vehicle <vehicle>`
+fix: Record the log first (`autodiag log` for test B, `autodiag leak-hunt` to hunt), or pass the log's path.

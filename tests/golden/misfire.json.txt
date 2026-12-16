@@ -1,0 +1,31 @@
+exit 0
+{
+  "command": "misfire",
+  "format": 1,
+  "action": "check",
+  "details": {
+    "schema": 1,
+    "tool": "misfire",
+    "scan": "scan_2026-10-12_1740",
+    "taken_at": "2026-10-12T17:40",
+    "basis": null,
+    "worst_cylinders": [],
+    "cylinders": [],
+    "codes": {
+      "stored": [],
+      "pending": [],
+      "permanent": []
+    },
+    "code_cylinders": [],
+    "monitor": "complete",
+    "codes_unreadable": [],
+    "misfires_ruled_out": true,
+    "confidence": "low",
+    "route": null,
+    "verdict": "no_data",
+    "summary": "No misfire codes. This car doesn't report per-cylinder misfire counts in Mode 06.",
+    "next": "Nothing to do for misfires. Live per-cylinder counts need OEM software (Mode 22).",
+    "ruled_out_basis": "no misfire codes (no per-cylinder counts on this car)"
+  },
+  "files": []
+}

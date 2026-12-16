@@ -1,0 +1,4 @@
+exit 2
+--- stderr
+autodiag: No maintenance schedule at <HOME>/vehicles/demo-car/maintenance.json.
+fix: Write the car's maintenance.json from the owner's manual (see the maintenance skill), then retry.

@@ -1,0 +1,6 @@
+exit 0
+Complete rounds: 0 (need 3)
+Paired 013C3D (bank 1, bank 2 °C): none
+Single 013C / 013D: none
+Verdict: inconclusive: capture again (0 of 3 rounds): each round needs a single 013C, a single 013D and a paired 013C3D reply, in that order.
+wrote <HOME>/vehicles/demo-car/scans/<NOW>_cat_temp_capture.txt

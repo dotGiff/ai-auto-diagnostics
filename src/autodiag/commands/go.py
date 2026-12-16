@@ -29,7 +29,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from autodiag import config, home, plans, report, runbooks
+from autodiag import config, home, plans, report, runbooks, term
 from autodiag.contract import Command, DataError, ExitCode, GuardRefusal, Result, UsageError, UserError
 from autodiag.runbooks import Runbook, Step
 from autodiag.skill_files import skills_dir
@@ -61,6 +61,8 @@ def run_command(argv: list[str], data_home: Path) -> int:
     Ctrl-C reaches the child too (same terminal); this waits for it to finish what it saves on Ctrl-C, then raises
     KeyboardInterrupt."""
     env = {**os.environ, home.ENV_HOME: str(data_home)}
+    if not term.active():  # go is plain (--plain, NO_COLOR or not a terminal): so are its steps
+        env["NO_COLOR"] = "1"
     child = subprocess.Popen([sys.executable, "-m", "autodiag", *argv], env=env, cwd=data_home)
     try:
         return child.wait()
@@ -82,14 +84,17 @@ def launch_agent(argv: list[str], cwd: Path) -> int:
 def ask(prompt: str) -> str:
     """The person's answer. End of input or Ctrl-C at a prompt means quit (`q`)."""
     try:
-        return input(prompt).strip()
+        return (term.ask(prompt) if term.active() else input(prompt)).strip()
     except (EOFError, KeyboardInterrupt):
         say("")
         return "q"
 
 
 def say(text: str = "") -> None:
-    print(text, flush=True)
+    if term.active():
+        term.say(text)
+    else:
+        print(text, flush=True)
 
 
 def is_terminal() -> bool:

@@ -1,0 +1,55 @@
+exit 0
+{
+  "command": "report",
+  "format": 1,
+  "vehicle": "demo-car",
+  "path": "<HOME>/vehicles/demo-car/reports/car-file.md",
+  "changed": true,
+  "status": "**Status:** 1 stored (P0171), 1 pending (P0174), 1 permanent (P0171); check engine light on; clear check no recent clear; 1 open repair; purchase grade D (provisional, 2 pending). Last scan scan_2026-10-12_1740 (2026-10-12T17:40).",
+  "codes": {
+    "stored": [
+      "P0171"
+    ],
+    "pending": [
+      "P0174"
+    ],
+    "permanent": [
+      "P0171"
+    ]
+  },
+  "last_scan": "scan_2026-10-12_1740",
+  "open_repairs": [
+    {
+      "id": "2026-10-13_1",
+      "status": "open"
+    }
+  ],
+  "purchase_grade": {
+    "letter": "D",
+    "label": "Walk away or negotiate hard",
+    "provisional": true,
+    "graded": true,
+    "computed_at": "2026-10-12T18:00:00",
+    "red_flags": [
+      "mil_off",
+      "stored_codes"
+    ],
+    "dealbreakers": [],
+    "pending_high": [
+      "title_clean"
+    ],
+    "cant_judge": [],
+    "out_of_date": false,
+    "counts": {
+      "pass": 1,
+      "warn": 0,
+      "fail": 2,
+      "pending": 2,
+      "na": 0
+    },
+    "pending": 2
+  },
+  "files": [
+    "<HOME>/vehicles/demo-car/reports/car-file.md"
+  ]
+}

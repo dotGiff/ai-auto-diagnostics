@@ -1,0 +1,51 @@
+exit 0
+{
+  "command": "clear-check",
+  "format": 1,
+  "details": {
+    "verdict": "clean",
+    "status": "pass",
+    "level": null,
+    "miles": 820,
+    "warmups": 48,
+    "engine_hours": 40.0,
+    "monitors": {
+      "supported": 8,
+      "complete": 7,
+      "incomplete": [
+        "EVAPORATIVE_SYSTEM_MONITORING"
+      ],
+      "incomplete_non_evap": []
+    },
+    "permanent_only": [],
+    "codes_unreadable": [],
+    "codes_not_read_from": {},
+    "cleared_since_prev": false,
+    "prev_scan": null,
+    "scan": "scan_2026-10-12_1740",
+    "taken_at": "2026-10-12T17:40",
+    "value": "820 mi and 48 warm-ups",
+    "reason": null,
+    "evidence": [
+      "Since the last clear: 820 mi and 48 warm-ups, 40.0 engine hours",
+      "Monitors: 7/8 complete; not ready: evaporative (evap alone is normal)"
+    ],
+    "text": {
+      "buyer": "No recent code clear: last cleared 820 mi and 48 warm-ups ago. Not run yet: evaporative, so a fault there may not show yet.",
+      "owner": "Codes last cleared 820 mi and 48 warm-ups ago, so this isn't a fresh clear. Not run yet: evaporative, so a fault there may not show yet."
+    },
+    "say": {
+      "buyer": "No recent code clear.",
+      "owner": "No recent code clear."
+    },
+    "thresholds": {
+      "fail_mi": 200,
+      "fail_warmups": 20,
+      "warn_mi": 500,
+      "warn_warmups": 40,
+      "many_incomplete": 2,
+      "evap_excluded": true
+    }
+  },
+  "files": []
+}

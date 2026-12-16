@@ -1,0 +1,13 @@
+exit 0
+Cooling check: 2026-11-02_demo_drive.csv
+Overall: No fault seen so far. Not judged yet: fan. The full test is a warm-up, a 10 min drive with 5 min at 40+ mph, then 10 min parked at idle.
+• Coolant sensor plausible. No key-on rows before the start, so the soak check (coolant vs intake air) wasn't possible; judged from the running data only. Running reading moved smoothly (20–90 °C).
+• Thermostat OK: warmed 20 → 85 °C in 4.3 min (15.1 °C/min; the engine was already running at the first row), then held 89–90 °C (192–194 °F).
+• Fan not judged: only 40 s of parked idle at 85 °C+ in this log. Idle parked 10 min after the drive (or switch the A/C on: on most cars that runs the fan).
+• No overheating: 90 °C (194 °F) at speed, peak 90 °C (194 °F); normal is up to 105 °C.
+
+Details
+  Warm-up: 20 → 90 °C, peak 90 °C, 15.1 °C/min early, 85 °C at 4.3 min, curve: holds
+  Running 10.0 min; at speed 90–90 °C; peak 90.0 °C; over 105 °C 0 s, over 110 °C 0 s
+  Parked warm idle 40 s, fan cycles 0, idle-ups 0
+  Note: The engine was already running or warm at the first row: the cold warm-up rate and the soak check need a log that starts key-on after a 6+ h soak (/cold-start).

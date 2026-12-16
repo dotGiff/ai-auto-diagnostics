@@ -1,0 +1,83 @@
+exit 0
+buy: A used car: is it worth a test drive, then the test drive
+At home: make the listing, recalls, the seller message, the grade. At the car: scans, cold start, drive, photos.
+Car: made by the run
+
+1. [choose] Where are you?
+   option: At home: is it worth a visit
+     - [ask] {name}: A short name for this listing, like 2015-wagon-blue (letters, numbers, dashes) (name)
+     - [ask] {year}: Model year from the listing (year)
+     - [ask] {make}: Make from the listing (text)
+     - [ask] {model}: Model from the listing (text)
+     - [ask] {price}: Asking price (dollars) (money)
+     - [ask] {mileage}: Mileage on the listing (int)
+     - [car] autodiag scorecard init <name> --year <year> --make <make> --model <model> --price <price> --mileage <mileage>
+        Make the listing's scorecard (every check starts pending).
+     - [run] autodiag nhtsa recalls <make> <model> <year>
+        Open recalls for this model and year (needs the internet).
+     - [run] autodiag nhtsa complaints <make> <model> <year>
+        What owners complain about on this model and year.
+     - [run] autodiag previsit draft <vehicle>
+        The seller message and what to check on a history report.
+     - [pause] Send the seller the message above. Ask for the VIN and title status if the listing hides them. Press Enter when it is sent, or s to skip.
+     - [ask] {seller_reply}: Paste the seller's reply on one line (Enter if there is none yet) (text, optional)
+     - [when] The seller replied: what it settles.
+        only if {seller_reply} was answered:
+        - [run] autodiag previsit suggest <vehicle> <seller_reply>
+           Suggested answer lines from the reply. This changes nothing; the agent records them.
+     - [run] autodiag scorecard grade <vehicle>
+        The grade at the asking price.
+     - [run] autodiag scorecard status <vehicle>
+        What is still unknown.
+     - [pause] Go or no-go. Skip the drive for: a salvage or rebuilt title, a VIN that doesn't match, "the light is on, it just needs a sensor", a price far below market, a seller who won't give the VIN. Otherwise book the drive, best with a cold engine (nobody starts it before you arrive). Press Enter.
+   option: At the car: the test drive
+     - [ask] {listing}: The listing's name, as you made it at home (name)
+     - [car] autodiag scorecard status <listing>
+        Use that listing for the rest of the run.
+     - [run] autodiag brief test-drive
+        What to bring.
+     - [pause] Ask the seller whether the car was started today. Warmed up before you came is a mild yellow flag. Press Enter.
+     - [pause] Key OFF. Plug the adapter into the port under the dash and the cable into the laptop. Press Enter when it is in.
+     - [run] autodiag ports
+        Find the adapter.
+     - [run] autodiag probe
+        Battery volts with the engine off: about 12.4 to 12.7 V is normal.
+     - [pause] Key ON, engine off. Do not start the engine. Press Enter when the key is on.
+     - [run] autodiag scan --vehicle <vehicle>
+        The key-on scan. Plain scan only: no module read on a car you don't own.
+     - [run] autodiag scorecard fill-obd <vehicle>
+        Fill the scorecard from that scan.
+     - [run] autodiag clear-check --vehicle <vehicle>
+        Were the codes cleared lately? A recent clear is your first red flag. The VIN must match the listing.
+     - [run] autodiag log cold_start 600 --wait --cue 'Logging. Start the engine.' --vehicle <vehicle>
+        Log the cold start: keep the key ON, the log waits for the adapter and says when to crank.
+        asks first: Is the engine cold (it sat 6 hours or more)? Log the cold start? [y/N]
+     - [run] autodiag cold --vehicle <vehicle>
+        Judge the cold start.
+        asks first: Did you log a cold start just now? Judge it? [y/N]
+     - [pause] The route: idle 30 s, one firm acceleration to about 45 mph, 5+ minutes steady at 45 to 65 mph, a couple of stops and a full-lock turn, then park and idle 2 minutes. Nobody touches the laptop while driving (a passenger or nobody). Press Enter.
+     - [run] autodiag log test_drive 1200 --vehicle <vehicle>
+        The drive log. Start the engine and drive; it stops by itself after 20 minutes.
+        asks first: Start the 20-minute drive log now? [y/N]
+     - [pause] Parked. Turn the engine off, then key ON, engine off. Press Enter when the key is on.
+     - [run] autodiag scan --vehicle <vehicle>
+        The hot scan after the drive.
+     - [run] autodiag scorecard fill-obd <vehicle>
+        Fill the scorecard again from the hot scan and the drive log.
+     - [run] autodiag inspection plan <vehicle>
+        The photo walkthrough: the steps a scan can't see.
+     - [run] autodiag inspection next <vehicle>
+        The first photo step.
+     - [pause] Take the photos the walkthrough lists; the agent records each one. Note what you felt and heard on the drive (shifts, brakes, pulling, clunks). Press Enter.
+     - [run] autodiag scorecard grade <vehicle>
+        The grade.
+     - [run] autodiag scorecard sheet <vehicle>
+        The phone offer sheet, with numbers for the seller talk.
+     - [run] autodiag scorecard handoff <vehicle>
+        One page for a shop inspection (no price on it).
+   option: none, hand off to the agent
+2. [pause] Never clear codes on a seller's car, never read its modules, and never leave the laptop running while you drive. Press Enter.
+3. [agent] Hand off to an agent with what this run saw.
+   the agent starts with: At home: read the listing, check the VIN against it with `autodiag nhtsa decode` if it has one, fill market value, finish the seller message and record the seller's answers with `autodiag previsit answer`. At the car: record each photo step with `autodiag inspection record`, then grade the car (skill car-grade).
+
+Run it: autodiag go buy

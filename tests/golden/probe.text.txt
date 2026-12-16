@@ -1,0 +1,8 @@
+exit 0
+Adapter answered on /dev/autodiag-fake-obd @ 115200.
+  ELM id                       ELM327 v1.4b
+  STN firmware                 STN2232 v5.10.3
+  Device                       OBDLink EX r1.0
+  Battery voltage at OBD port  12.4V
+
+Adapter OK. Turn the ignition to ON (engine off is fine) to read the car.

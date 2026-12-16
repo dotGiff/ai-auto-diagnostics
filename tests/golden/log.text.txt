@@ -1,0 +1,8 @@
+exit 0
+ECU does not support PIDs: 09 14 18 19 2E 2F 32 33 3C 3D 42 44 53 54
+Logging 17 PIDs to <HOME>/vehicles/demo-car/logs/<NOW>_warm_idle.csv for 1s (Ctrl-C stops)
+First row saved <CLOCK>.
+<N> rpm      ?  maf     ?  trim B1  +0.0 B2  +0.0  λ ?/?  cool ?°C
+<N> rpm      ?  maf     ?  trim B1  +0.0 B2  +0.0  λ ?/?  cool ?°C
+Saved <HOME>/vehicles/demo-car/logs/<NOW>_warm_idle.csv: 2 rows in 1s (2.0 Hz)
+wrote <HOME>/vehicles/demo-car/logs/<NOW>_warm_idle.csv

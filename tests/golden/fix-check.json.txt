@@ -1,0 +1,83 @@
+exit 0
+{
+  "command": "fix-check",
+  "format": 1,
+  "action": "status",
+  "details": {
+    "schema": 1,
+    "vehicle": "demo-car",
+    "fix": {
+      "id": "2026-10-13_1",
+      "date": "2026-10-13",
+      "odometer": 64250,
+      "work": "Replaced cracked intake vacuum hose",
+      "codes": [
+        "P0171",
+        "P0174"
+      ],
+      "baseline_scan": "scan_2026-10-12_1740",
+      "cleared": false,
+      "cleared_at": null,
+      "parts_cost": 18.0,
+      "created_at": "2026-10-13T11:00:00",
+      "status": "open",
+      "checks": []
+    },
+    "baseline": "scan_2026-10-12_1740",
+    "latest": null,
+    "latest_taken_at": null,
+    "post_scans": [],
+    "cleared": {
+      "cleared": false,
+      "how": null,
+      "scan": null
+    },
+    "drives_since_repair": 0,
+    "verdict": "waiting",
+    "codes": [
+      {
+        "code": "P0171",
+        "monitor": "fuel",
+        "monitor_name": "fuel system monitor",
+        "continuous": true,
+        "readiness": null,
+        "verdict": "waiting",
+        "reason": "no_scan",
+        "text": "no scan since the repair yet.",
+        "missing": [
+          "Drive the recipe below, then a key-on scan (`autodiag scan --vehicle <vehicle>`)."
+        ],
+        "recipe": "Continuous: 3+ warm drives, each with 5 min of warm idle and some steady cruise. Total trims should come back within \u00b110% (`autodiag lean trims` on a test B log, or test C).",
+        "mode06": null,
+        "permanent": true
+      },
+      {
+        "code": "P0174",
+        "monitor": "fuel",
+        "monitor_name": "fuel system monitor",
+        "continuous": true,
+        "readiness": null,
+        "verdict": "waiting",
+        "reason": "no_scan",
+        "text": "no scan since the repair yet.",
+        "missing": [
+          "Drive the recipe below, then a key-on scan (`autodiag scan --vehicle <vehicle>`)."
+        ],
+        "recipe": "Continuous: 3+ warm drives, each with 5 min of warm idle and some steady cruise. Total trims should come back within \u00b110% (`autodiag lean trims` on a test B log, or test C).",
+        "mode06": null,
+        "permanent": false
+      }
+    ],
+    "permanent": [
+      {
+        "code": "P0171",
+        "targeted": true,
+        "reason": "monitor_not_run",
+        "text": "no scan since the repair yet; a clear never erases a permanent code."
+      }
+    ],
+    "permanent_cleared": [],
+    "permanent_unreadable": false
+  },
+  "files": []
+}

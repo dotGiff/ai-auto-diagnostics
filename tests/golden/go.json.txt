@@ -1,0 +1,297 @@
+exit 0
+{
+  "command": "go",
+  "format": 1,
+  "runbook": "buy",
+  "vehicle": null,
+  "mode": "plan",
+  "steps": [
+    {
+      "kind": "choose",
+      "text": "Where are you?",
+      "command": null,
+      "options": [
+        {
+          "label": "At home: is it worth a visit",
+          "needs": [],
+          "steps": [
+            {
+              "kind": "ask",
+              "text": "A short name for this listing, like 2015-wagon-blue (letters, numbers, dashes)",
+              "command": null,
+              "key": "name",
+              "check": "name",
+              "default": null,
+              "optional": false,
+              "remember": true
+            },
+            {
+              "kind": "ask",
+              "text": "Model year from the listing",
+              "command": null,
+              "key": "year",
+              "check": "year",
+              "default": null,
+              "optional": false,
+              "remember": true
+            },
+            {
+              "kind": "ask",
+              "text": "Make from the listing",
+              "command": null,
+              "key": "make",
+              "check": "text",
+              "default": null,
+              "optional": false,
+              "remember": true
+            },
+            {
+              "kind": "ask",
+              "text": "Model from the listing",
+              "command": null,
+              "key": "model",
+              "check": "text",
+              "default": null,
+              "optional": false,
+              "remember": true
+            },
+            {
+              "kind": "ask",
+              "text": "Asking price (dollars)",
+              "command": null,
+              "key": "price",
+              "check": "money",
+              "default": null,
+              "optional": false,
+              "remember": false
+            },
+            {
+              "kind": "ask",
+              "text": "Mileage on the listing",
+              "command": null,
+              "key": "mileage",
+              "check": "int",
+              "default": null,
+              "optional": false,
+              "remember": false
+            },
+            {
+              "kind": "car",
+              "text": "Make the listing's scorecard (every check starts pending).",
+              "command": "autodiag scorecard init <name> --year <year> --make <make> --model <model> --price <price> --mileage <mileage>",
+              "name_key": "name"
+            },
+            {
+              "kind": "run",
+              "text": "Open recalls for this model and year (needs the internet).",
+              "command": "autodiag nhtsa recalls <make> <model> <year>"
+            },
+            {
+              "kind": "run",
+              "text": "What owners complain about on this model and year.",
+              "command": "autodiag nhtsa complaints <make> <model> <year>"
+            },
+            {
+              "kind": "run",
+              "text": "The seller message and what to check on a history report.",
+              "command": "autodiag previsit draft <vehicle>"
+            },
+            {
+              "kind": "pause",
+              "text": "Send the seller the message above. Ask for the VIN and title status if the listing hides them. Press Enter when it is sent, or s to skip.",
+              "command": null
+            },
+            {
+              "kind": "ask",
+              "text": "Paste the seller's reply on one line (Enter if there is none yet)",
+              "command": null,
+              "key": "seller_reply",
+              "check": "text",
+              "default": null,
+              "optional": true,
+              "remember": false
+            },
+            {
+              "kind": "when",
+              "text": "The seller replied: what it settles.",
+              "command": null,
+              "file": null,
+              "key": "seller_reply",
+              "steps": [
+                {
+                  "kind": "run",
+                  "text": "Suggested answer lines from the reply. This changes nothing; the agent records them.",
+                  "command": "autodiag previsit suggest <vehicle> <seller_reply>"
+                }
+              ]
+            },
+            {
+              "kind": "run",
+              "text": "The grade at the asking price.",
+              "command": "autodiag scorecard grade <vehicle>"
+            },
+            {
+              "kind": "run",
+              "text": "What is still unknown.",
+              "command": "autodiag scorecard status <vehicle>"
+            },
+            {
+              "kind": "pause",
+              "text": "Go or no-go. Skip the drive for: a salvage or rebuilt title, a VIN that doesn't match, \"the light is on, it just needs a sensor\", a price far below market, a seller who won't give the VIN. Otherwise book the drive, best with a cold engine (nobody starts it before you arrive). Press Enter.",
+              "command": null
+            }
+          ]
+        },
+        {
+          "label": "At the car: the test drive",
+          "needs": [],
+          "steps": [
+            {
+              "kind": "ask",
+              "text": "The listing's name, as you made it at home",
+              "command": null,
+              "key": "listing",
+              "check": "name",
+              "default": null,
+              "optional": false,
+              "remember": true
+            },
+            {
+              "kind": "car",
+              "text": "Use that listing for the rest of the run.",
+              "command": "autodiag scorecard status <listing>",
+              "name_key": "listing"
+            },
+            {
+              "kind": "run",
+              "text": "What to bring.",
+              "command": "autodiag brief test-drive"
+            },
+            {
+              "kind": "pause",
+              "text": "Ask the seller whether the car was started today. Warmed up before you came is a mild yellow flag. Press Enter.",
+              "command": null
+            },
+            {
+              "kind": "pause",
+              "text": "Key OFF. Plug the adapter into the port under the dash and the cable into the laptop. Press Enter when it is in.",
+              "command": null
+            },
+            {
+              "kind": "run",
+              "text": "Find the adapter.",
+              "command": "autodiag ports"
+            },
+            {
+              "kind": "run",
+              "text": "Battery volts with the engine off: about 12.4 to 12.7 V is normal.",
+              "command": "autodiag probe"
+            },
+            {
+              "kind": "pause",
+              "text": "Key ON, engine off. Do not start the engine. Press Enter when the key is on.",
+              "command": null
+            },
+            {
+              "kind": "run",
+              "text": "The key-on scan. Plain scan only: no module read on a car you don't own.",
+              "command": "autodiag scan --vehicle <vehicle>"
+            },
+            {
+              "kind": "run",
+              "text": "Fill the scorecard from that scan.",
+              "command": "autodiag scorecard fill-obd <vehicle>"
+            },
+            {
+              "kind": "run",
+              "text": "Were the codes cleared lately? A recent clear is your first red flag. The VIN must match the listing.",
+              "command": "autodiag clear-check --vehicle <vehicle>"
+            },
+            {
+              "kind": "run",
+              "text": "Log the cold start: keep the key ON, the log waits for the adapter and says when to crank.",
+              "command": "autodiag log cold_start 600 --wait --cue 'Logging. Start the engine.' --vehicle <vehicle>",
+              "confirm": "Is the engine cold (it sat 6 hours or more)? Log the cold start?"
+            },
+            {
+              "kind": "run",
+              "text": "Judge the cold start.",
+              "command": "autodiag cold --vehicle <vehicle>",
+              "confirm": "Did you log a cold start just now? Judge it?"
+            },
+            {
+              "kind": "pause",
+              "text": "The route: idle 30 s, one firm acceleration to about 45 mph, 5+ minutes steady at 45 to 65 mph, a couple of stops and a full-lock turn, then park and idle 2 minutes. Nobody touches the laptop while driving (a passenger or nobody). Press Enter.",
+              "command": null
+            },
+            {
+              "kind": "run",
+              "text": "The drive log. Start the engine and drive; it stops by itself after 20 minutes.",
+              "command": "autodiag log test_drive 1200 --vehicle <vehicle>",
+              "confirm": "Start the 20-minute drive log now?"
+            },
+            {
+              "kind": "pause",
+              "text": "Parked. Turn the engine off, then key ON, engine off. Press Enter when the key is on.",
+              "command": null
+            },
+            {
+              "kind": "run",
+              "text": "The hot scan after the drive.",
+              "command": "autodiag scan --vehicle <vehicle>"
+            },
+            {
+              "kind": "run",
+              "text": "Fill the scorecard again from the hot scan and the drive log.",
+              "command": "autodiag scorecard fill-obd <vehicle>"
+            },
+            {
+              "kind": "run",
+              "text": "The photo walkthrough: the steps a scan can't see.",
+              "command": "autodiag inspection plan <vehicle>"
+            },
+            {
+              "kind": "run",
+              "text": "The first photo step.",
+              "command": "autodiag inspection next <vehicle>"
+            },
+            {
+              "kind": "pause",
+              "text": "Take the photos the walkthrough lists; the agent records each one. Note what you felt and heard on the drive (shifts, brakes, pulling, clunks). Press Enter.",
+              "command": null
+            },
+            {
+              "kind": "run",
+              "text": "The grade.",
+              "command": "autodiag scorecard grade <vehicle>"
+            },
+            {
+              "kind": "run",
+              "text": "The phone offer sheet, with numbers for the seller talk.",
+              "command": "autodiag scorecard sheet <vehicle>"
+            },
+            {
+              "kind": "run",
+              "text": "One page for a shop inspection (no price on it).",
+              "command": "autodiag scorecard handoff <vehicle>"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "pause",
+      "text": "Never clear codes on a seller's car, never read its modules, and never leave the laptop running while you drive. Press Enter.",
+      "command": null
+    },
+    {
+      "kind": "agent",
+      "text": "Hand off to an agent with what this run saw.",
+      "command": null,
+      "task": "At home: read the listing, check the VIN against it with `autodiag nhtsa decode` if it has one, fill market value, finish the seller message and record the seller's answers with `autodiag previsit answer`. At the car: record each photo step with `autodiag inspection record`, then grade the car (skill car-grade)."
+    }
+  ],
+  "prompt_file": null,
+  "agent": null,
+  "files": []
+}

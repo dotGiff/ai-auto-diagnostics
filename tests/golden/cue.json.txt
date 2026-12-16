@@ -1,0 +1,12 @@
+exit 0
+{
+  "command": "cue",
+  "format": 1,
+  "cues": [
+    {
+      "at": "<CLOCK>",
+      "text": "Let go"
+    }
+  ],
+  "files": []
+}

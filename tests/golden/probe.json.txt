@@ -1,0 +1,12 @@
+exit 0
+{
+  "command": "probe",
+  "format": 1,
+  "port": "/dev/autodiag-fake-obd",
+  "baud": 115200,
+  "elm_id": "ELM327 v1.4b",
+  "stn_firmware": "STN2232 v5.10.3",
+  "device": "OBDLink EX r1.0",
+  "battery": "12.4V",
+  "files": []
+}

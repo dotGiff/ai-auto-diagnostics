@@ -1,0 +1,2 @@
+exit 0
+No saved plan for demo-car. Save one with `autodiag next set`.

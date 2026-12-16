@@ -1,0 +1,3 @@
+exit 0
+Converted with <lambda>.
+wrote <HOME>/vehicles/demo-car/photos/photo.jpg

@@ -1,0 +1,33 @@
+exit 0
+{
+  "command": "ports",
+  "format": 1,
+  "port_setting": "/dev/autodiag-fake-obd",
+  "candidates": [
+    "/dev/autodiag-fake-obd"
+  ],
+  "ports": [
+    {
+      "device": "/dev/cu.Bluetooth-Incoming-Port",
+      "vid_pid": null,
+      "chip": "",
+      "description": "n/a",
+      "candidate": false
+    },
+    {
+      "device": "/dev/cu.debug-console",
+      "vid_pid": null,
+      "chip": "",
+      "description": "n/a",
+      "candidate": false
+    },
+    {
+      "device": "/dev/autodiag-fake-obd",
+      "vid_pid": null,
+      "chip": "",
+      "description": "from the port setting",
+      "candidate": true
+    }
+  ],
+  "files": []
+}

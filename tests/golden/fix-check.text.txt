@@ -1,0 +1,13 @@
+exit 0
+Fix check: 2026-10-13, Replaced cracked intake vacuum hose (64,250 mi). Targets P0171 P0174.
+Baseline scan_2026-10-12_1740; no scan since the repair yet.
+Verdict: WAITING (2 waiting)
+
+P0171 (fuel system monitor) → WAITING: no scan since the repair yet.
+   Still missing: Drive the recipe below, then a key-on scan (`autodiag scan --vehicle <vehicle>`).
+   Drive recipe: Continuous: 3+ warm drives, each with 5 min of warm idle and some steady cruise. Total trims should come back within ±10% (`autodiag lean trims` on a test B log, or test C).
+P0174 (fuel system monitor) → WAITING: no scan since the repair yet.
+   Same steps as P0171.
+
+Permanent codes:
+  P0171: still there, no scan since the repair yet; a clear never erases a permanent code.

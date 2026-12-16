@@ -1,0 +1,178 @@
+exit 0
+{
+  "command": "previsit",
+  "format": 1,
+  "action": "draft",
+  "car": "<HOME>/listings/blue-wagon",
+  "grade": {
+    "letter": "D",
+    "label": "Walk away or negotiate hard",
+    "price": null,
+    "price_is_assumed": false,
+    "provisional": true,
+    "red_flags": [
+      "mil_off",
+      "stored_codes"
+    ],
+    "pending_high": [
+      "title_clean"
+    ],
+    "cant_judge": [],
+    "dealbreakers": [],
+    "computed_at": "2026-10-12T18:00:00"
+  },
+  "checks": [
+    {
+      "id": "stored_codes",
+      "label": "No stored codes",
+      "status": "fail",
+      "value": "P0171",
+      "detail": null
+    },
+    {
+      "id": "mil_off",
+      "label": "Check engine light off",
+      "status": "fail",
+      "value": "on",
+      "detail": null
+    },
+    {
+      "id": "battery",
+      "label": "Battery voltage",
+      "status": "pass",
+      "value": "12.5 V",
+      "detail": null
+    },
+    {
+      "id": "title_clean",
+      "label": "Clean title",
+      "status": "pending",
+      "value": null,
+      "detail": null
+    },
+    {
+      "id": "test_drive",
+      "label": "Test drive",
+      "status": "pending",
+      "value": null,
+      "detail": null
+    }
+  ],
+  "previsit": {
+    "seller_message": {
+      "text": "Hi! I'm interested in your 2016 Example Demo Wagon. A few quick questions before I come see it:\n1. Has the check engine light been on lately, or were codes cleared or the battery disconnected? When?\n2. Do you have service records?\n3. Any known problems, warning lights, leaks or noises?\n4. Is the title clean and in your name, with no lien? Any accidents?\nAlso, please don't start it before I get there: I'd like to see a cold start. Thanks!",
+      "questions": [
+        "Has the check engine light been on lately, or were codes cleared or the battery disconnected? When?",
+        "Do you have service records?",
+        "Any known problems, warning lights, leaks or noises?",
+        "Is the title clean and in your name, with no lien? Any accidents?"
+      ],
+      "drafted": "<NOW>"
+    },
+    "history_checks": [
+      {
+        "id": "title_brand",
+        "item": "Title brands",
+        "look_for": "Salvage, rebuilt, flood, junk, lemon or total-loss brand on the paper title or in the NMVTIS report, from any state",
+        "dealbreaker": "Any brand: walk away (severe past damage; hard to insure and resell)",
+        "source": [
+          {
+            "label": "NMVTIS: understanding a vehicle history report",
+            "url": "https://vehiclehistory.bja.ojp.gov/nmvtis_understandingvhr"
+          }
+        ],
+        "where": "your state's DMV (title brands and lien checks vary by state)",
+        "status": "pending",
+        "answer": null
+      },
+      {
+        "id": "title_in_name",
+        "item": "Title in the seller's name, VIN matches",
+        "look_for": "Seller's name on the title; title VIN = dash and door-jamb VIN",
+        "dealbreaker": "No title, or a name the seller can't explain",
+        "source": [],
+        "where": "your state's DMV (title brands and lien checks vary by state)",
+        "status": "pending",
+        "answer": null
+      },
+      {
+        "id": "lien",
+        "item": "Lienholder on the title",
+        "look_for": "A lender listed on the title, and whether it has signed a release",
+        "dealbreaker": "Not by itself: pay through the lender and get the release. Walk if the seller won't",
+        "source": [],
+        "where": "your state's DMV (title brands and lien checks vary by state)",
+        "status": "pending",
+        "answer": null
+      },
+      {
+        "id": "odometer",
+        "item": "Odometer history",
+        "look_for": "Each reading higher than the last and close to the listing's 64,000 mi; 'not actual' or 'exempt' brands",
+        "dealbreaker": "A past reading higher than today's, or a not-actual-mileage brand",
+        "source": [
+          {
+            "label": "NMVTIS: understanding a vehicle history report",
+            "url": "https://vehiclehistory.bja.ojp.gov/nmvtis_understandingvhr"
+          }
+        ],
+        "status": "pending",
+        "answer": null
+      },
+      {
+        "id": "total_loss_flood",
+        "item": "Total loss, flood or theft records",
+        "look_for": "Insurance total-loss and junk/salvage records (NMVTIS); the free NICB check for flood and theft",
+        "dealbreaker": "Any total-loss, flood or theft record",
+        "source": [
+          {
+            "label": "NMVTIS: understanding a vehicle history report",
+            "url": "https://vehiclehistory.bja.ojp.gov/nmvtis_understandingvhr"
+          },
+          {
+            "label": "NMVTIS: used car buying tips (NICB free flood/theft check)",
+            "url": "https://vehiclehistory.bja.ojp.gov/nmvtis_buyingtips"
+          }
+        ],
+        "status": "pending",
+        "answer": null
+      },
+      {
+        "id": "accidents",
+        "item": "Accidents and damage",
+        "look_for": "Airbag deployment, frame or structural damage, repeat damage reports",
+        "dealbreaker": "Airbags deployed or frame damage, unless a known shop's repair papers come with it",
+        "source": [
+          {
+            "label": "FTC: Buying a Used Car (history report vs inspection, recalls)",
+            "url": "https://www.bulkorder.ftc.gov/sites/bulkorder.ftc.gov/files/publications/539a_buying_a_used_car_en_aug2023_508.pdf"
+          }
+        ],
+        "status": "pending",
+        "answer": null
+      },
+      {
+        "id": "recalls",
+        "item": "Open safety recalls by VIN",
+        "look_for": "Open campaigns for this VIN (history reports don't list recalls: check the maker or NHTSA by VIN)",
+        "dealbreaker": "No: recall repairs are free at a dealer",
+        "source": [
+          {
+            "label": "NMVTIS: understanding a vehicle history report",
+            "url": "https://vehiclehistory.bja.ojp.gov/nmvtis_understandingvhr"
+          },
+          {
+            "label": "FTC: Buying a Used Car (history report vs inspection, recalls)",
+            "url": "https://www.bulkorder.ftc.gov/sites/bulkorder.ftc.gov/files/publications/539a_buying_a_used_car_en_aug2023_508.pdf"
+          }
+        ],
+        "status": "pending",
+        "answer": null
+      }
+    ],
+    "suggested": null
+  },
+  "files": [
+    "<HOME>/listings/blue-wagon/scorecard.json"
+  ]
+}

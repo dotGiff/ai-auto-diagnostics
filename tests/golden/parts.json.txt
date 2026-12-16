@@ -1,0 +1,11 @@
+exit 0
+{
+  "command": "parts",
+  "format": 1,
+  "action": "show",
+  "details": {
+    "schema": 1,
+    "lookups": []
+  },
+  "files": []
+}

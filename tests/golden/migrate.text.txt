@@ -1,0 +1,12 @@
+exit 0
+Data home: <HOME>
+Old checkout: <CWD>/car-diag (read only, not changed)
+
+vehicle     old  in data home  copied now  differ
+demo-wagon    3             3           3       0
+
+3 files from the old checkout are in the data home: 3 copied now, 0 already there.
+Settings: no voice setting to carry over.
+wrote <HOME>/vehicles/demo-wagon/profile.md
+wrote <HOME>/vehicles/demo-wagon/repair-log.csv
+wrote <HOME>/vehicles/demo-wagon/scans/scan_2026-01-02_0930.md

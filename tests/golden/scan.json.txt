@@ -1,0 +1,350 @@
+exit 0
+{
+  "command": "scan",
+  "format": 1,
+  "scan": {
+    "schema": 1,
+    "source": "obd_tool",
+    "file": "scan_<NOW>",
+    "taken_at": "<NOW>",
+    "battery_v": 12.4,
+    "protocol": "OK",
+    "vin": null,
+    "vin_last6": null,
+    "calibration": {
+      "calid": {},
+      "cvn": {}
+    },
+    "ecus": {
+      "PCM": {
+        "header": "7E8",
+        "stored": [],
+        "pending": [],
+        "permanent": []
+      }
+    },
+    "codes": {
+      "stored": [],
+      "pending": [],
+      "permanent": []
+    },
+    "mil": false,
+    "dtc_count": 0,
+    "ignition": "spark",
+    "readiness": {
+      "MISFIRE_MONITORING": "complete",
+      "FUEL_SYSTEM_MONITORING": "complete",
+      "COMPONENT_MONITORING": "complete",
+      "CATALYST_MONITORING": "complete",
+      "EVAPORATIVE_SYSTEM_MONITORING": "complete",
+      "OXYGEN_SENSOR_MONITORING": "complete",
+      "OXYGEN_SENSOR_HEATER_MONITORING": "complete",
+      "HEATED_CATALYST_MONITORING": "not_supported",
+      "SECONDARY_AIR_SYSTEM_MONITORING": "not_supported",
+      "EGR_VVT_SYSTEM_MONITORING": "not_supported"
+    },
+    "since_clear": {
+      "distance_km": null,
+      "warmups": null,
+      "minutes": null
+    },
+    "mil_on": {
+      "distance_km": null,
+      "minutes": null
+    },
+    "pids": {
+      "COOLANT_TEMP": {
+        "value": null,
+        "units": null
+      },
+      "RPM": {
+        "value": 0.0,
+        "units": "revolutions_per_minute"
+      },
+      "SHORT_FUEL_TRIM_1": {
+        "value": null,
+        "units": null
+      },
+      "LONG_FUEL_TRIM_1": {
+        "value": null,
+        "units": null
+      },
+      "SHORT_FUEL_TRIM_2": {
+        "value": null,
+        "units": null
+      },
+      "INTAKE_PRESSURE": {
+        "value": null,
+        "units": null
+      },
+      "MAF": {
+        "value": null,
+        "units": null
+      },
+      "FUEL_STATUS": {
+        "value": null,
+        "units": null
+      }
+    },
+    "freeze_frame": {
+      "dtc": null,
+      "pids": {}
+    },
+    "mode06": [],
+    "raw_dtc": {
+      "03": [
+        "7E8 02 43 00"
+      ],
+      "07": [
+        "7E8 02 47 00"
+      ],
+      "0A": [
+        "7E8 02 4A 00"
+      ]
+    },
+    "raw_replies": {
+      "0902": [
+        "OK"
+      ],
+      "0904": [
+        "OK"
+      ],
+      "0906": [
+        "OK"
+      ],
+      "0100": [
+        "7E8 06 41 00 BF 3F A8 13"
+      ],
+      "0120": [
+        "7E8 06 41 20 00 00 11 00"
+      ],
+      "0101": [
+        "7E8 06 41 01 00 07 65 00"
+      ],
+      "0105": [
+        "OK"
+      ],
+      "010C": [
+        "7E8 04 41 0C 00 00"
+      ],
+      "0106": [
+        "OK"
+      ],
+      "0107": [
+        "OK"
+      ],
+      "0108": [
+        "OK"
+      ],
+      "010B": [
+        "OK"
+      ],
+      "0110": [
+        "OK"
+      ],
+      "0103": [
+        "OK"
+      ],
+      "0102": [
+        "OK"
+      ],
+      "020C00": [
+        "OK"
+      ],
+      "020D00": [
+        "OK"
+      ],
+      "020500": [
+        "OK"
+      ],
+      "020400": [
+        "OK"
+      ],
+      "020600": [
+        "OK"
+      ],
+      "020700": [
+        "OK"
+      ],
+      "020800": [
+        "OK"
+      ],
+      "020900": [
+        "OK"
+      ],
+      "020B00": [
+        "OK"
+      ],
+      "020300": [
+        "OK"
+      ],
+      "0600": [
+        "OK"
+      ],
+      "0104": [
+        "OK"
+      ],
+      "010D": [
+        "OK"
+      ],
+      "010E": [
+        "OK"
+      ],
+      "010F": [
+        "OK"
+      ],
+      "0111": [
+        "OK"
+      ],
+      "0113": [
+        "OK"
+      ],
+      "0115": [
+        "OK"
+      ],
+      "011C": [
+        "OK"
+      ],
+      "011F": [
+        "OK"
+      ],
+      "0134": [
+        "OK"
+      ],
+      "0138": [
+        "OK"
+      ],
+      "0900": [
+        "OK"
+      ]
+    },
+    "supported": {
+      "01": {
+        "PCM": [
+          "01",
+          "03",
+          "04",
+          "05",
+          "06",
+          "07",
+          "08",
+          "0B",
+          "0C",
+          "0D",
+          "0E",
+          "0F",
+          "10",
+          "11",
+          "13",
+          "15",
+          "1C",
+          "1F",
+          "20",
+          "34",
+          "38"
+        ]
+      }
+    },
+    "values": [
+      {
+        "request": "0100",
+        "mode": "01",
+        "id": "00",
+        "ecu": "PCM",
+        "name": "PIDs supported 01-20",
+        "raw": [
+          "41 00 BF 3F A8 13"
+        ],
+        "decoded": true,
+        "value": "01 03 04 05 06 07 08 0B 0C 0D 0E 0F 10 11 13 15 1C 1F 20",
+        "units": null
+      },
+      {
+        "request": "0120",
+        "mode": "01",
+        "id": "20",
+        "ecu": "PCM",
+        "name": "PIDs supported 21-40",
+        "raw": [
+          "41 20 00 00 11 00"
+        ],
+        "decoded": true,
+        "value": "34 38",
+        "units": null
+      },
+      {
+        "request": "0101",
+        "mode": "01",
+        "id": "01",
+        "ecu": "PCM",
+        "name": "Monitor status since codes cleared",
+        "raw": [
+          "41 01 00 07 65 00"
+        ],
+        "decoded": true,
+        "value": "off",
+        "units": null,
+        "parts": {
+          "mil": {
+            "value": "off",
+            "units": null
+          },
+          "dtc_count": {
+            "value": 0.0,
+            "units": "count"
+          },
+          "ignition": {
+            "value": "spark",
+            "units": null
+          },
+          "MISFIRE_MONITORING": {
+            "value": "complete",
+            "units": null
+          },
+          "FUEL_SYSTEM_MONITORING": {
+            "value": "complete",
+            "units": null
+          },
+          "COMPONENT_MONITORING": {
+            "value": "complete",
+            "units": null
+          },
+          "CATALYST_MONITORING": {
+            "value": "complete",
+            "units": null
+          },
+          "EVAPORATIVE_SYSTEM_MONITORING": {
+            "value": "complete",
+            "units": null
+          },
+          "OXYGEN_SENSOR_MONITORING": {
+            "value": "complete",
+            "units": null
+          },
+          "OXYGEN_SENSOR_HEATER_MONITORING": {
+            "value": "complete",
+            "units": null
+          }
+        }
+      },
+      {
+        "request": "010C",
+        "mode": "01",
+        "id": "0C",
+        "ecu": "PCM",
+        "name": "Engine speed",
+        "raw": [
+          "41 0C 00 00"
+        ],
+        "decoded": true,
+        "value": 0.0,
+        "units": "revolutions_per_minute"
+      }
+    ],
+    "flags": []
+  },
+  "files": [
+    "<HOME>/vehicles/demo-car/scans/scan_<NOW>.md",
+    "<HOME>/vehicles/demo-car/scans/scan_<NOW>.json"
+  ]
+}

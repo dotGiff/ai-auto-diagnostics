@@ -1,0 +1,316 @@
+exit 0
+{
+  "command": "trend",
+  "format": 1,
+  "details": {
+    "schema": 1,
+    "vehicle": "demo-car",
+    "generated_at": "<NOW>",
+    "sources": {
+      "scans": [
+        "scan_2026-09-05_1015",
+        "scan_2026-10-12_1740"
+      ],
+      "logs": [
+        "2026-11-02_demo_drive.csv"
+      ],
+      "history": [],
+      "not_read": []
+    },
+    "flags": [
+      "mode06:0x01:0",
+      "mode06:0x21:0"
+    ],
+    "measures": [
+      {
+        "id": "mode06:0x01:0",
+        "name": "Oxygen Sensor Monitor Bank 1 - Sensor 1",
+        "kind": "mode06",
+        "units": "V",
+        "mid": 1,
+        "index": 0,
+        "tid": 1,
+        "bank": 1,
+        "indexes": [
+          0
+        ],
+        "split": false,
+        "limit": {
+          "min": 0.2,
+          "max": 0.9,
+          "kind": "fail",
+          "zero_floor": false,
+          "zero_floor_basis": "unit_guess",
+          "active": {
+            "min": 0.2,
+            "max": 0.9
+          },
+          "rule": "headroom"
+        },
+        "points": [
+          {
+            "date": "2026-09-05",
+            "value": 0.46,
+            "min": 0.2,
+            "max": 0.9,
+            "source": "scan",
+            "file": "scan_2026-09-05_1015",
+            "samples": null,
+            "note": null,
+            "status": "pass",
+            "headroom": 0.26
+          },
+          {
+            "date": "2026-10-12",
+            "value": 0.31,
+            "min": 0.2,
+            "max": 0.9,
+            "source": "scan",
+            "file": "scan_2026-10-12_1740",
+            "samples": null,
+            "note": null,
+            "status": "pass",
+            "headroom": 0.11
+          }
+        ],
+        "uas": null,
+        "signed": null,
+        "better": "inside",
+        "change": {
+          "first": 0.46,
+          "latest": 0.31,
+          "delta": -0.15,
+          "headroom_delta": -0.15,
+          "verdict": "worse",
+          "crossed": false,
+          "last_step": null
+        },
+        "flag": true,
+        "flag_reason": "overall"
+      },
+      {
+        "id": "mode06:0x21:0",
+        "name": "Catalyst Monitor Bank 1",
+        "kind": "mode06",
+        "units": "ratio",
+        "mid": 33,
+        "index": 0,
+        "tid": 128,
+        "bank": 1,
+        "indexes": [
+          0
+        ],
+        "split": false,
+        "limit": {
+          "min": 0.0,
+          "max": 0.75,
+          "kind": "fail",
+          "zero_floor": true,
+          "zero_floor_basis": "unit_guess",
+          "active": {
+            "min": null,
+            "max": 0.75
+          },
+          "rule": "headroom"
+        },
+        "points": [
+          {
+            "date": "2026-09-05",
+            "value": 0.38,
+            "min": 0.0,
+            "max": 0.75,
+            "source": "scan",
+            "file": "scan_2026-09-05_1015",
+            "samples": null,
+            "note": null,
+            "status": "pass",
+            "headroom": 0.37
+          },
+          {
+            "date": "2026-10-12",
+            "value": 0.52,
+            "min": 0.0,
+            "max": 0.75,
+            "source": "scan",
+            "file": "scan_2026-10-12_1740",
+            "samples": null,
+            "note": null,
+            "status": "pass",
+            "headroom": 0.23
+          }
+        ],
+        "uas": null,
+        "signed": null,
+        "better": "lower",
+        "change": {
+          "first": 0.38,
+          "latest": 0.52,
+          "delta": 0.14,
+          "headroom_delta": -0.14,
+          "verdict": "worse",
+          "crossed": false,
+          "last_step": null
+        },
+        "flag": true,
+        "flag_reason": "overall"
+      },
+      {
+        "id": "idle_trim_b1",
+        "name": "Warm-idle fuel trim, bank 1",
+        "kind": "log",
+        "units": "%",
+        "mid": null,
+        "index": null,
+        "tid": null,
+        "bank": 1,
+        "indexes": null,
+        "split": false,
+        "limit": {
+          "min": -10.0,
+          "max": 10.0,
+          "kind": "normal",
+          "zero_floor": false,
+          "zero_floor_basis": null,
+          "active": {
+            "min": -10.0,
+            "max": 10.0
+          },
+          "rule": "headroom"
+        },
+        "points": [
+          {
+            "date": "2026-11-02",
+            "value": 2.3,
+            "min": null,
+            "max": null,
+            "source": "log",
+            "file": "2026-11-02_demo_drive.csv",
+            "samples": 62,
+            "note": null,
+            "status": "inside",
+            "headroom": 7.7
+          }
+        ],
+        "uas": null,
+        "signed": null,
+        "better": "inside",
+        "change": {
+          "first": 2.3,
+          "latest": 2.3,
+          "delta": 0.0,
+          "headroom_delta": 0.0,
+          "verdict": "one reading",
+          "crossed": false,
+          "last_step": null
+        },
+        "flag": false,
+        "flag_reason": null
+      },
+      {
+        "id": "cruise_trim_b1",
+        "name": "Cruise fuel trim, bank 1",
+        "kind": "log",
+        "units": "%",
+        "mid": null,
+        "index": null,
+        "tid": null,
+        "bank": 1,
+        "indexes": null,
+        "split": false,
+        "limit": {
+          "min": -10.0,
+          "max": 10.0,
+          "kind": "normal",
+          "zero_floor": false,
+          "zero_floor_basis": null,
+          "active": {
+            "min": -10.0,
+            "max": 10.0
+          },
+          "rule": "headroom"
+        },
+        "points": [
+          {
+            "date": "2026-11-02",
+            "value": 2.3,
+            "min": null,
+            "max": null,
+            "source": "log",
+            "file": "2026-11-02_demo_drive.csv",
+            "samples": 300,
+            "note": null,
+            "status": "inside",
+            "headroom": 7.7
+          }
+        ],
+        "uas": null,
+        "signed": null,
+        "better": "inside",
+        "change": {
+          "first": 2.3,
+          "latest": 2.3,
+          "delta": 0.0,
+          "headroom_delta": 0.0,
+          "verdict": "one reading",
+          "crossed": false,
+          "last_step": null
+        },
+        "flag": false,
+        "flag_reason": null
+      },
+      {
+        "id": "charging_volts",
+        "name": "Charging volts (engine running)",
+        "kind": "log",
+        "units": "V",
+        "mid": null,
+        "index": null,
+        "tid": null,
+        "bank": null,
+        "indexes": null,
+        "split": false,
+        "limit": {
+          "min": 13.2,
+          "max": 15.0,
+          "kind": "normal",
+          "zero_floor": false,
+          "zero_floor_basis": null,
+          "active": {
+            "min": 13.2,
+            "max": 15.0
+          },
+          "rule": "headroom"
+        },
+        "points": [
+          {
+            "date": "2026-11-02",
+            "value": 14.3,
+            "min": null,
+            "max": null,
+            "source": "log",
+            "file": "2026-11-02_demo_drive.csv",
+            "samples": 600,
+            "note": null,
+            "status": "inside",
+            "headroom": 0.7
+          }
+        ],
+        "uas": null,
+        "signed": null,
+        "better": "inside",
+        "change": {
+          "first": 14.3,
+          "latest": 14.3,
+          "delta": 0.0,
+          "headroom_delta": 0.0,
+          "verdict": "one reading",
+          "crossed": false,
+          "last_step": null
+        },
+        "flag": false,
+        "flag_reason": null
+      }
+    ]
+  },
+  "files": []
+}

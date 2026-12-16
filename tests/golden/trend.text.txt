@@ -1,0 +1,23 @@
+exit 0
+Trends for demo-car: 2 scan dates, 1 logs
+
+Oxygen Sensor Monitor Bank 1 - Sensor 1 (Mode 06 MID 0x01, result 0, V)   [pass between 0.2 and 0.9]
+  2026-09-05       0.46  PASS     scan_2026-09-05_1015
+  2026-10-12       0.31  PASS     scan_2026-10-12_1740
+>> WORSE: 0.46 → 0.31
+
+Catalyst Monitor Bank 1 (Mode 06 MID 0x21, result 0, ratio)   [lower is better, fail above 0.75]
+  2026-09-05       0.38  PASS     scan_2026-09-05_1015
+  2026-10-12       0.52  PASS     scan_2026-10-12_1740
+>> WORSE: 0.38 → 0.52 (limit 0.75)
+
+Warm-idle fuel trim, bank 1   [normal -10.0% to +10.0%]
+  2026-11-02      +2.3%  INSIDE   62 samples: 2026-11-02_demo_drive.csv
+
+Cruise fuel trim, bank 1   [normal -10.0% to +10.0%]
+  2026-11-02      +2.3%  INSIDE   300 samples: 2026-11-02_demo_drive.csv
+
+Charging volts (engine running)   [normal 13.20 V to 15.00 V]
+  2026-11-02    14.30 V  INSIDE   600 samples: 2026-11-02_demo_drive.csv
+
+Flagged (getting worse or failing): Oxygen Sensor Monitor Bank 1 - Sensor 1, Catalyst Monitor Bank 1

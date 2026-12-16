@@ -1,0 +1,13 @@
+exit 0
+Data home: <HOME> (data format 1)
+Set up.
+
+Add the skills to your agent:
+  Claude Code: /plugin marketplace add dotGiff/ai-auto-diagnostics
+  Claude Code: /plugin install autodiag@ai-auto-diagnostics
+  Any other agent: start it in the data home; it reads AGENTS.md; `autodiag commands` prints the skills folder.
+  Skills folder: <REPO>/skills
+wrote <HOME>/.autodiag-format
+wrote <HOME>/config.toml
+wrote <HOME>/AGENTS.md
+wrote <HOME>/CLAUDE.md

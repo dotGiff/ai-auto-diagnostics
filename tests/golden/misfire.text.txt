@@ -1,0 +1,6 @@
+exit 0
+Misfire check, scan_2026-10-12_1740: NO_DATA
+No misfire codes. This car doesn't report per-cylinder misfire counts in Mode 06.
+Misfire codes: none. Misfire monitor: complete.
+Misfires ruled out: yes (no misfire codes (no per-cylinder counts on this car); confidence low).
+Next: Nothing to do for misfires. Live per-cylinder counts need OEM software (Mode 22).

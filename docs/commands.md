@@ -4,6 +4,10 @@
 
 Every command takes `--help` and `--json`. Text is the default output; `--json` prints one JSON object.
 
+On a terminal the text is in colour, with tables and a live panel for long commands. Piped output, the
+`NO_COLOR` environment variable and `--plain` (any command) give plain text instead. `--json` is never
+styled.
+
 ## Contract
 
 - A successful `--json` result always has `command`, `format` (the JSON format version) and `files` (every

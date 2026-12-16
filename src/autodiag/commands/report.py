@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from autodiag import config, home, report
+from autodiag import config, home, report, views
 from autodiag.contract import Command, ExitCode, Result, UsageError
 
 
@@ -71,6 +71,7 @@ def _run(ns: argparse.Namespace) -> Result:
         },
         text=text,
         files=[str(out)] if changed else [],
+        view=lambda: views.report({"vehicle": vdir.name, "codes": car["codes"]}, text),
     )
 
 
