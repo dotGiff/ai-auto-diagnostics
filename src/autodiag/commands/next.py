@@ -22,10 +22,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from functools import partial
 from pathlib import Path
 from typing import Any
 
-from autodiag import config, home, plans, runbooks
+from autodiag import config, home, plans, runbooks, views
 from autodiag.commands.go import _car_dir, _newest_scan
 from autodiag.contract import Command, ExitCode, GuardRefusal, Result, UsageError, UserError
 
@@ -188,7 +189,8 @@ def _run(ns: argparse.Namespace) -> Result:
             return Result(data=data, text="\n".join(lines))
         if plan is None:
             return Result(data=data, text=f"No saved plan for {vehicle}. Save one with `autodiag next set`.")
-        return Result(data=data, text="\n".join(_plan_text(plan, data["steps"])))
+        lines = _plan_text(plan, data["steps"])
+        return Result(data=data, text="\n".join(lines), view=partial(views.next_plan, lines, data["steps"]))
     if ns.action == "set":
         plan = _set_plan(ns)
         old = plans.read_raw(vdir)
@@ -196,7 +198,8 @@ def _run(ns: argparse.Namespace) -> Result:
         _shown(data, plan, vdir, vehicle)
         data["replaced"] = old
         text = ["Saved.", *_plan_text(plan, data["steps"]), _replaced_line(old)]
-        return Result(data=data, text="\n".join(text), files=[str(path)])
+        view = partial(views.next_plan, text, data["steps"])
+        return Result(data=data, text="\n".join(text), files=[str(path)], view=view)
     old = plans.read_raw(vdir)
     if ns.action == "drop":
         plans.remove(vdir)

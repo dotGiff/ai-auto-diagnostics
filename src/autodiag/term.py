@@ -36,6 +36,7 @@ STYLES = {
     "autodiag.cause": "red",
     "autodiag.fix": "green",
     "autodiag.prompt": "bold cyan",
+    "autodiag.tag": "bold magenta",
 }
 
 # What the highlighter colours in plain result text. Order matters: a later match restyles an earlier one.
@@ -48,6 +49,9 @@ PATTERNS = (
     r"[Ss]topped|[Bb]ad|[Mm]isfire)\b)",
     r"(?P<path>(?:<HOME>|~|\.{0,2}/)[^\s`'\"]*\.(?:md|json|csv|svg|html|txt|toml|jpg|png))",
     r"(?P<command>`[^`\n]+`)",
+    r"(?P<good>✓)|(?P<bad>✕)|(?P<warn>(?<!\w)[!?](?=\d| ))",
+    r"(?:(?<=Grade now: )|(?<=Grade: )|(?<=grade ))(?:(?P<good>[AB])|(?P<warn>C)|(?P<bad>[DF]))\b",
+    r"(?P<tag>\[(?:ask|run|car|pause|when|choose|show|agent)\])",
 )
 
 _state: dict[str, Any] = {"on": False, "out": None, "err": None, "title": "autodiag"}

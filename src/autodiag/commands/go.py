@@ -29,7 +29,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from autodiag import config, home, plans, report, runbooks
+from autodiag import config, home, plans, report, runbooks, term
 from autodiag.contract import Command, DataError, ExitCode, GuardRefusal, Result, UsageError, UserError
 from autodiag.runbooks import Runbook, Step
 from autodiag.skill_files import skills_dir
@@ -82,14 +82,17 @@ def launch_agent(argv: list[str], cwd: Path) -> int:
 def ask(prompt: str) -> str:
     """The person's answer. End of input or Ctrl-C at a prompt means quit (`q`)."""
     try:
-        return input(prompt).strip()
+        return (term.ask(prompt) if term.active() else input(prompt)).strip()
     except (EOFError, KeyboardInterrupt):
         say("")
         return "q"
 
 
 def say(text: str = "") -> None:
-    print(text, flush=True)
+    if term.active():
+        term.say(text)
+    else:
+        print(text, flush=True)
 
 
 def is_terminal() -> bool:

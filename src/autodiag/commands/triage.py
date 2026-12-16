@@ -12,12 +12,13 @@ import json
 import re
 import tomllib
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, partial
 from importlib import resources
 from pathlib import Path
 from typing import Any
 
 from autodiag import scan_data as sd
+from autodiag import views
 from autodiag.contract import Command, DataError, ExitCode, Result, UsageError
 
 # The scan JSON schema this reader knows. A newer one may have moved the keys it reads.
@@ -221,6 +222,9 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--codes", help="triage these codes instead of a scan, like P0171,P0300")
 
 
+_LIGHT = {True: "on", False: "off", None: "not read"}
+
+
 def _code_lines(entry: dict[str, Any]) -> list[str]:
     row, family = entry["triage"], entry["family"]
     head = f"{entry['code']} ({', '.join(entry['found_in'])})"
@@ -238,8 +242,7 @@ def _code_lines(entry: dict[str, Any]) -> list[str]:
 def _text(
     source: str, mil: bool | None, entries: list[dict[str, Any]], unread: list[str], gaps: dict[str, str], t: Tables
 ) -> str:
-    light = {True: "on", False: "off", None: "not read"}[mil]
-    lines = [f"{source}. Check engine light: {light}.", ""]
+    lines = [f"{source}. Check engine light: {_LIGHT[mil]}.", ""]
     stops = {s["id"]: s for s in t.safety_stops}
     for entry in entries:
         if entry["safety"]:
@@ -276,19 +279,21 @@ def _run(ns: argparse.Namespace) -> Result:
         source = f"Scan {path.name}"
     t = tables()
     entries = triage(found)
-    return Result(
-        data={
-            "scan": scan,
-            "mil": mil,
-            "codes": entries,
-            "unread": unread,
-            "not_read_from": sd.not_read_from(gaps),
-            "safety": any(e["safety"] for e in entries),
-            "safety_stops": [dict(s) for s in t.safety_stops],
-            "no_codes": t.no_codes_note if not entries and not unread else None,
-        },
-        text=_text(source, mil, entries, unread, gaps, t),
-    )
+    found_in = {k for e in entries for k in e["found_in"]}
+    gap_lines = sd.code_gaps_text(gaps, dict.fromkeys(found_in, True)) if unread else []
+    headline = f"{source}. Check engine light: {_LIGHT[mil]}."
+    data = {
+        "scan": scan,
+        "mil": mil,
+        "codes": entries,
+        "unread": unread,
+        "not_read_from": sd.not_read_from(gaps),
+        "safety": any(e["safety"] for e in entries),
+        "safety_stops": [dict(s) for s in t.safety_stops],
+        "no_codes": t.no_codes_note if not entries and not unread else None,
+    }
+    text = _text(source, mil, entries, unread, gaps, t)
+    return Result(data=data, text=text, view=partial(views.triage, data, headline, gap_lines))
 
 
 COMMAND = Command(

@@ -256,4 +256,4 @@ def test_terminal_output_is_coloured_with_the_same_exit_code(name, golden_home, 
 
 
 # Commands that draw their own view on a terminal (tables, panels); their words may differ from the plain text.
-VIEWS: set[str] = set()
+VIEWS = {"next", "report", "scan", "scorecard", "triage"}

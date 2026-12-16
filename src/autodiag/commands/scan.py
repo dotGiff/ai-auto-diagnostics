@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import argparse
 import json
+from functools import partial
 
+from autodiag import views
 from autodiag.adapter import add_port_argument, port_setting
 from autodiag.adapter.session import open_adapter
 from autodiag.capture import scan as scan_mod
@@ -66,7 +68,9 @@ def _run(ns: argparse.Namespace) -> Result:
         )
     md, js = saved
     rec = json.loads(js.read_text(encoding="utf-8"))
-    return Result(data={"scan": rec}, text=text_of(tee), files=[str(md), str(js)])
+    return Result(
+        data={"scan": rec}, text=text_of(tee), files=[str(md), str(js)], view=partial(views.scan, rec, str(md))
+    )
 
 
 COMMAND = Command(
