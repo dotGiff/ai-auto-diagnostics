@@ -474,10 +474,10 @@ def parser():
 
 
 def main(argv=None):
-    a = parser().parse_args(argv)
-    th = parse_overrides(a.watch)
     w = None
     try:
+        a = parser().parse_args(argv)  # bad arguments still exit 2 (SystemExit), never an ENDED line
+        th = parse_overrides(a.watch)
         side = file_writer(a.summary or summary_path(a.csv))
         tail, w = Tail(a.csv), Watch(th, evap=a.evap, speak=a.speak, drive_cue=a.drive_cue, side=side)
         if tail.ready() and tail.from_end:  # re-armed on a saved log: its drive clock comes from the saved rows,
