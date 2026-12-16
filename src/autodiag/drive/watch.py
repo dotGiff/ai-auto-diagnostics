@@ -30,7 +30,8 @@ Agent stream (one notification per line, flushed per line):
   RESUMED ...   rows started arriving again after a stall alert
   ENDED ...     no new rows for 180 s (logger stopped): whole-watch totals (drive and moving time
                 from the first moving row), then exit 0. Not while the logger is alive and retrying an adapter
-                that isn't answering (its heartbeat file)
+                that isn't answering (its heartbeat file). Also once on SIGINT (`autodiag drive stop`):
+                "ENDED drive stopped; ..." with the same totals
 
 Summary file:
   WATCHING ...  once at start
@@ -66,6 +67,7 @@ from __future__ import annotations
 import argparse
 import csv
 import os
+import signal
 import statistics
 import sys
 import time
@@ -407,9 +409,12 @@ class Watch:
         ]
         self.side(" | ".join(parts))
 
-    def ended(self, quiet):
+    def ended(self, quiet, stopped=False):
+        """The ENDED line: after `quiet` seconds without rows, or (stopped) when `drive stop` ends the watch."""
         T = self.tot
         if not self.n_all:
+            if stopped:
+                return "ENDED drive stopped before any rows arrived"
             return f"ENDED no rows arrived in {quiet:.0f}s (logger never started?)"
         v = f"{T['vmin']:.1f}-{T['vmax']:.1f} V" if T["vmin"] is not None else "V -"
         cool = f"{T['cool']:.0f}" if T["cool"] is not None else "-"
@@ -418,8 +423,9 @@ class Watch:
             if self.move_t is not None
             else "never moved"
         )
+        why = "drive stopped" if stopped else f"no new rows for {quiet:.0f}s"
         return (
-            f"ENDED no new rows for {quiet:.0f}s; watched {self.first_wall}-{self.last_wall}, {moved}, "
+            f"ENDED {why}; watched {self.first_wall}-{self.last_wall}, {moved}, "
             f"{self.n_all} rows, max {T['mph']:.0f} mph, max {T['rpm']:.0f} rpm, "
             f"coolant max {cool}C, {v}, {self.alerts} alerts"
         )
@@ -472,6 +478,16 @@ def main(argv=None):
         f"SUMMARY every {a.every:.0f}s, ENDED after {th['end']:.0f}s without rows "
         f"(up to {th['first']:.0f}s for the first row)"
     )
+    try:
+        return _watch(a, th, tail, w, caps)
+    except KeyboardInterrupt:  # `drive stop` (SIGINT): the ENDED line, as on the other endings
+        signal.signal(signal.SIGINT, signal.SIG_IGN)  # a second SIGINT can't cut the line short or repeat it
+        emit(w.ended(0, stopped=True))
+        return 0
+
+
+def _watch(a, th, tail, w, caps):
+    """Follow the log until it ends (ENDED, then 0). `drive stop` ends it sooner, with SIGINT."""
     now = time.time()
     last_row = last_sum = now
     stalled, flowing = False, False

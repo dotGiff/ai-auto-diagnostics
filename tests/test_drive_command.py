@@ -9,6 +9,7 @@ import csv
 import importlib.util
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -101,6 +102,42 @@ def test_replay_puts_no_summary_line_on_the_agent_stream(tmp_path):
     assert all(ln.startswith(("WATCHING ", "MOVING ", "SUMMARY ")) for ln in side.splitlines())
 
 
+def test_watcher_stopped_like_drive_stop_writes_one_ended_line(tmp_path):
+    """`drive stop` ends the watcher with SIGINT: it writes ENDED with the totals, once, and exits 0."""
+    log = tmp_path / "2099-01-01_test_drive_1200.csv"
+    proc = subprocess.Popen(
+        [*control.WATCHER, str(log), "--watch", "poll=0.05", "first=60"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        env=dict(os.environ, AUTODIAG_VOICE="0"),
+    )
+    try:
+        side_file = drive_watch.summary_path(log)
+        deadline = time.monotonic() + 20
+        while "waiting for file" not in (side_file.read_text(encoding="utf-8") if side_file.exists() else ""):
+            assert time.monotonic() < deadline, "the watcher never started"
+            time.sleep(0.05)
+        with open(log, "w", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerow(fx.REPLAY_COLUMNS)
+            csv.writer(f).writerows(fx.replay_rows(secs=30))
+        deadline = time.monotonic() + 20
+        while "MOVING" not in side_file.read_text(encoding="utf-8"):
+            assert time.monotonic() < deadline, "the watcher never read the rows"
+            time.sleep(0.05)
+        proc.send_signal(signal.SIGINT)  # what control.stop_pid sends first
+        stream = proc.communicate(timeout=10)[0]
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.communicate()
+    assert proc.returncode == 0
+    assert stream.count("ENDED ") == 1, stream
+    ended = next(ln for ln in stream.splitlines() if ln.startswith("ENDED "))
+    assert ended.startswith("ENDED drive stopped; watched ") and " rows, max " in ended
+    assert "Traceback" not in stream
+
+
 def test_start_status_stop_end_to_end(car, capsys):
     code, out = run(capsys, "start", "--hours", "0.01")
     assert code == 0, out
@@ -134,6 +171,28 @@ def test_start_status_stop_end_to_end(car, capsys):
 
     code, out = run(capsys, "status")
     assert code == 0 and out["details"]["state"] == "stopped"
+    # a normal stop ends the watcher: its ENDED line is on the agent stream, once
+    assert Path(d["watch"]).read_text(encoding="utf-8").count("ENDED ") == 1
+
+
+def test_a_second_stop_says_no_drive_is_running(car, capsys, monkeypatch):
+    code, out = run(capsys, "start", "--hours", "0.01")
+    assert code == 0, out
+    watch = Path(out["details"]["watch"])
+    assert run(capsys, "stop")[0] == 0
+    state = control.load(car)
+    spoken = []
+    monkeypatch.setattr(control, "say_cue", lambda words, **k: spoken.append(words))
+    code, out = run(capsys, "stop")
+    assert code == 0, out
+    assert spoken == []  # no second "Drive stopped."
+    d = out["details"]
+    assert d["state"] == "not_running" and d["stopped_at"] == state["stopped"]
+    assert control.load(car) == state  # nothing rewritten
+    assert watch.read_text(encoding="utf-8").count("ENDED ") == 1
+    assert main(["drive", "stop", "--vehicle", "demo-car"]) == 0
+    text = "".join(capsys.readouterr())
+    assert "No drive is running" in text and "stopped:" not in text
 
 
 def test_logger_that_cannot_open_the_adapter_leaves_nothing_running(car, capsys):
