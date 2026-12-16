@@ -320,3 +320,18 @@ def test_the_launchd_job_passes_plutil(tmp_path):
     path.write_text(heredoc("~/Library/LaunchAgents/local.autodiag-sync.plist"), encoding="utf-8")
     r = subprocess.run(["plutil", "-lint", str(path)], capture_output=True, text=True, check=False)
     assert r.returncode == 0, r.stdout
+
+
+def test_the_left_out_table_matches_the_gitignore():
+    ignored = set(heredoc(".gitignore").split())
+    table = section().split("What the `.gitignore` leaves out", 1)[1].split("\n\n", 2)[1]
+    listed = {
+        name.lstrip("/") for row in table.splitlines()[2:] for name in re.findall(r"`([^`]+)`", row.split("|")[1])
+    }
+    assert {name.lstrip("/") for name in ignored} == listed
+
+
+def test_the_pi_never_waits_on_a_question_from_ssh():
+    ssh = re.search(r'core.sshCommand "([^"]+)"', section()).group(1)
+    for option in ("BatchMode=yes", "StrictHostKeyChecking=accept-new", "ConnectTimeout="):
+        assert option in ssh, option

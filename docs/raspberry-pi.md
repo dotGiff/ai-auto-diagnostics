@@ -163,7 +163,7 @@ cd ~/autodiag
 git init -b main
 git config user.name "autodiag pi"
 git config user.email pi@example.com
-git config core.sshCommand "ssh -i ~/.ssh/autodiag_data -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15"
+git config core.sshCommand "ssh -i ~/.ssh/autodiag_data -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 -o ServerAliveInterval=15"
 cat > .gitignore <<'EOF'
 /config.toml
 /.adapter.lock
@@ -323,7 +323,9 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.autodiag-sync.plis
 ```
 
 Turn it off with `launchctl bootout gui/$(id -u)/local.autodiag-sync`; turn it off before you change the file and
-bootstrap it again. The job doesn't see `AUTODIAG_HOME` from your shell, and needs a key it can use without asking.
+bootstrap it again. The job doesn't see `AUTODIAG_HOME` from your shell: if your data home is not `~/autodiag`, add
+`<key>EnvironmentVariables</key><dict><key>AUTODIAG_HOME</key><string>/path/to/it</string></dict>` to the file.
+It also needs a key it can use without asking.
 Give it `BatchMode yes` and `ConnectTimeout 20` under `Host github.com` in `~/.ssh/config`, so a
 dead connection fails instead of hanging. For a key with a passphrase, add it to the keychain (`ssh-add --apple-use-keychain`) and put `UseKeychain yes` and
 `AddKeysToAgent yes` under `Host github.com` in `~/.ssh/config`, so it still works after a restart. Its output goes to
