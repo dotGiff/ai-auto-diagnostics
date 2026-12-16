@@ -180,6 +180,7 @@ def test_a_conflict_stops_without_losing_anything_and_the_doc_steps_fix_it(machi
     assert "same file" in r.stderr
     # the rebase was undone: no rebase in progress, the Mac's commit and its new scan are still there
     assert not (mac / "autodiag/.git/rebase-merge").exists()
+    assert not (mac / "autodiag/.git/rebase-apply").exists()
     assert (mac / "autodiag" / card).read_text() == '{"note": "from the mac"}\n'
     assert git(mac, "status", "--porcelain").stdout == ""
     assert "scan_2026-01-04_0800.md" in git(mac, "show", "--stat", "HEAD").stdout
@@ -188,7 +189,7 @@ def test_a_conflict_stops_without_losing_anything_and_the_doc_steps_fix_it(machi
     assert sync(mac).returncode == 1
 
     # the doc's fix, as written, keeping this machine's copy
-    r = run_block(block("git pull --rebase\ngit status"), mac, Path("unused"))
+    r = run_block(block("git pull --rebase --autostash\ngit status"), mac, Path("unused"))
     assert r.returncode != 0
     assert "both modified" in git(mac, "status").stdout
     keep_mine = re.search(r"keep this machine's: `([^`]+)`", section()).group(1).replace("<file>", card)
@@ -207,6 +208,44 @@ def test_a_conflict_stops_without_losing_anything_and_the_doc_steps_fix_it(machi
     assert (pi / "autodiag" / CAR / "scans/scan_2026-01-04_0800.md").exists()
 
 
+def test_a_deletion_syncs_and_a_modify_delete_clash_follows_the_doc(machines):
+    pi, mac, _ = machines
+    gone = pi / "autodiag" / CAR / "profile.md"
+    gone.unlink()
+    assert sync(pi).returncode == 0
+    assert sync(mac).returncode == 0
+    assert not (mac / "autodiag" / CAR / "profile.md").exists()
+
+    card = f"{CAR}/scorecard.json"
+    write(pi / "autodiag" / card, "{}\n")
+    assert sync(pi).returncode == 0
+    assert sync(mac).returncode == 0
+    (pi / "autodiag" / card).unlink()
+    assert sync(pi).returncode == 0
+    write(mac / "autodiag" / card, '{"note": "from the mac"}\n')
+    assert sync(mac).returncode == 1
+    r = run_block(block("git pull --rebase --autostash\ngit status"), mac, Path("unused"))
+    assert r.returncode != 0
+    assert "deleted by" in git(mac, "status").stdout
+    keep_deletion = re.search(r"keep a deletion: `([^`]+)`", section()).group(1).replace("<file>", card)
+    r = run_block(block("git add <file>").replace("git add <file>", f"cd ~/autodiag\n{keep_deletion}"), mac, Path("x"))
+    assert r.returncode == 0, r.stderr
+    assert sync(pi).returncode == 0
+    assert not (pi / "autodiag" / card).exists()
+    assert not (mac / "autodiag" / card).exists()
+
+
+def test_it_stops_while_a_rebase_is_in_progress(machines):
+    pi, _, _ = machines
+    (pi / "autodiag/.git/rebase-merge").mkdir()
+    write(pi / "autodiag" / CAR / "logs/2026-01-08_test_drive_0800.csv", "t_s\n0\n")
+    head = git(pi, "rev-parse", "HEAD").stdout
+    r = sync(pi)
+    assert r.returncode == 1
+    assert "rebase is in progress" in r.stderr
+    assert git(pi, "rev-parse", "HEAD").stdout == head
+
+
 def test_it_waits_while_a_drive_is_still_writing(machines):
     pi, mac, _ = machines
     head = git(pi, "rev-parse", "HEAD").stdout
@@ -219,6 +258,13 @@ def test_it_waits_while_a_drive_is_still_writing(machines):
     write(pi / "autodiag" / CAR / "logs/2026-01-07_test_drive_0900.csv", "t_s\n0\n1\n")
     write(pi / "autodiag" / CAR / "logs/2026-01-07_test_drive_0900_memo.mka", "audio", fresh=True)
     write(pi / "autodiag" / CAR / "logs/auto_drive.log", "watching\n", fresh=True)
+    assert sync(pi).returncode == 0
+    # a tracked file still being rewritten holds it up too
+    head = git(pi, "rev-parse", "HEAD").stdout
+    write(pi / "autodiag" / CAR / "logs/2026-01-07_test_drive_0900.csv", "t_s\n0\n1\n2\n", fresh=True)
+    assert "still being written" in sync(pi).stdout
+    assert git(pi, "rev-parse", "HEAD").stdout == head
+    write(pi / "autodiag" / CAR / "logs/2026-01-07_test_drive_0900.csv", "t_s\n0\n1\n")
     assert sync(pi).returncode == 0
     assert sync(mac).returncode == 0
     assert (mac / "autodiag" / CAR / "logs/2026-01-07_test_drive_0900.csv").read_text() == "t_s\n0\n1\n"
@@ -266,3 +312,11 @@ def test_the_unit_files_and_launchd_job_read_right():
     assert job["Label"] == "local.autodiag-sync"
     assert job["StartInterval"] == 900
     assert "$HOME/.local/bin/autodiag-sync" in " ".join(job["ProgramArguments"])
+
+
+@pytest.mark.skipif(not shutil.which("plutil"), reason="macOS only")
+def test_the_launchd_job_passes_plutil(tmp_path):
+    path = tmp_path / "job.plist"
+    path.write_text(heredoc("~/Library/LaunchAgents/local.autodiag-sync.plist"), encoding="utf-8")
+    r = subprocess.run(["plutil", "-lint", str(path)], capture_output=True, text=True, check=False)
+    assert r.returncode == 0, r.stdout

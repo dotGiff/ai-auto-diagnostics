@@ -135,8 +135,8 @@ autodiag has no sync of its own: the data home is a plain folder. One way to get
 is a private git repo. The Pi commits and pushes new files every 15 minutes, and the Mac pulls them.
 
 The data home holds your cars' VINs, scans, drive logs and voice notes. Keep the repo private. Never push it to
-autodiag's code repo or a fork of it; the sync script below stops if `origin`'s URL holds `ai-auto-diagnostics`. Everything you push stays
-in the repo's history, even after you delete the file.
+autodiag's code repo or a fork of it; the sync script below stops if `origin`'s URL holds `ai-auto-diagnostics`.
+Everything you push stays in the repo's history, even after you delete the file.
 
 ### 1. Make the repo
 
@@ -148,6 +148,7 @@ below use `git@github.com:you/autodiag-data.git`; put in your own.
 A deploy key opens one repo only, so the Pi can't reach your other repos. On the Pi:
 
 ```sh
+mkdir -p -m 700 ~/.ssh
 ssh-keygen -t ed25519 -N "" -C autodiag-pi -f ~/.ssh/autodiag_data
 cat ~/.ssh/autodiag_data.pub
 ```
@@ -162,7 +163,7 @@ cd ~/autodiag
 git init -b main
 git config user.name "autodiag pi"
 git config user.email pi@example.com
-git config core.sshCommand "ssh -i ~/.ssh/autodiag_data -o IdentitiesOnly=yes"
+git config core.sshCommand "ssh -i ~/.ssh/autodiag_data -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15"
 cat > .gitignore <<'EOF'
 /config.toml
 /.adapter.lock
@@ -170,6 +171,7 @@ cat > .gitignore <<'EOF'
 .auto_drive.json
 auto_drive.log
 *_memo.mka
+.DS_Store
 EOF
 git add -A
 git commit -q -m "data home"
@@ -184,6 +186,7 @@ What the `.gitignore` leaves out, and why:
 | `config.toml` | each machine's own settings (the mic device, the agent command) | no: `autodiag init` writes a fresh one; redo your edits |
 | `.adapter.lock` | held while a command uses the adapter on this machine | no: nothing in it |
 | `.drive.json`, `.auto_drive.json` | what is running on this machine now; on the Mac it would look like a drive in progress | no: only live state |
+| `.DS_Store` | Finder's own files on the Mac | no: Finder makes them again |
 | `auto_drive.log` | the key-on watcher's log: it grows for as long as the watcher runs, and each change would be a new copy in the history | yes, but it is only for finding faults in the watcher |
 | `*_memo.mka` | drive voice memos: large audio | **yes**: the audio can't be rebuilt |
 
@@ -214,7 +217,7 @@ if in_rebase; then
   exit 1
 fi
 # a file to sync changed in the last 2 minutes: a drive is logging, so wait for it to end
-if git ls-files -z -m -o --exclude-standard | xargs -0 -I{} find {} -prune -mmin -2 2>/dev/null | grep -q .; then
+if git ls-files -z -m -o --exclude-standard | xargs -0 -I{} find ./{} -prune -mmin -2 2>/dev/null | grep -q .; then
   echo "autodiag-sync: files are still being written. Waiting for the next run."
   exit 0
 fi
@@ -248,6 +251,7 @@ Description=Commit and push the autodiag data home
 
 [Service]
 Type=oneshot
+TimeoutStartSec=10min
 ExecStart=%h/.local/bin/autodiag-sync
 EOF
 cat > ~/.config/systemd/user/autodiag-sync.timer <<'EOF'
@@ -308,7 +312,7 @@ cat > ~/Library/LaunchAgents/local.autodiag-sync.plist <<'EOF'
   <array>
     <string>/bin/sh</string>
     <string>-c</string>
-    <string>exec "$HOME/.local/bin/autodiag-sync" 2&gt;&gt;"$HOME/Library/Logs/autodiag-sync.log"</string>
+    <string>exec "$HOME/.local/bin/autodiag-sync" &gt;&gt;"$HOME/Library/Logs/autodiag-sync.log" 2&gt;&amp;1</string>
   </array>
   <key>StartInterval</key><integer>900</integer>
   <key>RunAtLoad</key><true/>
@@ -320,8 +324,9 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.autodiag-sync.plis
 
 Turn it off with `launchctl bootout gui/$(id -u)/local.autodiag-sync`; turn it off before you change the file and
 bootstrap it again. The job doesn't see `AUTODIAG_HOME` from your shell, and needs a key it can use without asking.
-For a key with a passphrase, add it to the keychain (`ssh-add --apple-use-keychain`) and put `UseKeychain yes` and
-`AddKeysToAgent yes` under `Host github.com` in `~/.ssh/config`, so it still works after a restart. Its errors go to
+Give it `BatchMode yes` and `ConnectTimeout 20` under `Host github.com` in `~/.ssh/config`, so a
+dead connection fails instead of hanging. For a key with a passphrase, add it to the keychain (`ssh-add --apple-use-keychain`) and put `UseKeychain yes` and
+`AddKeysToAgent yes` under `Host github.com` in `~/.ssh/config`, so it still works after a restart. Its output goes to
 `~/Library/Logs/autodiag-sync.log`.
 
 ### Conflicts
@@ -336,7 +341,7 @@ On the machine that stopped:
 
 ```sh
 cd ~/autodiag
-git pull --rebase
+git pull --rebase --autostash
 git status
 ```
 
@@ -345,6 +350,7 @@ deleted it). For each one, pick a copy:
 
 - keep this machine's: `git checkout --theirs <file>` (during a rebase, "theirs" is your own commit);
 - keep the other machine's: `git checkout --ours <file>`;
+- keep a deletion: `git rm <file>` instead of `git add <file>` below;
 - or edit the file and remove the `<<<<<<<`, `=======` and `>>>>>>>` lines. For `reports/car-file.md`, take either
   copy and run `autodiag report` afterwards.
 
@@ -357,8 +363,12 @@ autodiag-sync
 ```
 
 If `git status` still shows a rebase in progress, an older commit clashed too: pick a copy for each file again and
-repeat. `git rebase --abort` puts everything back if you want to stop halfway. Never `git push --force`: it would remove the
-other machine's files from the repo.
+repeat. `git rebase --abort` puts everything back if you want to stop halfway. Never `git push --force`: it would
+remove the other machine's files from the repo.
+
+The Pi runs on car power, so a cut in the middle of a sync can leave git half done. If every run then fails with
+`index.lock': File exists`, check that no git is running (`pgrep git`) and delete `~/autodiag/.git/index.lock`. If
+`git status` shows a rebase in progress with no clashing file, run `git rebase --abort`.
 
 ## Moving from car-diag's Pi scripts
 
