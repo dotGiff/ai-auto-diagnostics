@@ -2,7 +2,7 @@
 id: 33
 title: autodiag pi install, uninstall, status
 release: 0.2
-status: todo
+status: built, qa passed 2026-12-15; owner checks install and uninstall on a spare SD card
 depends_on: 32
 ---
 ## Why
