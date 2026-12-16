@@ -135,8 +135,9 @@ autodiag has no sync of its own: the data home is a plain folder. One way to get
 is a private git repo. The Pi commits and pushes new files every 15 minutes, and the Mac pulls them.
 
 The data home holds your cars' VINs, scans, drive logs and voice notes. Keep the repo private. Never push it to
-autodiag's code repo or a fork of it; the sync script below stops if `origin`'s URL holds `ai-auto-diagnostics`.
-Everything you push stays in the repo's history, even after you delete the file.
+autodiag's code repo or a fork of it. The sync script below stops if any of `origin`'s URLs holds
+`ai-auto-diagnostics`, but it can't tell whether a repo is private, and a fork under another name gets past it:
+check the repo's settings yourself. Everything you push stays in the repo's history, even after you delete the file.
 
 ### 1. Make the repo
 
@@ -154,7 +155,20 @@ cat ~/.ssh/autodiag_data.pub
 ```
 
 Add the printed key in the repo's Settings, Deploy keys, and tick "Allow write access". If the Pi is lost, delete the
-key there.
+key there. Some git hosts have no deploy keys; there, use an account or access token that can reach this one repo only.
+
+Then save the host's key, after checking it. Print its fingerprint:
+
+```sh
+ssh-keyscan -t ed25519 github.com 2>/dev/null | ssh-keygen -lf -
+```
+
+Compare it with the fingerprints your git host publishes (GitHub lists them in its docs under "GitHub's SSH key
+fingerprints"; use your own host's name in place of `github.com`). Only if they match:
+
+```sh
+ssh-keyscan -t ed25519 github.com 2>/dev/null >> ~/.ssh/known_hosts
+```
 
 ### 3. Make the data home a repo (on the Pi)
 
@@ -163,7 +177,7 @@ cd ~/autodiag
 git init -b main
 git config user.name "autodiag pi"
 git config user.email pi@example.com
-git config core.sshCommand "ssh -i ~/.ssh/autodiag_data -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 -o ServerAliveInterval=15"
+git config core.sshCommand "ssh -i ~/.ssh/autodiag_data -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=15"
 cat > .gitignore <<'EOF'
 /config.toml
 /.adapter.lock
@@ -171,6 +185,7 @@ cat > .gitignore <<'EOF'
 .auto_drive.json
 auto_drive.log
 *_memo.mka
+.*.tmp
 .DS_Store
 EOF
 git add -A
@@ -186,6 +201,7 @@ What the `.gitignore` leaves out, and why:
 | `config.toml` | each machine's own settings (the mic device, the agent command) | no: `autodiag init` writes a fresh one; redo your edits |
 | `.adapter.lock` | held while a command uses the adapter on this machine | no: nothing in it |
 | `.drive.json`, `.auto_drive.json` | what is running on this machine now; on the Mac it would look like a drive in progress | no: only live state |
+| `.*.tmp` | half-written state files autodiag renames into place a moment later | no: the finished file syncs |
 | `.DS_Store` | Finder's own files on the Mac | no: Finder makes them again |
 | `auto_drive.log` | the key-on watcher's log: it grows for as long as the watcher runs, and each change would be a new copy in the history | yes, but it is only for finding faults in the watcher |
 | `*_memo.mka` | drive voice memos: large audio | **yes**: the audio can't be rebuilt |
@@ -202,18 +218,32 @@ Put it on both machines:
 mkdir -p ~/.local/bin
 cat > ~/.local/bin/autodiag-sync <<'EOF'
 #!/bin/sh
-# Commit what is new in the data home, pull with rebase, push. Never forces.
+# Commit what is new in the data home, rebase on the remote, push. Never forces.
 set -eu
+say() { echo "autodiag-sync: $*" >&2; }
 cd "${AUTODIAG_HOME:-$HOME/autodiag}"
-origin=$(git remote get-url origin)
-case "$origin" in
-  *ai-auto-diagnostics*)
-    echo "autodiag-sync: origin is autodiag's code repo, not your private data repo. Stopped." >&2
-    exit 2 ;;
+if [ "$(git rev-parse --show-toplevel 2>/dev/null)" != "$(pwd -P)" ]; then
+  say "$(pwd -P) is not a git repo of its own (see step 3). Stopped."
+  exit 2
+fi
+urls=$(git remote get-url --all origin && git remote get-url --push --all origin)
+case "$(printf '%s\n' "$urls" | tr '[:upper:]' '[:lower:]')" in
+  *ai-auto-diagnostics*) say "origin is autodiag's code repo, not your private data repo. Stopped."; exit 2 ;;
 esac
+# one run at a time: a run that finds another one going exits quietly
+gitdir=$(git rev-parse --git-dir)
+if command -v flock >/dev/null; then
+  exec 9>"$gitdir/autodiag-sync.lock"
+  flock -n 9 || exit 0
+else
+  lock="$gitdir/autodiag-sync.lockdir"
+  [ -z "$(find "$lock" -prune -mmin +30 2>/dev/null)" ] || rmdir "$lock"  # left by a power cut
+  mkdir "$lock" 2>/dev/null || exit 0
+  trap 'rmdir "$lock"' EXIT
+fi
 in_rebase() { [ -d "$(git rev-parse --git-path rebase-merge)" ] || [ -d "$(git rev-parse --git-path rebase-apply)" ]; }
 if in_rebase; then
-  echo "autodiag-sync: a rebase is in progress. Finish it (see Conflicts), then run again." >&2
+  say "a rebase is in progress. Finish it (see Conflicts), then run again."
   exit 1
 fi
 # a file to sync changed in the last 2 minutes: a drive is logging, so wait for it to end
@@ -223,22 +253,32 @@ if git ls-files -z -m -o --exclude-standard | xargs -0 -I{} find ./{} -prune -mm
 fi
 git add -A
 git diff --cached --quiet || git commit -q -m "sync $(date '+%Y-%m-%d %H:%M')"
-if ! git pull -q --rebase; then
+if ! git fetch -q origin; then
+  say "fetch failed (offline? see git's message above). Your commit stays here for the next run."
+  exit 1
+fi
+if ! git merge-base HEAD '@{u}' >/dev/null 2>&1; then
+  say "this repo and origin share no history (was origin changed?). Nothing was changed. See Starting over."
+  exit 1
+fi
+if ! git rebase -q --no-fork-point '@{u}'; then
   if in_rebase; then
     git rebase --abort
-    echo "autodiag-sync: this machine and the remote changed the same file. Nothing was lost. See Conflicts." >&2
+    say "this machine and the remote changed the same file. Nothing was lost. See Conflicts."
   else
-    echo "autodiag-sync: pull failed (offline? see git's message above). Your commit stays here for the next run." >&2
+    say "rebase failed (see git's message above). Nothing was lost."
   fi
   exit 1
 fi
-git push -q || { echo "autodiag-sync: push failed (offline? see git's message above). Next run tries again." >&2; exit 1; }
+git push -q origin HEAD || { say "push failed (offline? see git's message above). Next run tries again."; exit 1; }
 EOF
 chmod +x ~/.local/bin/autodiag-sync
 ```
 
-It waits while a drive is still writing, so each drive goes into the history once, not as a new copy every 15
-minutes. Then it commits, so the pull never meets loose changes, pulls with rebase and pushes. With no internet the
+It runs one copy at a time, and waits while a drive is still writing, so each drive goes into the history once,
+not as a new copy every 15 minutes. Then it commits, so the rebase never meets loose changes, fetches, rebases on
+the remote and pushes. It stops without changing anything if the data home sits inside another repo (your home
+folder's dotfiles, say), or if origin's history has nothing in common with yours. With no internet the
 commit waits on the Pi for the next run. It never forces a push, so one machine can't wipe the other's files.
 
 ### 5. Run it every 15 minutes (on the Pi)
@@ -285,16 +325,19 @@ off and delete both files.
 ### 6. On the Mac
 
 Your own SSH key, with access to the repo, does the Mac's side. If you already have a data home on the Mac, move it
-aside first (`mv ~/autodiag ~/autodiag-old`), then copy what you want to keep into the clone.
+aside first (`mv ~/autodiag ~/autodiag-old`), then copy what you want to keep into the clone. Clone by hand, so ssh
+can ask you to check the host's key the first time.
 
 ```sh
 git clone git@github.com:you/autodiag-data.git ~/autodiag
 git -C ~/autodiag config user.name "autodiag mac"
 git -C ~/autodiag config user.email mac@example.com
+git -C ~/autodiag config core.sshCommand "ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15"
 autodiag init
 ```
 
-The two `git config` lines keep your Mac's own name and email out of the history. `autodiag init` writes this
+The two identity lines keep your Mac's own name and email out of the history. The ssh line, for this repo only,
+makes a dead connection fail instead of hang, and never stops to ask for anything. `autodiag init` writes this
 Mac's own `config.toml` and keeps every file already there. Install the sync script
 (step 4), then run `autodiag-sync` whenever you want the Pi's drives; it also sends the Mac's new scans back.
 
@@ -325,11 +368,9 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.autodiag-sync.plis
 Turn it off with `launchctl bootout gui/$(id -u)/local.autodiag-sync`; turn it off before you change the file and
 bootstrap it again. The job doesn't see `AUTODIAG_HOME` from your shell: if your data home is not `~/autodiag`, add
 `<key>EnvironmentVariables</key><dict><key>AUTODIAG_HOME</key><string>/path/to/it</string></dict>` to the file.
-It also needs a key it can use without asking.
-Give it `BatchMode yes` and `ConnectTimeout 20` under `Host github.com` in `~/.ssh/config`, so a
-dead connection fails instead of hanging. For a key with a passphrase, add it to the keychain (`ssh-add --apple-use-keychain`) and put `UseKeychain yes` and
-`AddKeysToAgent yes` under `Host github.com` in `~/.ssh/config`, so it still works after a restart. Its output goes to
-`~/Library/Logs/autodiag-sync.log`.
+It also needs a key it can use without asking. For a key with a passphrase, add it to the keychain (`ssh-add
+--apple-use-keychain`) and put `UseKeychain yes` and `AddKeysToAgent yes` under your git host's `Host` entry in
+`~/.ssh/config`, so it still works after a restart. Its output goes to `~/Library/Logs/autodiag-sync.log`.
 
 ### Conflicts
 
@@ -371,6 +412,13 @@ remove the other machine's files from the repo.
 The Pi runs on car power, so a cut in the middle of a sync can leave git half done. If every run then fails with
 `index.lock': File exists`, check that no git is running (`pgrep git`) and delete `~/autodiag/.git/index.lock`. If
 `git status` shows a rebase in progress with no clashing file, run `git rebase --abort`.
+
+### Starting over
+
+If `autodiag-sync` says the repo and origin share no history, origin now points at a different repo. Nothing was
+changed on either side. Check `git remote -v`. If it is wrong, put it back with `git remote set-url origin <url>`. To join a
+repo that already has data, clone it to a new folder, copy your files in, and use that folder as the data home.
+Moving to a new, empty repo needs none of this: set origin to it and the next run pushes everything there.
 
 ## Moving from car-diag's Pi scripts
 
