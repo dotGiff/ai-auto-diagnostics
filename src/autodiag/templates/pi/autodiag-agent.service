@@ -1,0 +1,17 @@
+# Written by `autodiag pi install`; removed by `autodiag pi uninstall`. Edits are lost at the next install.
+[Unit]
+Description=autodiag: the agent session at boot, in tmux session "autodiag"
+After=default.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment="AUTODIAG_HOME=${home}"
+ExecStart=${autodiag} pi boot
+ExecStop=-${tmux} kill-session -t autodiag
+# boot waits up to 3 min for internet, then an upgrade when [pi] update is on (10 min limit) and a spoken line:
+# about 14 min at worst. 1200 s covers that and still stops a real hang.
+TimeoutStartSec=1200
+
+[Install]
+WantedBy=default.target

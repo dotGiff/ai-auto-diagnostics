@@ -29,7 +29,7 @@ VEHICLES_DIR = "vehicles"
 LISTINGS_DIR = "listings"
 
 # A vehicle folder name: lowercase words joined by hyphens, like `2014-honda-accord`.
-_VEHICLE_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_VEHICLE_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\Z")  # \Z: "$" would let a trailing newline through
 
 _INIT_FIX = "Run `autodiag init` to create the data home, or set AUTODIAG_HOME to an existing one."
 

@@ -17,6 +17,10 @@ Tests never open a real serial port: they use a fake adapter (`tests/fake_adapte
 never touch your own data home either; each test gets a temporary one. To try a command by hand without your own
 cars, point `AUTODIAG_HOME` at a scratch folder and run `autodiag init` there.
 
+Tests never start a real app either. The `autodiag pi` tests run fake `systemctl`, `tmux`, `uv` and `sudo` on a
+PATH with nothing else on it. The few page tests that need headless Chrome skip unless you opt in with
+`AUTODIAG_TEST_REAL_CHROME=1` (a throwaway profile and a mock keychain; see `tests/real_chrome.py`).
+
 ## Checks
 
 CI runs all of these on every push. Run them before you commit:

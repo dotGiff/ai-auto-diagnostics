@@ -51,6 +51,9 @@ jobs:
         run: python -m autodiag.docs_gen --check
       - name: Test
         run: pytest
+        env:
+          # Real headless Chrome for the PDF and DOM tests, on the Linux runners only (CI machines, not a person's Mac).
+          AUTODIAG_TEST_REAL_CHROME: ${{ matrix.os == 'ubuntu-latest' && '1' || '' }}
 
   build:
     name: Build sdist and wheel

@@ -596,6 +596,22 @@ Arguments:
 
 Result keys: `command`, `format`, `files`, `photo`, `converter`.
 
+## `autodiag pi`
+
+Set up a Raspberry Pi: agent session at boot, drive log at key on, updates, power off and reboot.
+
+```
+autodiag pi <action> [--vehicle <NAME>] [--no-drive] [--json]
+```
+
+Arguments:
+
+- `action` (positional, required): what to do; `autodiag pi --help` describes each. Choices: `install`, `uninstall`, `status`, `boot`, `update`, `off`, `reboot`, `power-setup`, `power-remove`.
+- `--vehicle` (option, optional): install: the car the key-on watcher logs (default: [defaults] vehicle).
+- `--no-drive` (option, optional): install: no key-on watcher, only the agent session.
+
+Result keys: `command`, `format`, `files`, `action`, `details`.
+
 ## `autodiag ports`
 
 List serial ports and which look like an OBD adapter. Never opens a port.

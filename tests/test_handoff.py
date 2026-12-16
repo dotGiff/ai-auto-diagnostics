@@ -23,6 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 import purchase_kestrel  # noqa: E402
+import real_chrome  # noqa: E402
 from autodiag.purchase import handoff, scorecard  # noqa: E402
 from test_sheet import run, too_wide  # noqa: E402
 
@@ -53,29 +54,13 @@ def more_count(line, prefix):
 
 
 def pdf_pages(html_text):
-    """Pages when Chrome prints it (None when Chrome isn't installed)."""
-    chrome = next(
-        (
-            p
-            for p in (
-                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-                shutil.which("google-chrome") or "",
-                shutil.which("chromium") or "",
-            )
-            if p and os.path.exists(p)
-        ),
-        None,
-    )
-    if not chrome:
+    """Pages when Chrome prints it (None when real Chrome isn't opted in or installed: tests/real_chrome.py)."""
+    if real_chrome.path() is None:
         return None
     with tempfile.TemporaryDirectory() as td:
         src, pdf = Path(td) / "h.html", Path(td) / "h.pdf"
         src.write_text(html_text, encoding="utf-8")
-        subprocess.run(
-            [chrome, "--headless", "--disable-gpu", "--no-pdf-header-footer", f"--print-to-pdf={pdf}", src.as_uri()],
-            capture_output=True,
-            timeout=60,
-        )
+        real_chrome.run("--no-pdf-header-footer", f"--print-to-pdf={pdf}", src.as_uri())
         if not pdf.exists():
             return None
         m = re.findall(rb"/Count (\d+)", pdf.read_bytes())
@@ -1293,7 +1278,7 @@ class RoundFive(unittest.TestCase):
 
 
 class RealisticPrint(unittest.TestCase):
-    @unittest.skipUnless(pdf_pages("<p>x</p>"), "Chrome not installed")
+    @unittest.skipUnless(pdf_pages("<p>x</p>"), real_chrome.SKIP + " (and installed)")
     def test_p4_realistic_case_prints_on_one_page(self):
         sc = kestrel()
         sc["model_issues"] += [

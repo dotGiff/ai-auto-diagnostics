@@ -19,7 +19,14 @@ def test_defaults_with_no_home():
 
 
 def test_init_template_parses_and_sets_nothing(data_home):
-    assert tomllib.loads(config.template()) == {"defaults": {}, "voice": {}, "adapter": {}, "agent": {}, "drive": {}}
+    assert tomllib.loads(config.template()) == {
+        "defaults": {},
+        "voice": {},
+        "adapter": {},
+        "pi": {},
+        "agent": {},
+        "drive": {},
+    }
     for key, setting in config.SETTINGS.items():
         assert config.get(key, home=data_home) == setting.default
 

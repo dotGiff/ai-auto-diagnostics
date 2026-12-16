@@ -4,23 +4,23 @@ detail into a row that opens on click.
 The range text and the grade read the same constants (autodiag.purchase.check_info), so the boundary tests below
 grade a reading at each limit and check the text names that limit; the patched-limit tests prove both move
 together. HTML is checked by running the template's own row functions in node, and the whole page in headless
-Chrome (each skipped when the tool isn't installed).
+Chrome (each skipped when the tool isn't installed; real Chrome only with AUTODIAG_TEST_REAL_CHROME=1, see
+tests/real_chrome.py).
 """
 
 import contextlib
 import io
 import json
-import os
 import re
 import shutil
 import subprocess
-import tempfile
 from html import unescape
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
+import real_chrome
 from autodiag.analysis import clear_check
 from autodiag.purchase import check_info as info
 from autodiag.purchase import scorecard
@@ -522,14 +522,7 @@ def test_print_opens_every_row():
 
 
 def chrome():
-    for p in (
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-        shutil.which("google-chrome") or "",
-        shutil.which("chromium") or "",
-    ):
-        if p and os.path.exists(p):
-            return p
-    return None
+    return real_chrome.path()
 
 
 def rows_in(page):
@@ -538,16 +531,9 @@ def rows_in(page):
 
 
 def dom(html_path):
-    exe = chrome()
-    if not exe:
-        pytest.skip("Chrome not installed")
-    with tempfile.TemporaryDirectory() as prof:
-        r = subprocess.run(
-            [exe, "--headless", "--disable-gpu", f"--user-data-dir={prof}", "--dump-dom", html_path.as_uri()],
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
+    r = real_chrome.run("--dump-dom", html_path.as_uri())
+    if r is None:
+        pytest.skip(real_chrome.SKIP)
     return r.stdout
 
 
@@ -601,9 +587,8 @@ parent.document.getElementById("probe").textContent = JSON.stringify({
 
 
 def phone_probe(tmp_path):
-    exe = chrome()
-    if not exe:
-        pytest.skip("Chrome not installed")
+    if not chrome():
+        pytest.skip(real_chrome.SKIP)
     html, _ = render(filled_kestrel(tmp_path), tmp_path / "r.html")
     inner = html.replace("</body>", PHONE_PROBE + "</body>")
     outer = tmp_path / "phone.html"

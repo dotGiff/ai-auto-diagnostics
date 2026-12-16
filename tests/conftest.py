@@ -21,6 +21,22 @@ def temp_home(tmp_path_factory, monkeypatch) -> Path:
 
 
 SPEECH_EXES = {"say", "spd-say", "espeak", "espeak-ng"}
+# Programs that act on the real machine. autodiag.pi finds none of them in any test; tests/test_pi.py puts its own
+# fakes back on a PATH that holds nothing else.
+SYSTEM_EXES = {"systemctl", "loginctl", "tmux", "uv", "sudo", "timedatectl", "journalctl", "shutdown", "reboot"}
+
+
+@pytest.fixture(autouse=True)
+def no_real_system_tools(tmp_path_factory, monkeypatch):
+    """`autodiag pi` (the contract tests run `pi status`) never reaches real systemd, tmux, uv or sudo, nor the real
+    ~/.config/systemd/user or ~/.cache/autodiag: the XDG folders point into a temp folder."""
+    from autodiag import pi
+
+    real = pi.which
+    monkeypatch.setattr(pi, "which", lambda exe: None if exe in SYSTEM_EXES else real(exe))
+    xdg = tmp_path_factory.mktemp("xdg")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg / "config"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(xdg / "cache"))
 
 
 @pytest.fixture(autouse=True)
