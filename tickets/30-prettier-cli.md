@@ -2,7 +2,7 @@
 id: 30
 title: Make the command line output modern and fun to use
 release: after 0.1
-status: todo
+status: built, qa passed 2026-12-15; owner tries it on a real car
 depends_on: 0.1 release
 ---
 ## Why
