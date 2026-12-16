@@ -280,3 +280,36 @@ def test_a_view_that_breaks_falls_back_to_the_text(data_home, capsys, tty, monke
     monkeypatch.setattr(cli, "_run", lambda command, ns: Result(data={}, text="the text", view=broken))
     assert main(["triage", "--codes", "P0171"]) == 0
     assert "the text" in ANSI.sub("", tty[0].getvalue())
+
+
+def test_scan_view_with_a_dtc_count_but_no_codes_is_never_no_trouble_codes():
+    rec = {"ecus": {}, "codes": {"stored": [], "pending": [], "permanent": []}, "mil": True, "dtc_count": 2}
+    out = _draw(views.scan(rec, ""))
+    plain = ANSI.sub("", out)
+    assert "No trouble codes" not in plain
+    assert "DTC count 2" in plain and "the car reports 2 codes, but none were read" in plain
+    assert "\x1b[1;33mTrouble codes: the car reports 2 codes" in out
+
+
+def test_scan_view_with_the_light_on_and_no_codes_says_so():
+    rec = {"ecus": {}, "codes": {"stored": [], "pending": [], "permanent": []}, "mil": True, "dtc_count": 0}
+    plain = ANSI.sub("", _draw(views.scan(rec, "")))
+    assert "No trouble codes" not in plain and "the check engine light is on, but none were read" in plain
+
+
+def test_scan_view_keeps_the_no_answer_warning_and_says_readiness_not_read():
+    text = "ECU did not answer 0100: NO DATA. Ignition ON? Key fully turned to RUN?"
+    rec = {"ecus": {}, "codes": {"stored": [], "pending": [], "permanent": []}}
+    plain = " ".join(ANSI.sub("", _draw(views.scan(rec, text))).replace("│", " ").split())
+    assert "ECU did not answer 0100: NO DATA. Ignition ON?" in plain
+    assert "Readiness: not read" in plain
+
+
+@pytest.mark.parametrize("line", ["PCM: none (no answer from TCM: more may be missing)", "Monitors: none complete"])
+def test_none_is_not_green_when_more_may_be_missing(line):
+    assert "\x1b[32m" not in _draw(term.styled("x\n" + line))
+
+
+def test_mil_on_line_is_red():
+    out = _draw(term.styled("x\nMIL (check engine light): ON   DTC count: 2"))
+    assert "\x1b[1;31mON" in out

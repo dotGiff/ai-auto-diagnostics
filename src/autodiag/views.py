@@ -61,7 +61,11 @@ def scan(rec: Mapping[str, Any], text: str) -> Any:
         head.append_text(Text.assemble(("   VIN ending ", "bold"), (str(rec["vin_last6"]), "")))
     lines = text.split("\n")
     ids = [ln for ln in lines if ln.startswith(("Calibration ID:", "CVN:"))]
-    parts: list[Any] = [head, *(term.styled(ln) for ln in ids)]
+    parts: list[Any] = [head]
+    if rec.get("dtc_count") is not None:
+        count_style = "bold red" if rec["dtc_count"] else "green"
+        parts.append(Text.assemble(("DTC count ", "bold"), (str(rec["dtc_count"]), count_style)))
+    parts += [term.styled(ln) for ln in ids]
     parts += [Text.assemble(("Since codes cleared: ", "bold"), report._since_clear(dict(rec))), Text()]
     parts += [_codes_table(rec), Text()]
     frame = rec.get("freeze_frame") or {}
@@ -80,12 +84,14 @@ def scan(rec: Mapping[str, Any], text: str) -> Any:
         parts += [Text("Other modules", style="bold"), *(term.styled(ln) for ln in modules), Text()]
     elif rec.get("module_codes"):
         parts += [Text("Other modules' codes (--modules): in the saved scan.", style="yellow")]
-    warnings = [ln for ln in lines if ln.startswith(("couldn't read:", "WARNING:")) and ln not in modules]
+    warnings = [ln for ln in lines if ln.startswith(WARNING_LINES) and ln not in modules]
     parts += [Text(ln, style="bold yellow") for ln in warnings]
     not_read = [k for k in rec.get("not_read") or [] if k != "codes"]
     if not_read:
         parts += [Text(f"Not read: {', '.join(not_read)} (see the saved scan).", style="yellow")]
     readiness = rec.get("readiness") or {}
+    if not readiness and "readiness" not in not_read:
+        parts.append(Text("Readiness: not read", style="yellow"))
     if readiness:
         table = _table("Monitor", "Status", title="Readiness")
         for name, status in readiness.items():
@@ -107,6 +113,10 @@ def scan(rec: Mapping[str, Any], text: str) -> Any:
     parts += [Text(), Text("Everything read is in the saved scan; add --plain to print it all here.", style="dim")]
     title = f"[bold]Scan {_escape(str(rec.get('file') or ''))}[/]"
     return Panel(Group(*parts), title=title, title_align="left", expand=False)
+
+
+# Lines of the scan text that warn about the read itself; the view shows each one as printed.
+WARNING_LINES = ("couldn't read:", "WARNING:", "ECU did not answer")
 
 
 def _module_lines(lines: Sequence[str]) -> list[str]:
@@ -158,6 +168,12 @@ def _codes_table(rec: Mapping[str, Any]) -> Any:
     if "codes" in (rec.get("not_read") or []):
         gaps = {k: gaps.get(k, "the scan stopped before it was read") for k, _ in CODE_KINDS} | gaps
     if not rows and not gaps:
+        count = rec.get("dtc_count") or 0
+        if count or rec.get("mil"):  # the car says it has codes the lists don't hold: never "no trouble codes"
+            why = (
+                f"the car reports {count} code{'s' if count != 1 else ''}" if count else "the check engine light is on"
+            )
+            return Text(f"Trouble codes: {why}, but none were read. See the saved scan.", style="bold yellow")
         return Text("No trouble codes.", style="green")
     table = _table("Module", "Kind", "Code", "What it means", title="Trouble codes")
     for ecu, label, code in rows:

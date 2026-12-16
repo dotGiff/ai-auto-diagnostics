@@ -44,8 +44,9 @@ STYLES = {
 PATTERNS = (
     r"(?P<number>(?<![\w.-])[-+]?\d+(?:\.\d+)?\s?(?:V|mV|A|°C|°F|kPa|Pa|rpm|RPM|%|km/h|kph|mph|g/s|ms|s|Hz|°)(?!\w))",
     r"(?P<code>\b[PBCU][0-3][0-9A-F]{3}\b)",
-    r"(?<!not )(?<!Not )(?<!n't )(?<!never )(?<!no )(?<!No )"
-    r"(?P<good>\b(?:complete|ready|PASS(?:ED)?|[Pp]assed|OK|ok|none|done|good|Good|GO|ran|saved|Saved|healthy)\b)",
+    r"(?<!not )(?<!Not )(?<!n't )(?<!never )(?<!no )(?<!No )(?<!none )"
+    r"(?P<good>\b(?:complete|ready|PASS(?:ED)?|[Pp]assed|OK|ok|none(?! complete)(?![^\n]*more may be missing)|"
+    r"done|good|Good|GO|ran|saved|Saved|healthy)\b)",
     r"(?P<warn>\b(?:[Pp]ending|WARN(?:ING)?|[Ww]arn(?:ing)?|WATCH|[Ww]atch|[Ss]kipped|[Ss]tale|unknown|n/a|\?)\b)",
     r"(?P<bad>\b(?:[Ii]ncomplete|INCOMPLETE|NOT READY|[Nn]ot ready|[Nn]ot complete|FAIL(?:ED)?|[Ff]ail(?:ed|s)?|"
     r"[Rr]efused|[Ee]rror|STOP|NO.GO|[Ss]topped|[Bb]ad|[Mm]isfire)\b)",
@@ -53,6 +54,7 @@ PATTERNS = (
     r"(?P<command>`[^`\n]+`)",
     r"(?P<good>✓)|(?P<bad>✕)|(?P<warn>(?<!\w)[!?](?=\d| ))",
     r"(?:(?<=Grade now: )|(?<=Grade: )|(?<=grade ))(?:(?P<good>[AB])|(?P<warn>C)|(?P<bad>[DF]))\b",
+    r"(?:(?<=MIL \(check engine light\): )(?P<bad>ON)\b)",
     r"(?P<tag>\[(?:ask|run|car|pause|when|choose|show|agent)\])",
 )
 
