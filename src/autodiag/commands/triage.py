@@ -239,9 +239,15 @@ def _code_lines(entry: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _text(
-    source: str, mil: bool | None, entries: list[dict[str, Any]], unread: list[str], gaps: dict[str, str], t: Tables
-) -> str:
+def _gap_lines(entries: list[dict[str, Any]], unread: list[str], gaps: dict[str, str]) -> list[str]:
+    """Which code lists are incomplete and why, when some were not read; the codes found are the ones read."""
+    if not unread:
+        return []
+    found_in = {k for e in entries for k in e["found_in"]}
+    return sd.code_gaps_text(gaps, dict.fromkeys(found_in, True))
+
+
+def _text(source: str, mil: bool | None, entries: list[dict[str, Any]], gap_lines: list[str], t: Tables) -> str:
     lines = [f"{source}. Check engine light: {_LIGHT[mil]}.", ""]
     stops = {s["id"]: s for s in t.safety_stops}
     for entry in entries:
@@ -252,9 +258,8 @@ def _text(
         lines.append("")
     for entry in entries:
         lines += _code_lines(entry)
-    if unread:  # the codes above are the ones read; say which lists are incomplete and why
-        found_in = {k for e in entries for k in e["found_in"]}
-        lines += sd.code_gaps_text(gaps, dict.fromkeys(found_in, True))
+    if gap_lines:
+        lines += gap_lines
     elif not entries:
         lines.append(t.no_codes_note)
     lines += ["", "Before any test, stop if:"]
@@ -279,8 +284,7 @@ def _run(ns: argparse.Namespace) -> Result:
         source = f"Scan {path.name}"
     t = tables()
     entries = triage(found)
-    found_in = {k for e in entries for k in e["found_in"]}
-    gap_lines = sd.code_gaps_text(gaps, dict.fromkeys(found_in, True)) if unread else []
+    gap_lines = _gap_lines(entries, unread, gaps)
     headline = f"{source}. Check engine light: {_LIGHT[mil]}."
     data = {
         "scan": scan,
@@ -292,7 +296,7 @@ def _run(ns: argparse.Namespace) -> Result:
         "safety_stops": [dict(s) for s in t.safety_stops],
         "no_codes": t.no_codes_note if not entries and not unread else None,
     }
-    text = _text(source, mil, entries, unread, gaps, t)
+    text = _text(source, mil, entries, gap_lines, t)
     return Result(data=data, text=text, view=partial(views.triage, data, headline, gap_lines))
 
 

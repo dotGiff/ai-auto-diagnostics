@@ -10,6 +10,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from autodiag import code_titles, term
+from autodiag import scan_data as sd
 
 GRADE_STYLE = {"A": "bold green", "B": "green", "C": "yellow", "D": "bold red", "F": "bold red"}
 READINESS = {"complete": ("complete", "green"), "incomplete": ("incomplete", "bold red")}
@@ -68,6 +69,11 @@ def scan(rec: Mapping[str, Any], md_path: str) -> Any:
         if bits:
             line.append(": " + ", ".join(bits))
         parts += [line, Text()]
+    not_read = [k for k in rec.get("not_read") or [] if k != "codes"]
+    if not_read:
+        parts += [Text(f"Not read: {', '.join(not_read)} (the scan stopped; see the saved scan).", style="yellow")]
+    if rec.get("module_codes"):
+        parts += [Text("Other modules' codes (--modules): in the saved scan.", style="yellow")]
     readiness = rec.get("readiness") or {}
     if readiness:
         table = _table("Monitor", "Status", title="Readiness")
@@ -81,7 +87,8 @@ def scan(rec: Mapping[str, Any], md_path: str) -> Any:
         for m in failed:
             name = m.get("mid_name") or f"MID {m.get('mid')}"
             limits = f"{m.get('min')} to {m.get('max')} {m.get('units') or ''}".rstrip()
-            table.add_row(name, Text(f"{m.get('value')} {m.get('units') or ''}".rstrip(), style="bold red"), limits)
+            value = Text(f"{m.get('value')} {m.get('units') or ''}".rstrip(), style="bold red")
+            table.add_row(Text(str(name)), value, Text(limits))
         parts.append(table)
     flags = rec.get("flags") or []
     if flags:
@@ -90,7 +97,8 @@ def scan(rec: Mapping[str, Any], md_path: str) -> Any:
     foot = Text("Everything read is in the saved scan (add --plain to print it all here):\n", style="dim")
     foot.append(md_path, style="blue")
     parts += [Text(), foot]
-    return Panel(Group(*parts), title=f"[bold]Scan {rec.get('file') or ''}[/]", title_align="left", expand=False)
+    title = f"[bold]Scan {_escape(str(rec.get('file') or ''))}[/]"
+    return Panel(Group(*parts), title=title, title_align="left", expand=False)
 
 
 def _unit(units: Any) -> str:
@@ -113,13 +121,21 @@ def _codes_table(rec: Mapping[str, Any]) -> Any:
     rows = [
         (ecu, label, code) for ecu, lists in ecus.items() for key, label in CODE_KINDS for code in lists.get(key) or []
     ]
-    if not rows:
-        none = all(isinstance((rec.get("codes") or {}).get(k), list) for k, _ in CODE_KINDS)
-        return Text("No trouble codes." if none else "Trouble codes: not read.", style="green" if none else "yellow")
+    gaps = sd.code_gaps(rec)  # code lists that are unknown, never "no codes"
+    if "codes" in (rec.get("not_read") or []):
+        gaps = {k: gaps.get(k, "the scan stopped before it was read") for k, _ in CODE_KINDS} | gaps
+    if not rows and not gaps:
+        return Text("No trouble codes.", style="green")
     table = _table("Module", "Kind", "Code", "What it means", title="Trouble codes")
     for ecu, label, code in rows:
         style = "bold red" if label != "Pending" else "yellow"
-        table.add_row(ecu, Text(label, style=style), Text(code, style="bold yellow"), code_titles.title(code) or "")
+        title = code_titles.title(code) or ""
+        table.add_row(Text(ecu), Text(label, style=style), Text(code, style="bold yellow"), Text(title))
+    for key, label in CODE_KINDS:
+        if key in gaps:
+            table.add_row(
+                "", Text(label, style="yellow"), Text("unknown", style="yellow"), Text(f"not read: {gaps[key]}")
+            )
     return table
 
 
@@ -149,6 +165,8 @@ def triage(data: Mapping[str, Any], headline: str, gap_lines: Sequence[str]) -> 
             what = Text(row["name"] if row else "no triage row", style="bold")
             if family:
                 what.append(f"\n{family['meaning']}. Usual causes: {family['causes']}.", style="")
+                if row:
+                    what.append(f" First test: {family['first_test']}.", style="")
             elif entry.get("note"):
                 what.append(f"\n{entry['note']}", style="")
             move = (row or {}).get("first_move") or (family or {}).get("first_test") or ""
@@ -185,7 +203,7 @@ def graded_panel(text: str, letter: str | None) -> Any:
 
 
 def report(data: Mapping[str, Any], text: str) -> Any:
-    """The car file's status line in a panel: red when a code is stored or the light is on, green when clean."""
+    """The car file's status line in a panel: red when the car has any stored, pending or permanent code."""
     from rich.panel import Panel
 
     codes = data.get("codes") or {}
@@ -213,7 +231,8 @@ def next_plan(lines: Sequence[str], steps: Sequence[Mapping[str, Any]]) -> Any:
             continue
         command = s.get("command") or f"autodiag {s.get('saved_command')} ({s.get('missing')})"
         label, style = asks.get(str(s.get("confirm")), (str(s.get("confirm")), ""))
-        table.add_row(str(s.get("step")), Text(command, style="cyan"), Text(label, style=style), s.get("reason") or "")
+        reason = Text(str(s.get("reason") or ""))
+        table.add_row(str(s.get("step")), Text(command, style="cyan"), Text(label, style=style), reason)
     return Group(*(term.styled(ln) for ln in head), table, *(Text(ln, style="dim") for ln in stamp))
 
 

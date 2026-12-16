@@ -61,6 +61,8 @@ def run_command(argv: list[str], data_home: Path) -> int:
     Ctrl-C reaches the child too (same terminal); this waits for it to finish what it saves on Ctrl-C, then raises
     KeyboardInterrupt."""
     env = {**os.environ, home.ENV_HOME: str(data_home)}
+    if not term.active():  # go is plain (--plain, NO_COLOR or not a terminal): so are its steps
+        env["NO_COLOR"] = "1"
     child = subprocess.Popen([sys.executable, "-m", "autodiag", *argv], env=env, cwd=data_home)
     try:
         return child.wait()

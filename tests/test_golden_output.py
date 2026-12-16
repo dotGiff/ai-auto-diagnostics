@@ -2,7 +2,8 @@
 
 The goldens in tests/golden/ were captured before the terminal styling went in, so a styling change that leaks into
 `--json` or into the plain text fails here. All data is made up: the demo car (examples/demo-car), a listing copied
-from it, a log made by `_write_log`, and the fake adapter. Only the temp folders are replaced (`<HOME>`, `<CWD>`).
+from it, a log made by `_write_log`, and the fake adapter. Only the temp folders, the checkout and the clock are
+replaced (`<HOME>`, `<CWD>`, `<REPO>`, `<NOW>`, `<CLOCK>`).
 
 `AUTODIAG_GOLDEN_UPDATE=1 pytest tests/test_golden_output.py` rewrites the goldens. Only do that on purpose, and read
 the diff: a changed `--json` golden breaks agents.
@@ -149,7 +150,8 @@ def golden_home(data_home, tmp_path, monkeypatch):
 
 
 def _normal(text: str, name: str, home: Path, work: Path) -> str:
-    """The temp folders, today's date and the clock replaced, so a golden holds only what the command decides."""
+    """The temp folders, the checkout, today's date and the clock replaced: a golden holds only what the command
+    decides."""
     text = text.replace(str(work), "<CWD>").replace(str(home), "<HOME>").replace(str(ROOT), "<REPO>")
     today = dt.date.today()
     for stamp in (today.isoformat(), today.strftime("%Y%m%d")):

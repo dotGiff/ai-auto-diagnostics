@@ -135,3 +135,47 @@ def test_go_confirm_on_a_terminal_still_takes_a_typed_answer(demo, capsys, tty, 
     monkeypatch.setattr("sys.stdin", FakeTerminal("y\n"))
     assert main(["go", "t", "--vehicle", "demo-car", "--no-agent"]) == 0
     assert ran == [["report", "demo-car"]]
+
+
+def test_scan_view_never_says_no_codes_when_a_list_was_not_read():
+    rec = {
+        "ecus": {},
+        "codes": {"stored": [], "pending": [], "permanent": []},
+        "dtc_undecoded": ["03", "07"],
+        "not_read": ["codes", "readiness"],
+    }
+    plain = ANSI.sub("", _draw(views.scan(rec, "s.md")))
+    assert "No trouble codes." not in plain
+    assert re.search(r"Stored\s+unknown\s+not read:", plain) and re.search(r"Permanent\s+unknown", plain)
+    assert "Not read: readiness" in plain
+
+
+def test_scan_view_points_to_module_codes_and_escapes_its_title():
+    rec = {"file": "scan_[bold]x[/]", "ecus": {}, "codes": {"stored": [], "pending": [], "permanent": []}}
+    rec["module_codes"] = {"ABS": {"codes": ["C1234"]}}
+    plain = ANSI.sub("", _draw(views.scan(rec, "s.md")))
+    assert "Scan scan_[bold]x[/]" in plain and "Other modules' codes (--modules): in the saved scan." in plain
+
+
+def test_triage_view_keeps_the_first_test(data_home, tty):
+    assert main(["triage", "--codes", "P0171"]) == 0
+    assert "First test: B, then the" in ANSI.sub("", tty[0].getvalue())
+
+
+def test_go_steps_are_plain_when_go_is(monkeypatch, tmp_path):
+    seen: list[dict] = []
+
+    class Child:
+        def __init__(self, argv, env, cwd):
+            seen.append(env)
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(go.subprocess, "Popen", Child)
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    assert go.run_command(["ports"], tmp_path) == 0
+    assert seen[-1]["NO_COLOR"] == "1"
+    term.start(True)
+    assert go.run_command(["ports"], tmp_path) == 0
+    assert "NO_COLOR" not in seen[-1]

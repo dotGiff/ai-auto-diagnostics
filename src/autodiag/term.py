@@ -54,14 +54,14 @@ PATTERNS = (
     r"(?P<tag>\[(?:ask|run|car|pause|when|choose|show|agent)\])",
 )
 
-_state: dict[str, Any] = {"on": False, "out": None, "err": None, "title": "autodiag"}
+_state: dict[str, Any] = {"on": False, "forced": False, "out": None, "err": None, "title": "autodiag"}
 
 
 def wants_style(plain: bool, stream: Any = None) -> bool:
     """Whether to style: `stream` (stdout) is a terminal, and neither `--plain`, NO_COLOR nor TERM=dumb says no."""
     if plain or os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
         return False
-    if _state["out"] is not None:  # Consoles set by `use` (tests) stand for a terminal
+    if _state["forced"]:  # Consoles set by `use` (tests) stand for a terminal
         return True
     isatty = getattr(sys.stdout if stream is None else stream, "isatty", None)
     try:
@@ -77,13 +77,16 @@ def start(on: bool, title: str = "autodiag") -> None:
 
 
 def stop() -> None:
-    """The run is over: back to plain. Consoles set by `use` stay until `reset`."""
+    """The run is over: back to plain. Consoles set by `use` stay until `reset`; others are dropped, so the next
+    run in this process looks at its own streams."""
     _state.update(on=False, title="autodiag")
+    if not _state["forced"]:
+        _state.update(out=None, err=None)
 
 
 def reset() -> None:
     """Forget the Consoles too (tests)."""
-    _state.update(on=False, out=None, err=None, title="autodiag")
+    _state.update(on=False, forced=False, out=None, err=None, title="autodiag")
 
 
 def active() -> bool:
@@ -92,7 +95,7 @@ def active() -> bool:
 
 def use(out: Any, err: Any = None) -> None:
     """Tests: draw to these Rich Consoles, as if stdout were a terminal, until `reset()`."""
-    _state.update(on=True, out=out, err=err if err is not None else out)
+    _state.update(on=True, forced=True, out=out, err=err if err is not None else out)
 
 
 def _theme() -> Any:
@@ -257,13 +260,13 @@ class _Tail:
 class _Bells:
     """Where a live command's printed text goes while the panel shows it: nowhere, except a terminal bell."""
 
-    def __init__(self, err: Any) -> None:
-        self.err = err
+    def __init__(self, stream: Any) -> None:
+        self.stream = stream
 
     def write(self, s: str) -> int:
         if "\a" in s:
-            self.err.file.write("\a")
-            self.err.file.flush()
+            self.stream.write("\a")
+            self.stream.flush()
         return len(s)
 
     def flush(self) -> None:
@@ -275,13 +278,16 @@ def progress(tee: Any) -> Iterator[None]:
     """While a command runs: on a terminal, a live panel on stderr in place of the raw lines `tee` gets. The panel
     goes away at the end, since the result shows the same lines; if the command stops on an error, the lines so far
     stay on screen above it. Plain mode: nothing changes."""
-    if not active():
+    # The stream is fixed now: the wrapped code may redirect sys.stderr (to capture what it prints), and the panel
+    # must not draw into that. A stderr that isn't a terminal (`2>file`) gets the raw lines, as in plain mode.
+    stream = sys.stderr
+    if not active() or not (_state["forced"] or wants_style(False, stream)):
         yield
         return
     from rich.live import Live
 
-    err = console(stderr=True)
-    tee.out = _Bells(err)
+    err = _state["err"] if _state["forced"] else make_console(stderr=True, file=stream)
+    old_out, tee.out = tee.out, _Bells(err.file)
     live = Live(_Tail(tee, _state["title"]), console=err, transient=True, redirect_stdout=False)
     ok = False
     try:
@@ -289,6 +295,7 @@ def progress(tee: Any) -> Iterator[None]:
             yield
         ok = True
     finally:
+        tee.out = old_out
         if not ok:
             kept = "\n".join(_all_lines(tee))
             if kept:

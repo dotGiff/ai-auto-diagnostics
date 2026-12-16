@@ -149,3 +149,41 @@ def test_progress_is_a_no_op_in_plain_mode(capsys):
 def test_styled_text_keeps_every_character():
     text = "# Scan 2026\nMIL: off\nStored (confirmed)   PCM: P0171 pending\n  `autodiag report demo-car` [y/N]"
     assert term.styled(text).plain == text
+
+
+class _TtyErr(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+def test_live_panel_draws_on_the_real_stderr_even_when_the_command_captures_stderr(monkeypatch):
+    """run_old(live=True) redirects stderr to capture it: the panel and the bell stay on the terminal."""
+    import contextlib
+
+    screen = _TtyErr()
+    monkeypatch.setattr(sys, "stderr", screen)
+    monkeypatch.delenv("TERM", raising=False)
+    term.start(True)
+    captured = io.StringIO()
+    with live_output() as tee, contextlib.redirect_stderr(captured):
+        print("\a>> cue")
+    assert captured.getvalue() == ""
+    assert "\a" in screen.getvalue()
+    assert text_of(tee) == ">> cue"
+    assert isinstance(tee.out, _TtyErr)  # the tee's stream is put back
+
+
+def test_live_panel_falls_back_to_raw_lines_when_stderr_is_not_a_terminal(monkeypatch):
+    piped = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", piped)
+    term.start(True)
+    with live_output():
+        print("reading the codes")
+    assert piped.getvalue() == "reading the codes\n"
+
+
+def test_a_styled_run_does_not_style_the_next_one(monkeypatch):
+    term.start(True)
+    term.console()  # made on the first styled print
+    term.stop()
+    assert term.wants_style(False, _Stream(False)) is False
