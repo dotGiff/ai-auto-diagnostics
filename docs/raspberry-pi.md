@@ -129,6 +129,220 @@ then uninstall and `autodiag pi power-remove`, and list again. Expect only what 
 wrote while it ran (the agent's own settings, `vehicles/<car>/logs/` in the data home); nothing from the table
 above.
 
+## Sync your data with a private git repo
+
+autodiag has no sync of its own: the data home is a plain folder. One way to get drive logs from the Pi to your Mac
+is a private git repo. The Pi commits and pushes new files every 15 minutes, and the Mac pulls them.
+
+The data home holds your cars' VINs, scans, drive logs and voice notes. Keep the repo private. Never push it to
+autodiag's code repo or a fork of it; the sync script below stops if `origin` looks like one. Everything you push stays
+in the repo's history, even after you delete the file.
+
+### 1. Make the repo
+
+On GitHub or any git host, make an empty private repo, for example `autodiag-data`, with no README. The examples
+below use `git@github.com:you/autodiag-data.git`; put in your own.
+
+### 2. Give the Pi a deploy key
+
+A deploy key opens one repo only, so the Pi can't reach your other repos. On the Pi:
+
+```sh
+ssh-keygen -t ed25519 -N "" -C autodiag-pi -f ~/.ssh/autodiag_data
+cat ~/.ssh/autodiag_data.pub
+```
+
+Add the printed key in the repo's Settings, Deploy keys, and tick "Allow write access". If the Pi is lost, delete the
+key there.
+
+### 3. Make the data home a repo (on the Pi)
+
+```sh
+cd ~/autodiag
+git init -b main
+git config user.name "autodiag pi"
+git config user.email pi@example.com
+git config core.sshCommand "ssh -i ~/.ssh/autodiag_data -o IdentitiesOnly=yes"
+cat > .gitignore <<'EOF'
+config.toml
+.adapter.lock
+.drive.json
+.auto_drive.json
+*_memo.mka
+EOF
+git add -A
+git commit -q -m "data home"
+git remote add origin git@github.com:you/autodiag-data.git
+git push -u origin main
+```
+
+What the `.gitignore` leaves out, and why:
+
+| Left out | Why | Lost if the Pi dies? |
+| --- | --- | --- |
+| `config.toml` | each machine's own settings (the mic device, the agent command) | no: `autodiag init` writes a fresh one; redo your edits |
+| `.adapter.lock` | held while a command uses the adapter on this machine | no: nothing in it |
+| `.drive.json`, `.auto_drive.json` | what is running on this machine now; on the Mac it would look like a drive in progress | no: only live state |
+| `*_memo.mka` | drive voice memos: large audio | **yes**: the audio can't be rebuilt |
+
+The memo's remarks sync in `<drive>_memo_notes.csv`, written by `autodiag drive stop` when the voice extra is
+installed. Without it on the Pi, the audio is the only copy of your memos: copy it off by hand (`scp`), or delete the
+`*_memo.mka` line to sync it too. Everything else syncs: scans, logs, reports, photos, scorecards and car profiles.
+
+### 4. The sync script
+
+Put it on both machines:
+
+```sh
+mkdir -p ~/.local/bin
+cat > ~/.local/bin/autodiag-sync <<'EOF'
+#!/bin/sh
+# Commit what is new in the data home, pull with rebase, push. Never forces.
+set -eu
+cd "${AUTODIAG_HOME:-$HOME/autodiag}"
+case "$(git remote get-url origin)" in
+  *ai-auto-diagnostics*)
+    echo "autodiag-sync: origin is autodiag's code repo, not your private data repo. Stopped." >&2
+    exit 2 ;;
+esac
+in_rebase() { [ -d "$(git rev-parse --git-path rebase-merge)" ] || [ -d "$(git rev-parse --git-path rebase-apply)" ]; }
+if in_rebase; then
+  echo "autodiag-sync: a rebase is in progress. Finish it (see Conflicts), then run again." >&2
+  exit 1
+fi
+git add -A
+git diff --cached --quiet || git commit -q -m "sync $(date '+%Y-%m-%d %H:%M')"
+if ! git pull -q --rebase; then
+  if in_rebase; then
+    git rebase --abort
+    echo "autodiag-sync: this machine and the remote changed the same file. Nothing was lost. See Conflicts." >&2
+  else
+    echo "autodiag-sync: pull failed (offline?). Your commit stays here and goes on the next run." >&2
+  fi
+  exit 1
+fi
+git push -q || { echo "autodiag-sync: push failed (offline?). It goes on the next run." >&2; exit 1; }
+EOF
+chmod +x ~/.local/bin/autodiag-sync
+```
+
+It commits first, so the pull never meets loose changes, then pulls with rebase and pushes. With no internet the
+commit waits on the Pi for the next run. It never forces a push, so one machine can't wipe the other's files.
+
+### 5. Run it every 15 minutes (on the Pi)
+
+```sh
+mkdir -p ~/.config/systemd/user
+cat > ~/.config/systemd/user/autodiag-sync.service <<'EOF'
+[Unit]
+Description=Commit and push the autodiag data home
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/autodiag-sync
+EOF
+cat > ~/.config/systemd/user/autodiag-sync.timer <<'EOF'
+[Unit]
+Description=Sync the autodiag data home every 15 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+
+[Install]
+WantedBy=timers.target
+EOF
+systemctl --user daemon-reload
+systemctl --user enable --now autodiag-sync.timer
+```
+
+Linger (setup step 8) keeps the timer running with no one logged in. If your data home is not `~/autodiag`, add
+`Environment=AUTODIAG_HOME=/path/to/it` under `[Service]`.
+
+| What | Command |
+| --- | --- |
+| Sync now, say right after a drive | `systemctl --user start autodiag-sync.service` |
+| When it runs next | `systemctl --user list-timers autodiag-sync.timer` |
+| Its log | `journalctl --user -u autodiag-sync.service` |
+| Turn it off | `systemctl --user disable --now autodiag-sync.timer` |
+
+These two units are yours, not `autodiag pi`'s: `autodiag pi uninstall` leaves them. To remove them, turn the timer
+off and delete both files.
+
+### 6. On the Mac
+
+Your own SSH key, with access to the repo, does the Mac's side. If you already have a data home on the Mac, move it
+aside first (`mv ~/autodiag ~/autodiag-old`), then copy what you want to keep into the clone.
+
+```sh
+git clone git@github.com:you/autodiag-data.git ~/autodiag
+autodiag init
+```
+
+`autodiag init` writes this Mac's own `config.toml` and keeps every file already there. Install the sync script
+(step 4), then run `autodiag-sync` whenever you want the Pi's drives; it also sends the Mac's new scans back.
+
+To run it every 15 minutes instead, add a launchd job:
+
+```sh
+mkdir -p ~/Library/LaunchAgents ~/Library/Logs
+cat > ~/Library/LaunchAgents/local.autodiag-sync.plist <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.autodiag-sync</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>exec "$HOME/.local/bin/autodiag-sync" 2&gt;&gt;"$HOME/Library/Logs/autodiag-sync.log"</string>
+  </array>
+  <key>StartInterval</key><integer>900</integer>
+  <key>RunAtLoad</key><true/>
+</dict>
+</plist>
+EOF
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.autodiag-sync.plist
+```
+
+Turn it off with `launchctl bootout gui/$(id -u)/local.autodiag-sync`. The job doesn't see `AUTODIAG_HOME` from your
+shell, and needs a key it can use without asking: one with a passphrase must be in the keychain (`ssh-add
+--apple-use-keychain`). Its errors go to `~/Library/Logs/autodiag-sync.log`.
+
+### Conflicts
+
+autodiag writes captures as new files with a time in the name, so the two machines rarely change the same file. The
+ones it updates in place can clash, such as `scorecard.json`, `reports/car-file.md` and `runs/answers.toml`. Then
+`autodiag-sync` says "changed the same file", puts things back as they were and stops. It stops the same way on every
+run until you fix it, but nothing is lost: new drives still commit on that machine.
+
+On the machine that stopped:
+
+```sh
+cd ~/autodiag
+git pull --rebase
+git status
+```
+
+`git status` lists the clashing file under "both modified". For each one, pick a copy:
+
+- keep this machine's: `git checkout --theirs <file>` (during a rebase, "theirs" is your own commit);
+- keep the other machine's: `git checkout --ours <file>`;
+- or edit the file and remove the `<<<<<<<`, `=======` and `>>>>>>>` lines. For `reports/car-file.md`, take either
+  copy and run `autodiag report` afterwards.
+
+Then:
+
+```sh
+git add <file>
+git -c core.editor=true rebase --continue
+autodiag-sync
+```
+
+`git rebase --abort` puts everything back if you want to stop halfway. Never `git push --force`: it would remove the
+other machine's files from the repo.
+
 ## Moving from car-diag's Pi scripts
 
 | car-diag | autodiag |
