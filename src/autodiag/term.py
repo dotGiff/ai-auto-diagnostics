@@ -14,10 +14,12 @@ Tests call `use(out, err)` with Consoles that write to a buffer (`force_terminal
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import functools
 import os
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -243,15 +245,30 @@ def ask(prompt: str) -> str:
 
 
 class _Tail:
-    """The live panel: a spinner, the command, the time it has run, and the last lines it printed."""
+    """The live panel: a spinner, the command, the time it has run, and the last lines it printed. It keeps the
+    lines it has split, so a redraw only splits the text printed since the last one (same lines as _all_lines)."""
 
     LINES = 8
 
     def __init__(self, tee: Any, title: str) -> None:
         self.tee, self.title, self.t0 = tee, title, time.monotonic()
+        self.seen = 0  # how much of the tee's text is split
+        self.frag = ""  # the text after the last line break: a line still being written
+        self.done: collections.deque[str] = collections.deque(maxlen=self.LINES)  # the last whole lines
+        self.lock = threading.Lock()  # Live redraws from its own thread too
 
     def lines(self) -> list[str]:
-        return _all_lines(self.tee)[-self.LINES :]
+        with self.lock:
+            text = self.tee.buf.getvalue()
+            new, self.seen = text[self.seen :], len(text)
+            if new:
+                *whole, self.frag = (self.frag + new).split("\n")
+                for ln in whole:
+                    if ln := _line(ln):
+                        self.done.append(ln)
+                self.frag = self.frag[self.frag.rfind("\r") + 1 :]  # only its last update shows: keep that
+            last = _line(self.frag)
+            return ([*self.done, last] if last else list(self.done))[-self.LINES :]
 
     def __rich__(self) -> Any:
         from rich.console import Group
@@ -318,5 +335,10 @@ def progress(tee: Any) -> Iterator[None]:
 
 def _all_lines(tee: Any) -> list[str]:
     """The tee's lines as `text_of` keeps them: no bells, only the last of each carriage-return update."""
-    lines = (ln.rsplit("\r", 1)[-1].rstrip() for ln in tee.buf.getvalue().replace("\a", "").split("\n"))
+    lines = (_line(ln) for ln in tee.buf.getvalue().split("\n"))
     return [ln for ln in lines if ln]
+
+
+def _line(ln: str) -> str:
+    """One printed line as shown: no bells, only its last carriage-return update, no trailing spaces."""
+    return ln.replace("\a", "").rsplit("\r", 1)[-1].rstrip()
