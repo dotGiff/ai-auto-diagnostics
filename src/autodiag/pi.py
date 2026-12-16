@@ -321,12 +321,14 @@ def uninstall() -> Report:
 
     def step(*args: str) -> None:
         r = _systemctl(*args)
-        # "not loaded" on the last stop means nothing was running: systemd dropped the stopped unit at the reload
+        # "not loaded" on the last stop means nothing was running: after disable, reload and file removal systemd
+        # unloads an inactive unit
         if r.returncode != 0 and not (args[0] == "stop" and "not loaded" in r.stderr):
             failed.append(f"systemctl --user {' '.join(args)}: {_first_line(r.stderr) or f'exit {r.returncode}'}")
 
-    # Asked before anything changes. A unit that is inactive or failed is not stopped at the end: once its file is
-    # gone systemd drops it, and the stop would fail "not loaded". Any other answer, or none, still stops it.
+    # Asked before anything changes. A unit that is inactive or failed is not stopped at the end: after disable,
+    # reload and file removal systemd unloads it, and the stop would fail "not loaded". Any other answer, or none,
+    # still stops it.
     stop_agent = AGENT_UNIT in present and _first_line(_systemctl("is-active", AGENT_UNIT).stdout) not in (
         "inactive",
         "failed",

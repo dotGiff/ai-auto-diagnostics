@@ -57,6 +57,7 @@ case "$cmd" in
     else echo not-found; exit 1; fi ;;
   is-active)
     if [ -n "$FAKE_WATCHER_DIES" ] && [ "$1" = autodiag-drive.service ]; then echo failed; exit 3; fi
+    if [ -n "$FAKE_AGENT_FAILED" ] && [ "$1" = autodiag-agent.service ]; then echo failed; exit 3; fi
     if [ -f "$state/$1" ]; then echo active; else echo inactive; exit 3; fi ;;
   *) echo "fake systemctl: unknown $cmd" >&2; exit 1 ;;
 esac
@@ -441,6 +442,14 @@ def test_uninstall_treats_a_not_loaded_agent_as_stopped(box, capsys, monkeypatch
     assert rc == 0
     assert calls(box)[-1] == "systemctl --user stop --no-block autodiag-agent.service"
     assert out["details"]["systemctl_failed"] == []
+
+
+def test_uninstall_does_not_stop_a_failed_agent(box, capsys, monkeypatch):
+    run(capsys, "install", "--no-drive")
+    monkeypatch.setenv("FAKE_AGENT_FAILED", "1")
+    rc, out = run(capsys, "uninstall")
+    assert rc == 0 and out["details"]["systemctl_failed"] == []
+    assert "systemctl --user stop --no-block autodiag-agent.service" not in calls(box)
 
 
 def test_uninstall_names_the_drive_only_when_its_service_was_installed(box, capsys):
