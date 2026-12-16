@@ -321,9 +321,16 @@ def uninstall() -> Report:
 
     def step(*args: str) -> None:
         r = _systemctl(*args)
-        if r.returncode != 0:
+        # "not loaded" on the last stop means nothing was running: systemd dropped the stopped unit at the reload
+        if r.returncode != 0 and not (args[0] == "stop" and "not loaded" in r.stderr):
             failed.append(f"systemctl --user {' '.join(args)}: {_first_line(r.stderr) or f'exit {r.returncode}'}")
 
+    # Asked before anything changes. A unit that is inactive or failed is not stopped at the end: once its file is
+    # gone systemd drops it, and the stop would fail "not loaded". Any other answer, or none, still stops it.
+    stop_agent = AGENT_UNIT in present and _first_line(_systemctl("is-active", AGENT_UNIT).stdout) not in (
+        "inactive",
+        "failed",
+    )
     if DRIVE_UNIT in present:
         step("disable", "--now", DRIVE_UNIT)
     if AGENT_UNIT in present:
@@ -348,17 +355,19 @@ def uninstall() -> Report:
     rule = power_rule_state()
     rep.data = {"units": present, "removed": removed, "power_rule": rule, "systemctl_failed": failed}
     rep.lines.append("Removed: " + (", ".join(removed) if removed else "nothing (not installed)") + ".")
-    rep.lines.append("A drive the watcher started keeps logging until you stop it.")
+    if DRIVE_UNIT in present:
+        rep.lines.append("A drive the watcher started keeps logging until you stop it.")
     rep.lines.append(f"Linger left as it is; undo it with: sudo loginctl disable-linger {getpass.getuser()}")
     if rule is not False:
         rep.lines.append(f"The power rule {POLKIT_RULE} may still be there; remove it: autodiag pi power-remove")
-    if AGENT_UNIT in present:
+    if stop_agent:
         step("stop", "--no-block", AGENT_UNIT)  # last: this may end the session running uninstall
     if failed:
         rep.lines += [f"Failed: {f}" for f in failed]
+        installed = " ".join(u for u in (DRIVE_UNIT, AGENT_UNIT) if u in present)
         rep.lines.append(
             f"The files are gone, but the services may still run until a reboot; stop them by hand: "
-            f"systemctl --user stop {DRIVE_UNIT} {AGENT_UNIT}"
+            f"systemctl --user stop {installed}"
         )
     return rep
 
