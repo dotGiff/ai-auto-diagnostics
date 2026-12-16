@@ -35,7 +35,7 @@ def car(data_home, monkeypatch, capsys):
     monkeypatch.setenv("AUTODIAG_VOICE", "0")
     monkeypatch.setenv("AUTODIAG_PORT", FAKE_PORT)
     monkeypatch.setattr(control, "AUTODIAG", [sys.executable, str(TESTS / "fake_autodiag.py")])
-    assert main(["car", "new", "--year", "2001", "--make", "Testmake", "--model", "Demo", "demo-car"]) == 0
+    assert main(["car", "new", "demo-car", "--year", "2001", "--make", "Testmake", "--model", "Demo"]) == 0
     capsys.readouterr()
     vdir = data_home / "vehicles" / "demo-car"
     yield vdir

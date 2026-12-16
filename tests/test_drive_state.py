@@ -19,7 +19,7 @@ TESTS = Path(__file__).resolve().parent
 @pytest.fixture
 def car(data_home, monkeypatch, capsys):
     monkeypatch.setenv("AUTODIAG_VOICE", "0")
-    assert main(["car", "new", "--year", "2001", "--make", "Testmake", "--model", "Demo", "demo-car"]) == 0
+    assert main(["car", "new", "demo-car", "--year", "2001", "--make", "Testmake", "--model", "Demo"]) == 0
     capsys.readouterr()
     vdir = data_home / "vehicles" / "demo-car"
     (vdir / "logs").mkdir(exist_ok=True)

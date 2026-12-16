@@ -21,7 +21,7 @@ TESTS = Path(__file__).resolve().parent
 def car(data_home, monkeypatch, capsys):
     monkeypatch.setenv("AUTODIAG_VOICE", "0")
     monkeypatch.setattr(control, "AUTODIAG", [sys.executable, str(TESTS / "fake_autodiag.py")])
-    assert main(["car", "new", "--year", "2001", "--make", "Testmake", "--model", "Demo", "demo-car"]) == 0
+    assert main(["car", "new", "demo-car", "--year", "2001", "--make", "Testmake", "--model", "Demo"]) == 0
     capsys.readouterr()
     vdir = data_home / "vehicles" / "demo-car"
     yield vdir
@@ -75,6 +75,7 @@ def test_status_before_any_run(car, capsys):
 def test_run_polls_the_fake_adapter_then_status_reports_it(car, capsys, monkeypatch):
     """Two parked polls against the fake adapter (12.4 V, key off: ATRV only), then Ctrl-C."""
     opened = install(monkeypatch)
+    monkeypatch.setattr(auto, "port_busy", lambda **_: False)  # the real check reads /proc on Linux; tested on its own
     auto._baud[0] = None
 
     def two_ticks(self, state_path=None, boot=None):

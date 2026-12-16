@@ -18,7 +18,7 @@ SPEECH = [(60.0, "Brakes. They're grinding."), (120.0, "Hard brake. It stopped."
 
 @pytest.fixture
 def car(data_home, capsys):
-    assert main(["car", "new", "--year", "2001", "--make", "Testmake", "--model", "Demo", "demo-car"]) == 0
+    assert main(["car", "new", "demo-car", "--year", "2001", "--make", "Testmake", "--model", "Demo"]) == 0
     capsys.readouterr()
     vdir = data_home / "vehicles" / "demo-car"
     (vdir / "logs").mkdir(exist_ok=True)
