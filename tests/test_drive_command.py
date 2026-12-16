@@ -187,7 +187,7 @@ def test_a_second_stop_says_no_drive_is_running(car, capsys, monkeypatch):
     assert code == 0, out
     assert spoken == []  # no second "Drive stopped."
     d = out["details"]
-    assert d["state"] == "not_running" and d["stopped_at"] == state["stopped"]
+    assert d["state"] == "stopped" and d["stopped_at"] == state["stopped"]
     assert control.load(car) == state  # nothing rewritten
     assert watch.read_text(encoding="utf-8").count("ENDED ") == 1
     assert main(["drive", "stop", "--vehicle", "demo-car"]) == 0

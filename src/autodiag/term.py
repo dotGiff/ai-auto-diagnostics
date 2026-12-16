@@ -252,15 +252,20 @@ class _Tail:
 
     def __init__(self, tee: Any, title: str) -> None:
         self.tee, self.title, self.t0 = tee, title, time.monotonic()
-        self.seen = 0  # how much of the tee's text is split
         self.frag = ""  # the text after the last line break: a line still being written
         self.done: collections.deque[str] = collections.deque(maxlen=self.LINES)  # the last whole lines
         self.lock = threading.Lock()  # Live redraws from its own thread too
+        # The tee hands over each write (popleft and append are atomic: no write lost or read twice); what it
+        # holds already is read once, here.
+        self.fresh: collections.deque[str] = collections.deque([tee.buf.getvalue()])
+        tee.fresh = self.fresh
 
     def lines(self) -> list[str]:
         with self.lock:
-            text = self.tee.buf.getvalue()
-            new, self.seen = text[self.seen :], len(text)
+            parts = []
+            while self.fresh:
+                parts.append(self.fresh.popleft())
+            new = "".join(parts)
             if new:
                 *whole, self.frag = (self.frag + new).split("\n")
                 for ln in whole:
@@ -324,7 +329,7 @@ def progress(tee: Any) -> Iterator[None]:
             yield
         ok = True
     finally:
-        tee.out = old_out
+        tee.out, tee.fresh = old_out, None
         if not ok or getattr(tee, "keep", False):
             kept = "\n".join(_all_lines(tee))
             if kept:

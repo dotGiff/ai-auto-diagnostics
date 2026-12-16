@@ -40,7 +40,7 @@ stop   Stops all three cleanly (the logger saves its file), says "Drive stopped"
        time): --apply also saves the remarks into scorecard.json, --model picks the speech model, --no-notes skips
        it. Without the voice extra the drive still stops, and the result's notes say how to install it.
        `stop` with no drive started is error no_drive (exit 2, a usage error: start one first). `stop` again after
-       a drive stopped says no drive is running (details state "not_running", exit 0) and changes nothing.
+       a drive stopped says no drive is running (details state "stopped", exit 0) and changes nothing.
 status What's running, drive (moving) time since the car first moved (logging time apart), the latest log row and
        the last alerts.
 mics   The microphones this computer has, as the value to pass to --mic.
@@ -234,7 +234,7 @@ def _run(ns: argparse.Namespace) -> Result:
             files = wrote
         else:
             details = control.stop(vdir)
-            if details.get("state") == "not_running":  # stopped before: nothing written, no notes run again
+            if details.get("state") == "stopped":  # stopped before: nothing written, no notes run again
                 files = []
             else:
                 files = [*control.files_of(details), str(control.state_path(vdir))]

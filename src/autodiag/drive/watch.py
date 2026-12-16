@@ -31,7 +31,8 @@ Agent stream (one notification per line, flushed per line):
   ENDED ...     no new rows for 180 s (logger stopped): whole-watch totals (drive and moving time
                 from the first moving row), then exit 0. Not while the logger is alive and retrying an adapter
                 that isn't answering (its heartbeat file). Also once on SIGINT (`autodiag drive stop`):
-                "ENDED drive stopped; ..." with the same totals
+                "ENDED drive stopped; ..." with the same totals, or "ENDED drive stopped before any rows
+                arrived"
 
 Summary file:
   WATCHING ...  once at start
@@ -96,9 +97,16 @@ BANKS = (
 )
 
 
+_emit_open = False  # a line is being written: a SIGINT now may have cut it short
+
+
 def emit(s):
-    """One line on the agent stream (stdout)."""
-    print(s, flush=True)
+    """One line on the agent stream (stdout), in one write."""
+    global _emit_open
+    _emit_open = True
+    sys.stdout.write(s + "\n")
+    sys.stdout.flush()
+    _emit_open = False
 
 
 def summary_path(log):
@@ -470,19 +478,19 @@ def main(argv=None):
     th = parse_overrides(a.watch)
     side = file_writer(a.summary or summary_path(a.csv))
     tail, w = Tail(a.csv), Watch(th, evap=a.evap, speak=a.speak, drive_cue=a.drive_cue, side=side)
-    if tail.ready() and tail.from_end:  # re-armed on a saved log: its drive clock comes from the saved rows,
-        w.seed(drive_clock.clock(a.csv, upto=tail.pos))  # only those before the tail's start (no row twice)
-    caps = capture.CaptureWatch(a.csv)  # only captures written after the watch starts
-    side(
-        f"WATCHING {a.csv} ({'from current end' if tail.header else 'waiting for file'}); "
-        f"SUMMARY every {a.every:.0f}s, ENDED after {th['end']:.0f}s without rows "
-        f"(up to {th['first']:.0f}s for the first row)"
-    )
     try:
+        if tail.ready() and tail.from_end:  # re-armed on a saved log: its drive clock comes from the saved rows,
+            w.seed(drive_clock.clock(a.csv, upto=tail.pos))  # only those before the tail's start (no row twice)
+        caps = capture.CaptureWatch(a.csv)  # only captures written after the watch starts
+        side(
+            f"WATCHING {a.csv} ({'from current end' if tail.header else 'waiting for file'}); "
+            f"SUMMARY every {a.every:.0f}s, ENDED after {th['end']:.0f}s without rows "
+            f"(up to {th['first']:.0f}s for the first row)"
+        )
         return _watch(a, th, tail, w, caps)
     except KeyboardInterrupt:  # `drive stop` (SIGINT): the ENDED line, as on the other endings
         signal.signal(signal.SIGINT, signal.SIG_IGN)  # a second SIGINT can't cut the line short or repeat it
-        emit(w.ended(0, stopped=True))
+        emit(("\n" if _emit_open else "") + w.ended(0, stopped=True))  # never glued onto a line cut short
         return 0
 
 
