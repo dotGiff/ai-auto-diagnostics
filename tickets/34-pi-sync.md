@@ -2,7 +2,7 @@
 id: 34
 title: Get drive logs from the Pi to the Mac (owner's setup)
 release: 0.2
-status: todo
+status: built
 depends_on: 33
 ---
 ## Why
