@@ -20,7 +20,8 @@ from autodiag.cli import main
 REAL_WHICH = pi.which  # taken at import, before conftest's no_real_system_tools swaps it out
 
 # systemctl --user: enable/disable make and remove the link in default.target.wants like the real one; start,
-# restart and stop keep an "active" marker; every call is logged.
+# restart and stop keep an "active" marker; stopping an inactive unit whose file is gone fails "not loaded"; every
+# call is logged.
 FAKE_SYSTEMCTL = r"""#!/bin/sh
 echo "systemctl $*" >> "$FAKE_LOG"
 if [ -n "$FAKE_SYSTEMCTL_FAIL" ] && [ "$FAKE_SYSTEMCTL_FAIL" = "$2" ]; then
@@ -35,6 +36,7 @@ mkdir -p "$state"
 cmd="$1"; shift
 now=no
 [ "$1" = "--now" ] && { now=yes; shift; }
+[ "$1" = "--no-block" ] && shift
 case "$cmd" in
   daemon-reload) ;;
   enable)
@@ -44,12 +46,18 @@ case "$cmd" in
   disable)
     rm -f "$wants/$1"; if [ $now = yes ]; then rm -f "$state/$1"; fi ;;
   start|restart) touch "$state/$1" ;;
-  stop) rm -f "$state/$1" ;;
+  stop)
+    # like systemd: an inactive unit whose file is gone (after a daemon-reload) is no longer loaded
+    if [ ! -f "$state/$1" ] && [ ! -f "$units/$1" ]; then
+      echo "Failed to stop $1: Unit $1 not loaded." >&2; exit 5
+    fi
+    rm -f "$state/$1" ;;
   is-enabled)
     if [ -L "$wants/$1" ]; then echo enabled; elif [ -f "$units/$1" ]; then echo disabled; exit 1
     else echo not-found; exit 1; fi ;;
   is-active)
     if [ -n "$FAKE_WATCHER_DIES" ] && [ "$1" = autodiag-drive.service ]; then echo failed; exit 3; fi
+    if [ -n "$FAKE_AGENT_FAILED" ] && [ "$1" = autodiag-agent.service ]; then echo failed; exit 3; fi
     if [ -f "$state/$1" ]; then echo active; else echo inactive; exit 3; fi ;;
   *) echo "fake systemctl: unknown $cmd" >&2; exit 1 ;;
 esac
@@ -392,6 +400,7 @@ def test_install_then_uninstall_leaves_nothing(box, capsys):
     run(capsys, "install", "--vehicle", "demo-wagon")
     run(capsys, "boot")  # writes the boot log under ~/.cache/autodiag
     assert (box.home / ".cache" / "autodiag" / "pi-boot.log").exists()
+    pi._systemctl("start", pi.AGENT_UNIT)  # the agent is running: uninstall must stop it
     rc, out = run(capsys, "uninstall")
     assert rc == 0
     assert out["details"]["units"] == [pi.AGENT_UNIT, pi.DRIVE_UNIT]
@@ -402,6 +411,52 @@ def test_install_then_uninstall_leaves_nothing(box, capsys):
     # the agent session may be running uninstall: it is stopped last, after every file is gone
     assert log[-1] == "systemctl --user stop --no-block autodiag-agent.service"
     assert log[-2] == "systemctl --user daemon-reload"  # while the unit file was still there (keeps ExecStop)
+    assert out["details"]["systemctl_failed"] == []
+    assert not (box.tmp / "state" / pi.AGENT_UNIT).exists()
+
+
+def test_uninstall_of_an_enabled_but_never_started_agent(box, capsys):
+    """The case seen on a real Pi: install --no-drive, the agent enabled but never started. After disable, reload
+    and file removal systemd drops the inactive unit, so a stop would fail "not loaded". Nothing ran: no failure."""
+    run(capsys, "install", "--no-drive")
+    assert pi._unit_state(pi.AGENT_UNIT)["active"] == "inactive"
+    rc, out = run(capsys, "uninstall")
+    assert rc == 0 and not box.units.exists()
+    assert out["details"]["systemctl_failed"] == []
+    assert out["details"]["units"] == [pi.AGENT_UNIT]
+    assert "systemctl --user stop --no-block autodiag-agent.service" not in calls(box)
+    main(["pi", "install", "--no-drive"])
+    capsys.readouterr()
+    assert main(["pi", "uninstall"]) == 0
+    text = capsys.readouterr().out
+    assert "Failed" not in text and "stop them by hand" not in text
+    assert "A drive the watcher started" not in text  # no drive service was installed
+
+
+def test_uninstall_treats_a_not_loaded_agent_as_stopped(box, capsys, monkeypatch):
+    """If is-active cannot say (it fails), the agent is stopped anyway; a "not loaded" answer then means nothing
+    was running, which is fine."""
+    run(capsys, "install", "--no-drive")
+    monkeypatch.setenv("FAKE_SYSTEMCTL_FAIL", "is-active")
+    rc, out = run(capsys, "uninstall")
+    assert rc == 0
+    assert calls(box)[-1] == "systemctl --user stop --no-block autodiag-agent.service"
+    assert out["details"]["systemctl_failed"] == []
+
+
+def test_uninstall_does_not_stop_a_failed_agent(box, capsys, monkeypatch):
+    run(capsys, "install", "--no-drive")
+    monkeypatch.setenv("FAKE_AGENT_FAILED", "1")
+    rc, out = run(capsys, "uninstall")
+    assert rc == 0 and out["details"]["systemctl_failed"] == []
+    assert "systemctl --user stop --no-block autodiag-agent.service" not in calls(box)
+
+
+def test_uninstall_names_the_drive_only_when_its_service_was_installed(box, capsys):
+    main(["pi", "install", "--vehicle", "demo-wagon"])
+    capsys.readouterr()
+    main(["pi", "uninstall"])
+    assert "A drive the watcher started keeps logging until you stop it." in capsys.readouterr().out
 
 
 def test_uninstall_after_a_failed_enable_leaves_nothing(box, capsys, monkeypatch):
@@ -449,6 +504,13 @@ def test_uninstall_still_removes_files_when_systemctl_fails(box, capsys, monkeyp
     out = capsys.readouterr().out
     assert "stop them by hand" not in out
     run(capsys, "install", "--no-drive")
+    main(["pi", "uninstall"])
+    out = capsys.readouterr().out
+    assert (
+        "service may still run until a reboot; stop it by hand: systemctl --user stop autodiag-agent.service\n" in out
+    )  # only what was installed
+    assert "autodiag-drive.service" not in out
+    run(capsys, "install", "--vehicle", "demo-wagon")
     main(["pi", "uninstall"])
     assert "stop them by hand: systemctl --user stop autodiag-drive.service autodiag-agent.service" in (
         capsys.readouterr().out

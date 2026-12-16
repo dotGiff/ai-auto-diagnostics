@@ -120,7 +120,7 @@ install --json` lists them too, under `installed_paths`.
 linger (`sudo loginctl enable-linger`) and the packages, uv and autodiag from the setup steps.
 
 `autodiag pi uninstall` disables both services and removes both units, their links, the boot log, and each folder
-above that is left empty (an empty one that was there before install goes too). It stops the agent session last, so
+above that is left empty (an empty one that was there before install goes too). It stops the agent session last (if it is running), so
 running it from the agent works: the session ends when uninstall is done. It leaves linger on (undo: `sudo loginctl disable-linger $USER`) and leaves the power rule
 (undo: `autodiag pi power-remove`). A drive the watcher started keeps logging until you stop it.
 
