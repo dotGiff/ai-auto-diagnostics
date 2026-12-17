@@ -18,7 +18,9 @@ and ISO 9141-2 / J1850 VPW ECUs by their source address ("10"). Anything not lis
 GM Class 2 (protocol "2", ticket 38): `FakeCar(car, profile)` also answers a module link. Every link command must
 pass `guard.link_blocked` for that profile and every request sent while the header points at a module
 (AT SH 6C <addr> F1) must pass `guard.module_blocked`; the module answers from car["modules"][addr][request]
-(a payload or a list of payloads, one frame each) as `6C F1 <addr> <payload> <crc>`.
+(a payload or a list of payloads, one frame each) as `6C F1 <addr> <payload> <crc>`. A Class 2 probe read
+(`guard.class2_probe_blocked`) passes too; with the header on every node (AT SH 6C FE F1) each module in
+car["all_nodes"][request] ({address: payload}) answers with its own frame.
 """
 
 from __future__ import annotations
@@ -115,6 +117,16 @@ class FakeCar:
             if n == "ATDP":
                 return ["AUTO, " + PROTOCOL_NAMES[self.car["protocol"]]]
             return [ADAPTER_REPLIES.get(n, "OK")]
+        if self.target == guard.CLASS2_ALL_NODES:  # every node: each sender's answer, one frame each
+            senders = self.car.get("all_nodes", {}).get(n)
+            if not senders:
+                return ["NO DATA"]
+            lines = []
+            for addr, msgs in senders.items():
+                for m in [msgs] if isinstance(msgs, str) else msgs:
+                    b = [0x6C, 0xF1, int(addr, 16)] + _bytes(m)
+                    lines.append(hx(b + [j1850_crc(b)]) if self.headers else m)
+            return lines
         if self.target is not None:
             msgs = self.car.get("modules", {}).get(self.target, {}).get(n)
             if msgs is None:
@@ -158,7 +170,10 @@ class FakeCar:
                 return guard.link_blocked(c, self.profile)  # a link command the link guard refuses is refused
             if self.target is not None and not c.startswith(("AT", "ST")):
                 bus = self.profile.default_bus().name
-                return guard.module_blocked(self.profile, bus, self.target, c)
+                why = guard.module_blocked(self.profile, bus, self.target, c)
+                if why and self.profile.class2 and guard.class2_probe_blocked(self.profile, self.target, c) is None:
+                    return None  # the Class 2 probe's own read (ticket 40)
+                return why
         return guard.blocked(c)
 
     def read(self, n: int = 1) -> bytes:

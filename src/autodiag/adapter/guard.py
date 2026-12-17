@@ -22,6 +22,12 @@ GM Class 2 (SAE J1850 VPW, ticket 38): a profile whose default bus is protocol 2
 (two hex digits) with header `6C <addr> F1` and only the Class 2 reads in CLASS2_ENABLEABLE. Every service
 in CORE_BLOCKED and CLASS2_BLOCKED stays refused there, $AE (device control) included.
 
+The Class 2 probe (ticket 40, `autodiag module discover` on Class 2): `class2_probe_blocked(profile, target,
+request)` allows exactly three reads, none of them a profile can enable (CLASS2_PROBE): 3F (tester present) only to
+every node (FE), 3C with an ID block (CLASS2_ID_BLOCKS: never the VIN blocks) only to a module in the profile, and
+22 <hi> <lo> 01 only to the profile's sweep module. FE is the one header outside the module table a link may set,
+and nothing but that 3F goes to it.
+
 Nothing in a make profile, a config file or an argument can widen these lists.
 """
 
@@ -148,8 +154,8 @@ CLASS2_REPLY_PREFIX = "6CF1"  # reply header key before the sender byte (scan_da
 #   22 <hi> <lo> 01         one parameter by ID; GM requests carry a trailing 01 (research: reported, two sites)
 #   3C <block>              read a data block (VIN pieces, part numbers, oil life)
 #   20                      return to normal mode (ends any diagnostic state; sends nothing to the car's outputs)
-# Not here on purpose: $12 (freeze frame) and $3F (tester present to all nodes, FE): their request forms are not in
-# the research, so no profile can name them until a source does.
+# Not here on purpose: $12 (freeze frame): its request form is not in the research. $3F (tester present to all
+# nodes, FE) is the probe's only (CLASS2_PROBE), never a profile's.
 CLASS2_ENABLEABLE = MappingProxyType({"19": 8, "22": 8, "3C": 4, "20": 2})
 # Class 2 services that write, clear, actuate, unlock, program or silence modules, on top of CORE_BLOCKED (04 10 11
 # 14 27 28 2C 34-37 3B ...). Research notes: "Read but risky" and "Write/actuate/unlock" lists.
@@ -170,6 +176,15 @@ CLASS2_ADDRESS_RANGE = (0x00, 0xEF)
 CLASS2_NOT_MODULE = frozenset({"6A", "6B"})
 CLASS2_MASK_REQUIRED = 0x52  # bits 1 failing now, 4 history (stored), 6 failed this key-on (pending)
 CLASS2_STATUS_MASK_DEFAULT = "D2"  # research: 19 D2 FF 00 includes pending codes
+# The Class 2 probe's own reads (ticket 40), with the exact request length (hex digits). Separate from
+# CLASS2_ENABLEABLE: no make profile can name them; only class2_probe_blocked() lets them through.
+#   3F              tester present, to every node (header 6C FE F1): who is on the bus (research: $3F, FE = all nodes)
+#   3C <block>      an ID block (CLASS2_ID_BLOCKS: hardware number, calibration ID, operating system ID)
+#   22 <hi> <lo> 01 one parameter, to the profile's sweep module only (the opt-in sweep)
+CLASS2_PROBE = MappingProxyType({"3F": 2, "3C": 4, "22": 8})
+CLASS2_ALL_NODES = "FE"
+# 04 hardware number, 08 calibration ID, 0A operating system ID (research notes). Never 01-03: the VIN pieces.
+CLASS2_ID_BLOCKS = frozenset({"04", "08", "0A"})
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -276,6 +291,11 @@ class MakeProfile:
     dtc_form: str = "{code}:{ft}"
     dtc_source: str = ""
     log_dids: tuple = ()  # DIDs the enhanced logger adds as log columns (each needs a column), in column order
+    # Class 2 probe sweep (ticket 40): the one module a 22 sweep may address (a module name), the named parameters
+    # asked first ((4-hex ID, name, source), ...), and the default range after them ((first, last), 4 hex each).
+    sweep_module: str = ""
+    sweep_pids: tuple = ()
+    sweep_range: tuple = ()
 
     def bus(self, name):
         return next((b for b in self.buses if b.name == name), None)
@@ -455,6 +475,17 @@ def _validate_class2(p: MakeProfile, bad) -> None:
             bad(f"DID {d.did}: bad size or divisor")
     if p.log_dids:
         bad("log DIDs are CAN only (the enhanced logger addresses the CAN engine module)")
+    if p.sweep_module and not p.module(p.sweep_module):
+        bad(f"sweep_module {p.sweep_module}: not a module in the profile")
+    if (p.sweep_pids or p.sweep_range) and not p.sweep_module:
+        bad("sweep_pids and sweep_range need a sweep_module")
+    for x in p.sweep_pids:
+        if not isinstance(x, tuple) or len(x) != 3 or not _hex(x[0], 4):
+            bad(f"sweep PID {x!r}: must be (4 upper-case hex digits, name, source)")
+    if p.sweep_range and (
+        len(p.sweep_range) != 2 or not all(_hex(x, 4) for x in p.sweep_range) or p.sweep_range[0] > p.sweep_range[1]
+    ):
+        bad("sweep_range must be (first, last), 4 upper-case hex digits each, first <= last")
 
 
 def validate(p: MakeProfile) -> MakeProfile:
@@ -466,6 +497,8 @@ def validate(p: MakeProfile) -> MakeProfile:
     if p.class2:
         _validate_class2(p, bad)
         return p
+    if p.sweep_module or p.sweep_pids or p.sweep_range:
+        bad("the parameter sweep is Class 2 only (sweep_module, sweep_pids, sweep_range)")
     for s in p.services:
         s = norm(s)
         if s[:2] in CORE_BLOCKED:
@@ -668,6 +701,43 @@ def _class2_blocked(profile: MakeProfile, bus: str, request_id: str, c: str) -> 
     return None
 
 
+def class2_probe_blocked(profile: MakeProfile | None, target: str, request: str) -> str | None:
+    """None if the Class 2 probe may send this request to `target` (a one-byte address, or FE = every node); else
+    the reason it is refused. Allow-list (CLASS2_PROBE): 3F only to FE; 3C <ID block> only to a module in the
+    profile; 22 <hi> <lo> 01 only to the profile's sweep module. Everything in CORE_BLOCKED and CLASS2_BLOCKED, every
+    4x service and every other request is refused."""
+    if profile is None or not profile.class2:
+        return "the Class 2 probe needs a Class 2 (J1850 VPW) make profile"
+    if _CONTROL.search(str(request or "")) or _CONTROL.search(str(target or "")):
+        return "a control character in the request"
+    c, t = norm(request), norm(target)
+    if not _hex(c) or len(c) % 2:
+        return "not a hex request (whole bytes)"
+    sid = c[:2]
+    if sid in CORE_BLOCKED or sid in CLASS2_BLOCKED:
+        return f"service {sid} = {CORE_BLOCKED.get(sid) or CLASS2_BLOCKED[sid]}: never sent by the probe"
+    if sid not in CLASS2_PROBE:
+        return f"service {sid} is not one of the probe's reads ({', '.join(CLASS2_PROBE)})"
+    if len(c) != CLASS2_PROBE[sid]:
+        return f"service {sid} request must be {CLASS2_PROBE[sid] // 2} bytes in the probe"
+    if sid == "3F":
+        return None if t == CLASS2_ALL_NODES else f"3F goes only to every node ({CLASS2_ALL_NODES}), not {t}"
+    mod = profile.module_at(profile.default_bus().name, t)
+    if mod is None:
+        return f"address {t or '(none)'} is not in the {profile.make} module table"
+    if sid == "3C":
+        return (
+            None
+            if c[2:] in CLASS2_ID_BLOCKS
+            else f"block {c[2:]} is not an ID block ({', '.join(sorted(CLASS2_ID_BLOCKS))})"
+        )
+    if c[6:] != "01":
+        return "a Class 2 22 read is 22 <hi> <lo> 01"
+    if mod.name != profile.sweep_module:
+        return f"the parameter sweep goes only to the {profile.make} profile's sweep module, not the {mod.name}"
+    return None
+
+
 def link_blocked(cmd: str, profile: MakeProfile | None) -> str | None:
     """None if a module link may write this adapter command exactly as given; else the reason. Requests are not
     adapter commands: they go through `module_blocked` (the session's `link_request`). A control character (CR, LF,
@@ -686,7 +756,7 @@ def link_blocked(cmd: str, profile: MakeProfile | None) -> str | None:
     if profile.class2:
         if CAN_LINK_ONLY.fullmatch(cmd):
             return f"adapter command {cmd!r} is CAN only; the {profile.make} profile is Class 2 (J1850 VPW)"
-        if cmd.startswith("ATSH 6C") and arg[3:5] not in {m.request_id for m in profile.modules}:
+        if cmd.startswith("ATSH 6C") and arg[3:5] not in {m.request_id for m in profile.modules} | {CLASS2_ALL_NODES}:
             return f"header {arg} is not a module address in the {profile.make} profile"
         return None
     if CLASS2_LINK_ONLY.fullmatch(cmd):

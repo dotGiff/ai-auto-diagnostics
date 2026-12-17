@@ -511,14 +511,16 @@ Result keys: `command`, `format`, `files`, `action`, `details`.
 Read-only manufacturer module reads (info, discover, probe, read) through the car's make profile.
 
 ```
-autodiag module <action> [<DID>...] [--all] [--vehicle <NAME>] [--port <port>] [--json]
+autodiag module <action> [<DID>...] [--all] [--sweep] [--range <FIRST-LAST>] [--vehicle <NAME>] [--port <port>] [--json]
 ```
 
 Arguments:
 
-- `action` (positional, required): info: the make profile, its modules and DIDs and what the last probe and discovery found (no adapter). discover: parked, key on, which modules answer (saves module_inventory.json and scans/modules_<stamp>.md + .json). probe: key on, ask every DID once (saves module_support.json). read: read the DIDs the probe found supported, or the ones named. Choices: `info`, `discover`, `probe`, `read`.
+- `action` (positional, required): info: the make profile, its modules and DIDs and what the last probe and discovery found (no adapter). discover: parked, key on, which modules answer (saves module_inventory.json and scans/modules_<stamp>.md + .json; on a GM Class 2 truck: who answers 3F to every node and each module's ID blocks, saved as scans/class2_probe_<stamp>.md + .json). probe: key on, ask every DID once (saves module_support.json). read: read the DIDs the probe found supported, or the ones named. Choices: `info`, `discover`, `probe`, `read`.
 - `dids` (positional, optional): read: these DIDs only (from `module info`).
 - `--all` (option, optional): probe/read: also ask modules discovery found silent.
+- `--sweep` (option, optional): discover on Class 2 only: also sweep the profile's sweep module with 22 reads (named parameters, then a range; read only, at most 512 parameters, 180 s, 10 a second; stops on 8 refusals in a row).
+- `--range` (option, optional): with --sweep: the parameter range, e.g. 1100-11FF.
 - `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 

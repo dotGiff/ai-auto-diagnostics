@@ -5,14 +5,26 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import time
 
 from autodiag import makes
 from autodiag.adapter import add_port_argument, port_setting
 from autodiag.adapter.session import open_adapter
-from autodiag.capture import discover, module_read
+from autodiag.capture import class2_probe, discover, module_read
 from autodiag.commands._common import ADAPTER_FIX, add_vehicle_argument, live_output, old_exits, text_of, vehicle_dir
-from autodiag.contract import Command, DataError, ExitCode, Result
+from autodiag.contract import Command, DataError, ExitCode, Result, UsageError
+
+RANGE_FIX = "Give --range as two 4-digit hex parameter IDs, first to last, e.g. --range 1100-11FF."
+
+
+def parse_range(text):
+    """`1100-11FF` -> ("1100", "11FF"). UsageError naming the fix for anything else."""
+    parts = str(text or "").strip().upper().split("-")
+    if len(parts) != 2 or not all(re.fullmatch(r"[0-9A-F]{4}", x) for x in parts) or parts[0] > parts[1]:
+        raise UsageError("bad_range", f"--range {text!r} is not a parameter range.", RANGE_FIX)
+    return parts[0], parts[1]
+
 
 ACTIONS = ("info", "discover", "probe", "read")
 
@@ -23,11 +35,21 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
         choices=ACTIONS,
         help="info: the make profile, its modules and DIDs and what the last probe and discovery found (no "
         "adapter). discover: parked, key on, which modules answer (saves module_inventory.json and "
-        "scans/modules_<stamp>.md + .json). probe: key on, ask every DID once (saves module_support.json). "
+        "scans/modules_<stamp>.md + .json; on a GM Class 2 truck: who answers 3F to every node and each module's "
+        "ID blocks, saved as scans/class2_probe_<stamp>.md + .json). probe: key on, ask every DID once (saves "
+        "module_support.json). "
         "read: read the DIDs the probe found supported, or the ones named.",
     )
     parser.add_argument("dids", nargs="*", metavar="DID", help="read: these DIDs only (from `module info`)")
     parser.add_argument("--all", action="store_true", help="probe/read: also ask modules discovery found silent")
+    parser.add_argument(
+        "--sweep",
+        action="store_true",
+        help="discover on Class 2 only: also sweep the profile's sweep module with 22 reads (named parameters, then "
+        f"a range; read only, at most {class2_probe.MAX_PIDS} parameters, {class2_probe.MAX_SECONDS:g} s, "
+        f"{1 / class2_probe.MIN_INTERVAL:g} a second; stops on {class2_probe.STORM} refusals in a row)",
+    )
+    parser.add_argument("--range", metavar="FIRST-LAST", help="with --sweep: the parameter range, e.g. 1100-11FF")
     add_vehicle_argument(parser)
     add_port_argument(parser)
 
@@ -56,6 +78,19 @@ def _run(ns: argparse.Namespace) -> Result:
             f"No make profile for this car ({how}): generic OBD-II only, no enhanced reads.",
             "Add `- Make: <make>` to the vehicle's profile.md if autodiag has a profile for it (only Ford so far).",
         )
+    pid_range = None
+    if (ns.sweep or ns.range) and (ns.action != "discover" or not profile.class2):
+        raise UsageError(
+            "sweep_not_here",
+            "--sweep and --range are for `module discover` on a GM Class 2 (J1850 VPW) car.",
+            "Drop --sweep / --range, or run `autodiag module discover --sweep` on a Class 2 truck.",
+        )
+    if ns.range:
+        if not ns.sweep:
+            raise UsageError("range_needs_sweep", "--range only shapes the sweep.", "Add --sweep, or drop --range.")
+        pid_range = parse_range(ns.range)
+    if ns.sweep:
+        class2_probe.sweep_pids(profile, pid_range)  # refuse a too-big sweep before the port opens
     started = time.time() - 1
     files: list[str] = []
     details: dict = {}
@@ -70,7 +105,9 @@ def _run(ns: argparse.Namespace) -> Result:
                     module_read.pick_dids(profile, vdir, "read", ns.dids)
             setting, lock_path = port_setting(ns)
             with open_adapter(setting, lock_path) as e, old_exits("module_" + ns.action + "_failed", ADAPTER_FIX):
-                if ns.action == "discover":
+                if ns.action == "discover" and profile.class2:
+                    md, js = class2_probe.run(e, profile, vdir, chosen_by=how, sweep=ns.sweep, pid_range=pid_range)
+                elif ns.action == "discover":
                     md, js = discover.run(e, profile, vdir, chosen_by=how)
                 else:
                     md, js = module_read.run(e, profile, vdir, ns.action, dids=ns.dids, chosen_by=how, all_=ns.all)

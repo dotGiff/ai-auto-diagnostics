@@ -2,7 +2,7 @@
 id: 40
 title: Class 2 probe: what a real GM truck answers
 release: 0.3
-status: todo
+status: built, waits on a real truck run
 depends_on: 38
 ---
 ## Why
@@ -22,3 +22,21 @@ Read only. Same guard as 38. Never `$23`, `$28` or 4x.
 
 ## Done when
 - Fake-car tests; the owner runs it on one real truck and the result updates the research notes and ticket 39 labels.
+
+## As built (2026-12-17)
+- `autodiag module discover` on a Class 2 profile runs the probe (no parallel command): `3F` to every node
+  (header `6C FE F1`), then `3C 0A`, `04`, `08` per profile module (a silent one is asked once). A module that
+  answers `3F` but is not in the profile is listed and never asked anything else; no address outside the table is
+  addressed. Saves `scans/class2_probe_<stamp>.md` + `.json` and merges `module_inventory.json`.
+- `--sweep` (opt-in): `22 <id> 01` to the profile's `sweep_module` (PCM) only. Named first: misfire counts cyl 1-4
+  `1205-1208` and cyl 5-8 `11EA-11ED` (reported, one forum list; current and history may be swapped), `1940`,
+  `1110`, `1954`. Then `1100-11FF` or `--range`. Caps in code: 512 parameters, 180 s, 10 a second, stops after 8
+  refusals / cut-short replies / adapter errors in a row (7F 31 and silence don't count).
+- Guard: new `CLASS2_PROBE` allow-list (`3F` only to FE, `3C` ID blocks 04/08/0A only to profile modules, `22 .. 01`
+  only to the sweep module), `class2_probe_blocked`, `Elm.probe_request`, `ModuleLink.probe`. `ATSH 6C FE F1` is the
+  only new header. No profile can enable `3F`.
+- Run time, oil life by `22` and odometer: no public PID found, so no named entry; the range is how a truck shows
+  them. Probe file holds no VIN: VIN blocks never read, VIN-like replies redacted, raw adapter lines not saved.
+- Real truck only: whether modules answer `3F` with header `6C` (some tools use priority `8C`); which addresses
+  answer; which PIDs answer and what the bytes mean; real timing per request.
+- Doc page: `docs/class2-probe.md`.

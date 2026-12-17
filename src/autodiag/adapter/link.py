@@ -269,31 +269,41 @@ class ModuleLink:
         self._switch(self.profile.bus(mod.bus))
         if self._target != mod:  # keyed on the resolved entry, not just its name
             self._target = None  # until every setup step answered OK
-            steps = [] if self._h1 else [("ATH1", "OK")]
             if self.class2:
-                if not self._c2_ready:  # ticket 38 item 2: the car must be on J1850 VPW before any Class 2 header
-                    dpn = " ".join(self._send("ATDPN")).strip().upper()
-                    if dpn.lstrip("A") != guard.CLASS2_PROTOCOL:
-                        raise LinkError(
-                            f"the car reports protocol {dpn or '?'} (ATDPN), not {guard.CLASS2_PROTOCOL} "
-                            "(SAE J1850 VPW, GM Class 2); nothing was asked"
-                        )
-                    self._c2_on = True
-                steps += [] if self._c2_ready else [("ATAL", "OK"), (f"ATSR {guard.CLASS2_TESTER}", "OK")]
-                steps += [(f"ATSH {guard.class2_header(mod.request_id)}", "OK")]
+                self._aim_class2(mod.request_id, mod.name)
             else:
-                steps += [(f"ATSH {mod.request_id}", "OK"), (f"ATCRA {mod.response_id}", "OK")]
-            for cmd, want in steps:
-                why = self._step(cmd, want)
-                if why:
-                    raise LinkError(f"adapter setup for the {mod.name} failed ({why}); nothing was asked")
-                if cmd == "ATH1":
-                    self._h1 = True
-                if cmd.startswith("ATSR"):
-                    self._c2_ready = True
+                self._setup([(f"ATSH {mod.request_id}", "OK"), (f"ATCRA {mod.response_id}", "OK")], mod.name)
             self._target = mod
         c = norm(request)
         lines = self.elm.link_request(self.profile, mod.bus, mod.request_id, f"{c[:2]} {c[2:]}".strip(), wait=self.wait)
+        return self._settle(lines, mod, c)
+
+    def _setup(self, steps, what):
+        """ATH1 (once per link), then `steps`; each must answer as expected, else LinkError and nothing is asked."""
+        for cmd, want in ([] if self._h1 else [("ATH1", "OK")]) + steps:
+            why = self._step(cmd, want)
+            if why:
+                raise LinkError(f"adapter setup for the {what} failed ({why}); nothing was asked")
+            if cmd == "ATH1":
+                self._h1 = True
+            if cmd.startswith("ATSR"):
+                self._c2_ready = True
+
+    def _aim_class2(self, addr, what):
+        """Point a Class 2 link at `addr`: the ATDPN check and AT AL / AT SR F1 once, then AT SH 6C <addr> F1."""
+        if not self._c2_ready:  # ticket 38 item 2: the car must be on J1850 VPW before any Class 2 header
+            dpn = " ".join(self._send("ATDPN")).strip().upper()
+            if dpn.lstrip("A") != guard.CLASS2_PROTOCOL:
+                raise LinkError(
+                    f"the car reports protocol {dpn or '?'} (ATDPN), not {guard.CLASS2_PROTOCOL} "
+                    "(SAE J1850 VPW, GM Class 2); nothing was asked"
+                )
+            self._c2_on = True
+        steps = [] if self._c2_ready else [("ATAL", "OK"), (f"ATSR {guard.CLASS2_TESTER}", "OK")]
+        self._setup(steps + [(f"ATSH {guard.class2_header(addr)}", "OK")], what)
+
+    def _settle(self, lines, mod, c):
+        """Classify a reply; a busy answer (7F xx 78) keeps listening for up to PENDING_WAIT."""
         rep = classify(lines, mod, c)
         msgs = sd.ecu_messages(lines).get(mod.response_id, [])
         if rep.status == "no_answer" and msgs and all(_pending(m, self.class2) for m in msgs):  # busy: keep listening
@@ -308,6 +318,33 @@ class ModuleLink:
                 if not extra:
                     time.sleep(0.05)
         return rep
+
+    def probe(self, target, request):
+        """Class 2 probe (ticket 40): one read from guard.CLASS2_PROBE to `target`, a module address in the profile
+        or FE (every node). Checked with guard.class2_probe_blocked before anything is written. -> Reply for a
+        module; for FE a Reply whose `frames` is [(sender address, message bytes), ...] from every module that
+        answered (status ok when any did, else no_answer)."""
+        if not self.class2:
+            raise Refused("the Class 2 probe needs a Class 2 (J1850 VPW) make profile")
+        t, c = norm(target), norm(request)
+        why = guard.class2_probe_blocked(self.profile, t, c)
+        if why:
+            raise Refused(f"Refused {request!r}: {why}. Nothing was sent.")
+        mod = None if t == guard.CLASS2_ALL_NODES else self.profile.module_at(self.default.name, t)
+        if self._target != (mod or t):
+            self._target = None
+            self._aim_class2(t, mod.name if mod else "every node")
+            self._target = mod or t
+        lines = self.elm.probe_request(self.profile, t, f"{c[:2]} {c[2:]}".strip(), wait=self.wait)
+        if mod is not None:
+            return self._settle(lines, mod, c)
+        frames = [
+            (h[len(guard.CLASS2_REPLY_PREFIX) :], m)
+            for h, ms in sd.ecu_messages(lines).items()
+            if h.startswith(guard.CLASS2_REPLY_PREFIX)
+            for m in ms
+        ]
+        return Reply("ok" if frames else "no_answer", lines=list(lines), frames=frames)
 
     def restore(self, headers_on=False, before_step=None):
         """Put the adapter back the way the other tools expect. Every step is sent even if an earlier one

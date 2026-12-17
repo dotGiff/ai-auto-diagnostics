@@ -3,7 +3,8 @@
 Ported from the old repo's `obd_tool.py` (Elm, open_adapter, the reply checks). Every write goes through the guard:
 `cmd` takes generic OBD-II (`guard.blocked`), `link_cmd` the adapter commands a module link may send for a profile
 (`guard.link_blocked`), `link_request` a make profile's named read to the module the header points at
-(`guard.module_blocked`), and `clear_codes` sends mode 04 only after it reads key on, engine off itself,
+(`guard.module_blocked`), `probe_request` the Class 2 probe's reads (`guard.class2_probe_blocked`), and
+`clear_codes` sends mode 04 only after it reads key on, engine off itself,
 `guard.clear_permit` passes and a new scan of the car is saved. The session holds the port lock (`adapter/lock.py`)
 from open to close.
 """
@@ -90,6 +91,20 @@ class Elm:
             why = f"request {request!r} is not written the way the module link sends it"
         if why is None and self.header != guard.module_header(profile, request_id):
             why = f"the header is {self.header or 'not set'}, not module {guard.norm(request_id)}"
+        if why:
+            raise guard.Refused(f"Refused {request!r}: {why}. Nothing was sent.")
+        return self._write(request, wait)
+
+    def probe_request(
+        self, profile: guard.MakeProfile | None, target: str, request: str, wait: float = 2.0
+    ) -> list[str]:
+        """Send one Class 2 probe read (guard.class2_probe_blocked) to `target`, a module address or FE (every node).
+        The header must already point there (link_cmd ATSH 6C <target> F1)."""
+        why = guard.class2_probe_blocked(profile, target, request)
+        if why is None and guard.LINK_CMDS.fullmatch(request) is None:
+            why = f"request {request!r} is not written the way the module link sends it"
+        if why is None and self.header != guard.module_header(profile, target):
+            why = f"the header is {self.header or 'not set'}, not {guard.norm(target)}"
         if why:
             raise guard.Refused(f"Refused {request!r}: {why}. Nothing was sent.")
         return self._write(request, wait)

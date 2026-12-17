@@ -1,0 +1,58 @@
+# Class 2 probe: what a GM truck answers, in two minutes
+
+For 2000-2005 GM full-size trucks and SUVs (GMT800: Silverado, Sierra, Tahoe, Yukon, Suburban, Avalanche,
+Escalade). These talk GM Class 2 (SAE J1850 VPW). Most of what autodiag knows about their modules comes from forum
+reports; one probe on a real truck settles which modules are there and which parameters the engine computer
+answers. Everything it sends is a read. It never clears codes, never starts a test, never writes anything.
+
+## At the seller's truck
+
+1. Park, engine **off**, key to **ON** (dash lights on). Plug the adapter in.
+2. Make sure the car's `profile.md` says `- Make: Chevrolet` (or GMC, Cadillac), or that an earlier scan saved
+   its VIN, so autodiag picks the GM profile.
+3. Run:
+
+   ```
+   autodiag module discover --vehicle <car>
+   ```
+
+   Under a minute. It checks the key is on (0100) and the truck is on J1850 VPW (`ATDPN` = 2), then:
+   - asks every node once (`3F`, tester present) and lists who answered;
+   - asks each module in the GM profile for its ID blocks (`3C 0A`, `04`, `08`: operating system, hardware and
+     calibration numbers). A module that stays silent is asked once, not three times.
+   A module that answers `3F` but is not in the profile is listed, never asked anything else.
+
+4. Optional, about 30 seconds more: add `--sweep`
+
+   ```
+   autodiag module discover --sweep --vehicle <car>
+   ```
+
+   It also reads parameters from the engine computer (`22 <id> 01`): the named ones first (misfire counts,
+   transmission temperature, torque converter clutch; all "reported", not confirmed), then a range (1100-11FF by
+   default, or `--range 1100-12FF`). Limits, fixed in code: at most 512 parameters, at most 180 seconds, at most
+   10 a second, and it stops after 8 refusals in a row. "Not supported" answers are normal and don't stop it.
+
+5. Turn the key off. Ctrl-C at any point stops it; the adapter is always put back.
+
+Add `--json` for an agent. A start that fails (key off, a CAN truck) says what to do and sends nothing to a module.
+
+## What it saves
+
+In the car's folder:
+- `scans/class2_probe_<stamp>.md` and `.json`: the probe file.
+- `module_inventory.json`: which profile modules answered (later reads use it).
+
+## Before you share the probe file
+
+The project wants these files: they turn "reported" into "confirmed". **Check the file before sharing it.**
+The probe never reads the VIN blocks, and a reply that reads as VIN text is saved as "redacted", but read the file
+yourself first and remove anything that identifies the truck (a mileage you recognise, a VIN fragment). Share the
+`.json`; the `.md` is the same data for people.
+
+## What it can't tell
+
+- Silence is not "absent": a module asleep, an option the truck doesn't have and a wrong address look the same.
+- Whether modules answer `3F` at all on these trucks is itself one of the open questions; the ID blocks are the
+  second check.
+- Parameter bytes are saved raw (hex). No scaling is known for most of them yet.
