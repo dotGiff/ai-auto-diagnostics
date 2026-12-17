@@ -41,6 +41,7 @@ from autodiag.contract import AdapterError, UsageError
 from autodiag.home import open_new
 
 STAMP = "%Y-%m-%d_%H%M"
+DISCOVER_SECONDS = 60.0  # the module loop starts no new module after this
 ID_BLOCKS = ("0A", "04", "08")  # 0A first: the one that says whether the module is there
 BLOCK_NAMES = {"0A": "operating system ID", "04": "hardware number", "08": "calibration ID"}
 MAX_PIDS = 512  # hard cap on parameters per sweep, named ones included
@@ -89,15 +90,29 @@ def _vin_bits(vehicle_dir):
     return "".join(ch for ch in vin.upper() if ch.isalnum())
 
 
-def scrub(data, vin):
+def scrub(data, vin, unknown_text=True):
     """(raw hex, note): the bytes as hex, or (None, why) when they read as VIN text: a run of 4+ characters of
-    this car's VIN, or 5+ VIN characters in a row (a VIN piece of a car we don't know)."""
+    this car's VIN, or (unknown_text, the sweep's replies) 5+ VIN characters in a row, a VIN piece of a car we
+    don't know. ID blocks pass unknown_text=False: an ASCII part or calibration number is what the probe is for."""
     b = bytes(data or [])
     txt = b.decode("latin-1").upper()
     known = vin and any(vin[i : i + 4] in txt for i in range(len(vin) - 3))
-    if known or _VIN_CHARS.search(b.upper()):
+    if known or (unknown_text and _VIN_CHARS.search(b.upper())):
         return None, "redacted: the reply reads as VIN text"
     return " ".join(f"{x:02X}" for x in b), ""
+
+
+def other_headers(lines):
+    """Header bytes (first 3) of reply frames to 3F that are not 6C F1 <sender>, e.g. a module answering with
+    priority 8C. Headers only, never the payload: whether modules answer 3F this way is an open question."""
+    out = set()
+    for ln in lines or []:
+        toks = ln.split()
+        if len(toks) >= 4 and all(len(t) == 2 for t in toks) and re.fullmatch(r"[0-9A-Fa-f ]+", ln):
+            head = " ".join(toks[:3]).upper()
+            if not head.startswith("6C F1"):
+                out.add(head)
+    return sorted(out)
 
 
 def _status_text(rep):
@@ -114,7 +129,7 @@ def _module(link, mod, heard, vin):
     for blk in ID_BLOCKS:
         rep = link.probe(mod.request_id, "3C" + blk)
         replies.append(rep.lines)
-        raw, note = scrub(rep.data, vin) if rep.status == "ok" else (None, "")
+        raw, note = scrub(rep.data, vin, unknown_text=False) if rep.status == "ok" else (None, "")
         blocks[blk] = {"name": BLOCK_NAMES[blk], "status": _status_text(rep), "raw": raw, "note": note}
         if rep.nrc is not None and refusal is None:
             refusal = rep.nrc
@@ -188,7 +203,8 @@ def _sweep(link, rec, pids, vin, now, sleep, max_seconds, report=None):
 def _sweep_loop(link, rec, pids, vin, now, sleep, max_seconds, report):
     start, last, streak, silent = now(), None, 0, 0
     for pid, name in pids:
-        if now() - start >= max_seconds:
+        # the next read could take the link's wait plus a busy module's PENDING_WAIT: start it only if that fits
+        if now() - start + getattr(link, "wait", 0) + ml.PENDING_WAIT > max_seconds:
             rec["stopped"] = f"time cap ({max_seconds:g} s)"
             break
         if last is not None:
@@ -272,7 +288,7 @@ def run(
     vin = _vin_bits(vehicle_dir)
     link = ml.ModuleLink(elm, profile)  # validates the profile before any byte is sent
     dpn = _start(elm, profile)
-    heard, unlisted, results, sweep_rec = [], [], [], None
+    heard, other, unlisted, results, sweep_rec = [], [], [], [], None
     interrupted, error = False, None
     addresses = {m.request_id for m in profile.modules}
     try:
@@ -280,10 +296,15 @@ def run(
             print("Every node (3F, tester present):")
             rep = link.probe(guard.CLASS2_ALL_NODES, "3F")
             heard = sorted({a for a, _ in rep.frames})
+            other = other_headers(rep.lines)
             unlisted = [a for a in heard if a not in addresses]
             print("  answered: " + (", ".join(heard) or "none"))
             print(f"Modules in the {profile.make} profile (3C ID blocks):")
+            began = now()
             for m in profile.modules:
+                if now() - began > DISCOVER_SECONDS:
+                    print(f"  time cap ({DISCOVER_SECONDS:g} s): the rest not asked")
+                    break
                 r = _module(link, m, heard, vin)
                 results.append(r)
                 print(f"  {m.name:8s} {m.request_id}  {r['status']}")
@@ -312,7 +333,12 @@ def run(
         "chosen_by": chosen_by,
         "protocol": dpn,
         "share_note": SHARE_NOTE,
-        "all_nodes": {"request": "3F", "header": guard.class2_header(guard.CLASS2_ALL_NODES), "answered": heard},
+        "all_nodes": {
+            "request": "3F",
+            "header": guard.class2_header(guard.CLASS2_ALL_NODES),
+            "answered": heard,
+            "other_headers": other,
+        },
         "not_in_profile": unlisted,
         "modules": {
             r["module"]: {

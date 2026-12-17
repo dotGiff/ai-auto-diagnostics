@@ -47,7 +47,8 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="discover on Class 2 only: also sweep the profile's sweep module with 22 reads (named parameters, then "
         f"a range; read only, at most {class2_probe.MAX_PIDS} parameters, {class2_probe.MAX_SECONDS:g} s, "
-        f"{1 / class2_probe.MIN_INTERVAL:g} a second; stops on {class2_probe.STORM} refusals in a row)",
+        f"{1 / class2_probe.MIN_INTERVAL:g} a second; stops on {class2_probe.STORM} refusals or errors in a row, "
+        f"or {class2_probe.SILENT_STOP} silent answers in a row)",
     )
     parser.add_argument("--range", metavar="FIRST-LAST", help="with --sweep: the parameter range, e.g. 1100-11FF")
     add_vehicle_argument(parser)

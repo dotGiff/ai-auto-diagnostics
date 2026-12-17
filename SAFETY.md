@@ -81,7 +81,7 @@ core rules:
   `6C FE F1`, the one header outside the module table, and nothing else goes to it); `3C 0A`, `3C 04` and `3C 08`
   (ID blocks, never the VIN blocks 01 to 03) only to modules in the profile; and with `--sweep` only,
   `22 <hi> <lo> 01` only to the profile's sweep module. Everything refused above stays refused there, every `4x`
-  service included. The sweep is capped in code: 512 parameters, 180 seconds, 10 a second, and it stops after 8
+  service included. The sweep is capped in code: 512 parameters, no read started that could end after 180 seconds, 10 a second, and it stops after 8
   refusals or errors in a row, or 24 silent answers in a row. Only the probe's link may set the every-node header
   (`guard.probe_link_blocked`), and the session refuses any generic read while it is set.
 

@@ -21,6 +21,8 @@ answers. Everything it sends is a read. It never clears codes, never starts a te
    - asks each module in the GM profile for its ID blocks (`3C 0A`, `04`, `08`: operating system, hardware and
      calibration numbers). A module that stays silent is asked once, not three times.
    A module that answers `3F` but is not in the profile is listed, never asked anything else.
+   Reply headers other than `6C F1 <sender>` (some tools say modules answer with priority `8C`) are listed by
+   their header bytes only. No new module is started after 60 seconds.
 
 4. Optional, up to 3 minutes more (usually 1 to 2): add `--sweep`
 
@@ -30,7 +32,7 @@ answers. Everything it sends is a read. It never clears codes, never starts a te
 
    It also reads parameters from the engine computer (`22 <id> 01`): the named ones first (misfire counts,
    transmission temperature, torque converter clutch; all "reported", not confirmed), then a range (1100-11FF by
-   default, or `--range 1100-12FF`). Limits, fixed in code: at most 512 parameters, at most 180 seconds, at most
+   default, or `--range 1100-12FF`). Limits, fixed in code: at most 512 parameters, no new read after 180 seconds, at most
    10 a second, and it stops after 8 refusals in a row or 24 answers in a row with no reply. "Not supported"
    answers are normal and don't stop it.
 

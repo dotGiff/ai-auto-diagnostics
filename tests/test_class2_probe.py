@@ -281,9 +281,10 @@ class TestSweep:
         assert cp.MAX_PIDS <= 512
 
     def test_time_cap(self, tmp_path):
-        _, _, rec, _, _ = run(tmp_path, sweep=True, pid_range=("1000", "10FF"), max_seconds=2.0)
+        _, _, rec, _, _ = run(tmp_path, sweep=True, pid_range=("1000", "10FF"), max_seconds=9.0)
         assert rec["sweep"]["stopped"].startswith("time cap")
         assert rec["sweep"]["asked"] < rec["sweep"]["requested"]
+        assert 0 < rec["sweep"]["asked"]
 
     def test_negative_storm_stops(self, tmp_path):
         car = truck()
@@ -344,6 +345,40 @@ def run_fake(tmp_path, fake, **kw):
             Elm(fake, fake.port, 38400), GM, tmp_path, stamp="2026-12-17_1000", now=clock.now, sleep=clock.sleep, **kw
         )
     return fake, json.loads(js.read_text(encoding="utf-8"))
+
+
+class OtherHeaders(FakeCar):
+    def answer(self, c):
+        if self.target == "FE" and guard.normalize(c) == "3F":
+            return ["8C F1 10 7F 00", "6C F1 40 7F 00"]
+        return super().answer(c)
+
+
+class TestFindings:
+    def test_other_reply_headers_listed(self, tmp_path):
+        _, rec = run_fake(tmp_path, OtherHeaders(truck(), GM))
+        assert rec["all_nodes"]["answered"] == ["40"] and rec["all_nodes"]["other_headers"] == ["8C F1 10"]
+
+    def test_ascii_id_block_kept(self, tmp_path):
+        car = truck()
+        car["modules"]["10"]["3C08"] = "7C 08 " + " ".join(f"{ord(c):02X}" for c in "12588804")
+        _, rec = run_fake(tmp_path, FakeCar(car, GM))
+        assert rec["modules"]["PCM"]["blocks"]["08"]["raw"] == "31 32 35 38 38 38 30 34"
+
+    def test_forged_every_node_module_refused(self):
+        from autodiag.adapter import link as ml
+
+        fake = FakeCar(truck(), GM)
+        forged = guard.Module("FORGED", "FE", "6CF1FE", "CLASS2", "reported", "test")
+        with ml.ModuleLink(Elm(fake, fake.port, 38400), GM) as link:
+            with pytest.raises(guard.Refused):
+                link.request(forged, "3F")
+        assert not any("FE" in w for w in fake.written)
+
+    def test_module_loop_deadline(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(cp, "DISCOVER_SECONDS", 0.12)
+        _, rec = run_fake(tmp_path, FakeCar(truck(), GM))
+        assert rec["not_asked"] and len(rec["modules"]) < len(GM.modules)
 
 
 class TestStops:

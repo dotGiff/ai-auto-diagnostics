@@ -2321,7 +2321,7 @@ exit 0
           "takes_value": false,
           "nargs": 0,
           "metavar": "sweep",
-          "help": "discover on Class 2 only: also sweep the profile's sweep module with 22 reads (named parameters, then a range; read only, at most 512 parameters, 180 s, 10 a second; stops on 8 refusals in a row)",
+          "help": "discover on Class 2 only: also sweep the profile's sweep module with 22 reads (named parameters, then a range; read only, at most 512 parameters, 180 s, 10 a second; stops on 8 refusals or errors in a row, or 24 silent answers in a row)",
           "default": false,
           "choices": null
         },
