@@ -167,7 +167,7 @@ class FakeCar:
             if guard.LINK_CMDS.fullmatch(c) and c.startswith(("AT", "ST")):
                 if guard.CLASS2_LINK_ONLY.fullmatch(c) and self.car.get("protocol") != guard.CLASS2_PROTOCOL:
                     return f"{c} is a Class 2 command, but this car is on protocol {self.car.get('protocol')}"
-                return guard.link_blocked(c, self.profile)  # a link command the link guard refuses is refused
+                return guard.probe_link_blocked(c, self.profile)  # link guard, plus the probe's every-node header
             if self.target is not None and not c.startswith(("AT", "ST")):
                 bus = self.profile.default_bus().name
                 why = guard.module_blocked(self.profile, bus, self.target, c)

@@ -25,8 +25,9 @@ in CORE_BLOCKED and CLASS2_BLOCKED stays refused there, $AE (device control) inc
 The Class 2 probe (ticket 40, `autodiag module discover` on Class 2): `class2_probe_blocked(profile, target,
 request)` allows exactly three reads, none of them a profile can enable (CLASS2_PROBE): 3F (tester present) only to
 every node (FE), 3C with an ID block (CLASS2_ID_BLOCKS: never the VIN blocks) only to a module in the profile, and
-22 <hi> <lo> 01 only to the profile's sweep module. FE is the one header outside the module table a link may set,
-and nothing but that 3F goes to it.
+22 <hi> <lo> 01 only to the profile's sweep module. FE is the one header outside the module table, and only the
+probe's link may set it (`probe_link_blocked`); nothing but that 3F goes to it, and the session refuses any generic
+read while it is set.
 
 Nothing in a make profile, a config file or an argument can widen these lists.
 """
@@ -738,6 +739,15 @@ def class2_probe_blocked(profile: MakeProfile | None, target: str, request: str)
     return None
 
 
+def probe_link_blocked(cmd: str, profile: MakeProfile | None) -> str | None:
+    """link_blocked() for the Class 2 probe's link: the same, plus exactly `ATSH 6C FE F1` (every node) on a Class 2
+    profile. Only the probe sends through this (Elm.link_cmd(..., probe=True)); every other link stays on
+    link_blocked, which refuses FE."""
+    if profile is not None and profile.class2 and cmd == f"ATSH {class2_header(CLASS2_ALL_NODES)}":
+        return None
+    return link_blocked(cmd, profile)
+
+
 def link_blocked(cmd: str, profile: MakeProfile | None) -> str | None:
     """None if a module link may write this adapter command exactly as given; else the reason. Requests are not
     adapter commands: they go through `module_blocked` (the session's `link_request`). A control character (CR, LF,
@@ -756,7 +766,7 @@ def link_blocked(cmd: str, profile: MakeProfile | None) -> str | None:
     if profile.class2:
         if CAN_LINK_ONLY.fullmatch(cmd):
             return f"adapter command {cmd!r} is CAN only; the {profile.make} profile is Class 2 (J1850 VPW)"
-        if cmd.startswith("ATSH 6C") and arg[3:5] not in {m.request_id for m in profile.modules} | {CLASS2_ALL_NODES}:
+        if cmd.startswith("ATSH 6C") and arg[3:5] not in {m.request_id for m in profile.modules}:
             return f"header {arg} is not a module address in the {profile.make} profile"
         return None
     if CLASS2_LINK_ONLY.fullmatch(cmd):

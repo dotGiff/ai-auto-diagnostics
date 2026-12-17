@@ -104,11 +104,16 @@ class TestGuard:
             assert guard.class2_probe_blocked(GM, "FE", req) is not None
             assert guard.class2_probe_blocked(GM, "10", req) is not None
 
-    def test_all_nodes_header_is_the_only_new_header(self):
-        assert guard.link_blocked("ATSH 6C FE F1", GM) is None
+    def test_all_nodes_header_only_on_the_probe_link(self):
+        assert guard.link_blocked("ATSH 6C FE F1", GM) is not None  # scan, read, log: never FE
+        assert guard.probe_link_blocked("ATSH 6C FE F1", GM) is None
         for addr in ("80", "18", "F0", "FF", "6A"):
-            assert guard.link_blocked(f"ATSH 6C {addr} F1", GM) is not None
-        assert guard.link_blocked("ATSH 6C FE F1", ford.PROFILE) is not None
+            assert guard.probe_link_blocked(f"ATSH 6C {addr} F1", GM) is not None
+        assert guard.probe_link_blocked("ATSH 6C FE F1", ford.PROFILE) is not None
+        assert guard.probe_link_blocked("ATSH 6C FE F1\r04", GM) is not None
+        fake = FakeCar(GMT800, GM)
+        with pytest.raises(guard.Refused):
+            Elm(fake, fake.port, 38400).link_cmd("ATSH 6C FE F1", GM)
 
     def test_named_reads_cannot_reach_every_node(self):
         # The FE header exists only for the probe's 3F: module_blocked still refuses any named read to FE.
@@ -137,11 +142,30 @@ class TestGuard:
         e = Elm(fake, fake.port, 38400)
         with pytest.raises(guard.Refused):
             e.probe_request(GM, "10", "3C 0A")  # header not set to 10
-        e.link_cmd("ATSH 6C FE F1", GM)
+        e.link_cmd("ATSH 6C 28 F1", GM)
+        with pytest.raises(guard.Refused):
+            e.probe_request(GM, "10", "3C 0A")  # header on another module
+        e.link_cmd("ATSH 6C FE F1", GM, probe=True)
         for req in ("3C 0A", "04", "AE 04", "28 00"):
             with pytest.raises(guard.Refused):
                 e.probe_request(GM, "FE", req)
+        with pytest.raises(guard.Refused):
+            e.link_request(GM, "CLASS2", "FE", "22 1940 01")
+        for req in ("0100", "03", "0902", "04"):  # no generic read goes to every node
+            with pytest.raises(guard.Refused):
+                e.cmd(req)
         assert not [w for w in fake.written if not w.startswith("AT")]
+
+    def test_named_read_after_probe_re_aims(self):
+        from autodiag.adapter import link as ml
+
+        fake = FakeCar(truck(), GM)
+        e = Elm(fake, fake.port, 38400)
+        with ml.ModuleLink(e, GM) as link:
+            assert link.probe("FE", "3F").status == "ok"
+            assert link.request("PCM", "22 1940 01").status == "ok"
+        i = fake.written.index("22 194001")
+        assert [w for w in fake.written[:i] if w.startswith("ATSH")][-1] == "ATSH 6C 10 F1"
 
     def test_no_gm_data_in_core(self):
         src = (SRC / "capture/class2_probe.py").read_text(encoding="utf-8")
@@ -288,6 +312,83 @@ class TestSweep:
         text = json.dumps(rec) + md.read_text(encoding="utf-8")
         assert vin not in text and vin[5:13] not in text
         assert " ".join(f"{ord(c):02X}" for c in vin[5:13]) not in text
+
+
+class Interrupting(FakeCar):
+    """Ctrl-C once, when `at` is written."""
+
+    def __init__(self, car, profile, at):
+        super().__init__(car, profile)
+        self.at = at
+
+    def write(self, data):
+        if data.decode().strip() == self.at:
+            self.at = None
+            raise KeyboardInterrupt
+        return super().write(data)
+
+
+class BusErrors(FakeCar):
+    def answer(self, c):
+        n = guard.normalize(c)
+        if self.target == "10" and n.startswith("2213"):
+            return ["BUS ERROR"]
+        return super().answer(c)
+
+
+def run_fake(tmp_path, fake, **kw):
+    (tmp_path / "profile.md").write_text("- Make: Chevrolet\n", encoding="utf-8")
+    clock = Clock()
+    with contextlib.redirect_stdout(io.StringIO()):
+        md, js = cp.run(
+            Elm(fake, fake.port, 38400), GM, tmp_path, stamp="2026-12-17_1000", now=clock.now, sleep=clock.sleep, **kw
+        )
+    return fake, json.loads(js.read_text(encoding="utf-8"))
+
+
+class TestStops:
+    def test_ctrl_c_mid_sweep_keeps_what_was_asked(self, tmp_path):
+        fake, rec = run_fake(tmp_path, Interrupting(truck(), GM, "22 110101"), sweep=True, pid_range=("1100", "1103"))
+        s = rec["sweep"]
+        assert rec["interrupted"] and s["stopped"] == "Ctrl-C"
+        assert s["asked"] == len(GM.sweep_pids) + 1 and len(s["results"]) == s["asked"]
+        assert s["answered"] >= 1 and rec["adapter_restored"] is True
+        assert fake.written[-4:] == ["ATAR", "ATNL", "ATSH 68 6A F1", "ATH0"]
+
+    def test_ctrl_c_in_module_loop(self, tmp_path):
+        fake, rec = run_fake(tmp_path, Interrupting(truck(), GM, "ATSH 6C 58 F1"))
+        assert rec["interrupted"] and "SDM" in rec["not_asked"] and "PCM" in rec["modules"]
+        assert rec["adapter_restored"] is True
+        inv = json.loads((tmp_path / "module_inventory.json").read_text(encoding="utf-8"))
+        assert "SDM" not in inv["modules"] and "PCM" in inv["modules"]
+
+    def test_ctrl_c_at_start_turns_headers_off(self, tmp_path):
+        fake = Interrupting(truck(), GM, "ATDPN")
+        (tmp_path / "profile.md").write_text("- Make: Chevrolet\n", encoding="utf-8")
+        with pytest.raises(KeyboardInterrupt), contextlib.redirect_stdout(io.StringIO()):
+            cp.run(Elm(fake, fake.port, 38400), GM, tmp_path)
+        assert fake.written[-1] == "ATH0"
+
+    def test_adapter_error_storm(self, tmp_path):
+        _, rec = run_fake(tmp_path, BusErrors(truck(), GM), sweep=True, pid_range=("1300", "130F"))
+        assert rec["sweep"]["stopped"].startswith("negative-answer storm")
+        assert rec["sweep"]["asked"] == len(GM.sweep_pids) + cp.STORM
+
+    def test_cut_short_storm(self, tmp_path):
+        car = truck()
+        for i in range(0x1300, 0x1310):
+            car["modules"]["10"][f"22{i:04X}01"] = "62 99"  # answers another parameter: unreadable
+        _, rec = run_fake(tmp_path, FakeCar(car, GM), sweep=True, pid_range=("1300", "130F"))
+        assert rec["sweep"]["stopped"].startswith("negative-answer storm")
+
+    def test_silent_module_stops(self, tmp_path):
+        _, rec = run_fake(tmp_path, FakeCar(truck(), GM), sweep=True, pid_range=("1300", "13FF"))
+        s = rec["sweep"]
+        assert s["stopped"].startswith("the module went silent")
+        assert s["results"][-cp.SILENT_STOP :] and all(
+            r["status"] == "no_answer" for r in s["results"][-cp.SILENT_STOP :]
+        )
+        assert s["asked"] < s["requested"]
 
 
 class TestCommand:

@@ -63,17 +63,21 @@ class Elm:
     def cmd(self, c: str, wait: float = 5.0) -> list[str]:
         """Send a generic OBD-II request or an informational adapter command. Anything else is refused unsent."""
         why = guard.blocked(c)
+        n = guard.normalize(c)
+        if why is None and self.header == guard.norm(guard.class2_header(guard.CLASS2_ALL_NODES)):
+            if not n.startswith(("AT", "ST")):
+                why = "the header points at every Class 2 node (FE); only the probe's 3F goes there"
         if why:
             raise guard.Refused(f"Refused {c!r}: {why}. Nothing was sent.")
-        n = guard.normalize(c)
         if n in RESETS:
             self.header = None
         return self._write(n, wait)
 
-    def link_cmd(self, c: str, profile: guard.MakeProfile | None, wait: float = 2.0) -> list[str]:
+    def link_cmd(self, c: str, profile: guard.MakeProfile | None, wait: float = 2.0, probe: bool = False) -> list[str]:
         """Send one module-link adapter command (header, receive filter, headers on/off, bus switch) exactly as
-        given. ATSH and ATCRA may only name module IDs in `profile`."""
-        why = guard.link_blocked(c, profile)
+        given. ATSH and ATCRA may only name module IDs in `profile`. probe=True: the Class 2 probe's link, which may
+        also set the every-node header (guard.probe_link_blocked)."""
+        why = guard.probe_link_blocked(c, profile) if probe else guard.link_blocked(c, profile)
         if why:
             raise guard.Refused(f"Refused: {why}. Nothing was sent.")
         reply = self._write(c, wait)

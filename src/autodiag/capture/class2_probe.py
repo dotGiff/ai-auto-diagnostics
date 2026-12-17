@@ -12,14 +12,15 @@ goes through guard.class2_probe_blocked (via ModuleLink.probe and Elm.probe_requ
      (the profile's, or --range). Read only and bounded: at most MAX_PIDS parameters, at most one request every
      MIN_INTERVAL seconds, at most MAX_SECONDS in all, and it stops after STORM answers in a row that are refusals
      other than "not supported" (7F 31), cut-short replies or adapter errors. Silence and 7F 31 are normal in a
-     sweep and never count toward that.
+     sweep and never count toward that (silence leaves the count as it is), but SILENT_STOP silent answers in a
+     row stop it too: the module went quiet.
 
 Before any header: 0100 must answer (key on) and ATDPN must be 2 (J1850 VPW); otherwise nothing goes to a module.
 The link puts the adapter back on every exit (AT AR, AT NL, AT SH 68 6A F1, headers off).
 
 Saves scans/class2_probe_<stamp>.json + .md (the probe file the owner may share after checking it) and merges the
 profile modules' answers into module_inventory.json. The probe file never holds the VIN: the VIN blocks are never
-read, and a reply whose bytes read as VIN text (part of this car's VIN, or 6 or more VIN characters in a row) is
+read, and a reply whose bytes read as VIN text (part of this car's VIN, or 5 or more VIN characters in a row) is
 kept as "redacted", not its bytes. Raw adapter lines are not saved.
 """
 
@@ -46,11 +47,12 @@ MAX_PIDS = 512  # hard cap on parameters per sweep, named ones included
 MAX_SECONDS = 180.0  # hard cap on a sweep's time
 MIN_INTERVAL = 0.1  # seconds between sweep requests: 10 a second at most
 STORM = 8  # refusals (other than 7F 31), cut-short replies or adapter errors in a row: stop the sweep
+SILENT_STOP = 24  # plain silence (NO DATA) in a row: the module went quiet, stop the sweep
 SHARE_NOTE = (
     "Check before sharing: this file has no VIN (the VIN blocks are never read, VIN-like replies are redacted), but "
     "read it first and remove anything that identifies the truck, such as a mileage you recognise."
 )
-_VIN_CHARS = re.compile(rb"[A-HJ-NPR-Z0-9]{6,}")
+_VIN_CHARS = re.compile(rb"[A-HJ-NPR-Z0-9]{5,}")  # a Class 2 VIN block holds 5 or 6 characters
 
 
 class ProbeError(AdapterError):
@@ -89,7 +91,7 @@ def _vin_bits(vehicle_dir):
 
 def scrub(data, vin):
     """(raw hex, note): the bytes as hex, or (None, why) when they read as VIN text: a run of 4+ characters of
-    this car's VIN, or 6+ VIN characters in a row (a VIN piece of a car we don't know)."""
+    this car's VIN, or 5+ VIN characters in a row (a VIN piece of a car we don't know)."""
     b = bytes(data or [])
     txt = b.decode("latin-1").upper()
     known = vin and any(vin[i : i + 4] in txt for i in range(len(vin) - 3))
@@ -144,19 +146,47 @@ def _module(link, mod, heard, vin):
     }
 
 
-def _sweep(link, profile, pids, vin, now, sleep, max_seconds, report=None):
-    """The parameter sweep through an open link -> sweep record. Stops at the time cap or a negative storm."""
+def new_sweep(profile, pids, max_seconds):
+    """An empty sweep record; _sweep fills it in place, so a stop part-way keeps what was asked."""
     mod = profile.module(profile.sweep_module)
-    rec = {
+    return {
         "module": mod.name,
         "address": mod.request_id,
         "requested": len(pids),
         "asked": 0,
-        "caps": {"count": MAX_PIDS, "seconds": max_seconds, "interval_s": MIN_INTERVAL, "storm": STORM},
+        "caps": {
+            "count": MAX_PIDS,
+            "seconds": max_seconds,
+            "interval_s": MIN_INTERVAL,
+            "storm": STORM,
+            "silent": SILENT_STOP,
+        },
         "stopped": None,
         "results": [],
+        "answered": 0,
+        "not_supported": 0,
+        "no_answer": 0,
     }
-    start, last, streak = now(), None, 0
+
+
+def _count(rec):
+    rec["answered"] = sum(1 for r in rec["results"] if r["status"] == "ok")
+    rec["not_supported"] = sum(1 for r in rec["results"] if r["status"] == "not_supported")
+    rec["no_answer"] = sum(1 for r in rec["results"] if r["status"] == "no_answer")
+
+
+def _sweep(link, rec, pids, vin, now, sleep, max_seconds, report=None):
+    """The parameter sweep through an open link, into `rec` (new_sweep). Stops at the time cap, a negative storm
+    or SILENT_STOP silent answers in a row; Ctrl-C and errors propagate with rec counted so far."""
+    try:
+        _sweep_loop(link, rec, pids, vin, now, sleep, max_seconds, report)
+    finally:
+        _count(rec)
+    return rec
+
+
+def _sweep_loop(link, rec, pids, vin, now, sleep, max_seconds, report):
+    start, last, streak, silent = now(), None, 0, 0
     for pid, name in pids:
         if now() - start >= max_seconds:
             rec["stopped"] = f"time cap ({max_seconds:g} s)"
@@ -166,7 +196,7 @@ def _sweep(link, profile, pids, vin, now, sleep, max_seconds, report=None):
             if wait > 0:
                 sleep(wait)
         last = now()
-        rep = link.probe(mod.request_id, f"22{pid}01")
+        rep = link.probe(rec["address"], f"22{pid}01")
         rec["asked"] += 1
         err = disc.adapter_error(rep.lines) if rep.status == "no_answer" and not disc.quiet(rep.lines) else None
         raw, note = scrub(rep.data, vin) if rep.status == "ok" else (None, "")
@@ -179,24 +209,28 @@ def _sweep(link, profile, pids, vin, now, sleep, max_seconds, report=None):
             streak = 0
         elif rep.status in ("refused", "service_not_supported", "unreadable") or err:
             streak += 1
+        silent = silent + 1 if rep.status == "no_answer" and not err else 0
         if streak >= STORM:
             rec["stopped"] = f"negative-answer storm ({STORM} refusals or errors in a row)"
             break
-    rec["answered"] = sum(1 for r in rec["results"] if r["status"] == "ok")
-    rec["not_supported"] = sum(1 for r in rec["results"] if r["status"] == "not_supported")
-    rec["no_answer"] = sum(1 for r in rec["results"] if r["status"] == "no_answer")
-    return rec
+        if silent >= SILENT_STOP:
+            rec["stopped"] = f"the module went silent ({SILENT_STOP} answers in a row with no reply)"
+            break
 
 
 def _start(elm, profile):
     """0100 (key on) and ATDPN 2, headers on. Raises ProbeError (headers put back off) when either fails."""
-    elm.cmd("ATH1")
-    r = elm.cmd("0100", wait=10)
+    try:
+        elm.cmd("ATH1")
+        r = elm.cmd("0100", wait=10)
+        dpn = " ".join(elm.cmd("ATDPN")).strip().upper() if _answered_0100(r) else ""
+    except BaseException:  # Ctrl-C or the adapter gone: headers back off, then stop as asked
+        disc._headers_off(elm)
+        raise
     why = None
     if not _answered_0100(r):
         why = ("probe_no_ecu", "The engine computer did not answer 0100.", "Turn the key to ON (engine off), retry.")
     else:
-        dpn = " ".join(elm.cmd("ATDPN")).strip().upper()
         if dpn.lstrip("A") != guard.CLASS2_PROTOCOL:
             why = (
                 "probe_not_class2",
@@ -255,9 +289,8 @@ def run(
                 print(f"  {m.name:8s} {m.request_id}  {r['status']}")
             if sweep:
                 print(f"Parameter sweep on the {profile.sweep_module} ({len(pids)} parameters, read only):")
-                sweep_rec = _sweep(
-                    link, profile, pids, vin, now, sleep, max_seconds, lambda p, n, v: print(f"  22 {p}: {v} {n}")
-                )
+                sweep_rec = new_sweep(profile, pids, max_seconds)
+                _sweep(link, sweep_rec, pids, vin, now, sleep, max_seconds, lambda p, n, v: print(f"  22 {p}: {v} {n}"))
                 print(
                     f"  asked {sweep_rec['asked']} of {sweep_rec['requested']}: {sweep_rec['answered']} answered"
                     + (f"; stopped: {sweep_rec['stopped']}" if sweep_rec["stopped"] else "")
@@ -266,8 +299,10 @@ def run(
         interrupted = True
     except (guard.Refused, ml.LinkError, OSError) as ex:
         error = str(ex)
-    if sweep and sweep_rec is None:
-        sweep_rec = {"requested": len(pids), "asked": 0, "stopped": "Ctrl-C" if interrupted else "error", "results": []}
+    if sweep and sweep_rec is None:  # stopped before the sweep began
+        sweep_rec = new_sweep(profile, pids, max_seconds)
+    if sweep and (interrupted or error) and not sweep_rec["stopped"] and sweep_rec["asked"] < sweep_rec["requested"]:
+        sweep_rec["stopped"] = "Ctrl-C" if interrupted else f"error: {error}"
     rec = {
         "schema": 1,
         "kind": "class2_probe",

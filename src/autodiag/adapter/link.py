@@ -176,6 +176,8 @@ class ModuleLink:
     def _send(self, cmd):
         """The one place this link writes an adapter command. The session checks it with guard.link_blocked
         (control characters, the LINK_CMDS allow-list, module IDs from this profile) before anything is written."""
+        if self.class2 and cmd == f"ATSH {guard.class2_header(guard.CLASS2_ALL_NODES)}":  # the probe's only
+            return self.elm.link_cmd(cmd, self.profile, wait=self.wait, probe=True)
         return self.elm.link_cmd(cmd, self.profile, wait=self.wait)
 
     @staticmethod

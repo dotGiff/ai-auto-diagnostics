@@ -22,7 +22,7 @@ answers. Everything it sends is a read. It never clears codes, never starts a te
      calibration numbers). A module that stays silent is asked once, not three times.
    A module that answers `3F` but is not in the profile is listed, never asked anything else.
 
-4. Optional, about 30 seconds more: add `--sweep`
+4. Optional, up to 3 minutes more (usually 1 to 2): add `--sweep`
 
    ```
    autodiag module discover --sweep --vehicle <car>
@@ -31,7 +31,8 @@ answers. Everything it sends is a read. It never clears codes, never starts a te
    It also reads parameters from the engine computer (`22 <id> 01`): the named ones first (misfire counts,
    transmission temperature, torque converter clutch; all "reported", not confirmed), then a range (1100-11FF by
    default, or `--range 1100-12FF`). Limits, fixed in code: at most 512 parameters, at most 180 seconds, at most
-   10 a second, and it stops after 8 refusals in a row. "Not supported" answers are normal and don't stop it.
+   10 a second, and it stops after 8 refusals in a row or 24 answers in a row with no reply. "Not supported"
+   answers are normal and don't stop it.
 
 5. Turn the key off. Ctrl-C at any point stops it; the adapter is always put back.
 
