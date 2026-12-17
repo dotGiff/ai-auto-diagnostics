@@ -61,7 +61,7 @@ def c2_profile(**kw):
 
 
 C2 = guard.validate(c2_profile())
-SETUP = ["ATH1", "ATAL", "ATSR F1"]
+SETUP = ["ATDPN", "ATH1", "ATAL", "ATSR F1"]
 RESTORE = ["ATAR", "ATNL", "ATSH 68 6A F1", "ATH0"]
 
 CAR = {
@@ -251,7 +251,7 @@ class TestLinkOnFakeCar:
 
 class ScriptedElm(LinkFake):
     def __init__(self, replies=None, more=None):
-        self.replies, self.sent, self.more_lines = dict(replies or {}), [], list(more or [])
+        self.replies, self.sent, self.more_lines = {"ATDPN": ["A2"], **(replies or {})}, [], list(more or [])
 
     def cmd(self, c, wait=5.0):
         self.sent.append(c)
@@ -265,6 +265,16 @@ class ScriptedElm(LinkFake):
     def more(self, wait=1.0):
         out, self.more_lines = self.more_lines, []
         return out
+
+
+class TestProtocolCheck:
+    def test_not_vpw_stops_before_any_header(self):
+        e = ScriptedElm({"ATDPN": ["6"]})
+        with pytest.raises(ml.LinkError, match="not 2"):
+            with ml.ModuleLink(e, C2) as link:
+                link.request("PCM", "22194001")
+        assert e.sent == ["ATDPN"] + RESTORE
+        assert not any(c.startswith("ATSH 6C") for c in e.sent)
 
 
 class TestRestoreOnEveryExit:
@@ -289,7 +299,7 @@ class TestRestoreOnEveryExit:
         with pytest.raises(ml.LinkError):
             with ml.ModuleLink(e, C2) as link:
                 link.request("PCM", "22194001")
-        assert e.sent == ["ATH1", "ATAL", "ATSR F1"] + RESTORE
+        assert e.sent == SETUP + RESTORE
 
     def test_failed_restore_step_is_reported_and_the_rest_still_sent(self):
         e = ScriptedElm({"ATAR": OSError("gone"), "22 194001": ["6C F1 10 62 19 40 7A 00"]})

@@ -38,6 +38,17 @@ TIDS = {
 RECORD_LEN = 7  # 46 TID CID value(2) limit(2)
 
 
+def applies(vehicle_dir, vin=None):
+    """True only when this car's make profile is GM Class 2 (profile.md make, else the VIN's WMI). Other makes on
+    J1850 VPW (Chrysler, for one) have their own test IDs: GM's names would be wrong there, so they get no read."""
+    from autodiag import makes
+
+    profile, _ = makes.for_vehicle(vehicle_dir)
+    if profile is None and not makes.vehicle_make(vehicle_dir) and vin:
+        profile = makes.select(vin=vin)
+    return profile is not None and profile.make == "GM" and profile.class2
+
+
 def records(tid, lines):
     """Reply lines (headers on) to `06 <tid>` -> [record dicts], every ECU's frames in arrival order. A frame that
     isn't 46 <tid> plus exactly 5 bytes is skipped (counted in `skipped`)."""

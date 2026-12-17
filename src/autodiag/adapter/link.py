@@ -270,6 +270,13 @@ class ModuleLink:
             self._target = None  # until every setup step answered OK
             steps = [] if self._h1 else [("ATH1", "OK")]
             if self.class2:
+                if not self._c2_ready:  # ticket 38 item 2: the car must be on J1850 VPW before any Class 2 header
+                    dpn = " ".join(self._send("ATDPN")).strip().upper()
+                    if dpn.lstrip("A") != guard.CLASS2_PROTOCOL:
+                        raise LinkError(
+                            f"the car reports protocol {dpn or '?'} (ATDPN), not {guard.CLASS2_PROTOCOL} "
+                            "(SAE J1850 VPW, GM Class 2); nothing was asked"
+                        )
                 steps += [] if self._c2_ready else [("ATAL", "OK"), (f"ATSR {guard.CLASS2_TESTER}", "OK")]
                 steps += [(f"ATSH {guard.class2_header(mod.request_id)}", "OK")]
             else:

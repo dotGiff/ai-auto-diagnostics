@@ -138,10 +138,22 @@ def info_rows(rec):
 
 
 def apply(sc, rec):
-    """Put this scan's pattern and info rows into the scorecard's checks (replacing earlier ones by id)."""
-    mc = (rec or {}).get("module_codes") or {}
+    """Put this scan's pattern and info rows into the scorecard's checks (replacing earlier ones by id). The make
+    comes from the module read, else the scorecard's make or the scan's VIN. Patterns are tied to one bus: a
+    Class 2 make's rows only come from a J1850 VPW scan (a later CAN truck of the same make has other weak spots).
+    Without a module read the rows still come from the engine codes, pending where those can't show them."""
+    from autodiag import makes
+
+    rec = rec or {}
+    mc = rec.get("module_codes") or {}
     make = mc.get("make") if mc.get("read") else None
     if not make:
+        prof = makes.select(make=(sc.get("vehicle") or {}).get("make")) or makes.select(vin=rec.get("vin"))
+        make = prof.make if prof else None
+    prof = makes.select(make=make) if make else None
+    if prof is None:
+        return []
+    if prof.class2 and not mc.get("class2") and "J1850 VPW" not in (rec.get("protocol") or "").upper():
         return []
     year = (sc.get("vehicle") or {}).get("year")
     try:

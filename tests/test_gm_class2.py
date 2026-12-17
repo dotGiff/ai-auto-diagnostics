@@ -15,6 +15,7 @@ from autodiag import class2_mode06, makes
 from autodiag.adapter import guard
 from autodiag.adapter.session import Elm
 from autodiag.capture import module_codes as mc
+from autodiag.capture import module_read
 from autodiag.capture import scan as scan_mod
 from autodiag.makes import gm
 from autodiag.purchase import make_patterns, scorecard
@@ -119,6 +120,33 @@ class TestScanModules:
         assert sent[i : i + 4] == ["ATAR", "ATNL", "ATSH 68 6A F1", "ATH0"]
         assert "ATSR F1" in sent and "ATAL" in sent
 
+    def test_unsupported_module_text_names_class2(self, tmp_path):
+        _, _, rec = truck_scan(tmp_path)
+        txt = rec["module_codes"]["modules"]["HVAC"]["result_text"]
+        assert "Class 2 code read" in txt and "UDS" not in txt
+
+    def test_mode06_skipped_for_other_vpw_makes(self, tmp_path):
+        fake, _, rec = truck_scan(tmp_path, make="Jeep")
+        assert "mode06_class2" not in rec and "module_codes" in rec
+        assert not [c for c in fake.written if c.replace(" ", "").startswith("0602")]
+
+    def test_module_read_prints_raw_values(self, tmp_path):
+        fake = FakeCar(GMT800, GM)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            md, js = module_read.run(Elm(fake, fake.port, 38400), GM, tmp_path, "read", dids=["1940", "02", "6D"])
+        text = out.getvalue()
+        assert "7A" in text and "INOQ00" in text and "header 68 6A F1" in text
+        assert "7DF" not in text and md.exists() and js.exists()
+
+    def test_module_read_wrong_protocol_names_class2(self, tmp_path):
+        car = copy.deepcopy(GMT800)
+        car["protocol"] = "6"
+        car["replies"] = {"0100": {"7E8": "41 00 BE 3E B8 11"}}
+        fake = FakeCar(car, GM)
+        with pytest.raises(SystemExit, match="J1850 VPW"):
+            module_read.run(Elm(fake, fake.port, 38400), GM, tmp_path, "read", dids=["1940"])
+
     def test_can_gm_is_refused_with_a_reason(self, tmp_path):
         car = copy.deepcopy(GMT800)
         car["protocol"] = "6"
@@ -183,5 +211,26 @@ class TestScorecardRows:
         g = scorecard.compute_grade(json.loads((tmp_path / "scorecard.json").read_text(encoding="utf-8")))
         assert g is not None
 
-    def test_no_rows_without_a_module_read(self):
-        assert make_patterns.apply({}, {"codes": {"stored": ["P1870"]}}) == []
+    def test_no_rows_without_a_make(self):
+        assert make_patterns.apply({}, {"codes": {"stored": ["P1870"]}, "protocol": "SAE J1850 VPW"}) == []
+
+    def test_engine_only_scan_still_gives_rows(self):
+        rec = {"codes": {"stored": ["P0455"], "pending": [], "permanent": []}, "protocol": "SAE J1850 VPW"}
+        sc = {"vehicle": {"make": "Chevrolet", "year": 2003}, "checks": []}
+        r = {x["id"]: x for x in make_patterns.apply(sc, rec)}
+        assert r["gm_evap"]["status"] == "fail"
+        assert r["gm_knock"]["status"] == "pending"  # no module read: unknown, never pass
+        assert {c["id"] for c in sc["checks"]} == set(r)
+
+    def test_no_rows_for_a_can_gm(self):
+        rec = {"codes": {"stored": ["P0455"]}, "protocol": "ISO 15765-4 (CAN 11/500)"}
+        assert make_patterns.apply({"vehicle": {"make": "GMC"}}, rec) == []
+
+    def test_ford_card_unchanged(self):
+        sc = {"vehicle": {"make": "Ford"}, "checks": []}
+        assert make_patterns.apply(sc, {"codes": {"stored": ["P0455"]}, "protocol": "x"}) == [] and sc["checks"] == []
+
+
+def test_blank_text_block_is_none():
+    d = next(x for x in GM.dids if x.text)
+    assert d.decode([0, 0, 0x20]) is None and d.decode(list(b"AB1")) == "AB1"

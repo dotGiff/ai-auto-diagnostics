@@ -124,7 +124,7 @@ DTC_MASK_REQUIRED = 0x0D  # ISO 14229-1 status bits 0 (testFailed), 2 (pending),
 # module_blocked() first.
 LINK_CMDS = re.compile(
     r"ATH[01]|ATSH [0-9A-F]{3}|ATCRA( [0-9A-F]{3})?|ATTP [6-9]|STP 33|STP 53|STPR|[0-9A-F]{2}( [0-9A-F]+)?"
-    r"|ATSH 6C [0-9A-F]{2} F1|ATSH 68 6A F1|ATSR F1|ATAR|ATAL|ATNL"
+    r"|ATSH 6C [0-9A-F]{2} F1|ATSH 68 6A F1|ATSR F1|ATAR|ATAL|ATNL|ATDPN"
 )
 CAN_LINK_ONLY = re.compile(r"ATSH [0-9A-F]{3}|ATCRA( [0-9A-F]{3})?|ATTP [6-9]|STP 33|STP 53|STPR")
 CLASS2_LINK_ONLY = re.compile(r"ATSH 6C [0-9A-F]{2} F1|ATSH 68 6A F1|ATSR F1|ATAR|ATAL|ATNL")
@@ -249,7 +249,7 @@ class Did:
             return None
         if self.text:
             t = bytes(data).decode("ascii", errors="replace").strip("\x00 ")
-            return t if t.isprintable() else None
+            return t if t and t.isprintable() else None  # blank (all 00 or spaces) is "not read", never ""
         raw = int.from_bytes(bytes(data), "big", signed=self.signed)
         v = raw * self.mul / self.div + self.add
         return int(v) if float(v).is_integer() and self.mul == self.div == 1 and not self.add else v

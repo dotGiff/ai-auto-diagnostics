@@ -337,7 +337,11 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
         heading("mode06")
         evap = []
         mids = supported(rd, "06", None) if j1979.is_can(lines0100) else set()  # Mode 06 as a service: CAN only
-        if not j1979.is_can(lines0100) and "J1850 VPW" in (rec.get("protocol") or "").upper():
+        if (
+            not j1979.is_can(lines0100)
+            and "J1850 VPW" in (rec.get("protocol") or "").upper()
+            and class2_mode06.applies(vehicle_dir, rec.get("vin"))
+        ):
             print("Reading GM Class 2 Mode 06 (raw)...")  # ticket 39: GM's own TIDs, autodiag.class2_mode06
             rec["mode06_class2"] = class2_mode06.read(lambda req: e.cmd(req, wait=5))
             for line in class2_mode06.markdown(rec["mode06_class2"]):

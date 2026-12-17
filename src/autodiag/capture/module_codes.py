@@ -162,6 +162,7 @@ def read_module(link, module, profile):
     """One 19 02 <mask> through the link -> result dict. result: codes | no_codes | unsupported | refused |
     no_answer | unreadable | adapter_error. stored/pending/failing_now are lists only when readable, else None."""
     rep = link.request(module, request_for(profile))
+    kind = "Class 2" if profile.class2 else "UDS"
     r = _blank(module, rep.status)
     r["raw"] = list(rep.lines)
     err = mdisc.adapter_error(rep.lines)
@@ -205,7 +206,10 @@ def read_module(link, module, profile):
     if rep.nrc is not None:
         r["nrc"] = f"{rep.nrc:02X}"
         if rep.nrc in UNSUPPORTED:
-            r.update(result="unsupported", result_text=f"doesn't support the UDS code read (7F 19 {rep.nrc:02X})")
+            r.update(
+                result="unsupported",
+                result_text=f"doesn't support the {kind} code read (7F 19 {rep.nrc:02X})",
+            )
         else:
             r.update(result="refused", result_text=f"couldn't read: refused (7F 19 {rep.nrc:02X})")
         return r

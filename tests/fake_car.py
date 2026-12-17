@@ -152,12 +152,8 @@ class FakeCar:
         """Why the guard would refuse this write, else None: generic OBD-II, or (with a profile) a module link
         command, or a named read to the module the header points at."""
         if self.profile is not None:
-            if (
-                guard.LINK_CMDS.fullmatch(c)
-                and c.startswith(("AT", "ST"))
-                and guard.link_blocked(c, self.profile) is None
-            ):
-                return None
+            if guard.LINK_CMDS.fullmatch(c) and c.startswith(("AT", "ST")):
+                return guard.link_blocked(c, self.profile)  # a link command the link guard refuses is refused
             if self.target is not None and not c.startswith(("AT", "ST")):
                 bus = self.profile.default_bus().name
                 return guard.module_blocked(self.profile, bus, self.target, c)
