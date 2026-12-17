@@ -87,7 +87,9 @@ def rows(rec, make, year=None):
                     "(the Class 2 probe, ticket 40, finds it)"
                 )
             else:
-                detail = f"Not read: the codes that would show {', '.join(codes)} couldn't be read. Re-scan with --modules"
+                detail = (
+                    f"Not read: the codes that would show {', '.join(codes)} couldn't be read. Re-scan with --modules"
+                )
         out.append({**ch, "status": status, "value": value, "detail": detail})
     out += info_rows(rec)
     return out
