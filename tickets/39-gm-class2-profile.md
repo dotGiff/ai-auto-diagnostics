@@ -2,7 +2,7 @@
 id: 39
 title: GM Class 2 make profile (reads) for GMT800 trucks
 release: 0.3
-status: todo
+status: built 2026-12-17 on a fake truck; waits on a real truck scan (owner)
 depends_on: 38
 ---
 ## Why
@@ -27,3 +27,9 @@ As ticket 38. No full VIN anywhere. Fixtures made up.
 - A fake GMT800 truck gives an all-module code list, the named reads and Mode 06 results in `scan` and the scorecard.
 - The owner runs `scan --modules` on a real 2000-2005 GM truck; what answered is recorded (ticket 40) and the
   `reported` labels that held become `confirmed`.
+
+## As built (2026-12-17)
+- Named reads and Mode 06 records are shown raw (hex), labelled `reported`. GM's Class 2 Mode 06 PDF gives monitor
+  names (used) but scaling per component with no general rule, so values and limits are not graded: ticket 42.
+- The transfer case row stays pending unless a code is seen: its module address is unknown (ticket 40).
+- The GM profile is also picked by make name; truck pattern rows need a truck WMI plus J1850 VPW.

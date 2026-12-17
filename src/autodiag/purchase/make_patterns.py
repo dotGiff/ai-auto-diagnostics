@@ -38,7 +38,7 @@ def _codes(rec):
     for kind in ("stored", "pending", "permanent"):
         for c in codes.get(kind) or []:
             seen.setdefault(c, set()).add(kind)
-    engine_read = not ({"03", "07"} & undec) and "codes" not in (rec.get("not_read") or [])
+    engine_read = "codes" in rec and not ({"03", "07"} & undec) and "codes" not in (rec.get("not_read") or [])
     mods = {}
     mc = rec.get("module_codes") or {}
     for name, m in (mc.get("modules") or {}).items():
@@ -78,7 +78,16 @@ def rows(rec, make, year=None):
             status, value, detail = "pass", "no codes", f"None of {', '.join(codes)} seen.{recall}"
         else:
             status, value = "pending", None
-            detail = f"Not read: the codes that would show {', '.join(codes)} couldn't be read. Re-scan with --modules"
+            if not engine_read or all(c.startswith("P") for c in codes):
+                detail = f"Not read: the codes that would show {', '.join(codes)} couldn't be read. Re-scan"
+                detail += "" if all(c.startswith("P") for c in codes) else " with --modules"
+            elif not modules.get(pid):
+                detail = (
+                    f"Not read yet: the module that would show {', '.join(codes)} has no known address "
+                    "(the Class 2 probe, ticket 40, finds it)"
+                )
+            else:
+                detail = f"Not read: the codes that would show {', '.join(codes)} couldn't be read. Re-scan with --modules"
         out.append({**ch, "status": status, "value": value, "detail": detail})
     out += info_rows(rec)
     return out

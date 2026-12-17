@@ -142,7 +142,8 @@ class TestScanModules:
         with contextlib.redirect_stdout(out):
             md, js = module_read.run(Elm(fake, fake.port, 38400), GM, tmp_path, "read", dids=["1940", "02", "6D"])
         text = out.getvalue()
-        assert "7A" in text and "INOQ00" in text and "header 68 6A F1" in text
+        assert "7A (hex)" in text and "INOQ00" in text and "header 68 6A F1" in text
+        assert "INOQ00 (hex)" not in text  # text reads stay plain
         assert "7DF" not in text and md.exists() and js.exists()
 
     def test_module_read_wrong_protocol_names_class2(self, tmp_path):
@@ -214,6 +215,12 @@ class TestScorecardRows:
         rec["module_codes"]["modules"]["BCM"]["codes"] = []
         r = {x["id"]: x for x in make_patterns.rows(rec, "GM")}
         assert r["gm_transfer_case"]["status"] == "pending"  # its module's address is unknown: never "none seen"
+        assert "no known address" in r["gm_transfer_case"]["detail"]
+        assert "--modules" not in r["gm_transfer_case"]["detail"]  # a re-scan can't settle it
+
+    def test_record_without_codes_is_not_read(self):
+        r = {x["id"]: x for x in make_patterns.rows({}, "GM")}  # an old record with no codes field
+        assert {r[k]["status"] for k in ("gm_trans_4l60e", "gm_knock", "gm_evap")} == {"pending"}
 
     def test_recall_note_only_for_2000_to_2002(self, tmp_path):
         assert "05V-379" in self.rows(tmp_path, 2001)["gm_abs_wheel_speed"]["detail"]

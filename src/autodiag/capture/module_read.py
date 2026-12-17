@@ -81,7 +81,7 @@ def pick_dids(profile, vehicle_dir, kind, dids, all_=False):
 def show(value, unit):
     """A read value for the report: a number with its unit, or raw hex / text (Class 2 reads, ticket 39) as is."""
     if isinstance(value, str):
-        return value
+        return f"{value} (hex)" if unit == "raw" else value
     return f"{value:g} {unit}".rstrip()
 
 

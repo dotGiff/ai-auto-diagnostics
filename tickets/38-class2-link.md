@@ -2,7 +2,7 @@
 id: 38
 title: Module link over J1850 VPW (GM Class 2)
 release: 0.3
-status: todo (owner, 2026-12-16: GM trucks 2000-2005 for car shopping)
+status: done 2026-12-17 (fake truck only; real truck in ticket 40)
 depends_on: none
 ---
 ## Why
@@ -30,3 +30,9 @@ before about 2007 talk GM Class 2 (J1850 VPW), so no GM module beyond the generi
 - A fake Class 2 car answers module reads through the link, with tests for the restore on every exit path.
 - Guard tests refuse each listed service on Class 2 and allow only named reads.
 - Full suite, ruff, personal-data check green.
+
+## As built (2026-12-17)
+- Receive filter is `AT SR F1` (the ELM327 filters on the target byte, and replies go to the tool, F1); the module is
+  checked in software. `AT SR <addr>` as first written would drop every reply.
+- Protocol checked with `ATDPN` (must be 2); no `ATSP2`. `AT NL` added to the restore to undo `AT AL`.
+- `$12` and `$3F` are not enabled: no confirmed request form yet. Ticket 40 can add them.

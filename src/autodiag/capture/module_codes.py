@@ -243,7 +243,9 @@ def named_reads(link, profile, results, report=None, out=None):
 
 def read_text(r):
     if r["status"] == "ok":
-        return f"{r['value']}" + ("" if r["unit"] in ("raw", "text") else f" {r['unit']}")
+        if r["unit"] == "raw":
+            return f"{r['value']} (hex)"
+        return f"{r['value']}" + ("" if r["unit"] == "text" else f" {r['unit']}")
     if r["status"] == "not_asked":
         return "not asked (the module didn't answer)"
     if r["status"] == "stopped":
