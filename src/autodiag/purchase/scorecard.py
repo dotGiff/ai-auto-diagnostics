@@ -32,6 +32,7 @@ from autodiag.analysis import clear_check  # codes_not_cleared verdict and its t
 from autodiag.home import resolve_dir  # the vehicle lookup moved to autodiag.home (slice 2b)
 from autodiag.obd_values import NORTH_AMERICA, VIN_YEARS, light_vehicle, model_year  # VIN year (ticket 22)
 from autodiag.purchase import check_info as info  # limits, range text and plain words per check (ticket 25)
+from autodiag.purchase import make_patterns
 from autodiag.readers import (  # noqa: F401  (moved here from this module in slice 2b; callers still use S.<name>)
     KM_TO_MI,
     PARTIAL,
@@ -927,6 +928,8 @@ def apply_scan(sc, scan, banks):
         setc(C["evap"], "pending", "incomplete", "monitor not complete")
     elif ev or evap_mon == "complete":
         setc(C["evap"], "pass", "pass", "Evap tests pass")
+    if scan.get("record"):  # a make's known weak spots from engine and module codes (ticket 39: GMT800)
+        make_patterns.apply(sc, scan["record"])
 
 
 def apply_log(sc, drive, extra, banks):

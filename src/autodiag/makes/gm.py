@@ -1,0 +1,134 @@
+"""GM make profile: GM Class 2 (SAE J1850 VPW) reads for GMT800 full-size trucks and SUVs, 2000-2005. Data only;
+the rules live in adapter/guard.py (CLASS2_ENABLEABLE, CLASS2_BLOCKED) and the link in adapter/link.py.
+
+Sources (research notes 2026-12-16, which name each one; facts only, no table copied):
+- Bus: every 2000-2005 GMT800 talks Class 2 (J1850 VPW, 10.4 kbit/s); the BCM is the Class 2 gateway (GM 2005 LD
+  C/K electrical PDF, gmupfitter.com). Headers 6C <target> F1, replies 6C F1 <source> (fastfieros.com VPW page;
+  PcmHammer VPW.cs).
+- Addresses: PCM 10 is confirmed; BCM 40, IPC 60, EBCM 28 (one report of 29), SDM 58 and HVAC 99 are reported. So
+  every module here is "reported" until a real truck answers (ticket 40 records that).
+- Services: 19 <mask> FF 00 (codes by status, one frame per code, ends with code 00 00 status FF; D2 includes
+  pending), 22 <hi> <lo> 01 (a parameter by ID, trailing 01 reported on two sites), 3C <block> (01-03 VIN pieces,
+  04 hardware number, 08 calibration ID, 0A operating system ID, 6D oil life).
+- Parameters: trans temp 22 1940 answers on GM VPW trucks (reported); TCC 22 1110 (reported). Neither source gives
+  a length or a formula, so both are read raw (nbytes 0): the bytes as sent, no value made up.
+
+Picked by the VIN's WMI (GM truck and SUV WMIs below) or the make in profile.md, and only used on protocol 2: a GM
+on CAN (about 2007 on) reads ATDPN 6, and `scan --modules` then says so and sends nothing to a module.
+
+WMIs: the public list (Wikibooks, Vehicle Identification Numbers (VIN codes)/World Manufacturer Identifier (WMI):
+https://en.wikibooks.org/wiki/Vehicle_Identification_Numbers_(VIN_codes)/World_Manufacturer_Identifier_(WMI)):
+Chevrolet, GMC and Cadillac trucks and SUVs built in the US (1G), Canada (2G) and Mexico (3G).
+"""
+
+from autodiag.adapter.guard import Bus, Did, MakeProfile, Module
+
+RESEARCH = "research notes 2026-12-16"
+BUS = "CLASS2"
+
+
+def _m(name, addr, source, note):
+    return Module(
+        name=name,
+        request_id=addr,
+        response_id="6CF1" + addr,
+        bus=BUS,
+        confidence="reported",
+        source=source,
+        note=note,
+    )
+
+
+MODULES = (
+    _m("PCM", "10", f"{RESEARCH}: confirmed (PcmHammer, fastfieros)", "engine and transmission computer"),
+    _m("EBCM", "28", f"{RESEARCH}: reported", "anti-lock brakes (EBCM)"),
+    _m("EBCM-29", "29", f"{RESEARCH}: one report of 29", "anti-lock brakes, other reported address"),
+    _m("SDM", "58", f"{RESEARCH}: reported", "airbag (sensing and diagnostic module)"),
+    _m("BCM", "40", f"{RESEARCH}: reported", "body module, Class 2 gateway"),
+    _m("IPC", "60", f"{RESEARCH}: reported", "instrument cluster"),
+    _m("HVAC", "99", f"{RESEARCH}: reported", "climate control"),
+)
+
+
+def _raw(did, name, source, service="22", text=False):
+    return Did(
+        did=did,
+        name=name,
+        module="PCM",
+        nbytes=0,
+        unit="text" if text else "raw",
+        confidence="reported",
+        source=source,
+        service=service,
+        text=text,
+    )
+
+
+DIDS = (
+    _raw("1940", "Transmission fluid temp (raw, scaling not confirmed)", f"{RESEARCH}: reported on GM VPW trucks"),
+    _raw("1110", "Torque converter clutch (raw, meaning not confirmed)", f"{RESEARCH}: reported"),
+    _raw("6D", "Oil life (raw, scaling not confirmed)", f"{RESEARCH}: reported", service="3C"),
+    _raw("01", "VIN, part 1", f"{RESEARCH}: 3C 01-03 VIN", service="3C", text=True),
+    _raw("02", "VIN, part 2", f"{RESEARCH}: 3C 01-03 VIN", service="3C", text=True),
+    _raw("03", "VIN, part 3", f"{RESEARCH}: 3C 01-03 VIN", service="3C", text=True),
+    _raw("04", "Hardware number", f"{RESEARCH}: 3C 04", service="3C"),
+    _raw("08", "Calibration ID", f"{RESEARCH}: 3C 08", service="3C"),
+    _raw("0A", "Operating system ID", f"{RESEARCH}: 3C 0A", service="3C"),
+)
+
+# Class 2 code status bits (research notes): 80 lamp requested, 40 failed this key-on, 10 history (stored),
+# 08 failed since clear, 04 not run since clear, 02 failing now. 19 D2 FF 00 asks for 80, 40, 10 and 02.
+STATUS_SOURCE = f"GM Class 2 code status bits, {RESEARCH}"
+
+PROFILE = MakeProfile(
+    make="GM",
+    names=("GM", "General Motors", "Chevrolet", "Chevy", "GMC", "Cadillac"),
+    wmis=("1GC", "1GN", "1GT", "1GK", "1GY", "2GC", "2GN", "2GT", "2GK", "3GC", "3GN", "3GT", "3GK"),
+    buses=(Bus(name=BUS, protocol="2", default=True),),  # ATDPN 2: SAE J1850 VPW (ELM327 datasheet p. 36)
+    modules=MODULES,
+    dids=DIDS,
+    services=("19", "22", "3C"),
+    attribution=f"GM Class 2 facts from the {RESEARCH} (sources named there); no table copied",
+    dtc_mask="D2",
+    dtc_form="{code}",
+    dtc_source=STATUS_SOURCE,
+)
+
+# GMT800 patterns for the scorecard (purchase/make_patterns.py): codes that point at a known weak spot. Each row:
+# id, scorecard group, label, codes, note, source. A code is matched in the engine codes and every module's codes.
+PATTERNS = (
+    (
+        "gm_trans_4l60e",
+        "drivetrain",
+        "4L60E transmission codes (TCC, pressure control)",
+        ("P1870", "P0757"),
+        "P1870 often means a worn TCC valve bore in the 4L60E; P0757 is shift solenoid B",
+        f"{RESEARCH}: P1870 reported (go-parts), P0757 confirmed (GM 2004/2005 4L60E DTC PDFs)",
+    ),
+    (
+        "gm_abs_wheel_speed",
+        "drivetrain",
+        "ABS module and wheel speed sensor codes",
+        ("C0265", "C0035", "C0040", "C0045", "C0050"),
+        "wheel speed sensor corrosion is common",
+        f"{RESEARCH}: C0265 reported; C0035-C0050 are GM's wheel speed sensor codes",
+    ),
+    (
+        "gm_transfer_case",
+        "drivetrain",
+        "Transfer case codes (Service 4WD)",
+        ("C0306", "C0321", "C0327"),
+        "often the transfer case encoder motor; check 4WD engages",
+        f"{RESEARCH}: reported (go-parts C0306, tahoeyukonforum NP246 thread)",
+    ),
+    ("gm_knock", "engine", "Knock sensor codes", ("P0327", "P0332"), "knock sensors under the intake", RESEARCH),
+    (
+        "gm_evap",
+        "emissions",
+        "EVAP vent and large leak codes",
+        ("P0446", "P0455"),
+        "EVAP vent or a large leak",
+        RESEARCH,
+    ),
+)
+RECALL_YEARS = (2000, 2002)  # recall 05V-379 note (research notes: 2000-2002 Suburban and Tahoe)

@@ -19,7 +19,7 @@ and it checks one of these before every write:
   frame) and sends 04 only if that scan was saved with its codes read (`Elm.clear_codes`, `clear_codes_known`).
 
 GM Class 2 (SAE J1850 VPW, ticket 38): a profile whose default bus is protocol 2 talks to one-byte module addresses
-(`10` PCM, `28` EBCM ...) with header `6C <addr> F1` and only the Class 2 reads in CLASS2_ENABLEABLE. Every service
+(two hex digits) with header `6C <addr> F1` and only the Class 2 reads in CLASS2_ENABLEABLE. Every service
 in CORE_BLOCKED and CLASS2_BLOCKED stays refused there, $AE (device control) included.
 
 Nothing in a make profile, a config file or an argument can widen these lists.
@@ -238,8 +238,14 @@ class Did:
     text: bool = False  # the bytes are ASCII text (a part number), not a number
 
     def decode(self, data):
-        """Value from the data bytes after the echoed DID, or None when the length is wrong."""
-        if len(data) != self.nbytes:
+        """Value from the data bytes after the echoed DID, or None when the length is wrong. nbytes 0 (Class 2
+        only): length and scaling not known, so the value is the bytes as hex (or as text), never a made-up number."""
+        if self.nbytes == 0:
+            if not data:
+                return None
+            if not self.text:
+                return " ".join(f"{b:02X}" for b in data)
+        elif len(data) != self.nbytes:
             return None
         if self.text:
             t = bytes(data).decode("ascii", errors="replace").strip("\x00 ")
@@ -435,7 +441,7 @@ def _validate_class2(p: MakeProfile, bad) -> None:
             bad(f"DID {d.did}: service {d.service} is not in the profile's services")
         if not p.module(d.module):
             bad(f"DID {d.did}: unknown module {d.module}")
-        if not 1 <= d.nbytes <= 8 or not d.div:
+        if not 0 <= d.nbytes <= 8 or not d.div:  # 0: length not known, read raw
             bad(f"DID {d.did}: bad size or divisor")
     if p.log_dids:
         bad("log DIDs are CAN only (the enhanced logger addresses the CAN engine module)")
@@ -557,8 +563,8 @@ def validate(p: MakeProfile) -> MakeProfile:
             "or format spec; no | ` { } or control characters in the text)"
         )
     for d in p.dids:
-        if d.service != "22":
-            bad(f"DID {d.did}: service {d.service} is Class 2 only; CAN profiles read with 22")
+        if d.service != "22" or d.text:
+            bad(f"DID {d.did}: service {d.service} and text values are Class 2 only; CAN profiles read with 22")
         if not _hex(d.did, 4):
             bad(f"DID {d.did}: must be 4 hex digits")
         if not p.module(d.module):

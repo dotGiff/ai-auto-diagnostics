@@ -108,6 +108,14 @@ Schema (SCHEMA = 1). Bump it on any change a reader must know about; add fields 
                   result: "codes" | "no_codes" (only a complete 59 02 from the module's own ID) | "unsupported"
                     (7F 19 11/12/31) | "refused" (other 7F) | "no_answer" | "unreadable" | "adapter_error" |
                     "not_asked". stored / pending / failing_now are null when the codes are unknown, never [].
+                  GM Class 2 (J1850 VPW, ticket 39): class2 true, request "19 D2 FF 00", codes carry the Class 2
+                    status flags (lamp, failed_this_key_on, history, failed_since_clear, not_run_since_clear,
+                    failing_now; stored = history), failure_type null; reads [{did, name, module, service "22" |
+                    "3C", status, value (raw hex or text, never a made-up number), unit, raw, nrc, confidence,
+                    source}]: the profile's named reads, after the codes, through the same link.
+  mode06_class2 (optional; GM Class 2 / J1850 VPW cars only; autodiag.class2_mode06): Mode 06 read raw per GM test
+                ID: source, decoded false, records [{ecu, tid, cid, monitor, value_raw, limit_raw}] (hex, not
+                scaled, not judged), answered [tid], skipped (frames not 7 bytes), raw {request: [line]}.
 """
 
 import ast

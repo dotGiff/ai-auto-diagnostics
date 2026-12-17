@@ -173,7 +173,8 @@ schema 1. Top-level keys (the full description, nested keys included, is the doc
 | `supported` | with `raw_replies`: the Mode 01 PIDs, Mode 06 MIDs and Mode 09 info types each ECU lists as supported |
 | `values` | with `raw_replies`: one row per ECU per Mode 01 / 06 / 09 request it answered, raw bytes plus the decoded value (`decoded: false` and the raw kept when there is no decoder yet), plus an "Other reply (not decoded)" row for a refusal (7F) or any unexpected message |
 | `flags` | with `raw_replies`: plain hints for a buyer, such as `iupr_low` (monitor run counts low for the car's age); never a verdict |
-| `module_codes` | optional, `scan --modules` only: other modules' codes by UDS 19 02 |
+| `module_codes` | optional, `scan --modules` only: other modules' codes by UDS 19 02 (CAN), or by Class 2 `19` on GM J1850 VPW trucks, where it also holds the profile's named module reads (`reads`, raw values) |
+| `mode06_class2` | optional, GM J1850 VPW trucks only: Mode 06 records per GM test ID, raw hex test value and limit, not scaled or judged yet |
 | `taken_by` | optional: `"clear"` on the scan `autodiag clear` saves before it clears; absent for `autodiag scan` |
 
 The `.md` keeps the same raw replies under "Raw replies", so the `.json` can be rebuilt from it, and a saved scan
