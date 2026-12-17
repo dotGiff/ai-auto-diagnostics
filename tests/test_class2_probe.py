@@ -280,6 +280,11 @@ class TestSweep:
             run(tmp_path, sweep=True, pid_range=("0000", "FFFF"))
         assert cp.MAX_PIDS <= 512
 
+    def test_count_is_deduped(self):
+        pids = cp.sweep_pids(GM, ("1100", "12EF"))
+        assert len(pids) == len({p for p, _ in pids}) <= cp.MAX_PIDS
+        assert len(cp.sweep_pids(GM)) == 256 + sum(1 for p, _, _ in GM.sweep_pids if not "1100" <= p <= "11FF")
+
     def test_time_cap(self, tmp_path):
         _, _, rec, _, _ = run(tmp_path, sweep=True, pid_range=("1000", "10FF"), max_seconds=9.0)
         assert rec["sweep"]["stopped"].startswith("time cap")

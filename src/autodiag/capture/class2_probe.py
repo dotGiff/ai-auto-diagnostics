@@ -74,11 +74,14 @@ def sweep_pids(profile, pid_range=None):
     seen = {p for p, _ in out}
     if rng:
         lo, hi = int(rng[0], 16), int(rng[1], 16)
-        if hi - lo + 1 + len(out) > MAX_PIDS:
+        extra = sum(1 for p in seen if lo <= int(p, 16) <= hi)  # named ones inside the range are asked once
+        total = len(out) + (hi - lo + 1) - extra
+        if total > MAX_PIDS:
             raise UsageError(
                 "sweep_too_big",
-                f"The sweep would ask {hi - lo + 1 + len(out)} parameters; the cap is {MAX_PIDS}, named ones included.",
-                f"Give a smaller --range (at most {MAX_PIDS - len(out)} parameters, e.g. 1100-11FF).",
+                f"The sweep would ask {total} parameters; the cap is {MAX_PIDS}, named ones included.",
+                f"Give a smaller --range (at most {MAX_PIDS - len(out)} parameters outside the named ones, e.g. "
+                "1100-11FF).",
             )
         out += [(f"{i:04X}", "") for i in range(lo, hi + 1) if f"{i:04X}" not in seen]
     return out

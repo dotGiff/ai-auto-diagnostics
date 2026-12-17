@@ -32,7 +32,7 @@ answers. Everything it sends is a read. It never clears codes, never starts a te
 
    It also reads parameters from the engine computer (`22 <id> 01`): the named ones first (misfire counts,
    transmission temperature, torque converter clutch; all "reported", not confirmed), then a range (1100-11FF by
-   default, or `--range 1100-12FF`). Limits, fixed in code: at most 512 parameters, no new read after 180 seconds, at most
+   default, or `--range 1100-12EF`). Limits, fixed in code: at most 512 parameters, no new read after 180 seconds, at most
    10 a second, and it stops after 8 refusals in a row or 24 answers in a row with no reply. "Not supported"
    answers are normal and don't stop it.
 
