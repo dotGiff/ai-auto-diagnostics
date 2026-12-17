@@ -77,7 +77,7 @@ class Elm:
             raise guard.Refused(f"Refused: {why}. Nothing was sent.")
         reply = self._write(c, wait)
         if c.startswith("ATSH "):
-            self.header = c.split(" ", 1)[1]
+            self.header = guard.norm(c.split(" ", 1)[1])  # 7E0, or 6C28F1 on GM Class 2
         return reply
 
     def link_request(
@@ -88,7 +88,7 @@ class Elm:
         why = guard.module_blocked(profile, bus, request_id, request)
         if why is None and guard.LINK_CMDS.fullmatch(request) is None:
             why = f"request {request!r} is not written the way the module link sends it"
-        if why is None and self.header != guard.norm(request_id):
+        if why is None and self.header != guard.module_header(profile, request_id):
             why = f"the header is {self.header or 'not set'}, not module {guard.norm(request_id)}"
         if why:
             raise guard.Refused(f"Refused {request!r}: {why}. Nothing was sent.")

@@ -28,6 +28,14 @@ https://dbcutility.com/blog/uds-dtc-0x19-status-byte/): bit 0 testFailed (failin
 operation cycle, bit 2 pending, bit 3 confirmed (stored), bit 7 warning indicator (lamp) requested. Descriptions:
 SAE generic codes only (P0/P2/P34-P39/B0/B3/C0/C3/U0/U3, autodiag.code_titles); manufacturer codes say
 "description not looked up". Never clears: service 14 stays blocked in core.
+
+GM Class 2 (J1850 VPW, ticket 39): the request is 19 <mask> FF 00 (the profile's dtc_mask, all groups). Each code
+comes as its own frame, 59 <code hi> <code lo> <status>, and the list ends with code 00 00 status FF: only a list
+that reaches that end is a code list (link.classify_class2). Status bits (research notes 2026-12-16): 80 lamp,
+40 failed this key-on, 10 history, 08 failed since clear, 04 not run since clear, 02 failing now. Stored = history;
+pending = failed this key-on or since clear but not yet in history (our reading of those bits, to be checked on a
+real truck); failing now = 02. After the codes the same link reads the profile's named reads (22 / 3C), each
+labelled with its source until a real truck confirms it.
 """
 
 import re
@@ -92,7 +100,38 @@ def decode_records(data, form="{code}:{ft}"):
 
 
 def request_for(profile):
-    return "1902" + guard.norm(profile.dtc_mask)
+    return guard.dtc_request(profile)
+
+
+CLASS2_STATUS_BITS = (
+    (7, "lamp"),
+    (6, "failed_this_key_on"),
+    (4, "history"),
+    (3, "failed_since_clear"),
+    (2, "not_run_since_clear"),
+    (1, "failing_now"),
+)
+
+
+def decode_class2(frames, form="{code}"):
+    """Class 2 code frames (each [code hi, code lo, status], end marker already dropped) -> [record dicts]."""
+    out = []
+    for a, b, st in frames:
+        dtc = dtc_code(a, b)
+        flags = {name: bool(st >> bit & 1) for bit, name in CLASS2_STATUS_BITS}
+        out.append(
+            {
+                "code": form.format(code=dtc),
+                "dtc": dtc,
+                "failure_type": None,
+                "status": f"{st:02X}",
+                **flags,
+                "stored": flags["history"],
+                "pending": (flags["failed_this_key_on"] or flags["failed_since_clear"]) and not flags["history"],
+                "description": describe(dtc),
+            }
+        )
+    return out
 
 
 def readable(result):
@@ -123,6 +162,7 @@ def read_module(link, module, profile):
     """One 19 02 <mask> through the link -> result dict. result: codes | no_codes | unsupported | refused |
     no_answer | unreadable | adapter_error. stored/pending/failing_now are lists only when readable, else None."""
     rep = link.request(module, request_for(profile))
+    kind = "Class 2" if profile.class2 else "UDS"
     r = _blank(module, rep.status)
     r["raw"] = list(rep.lines)
     err = mdisc.adapter_error(rep.lines)
@@ -131,6 +171,18 @@ def read_module(link, module, profile):
         return r
     msgs = sd.ecu_messages(rep.lines).get(module.response_id, [])
     finals = [x for x in msgs if not (x[:1] == [0x7F] and x[2:3] == [0x78])]  # busy (7F xx 78) isn't an answer
+    if rep.status == "ok" and profile.class2:  # one frame per code, the end marker checked by the link
+        recs = decode_class2(rep.frames, profile.dtc_form)
+        n = len(recs)
+        r.update(
+            result="codes" if recs else "no_codes",
+            codes=recs,
+            result_text=f"{n} code{'s' if n != 1 else ''}" if recs else "no codes",
+            stored=[c["code"] for c in recs if c["stored"]],
+            pending=[c["code"] for c in recs if c["pending"]],
+            failing_now=[c["code"] for c in recs if c["failing_now"]],
+        )
+        return r
     if rep.status == "ok" and len(finals) != 1:  # two answers to one question: neither can be trusted as complete
         r.update(result="unreadable", result_text=f"couldn't read: {len(finals)} replies to one request")
         return r
@@ -154,13 +206,51 @@ def read_module(link, module, profile):
     if rep.nrc is not None:
         r["nrc"] = f"{rep.nrc:02X}"
         if rep.nrc in UNSUPPORTED:
-            r.update(result="unsupported", result_text=f"doesn't support the UDS code read (7F 19 {rep.nrc:02X})")
+            r.update(
+                result="unsupported",
+                result_text=f"doesn't support the {kind} code read (7F 19 {rep.nrc:02X})",
+            )
         else:
             r.update(result="refused", result_text=f"couldn't read: refused (7F 19 {rep.nrc:02X})")
         return r
     r["result"] = "no_answer" if rep.status == "no_answer" else "unreadable"
     r["result_text"] = TEXT[r["result"]]
     return r
+
+
+def protocol_name(protocol):
+    return {"2": "SAE J1850 VPW, GM Class 2"}.get(protocol, "ISO 15765-4 CAN 11-bit")
+
+
+def named_reads(link, profile, results, report=None, out=None):
+    """Every named read in the profile (22 / 3C) from the modules that answered the code read, through the same
+    link -> [read dicts], appended to `out` as each is read (so a stop keeps what was read). A module that gave no
+    answer is not asked again: its reads say "not asked"."""
+    out = [] if out is None else out
+    for d in profile.dids:
+        heard = heard_from(results.get(d.module) or {"result": "not_asked", "raw": [], "response_id": ""})
+        if not heard:
+            r = {"did": d.did, "name": d.name, "module": d.module, "status": "not_asked", "value": None}
+            r.update(unit=d.unit, raw=None, nrc=None)
+        else:
+            r = ml.read_did(link, d)
+        r.update(service=d.service, confidence=d.confidence, source=d.source)
+        out.append(r)
+        if report:
+            report({"bus": "", "module": d.module, "result_text": f"{d.name}: {read_text(r)}"})
+    return out
+
+
+def read_text(r):
+    if r["status"] == "ok":
+        if r["unit"] == "raw":
+            return f"{r['value']} (hex)"
+        return f"{r['value']}" + ("" if r["unit"] == "text" else f" {r['unit']}")
+    if r["status"] == "not_asked":
+        return "not asked (the module didn't answer)"
+    if r["status"] == "stopped":
+        return "not read (the read stopped first)"
+    return ml.STATUS_TEXT.get(r["status"], r["status"])
 
 
 def targets(profile):
@@ -200,8 +290,11 @@ def read_all(elm, profile, vehicle_dir, all_=False, report=None, chosen_by=""):
         "switched": [],
         "silent_buses": [],
     }
-    if not profile.dtc_mask or "1902" not in map(guard.norm, profile.services):
-        res["reason"] = f"the {profile.make} profile doesn't name a module code read (19 02 status mask)"
+    if not profile.dtc_mask or ("19" if profile.class2 else "1902") not in map(guard.norm, profile.services):
+        res["reason"] = (
+            f"the {profile.make} profile doesn't name a module code read "
+            f"({'19' if profile.class2 else '19 02'} status mask)"
+        )
         return res
     link = ml.ModuleLink(elm, profile)  # validates: a bad profile stops here, before any byte is sent
     bus = profile.default_bus()
@@ -211,6 +304,7 @@ def read_all(elm, profile, vehicle_dir, all_=False, report=None, chosen_by=""):
         read=True,
         bus=bus.name,
         request=" ".join(re.findall("..", request_for(profile))),
+        class2=profile.class2,
         dtc_source=profile.dtc_source,
         buses=[b.name for b in profile.bus_order() if any(m.bus == b.name for m in todo)],
     )
@@ -223,8 +317,14 @@ def read_all(elm, profile, vehicle_dir, all_=False, report=None, chosen_by=""):
             res["protocol"] = dpn
             if dpn.lstrip("A") != bus.protocol:
                 res["error"] = (
-                    f"module codes need protocol {bus.protocol} on {bus.name} (ISO 15765-4 CAN 11-bit); "
+                    f"module codes need protocol {bus.protocol} on {bus.name} ({protocol_name(bus.protocol)}); "
                     f"this car reports ATDPN {dpn or '?'}. Nothing was sent to a module."
+                    + (
+                        f" The {profile.make} profile covers older trucks on Class 2 only; a newer {profile.make} "
+                        "on CAN has no module profile yet."
+                        if profile.class2
+                        else ""
+                    )
                 )
             else:
                 ask = []
@@ -243,6 +343,9 @@ def read_all(elm, profile, vehicle_dir, all_=False, report=None, chosen_by=""):
                     return r
 
                 _, skipped = mdisc.each_module(link, ask, one, report=report)
+                if profile.class2:
+                    res["reads"] = []
+                    named_reads(link, profile, res["modules"], report, out=res["reads"])
                 for b, why in skipped.items():
                     res["skipped_buses"][b] = why
                     for m in ask:
@@ -255,6 +358,15 @@ def read_all(elm, profile, vehicle_dir, all_=False, report=None, chosen_by=""):
             if isinstance(ex, OSError):  # the adapter went away: a scan stops on it (kept out of record())
                 res["adapter_error"] = ex
     finally:
+        if "reads" in res:  # stopped partway: the reads not reached are "not read", never missing
+            done = {(r["module"], r["did"]) for r in res["reads"]}
+            for d in profile.dids:
+                if (d.module, d.did) not in done:
+                    res["reads"].append(
+                        {"did": d.did, "name": d.name, "module": d.module, "status": "stopped", "value": None}
+                        | {"unit": d.unit, "raw": None, "nrc": None, "service": d.service}
+                        | {"confidence": d.confidence, "source": d.source}
+                    )
         try:
             link.restore()
         except KeyboardInterrupt:
@@ -306,6 +418,7 @@ def record(res):
         "silent_buses": res.get("silent_buses", []),
         "switched": res.get("switched", []),
         "request": res["request"],
+        "class2": bool(res.get("class2")),
         "protocol": res["protocol"],
         "interrupted": res["interrupted"],
         "error": res["error"],
@@ -315,6 +428,7 @@ def record(res):
         "status_bits_source": STATUS_BITS_SOURCE,
         "dtc_source": res.get("dtc_source"),
         "modules": mods,
+        **({"reads": res.get("reads") or []} if "reads" in res else {}),
     }
 
 
@@ -334,9 +448,11 @@ def markdown(res):
         ]
     mods = list(res["modules"].values())
     buses = res.get("buses") or [res["bus"]]
+    class2 = bool(res.get("class2"))
+    what = "GM Class 2 19 (codes by status, all groups)" if class2 else "UDS 19 02 (DTCs by status mask)"
     lines = [
         f"## Module codes ({res['request']} on {' + '.join(buses)}, {res['make']} profile)",
-        "Read-only: one UDS 19 02 (DTCs by status mask) per module, default session, through the module guard"
+        f"Read-only: one {what} per module, default session, through the module guard"
         + (f"; one bus at a time, the adapter put back on {res['bus']} after" if len(buses) > 1 else "")
         + ". Engine codes are above (Mode 03/07/0A).",
         "",
@@ -381,10 +497,30 @@ def markdown(res):
     if res["error"]:
         lines.append(f"**Stopped:** {res['error']}")
     lines.append(mdisc.restored_line(res["restored"], res["restore_problems"], res.get("switched"), res["bus"]))
+    reads = res.get("reads") or []
+    if reads:
+        lines += [
+            "",
+            "### Module reads",
+            "",
+            "| Module | Read | Request | Result | Label |",
+            "|---|---|---|---|---|",
+        ]
+        lines += [
+            f"| {r['module']} | {r['name']} | {r['service']} {r['did']} | {read_text(r)} | "
+            f"{r['confidence']}: {r['source']} |"
+            for r in reads
+        ]
+    bits = (
+        f"Status byte (GM Class 2, {res.get('dtc_source')}): 80 = lamp, 40 = failed this key-on, 10 = history "
+        "(stored), 08 = failed since clear, 02 = failing now; pending = failed but not yet in history. "
+        if class2
+        else f"Status byte (ISO 14229-1, {STATUS_BITS_SOURCE}): bit 0 = failing now, bit 2 = pending, bit 3 = "
+        "confirmed (stored), bit 7 = warning lamp requested. "
+    )
     lines += [
         "",
-        f"Status byte (ISO 14229-1, {STATUS_BITS_SOURCE}): bit 0 = failing now, bit 2 = pending, bit 3 = "
-        "confirmed (stored), bit 7 = warning lamp requested. Code form and status mask: "
+        bits + "Code form and status mask: "
         f"{res.get('dtc_source') or res['make'] + ' profile'}. “no codes” only on a complete reply from the "
         "module's own ID. Codes in other modules can only be cleared with the owner's explicit approval in a "
         "later, separate change; this scan never clears anything.",

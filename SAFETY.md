@@ -70,6 +70,12 @@ core rules:
 - The module link may set `ATSH` and `ATCRA` only to IDs in the profile, and always puts the adapter back
   (`ATCRA`, `ATTP`, `ATSH 7DF`, headers) when it finishes, on error or on Ctrl-C.
 - The enhanced logger addresses only the engine module on the default bus and never switches buses.
+- GM Class 2 (J1850 VPW, older GM trucks): a profile names one-byte module addresses (00 to EF, not 6A/6B) and only
+  the reads in `guard.CLASS2_ENABLEABLE`: `19 <mask> FF 00` (codes), `22 <hi> <lo> 01` (one named parameter),
+  `3C <block>` (one named block) and `20` (return to normal). Clearing (04, 14), `28`, `A0` to `A5`, `23`, `2A`,
+  `2C`, `10`, `27`, `3B`, `34` to `37`, `11` and `AE` (device control) are refused. The link sets `AT AL`,
+  `AT SR F1` and `AT SH 6C <address> F1`, and on every exit puts back `AT AR`, `AT NL`, `AT SH 68 6A F1` and
+  headers off. When the protocol check fails it set none of those, so it only turns headers off.
 
 Nothing in a make profile, `config.toml` or a command argument can widen these lists.
 

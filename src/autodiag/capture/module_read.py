@@ -24,6 +24,7 @@ from pathlib import Path
 from autodiag.adapter import guard
 from autodiag.adapter import link as ml
 from autodiag.capture import discover as module_discover
+from autodiag.capture import module_codes
 from autodiag.home import open_new
 
 STAMP = "%Y-%m-%d_%H%M"
@@ -77,6 +78,13 @@ def pick_dids(profile, vehicle_dir, kind, dids, all_=False):
     return sup, ""
 
 
+def show(value, unit):
+    """A read value for the report: a number with its unit, or raw hex / text (Class 2 reads, ticket 39) as is."""
+    if isinstance(value, str):
+        return f"{value} (hex)" if unit == "raw" else value
+    return f"{value:g} {unit}".rstrip()
+
+
 def run(elm, profile, vehicle_dir, kind, dids=None, today=None, stamp=None, chosen_by="", all_=False):
     """Probe or read through an open adapter -> (markdown path, json path). Exits (SystemExit) before any
     header is set when the car isn't on the profile's default bus protocol or a DID isn't in the profile."""
@@ -92,7 +100,8 @@ def run(elm, profile, vehicle_dir, kind, dids=None, today=None, stamp=None, chos
     dpn = " ".join(elm.cmd("ATDPN")).strip().upper()
     if dpn.lstrip("A") != bus.protocol:
         sys.exit(
-            f"Enhanced reads need protocol {bus.protocol} on {bus.name} (ISO 15765-4 CAN 11-bit); this car "
+            f"Enhanced reads need protocol {bus.protocol} on {bus.name} ({module_codes.protocol_name(bus.protocol)}); "
+            "this car "
             f"reports ATDPN {dpn or '?'}. Nothing was sent to a module."
         )
 
@@ -106,7 +115,7 @@ def run(elm, profile, vehicle_dir, kind, dids=None, today=None, stamp=None, chos
             for d in todo:
                 res = ml.read_did(link, d)
                 results.append(res)
-                val = "" if res["value"] is None else f"{res['value']:g} {d.unit}".rstrip()
+                val = "" if res["value"] is None else show(res["value"], d.unit)
                 print(f"  {d.module} {d.did} {d.name:40s} {val or ml.STATUS_TEXT[res['status']]}")
     except KeyboardInterrupt:
         interrupted = True
@@ -122,7 +131,11 @@ def run(elm, profile, vehicle_dir, kind, dids=None, today=None, stamp=None, chos
     if results:
         print(f"Saved {vehicle_dir / ml.SUPPORT_FILE}")
     if link.restored:
-        print("Adapter restored (receive filter reset and re-armed, header 7DF, headers off).")
+        print(
+            "Adapter restored (automatic receive, normal length, header 68 6A F1, headers off)."
+            if profile.class2
+            else "Adapter restored (receive filter reset and re-armed, header 7DF, headers off)."
+        )
     else:
         print(
             "WARNING: couldn't confirm the adapter was restored "
@@ -177,7 +190,7 @@ def write_report(vehicle_dir, profile, kind, stamp, results, before, link, inter
             "nrc": res["nrc"],
             "source": src,
         }
-        shown = "—" if res["value"] is None else f"{res['value']:g} {d.unit}".rstrip()
+        shown = "—" if res["value"] is None else show(res["value"], d.unit)
         rows.append(f"| {m.name} | {d.did} | {d.name} | {shown} | {ml.STATUS_TEXT[res['status']]} | {src} |")
     f, md = open_new(out / f"enhanced_{stamp}.md")
     rec["file"] = md.stem

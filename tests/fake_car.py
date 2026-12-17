@@ -7,12 +7,18 @@ fixtures in tests/fixtures/obd_decode. Every command written is checked with `gu
 loudly if anything sends a command the read-only guard would refuse. No real adapter or car is ever attached.
 
 A car is a dict:
-  {"protocol": "6" | "7" | "3",            # ATDPN: 6 CAN 11/500, 7 CAN 29/500, 3 ISO 9141-2
+  {"protocol": "6" | "7" | "3" | "2",      # ATDPN: 6 CAN 11/500, 7 CAN 29/500, 3 ISO 9141-2, 2 J1850 VPW
    "volts": "12.6V",
-   "replies": {"0101": {"7E8": "41 01 83 07 65 04"}, "0102": "NO DATA", ...}}
+   "replies": {"0101": {"7E8": "41 01 83 07 65 04"}, "0102": "NO DATA", ...},
+   "modules": {"28": {"19D2FF00": ["59 05 65 80", "59 00 00 FF"]}}}   # GM Class 2 only, see below
 A reply is a status string ("NO DATA") or {ecu address: payload hex, or a list of payload hex for an ECU that
 answers with several messages (non-CAN mode 03 / 09)}. CAN 11-bit ECUs are named by reply ID ("7E8"); CAN 29-bit
-and ISO 9141-2 ECUs by their source address ("10"). Anything not listed answers NO DATA.
+and ISO 9141-2 / J1850 VPW ECUs by their source address ("10"). Anything not listed answers NO DATA.
+
+GM Class 2 (protocol "2", ticket 38): `FakeCar(car, profile)` also answers a module link. Every link command must
+pass `guard.link_blocked` for that profile and every request sent while the header points at a module
+(AT SH 6C <addr> F1) must pass `guard.module_blocked`; the module answers from car["modules"][addr][request]
+(a payload or a list of payloads, one frame each) as `6C F1 <addr> <payload> <crc>`.
 """
 
 from __future__ import annotations
@@ -23,6 +29,7 @@ PROTOCOL_NAMES = {
     "6": "ISO 15765-4 (CAN 11/500)",
     "7": "ISO 15765-4 (CAN 29/500)",
     "3": "ISO 9141-2",
+    "2": "SAE J1850 VPW",
 }
 ADAPTER_REPLIES = {"ATI": "ELM327 v1.5", "ATZ": "ELM327 v1.5", "STI": "?", "STDI": "?"}
 
@@ -61,15 +68,29 @@ def render(protocol, ecu, payload, headers):
             lines.append(f"{n & 0xF:X}: {hx(rest[:7])}")
             rest, n = rest[7:], n + 1
         return lines
+    if protocol == "2":  # J1850 VPW: header, message, CRC-8
+        b = [0x48, 0x6B, int(ecu, 16)] + payload
+        return [hx(b + [j1850_crc(b)])] if headers else [hx(payload)]
     b = [0x48, 0x6B, int(ecu, 16)] + payload  # ISO 9141-2: header, message, sum checksum
     return [hx(b + [sum(b) & 0xFF])] if headers else [hx(payload)]
+
+
+def j1850_crc(bs):
+    """SAE J1850 CRC-8 (polynomial 1D, initial FF, inverted): the last byte of every J1850 frame."""
+    crc = 0xFF
+    for b in bs:
+        crc ^= b
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1D) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
+    return crc ^ 0xFF
 
 
 class FakeCar:
     """Serial port stand-in for `session.Elm` and for any reader that writes CR-ended commands and reads to `>`."""
 
-    def __init__(self, car):
-        self.car = car
+    def __init__(self, car, profile=None):
+        self.car, self.profile = car, profile
+        self.target = None  # Class 2: the module address the header points at (AT SH 6C <addr> F1), else None
         self.written: list[str] = []
         self._in = b""
         self._out = b""
@@ -83,6 +104,10 @@ class FakeCar:
         if n.startswith(("AT", "ST")):
             if n in ("ATH0", "ATH1", "ATZ", "ATD"):
                 self.headers = n == "ATH1"
+            if n in ("ATZ", "ATD", "ATSH686AF1"):
+                self.target = None
+            elif n.startswith("ATSH6C") and n.endswith("F1"):
+                self.target = n[6:8]
             if n == "ATRV":
                 return [self.car.get("volts", "12.6V")]
             if n == "ATDPN":
@@ -90,6 +115,15 @@ class FakeCar:
             if n == "ATDP":
                 return ["AUTO, " + PROTOCOL_NAMES[self.car["protocol"]]]
             return [ADAPTER_REPLIES.get(n, "OK")]
+        if self.target is not None:
+            msgs = self.car.get("modules", {}).get(self.target, {}).get(n)
+            if msgs is None:
+                return ["NO DATA"]
+            lines = []
+            for m in [msgs] if isinstance(msgs, str) else msgs:
+                b = [0x6C, 0xF1, int(self.target, 16)] + _bytes(m)
+                lines.append(hx(b + [j1850_crc(b)]) if self.headers else m)
+            return lines
         reply = self.car["replies"].get(n, "NO DATA")
         if isinstance(reply, str):
             return [reply]
@@ -107,12 +141,25 @@ class FakeCar:
             c = line.decode().strip()
             if not c:
                 continue
-            why = guard.blocked(c)
+            why = self._refused(c)
             if why:
                 raise AssertionError(f"fake car got {c!r}, which the guard refuses: {why}")
             self.written.append(c)
             self._out += ("\r".join(self.answer(c)) + "\r\r>").encode()
         return len(data)
+
+    def _refused(self, c):
+        """Why the guard would refuse this write, else None: generic OBD-II, or (with a profile) a module link
+        command, or a named read to the module the header points at."""
+        if self.profile is not None:
+            if guard.LINK_CMDS.fullmatch(c) and c.startswith(("AT", "ST")):
+                if guard.CLASS2_LINK_ONLY.fullmatch(c) and self.car.get("protocol") != guard.CLASS2_PROTOCOL:
+                    return f"{c} is a Class 2 command, but this car is on protocol {self.car.get('protocol')}"
+                return guard.link_blocked(c, self.profile)  # a link command the link guard refuses is refused
+            if self.target is not None and not c.startswith(("AT", "ST")):
+                bus = self.profile.default_bus().name
+                return guard.module_blocked(self.profile, bus, self.target, c)
+        return guard.blocked(c)
 
     def read(self, n: int = 1) -> bytes:
         out, self._out = self._out[:n], self._out[n:]

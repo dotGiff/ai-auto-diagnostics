@@ -19,7 +19,7 @@ every ECU on it answered with a code list. Values come from the engine ECU's ans
 
 from __future__ import annotations
 
-from autodiag import code_titles, home, j1979, obd_values
+from autodiag import class2_mode06, code_titles, home, j1979, obd_values
 from autodiag import scan_data as sd
 from autodiag.adapter.session import hexbytes
 from autodiag.capture import module_codes
@@ -337,6 +337,15 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
         heading("mode06")
         evap = []
         mids = supported(rd, "06", None) if j1979.is_can(lines0100) else set()  # Mode 06 as a service: CAN only
+        if (
+            not j1979.is_can(lines0100)
+            and "J1850 VPW" in (rec.get("protocol") or "").upper()
+            and class2_mode06.applies(vehicle_dir, rec.get("vin"))
+        ):
+            print("Reading GM Class 2 Mode 06 (raw)...")  # ticket 39: GM's own TIDs, autodiag.class2_mode06
+            rec["mode06_class2"] = class2_mode06.read(lambda req: rd.cmd(req, wait=5))
+            for line in class2_mode06.markdown(rec["mode06_class2"]):
+                say(line)
         todo = sorted(m for m in mids if m % 0x20)
         print(f"Reading Mode 06 ({len(todo)} supported monitors)...")
         for mid in todo:

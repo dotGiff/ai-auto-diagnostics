@@ -214,3 +214,47 @@ SCENARIOS = {
     "can29": CAN29,
     "iso9141": ISO9141,
 }
+
+
+# GM Class 2 (J1850 VPW) truck for ticket 39: made up, never a real truck's data. Not in SCENARIOS (its Class 2
+# module and Mode 06 blocks are not in the .md round trip the golden scenarios check). The $3C VIN pieces spell no
+# VIN on purpose (I, O and Q are never in a VIN).
+GMT800_PIDS = [0x01, 0x03, 0x04, 0x05, 0x0B, 0x0C, 0x0D]
+GMT800_END = "59 00 00 FF"  # a Class 2 code list ends with code 00 00, status FF
+GMT800 = {
+    "protocol": "2",
+    "volts": "12.5V",
+    "replies": {
+        "0100": {"10": sup(1, 0x00, GMT800_PIDS)},
+        "0101": {"10": "41 01 82 07 65 00"},
+        "0103": {"10": "41 03 02 00"},
+        "0104": {"10": "41 04 33"},
+        "0105": {"10": "41 05 5A"},
+        "010B": {"10": "41 0B 21"},
+        "010C": {"10": "41 0C 0A 50"},
+        "010D": {"10": "41 0D 00"},
+        "03": {"10": "43 18 70 04 55 00 00"},  # P1870, P0455
+        "07": {"10": "47 00 00 00 00 00 00"},
+        "0602": {"10": ["46 02 04 00 50 01 00", "46 02 11 00 20 00 10"]},
+        "0604": {"10": "46 04 20 0F 80 10 40"},
+        "0607": {"10": "46 07 01 00 99"},  # cut short: skipped, kept in the raw replies
+    },
+    "modules": {
+        "10": {
+            "22194001": "62 19 40 7A",
+            "22111001": "62 11 10 00 3C",
+            "3C6D": "7C 6D 50",
+            "3C01": "7C 01 " + ascii_hex("NOTAV"),
+            "3C02": "7C 02 " + ascii_hex("INOQ00"),
+            "3C03": "7C 03 " + ascii_hex("123456"),
+            "3C04": "7C 04 00 BC 61 4E",
+            "3C08": "7C 08 00 BC 61 4F",
+            "3C0A": "7C 0A 00 BC 61 50",
+            "19D2FF00": ["59 18 70 90", GMT800_END],  # P1870: lamp + history
+        },
+        "28": {"19D2FF00": ["59 42 65 92", "59 40 35 10", GMT800_END]},  # C0265 lamp+history+failing, C0035 history
+        "40": {"19D2FF00": ["59 43 27 48", GMT800_END]},  # C0327 failed this key-on and since clear: pending
+        "60": {"19D2FF00": [GMT800_END]},
+        "99": {"19D2FF00": "7F 19 D2 FF 00 11"},
+    },
+}

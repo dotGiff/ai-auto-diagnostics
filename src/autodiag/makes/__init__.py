@@ -21,7 +21,7 @@ from pathlib import Path
 
 from autodiag.adapter.guard import validate
 
-MAKES = ["ford"]
+MAKES = ["ford", "gm"]
 
 
 def profiles():
