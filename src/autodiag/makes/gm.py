@@ -76,6 +76,23 @@ DIDS = (
     _raw("0A", "Operating system ID", f"{RESEARCH}: 3C 0A", service="3C"),
 )
 
+# Ticket 40: the opt-in parameter sweep on the PCM (`autodiag module discover --sweep`). Named first, then the range.
+# Misfire counts: a community PID list (gmtnation.com forum, "More PIDs for Torque app" thread, page 15, read
+# 2026-12-17) names 22 1205-1208 (cylinders 1-4) and 22 11EA-11ED (cylinders 5-8) as current misfire counts; one poster
+# there found current and history swapped. Run time, oil life by 22 and odometer: no public number found (research
+# notes "Unknown"), so the range is how a real truck shows them.
+MISFIRE_SOURCE = (
+    "gmtnation.com forum, More PIDs for Torque app thread (p. 15): reported, current/history may be swapped"
+)
+SWEEP_PIDS = (
+    *((f"{0x1205 + i:04X}", f"Misfire count, cylinder {i + 1} (reported)", MISFIRE_SOURCE) for i in range(4)),
+    *((f"{0x11EA + i:04X}", f"Misfire count, cylinder {i + 5} (reported)", MISFIRE_SOURCE) for i in range(4)),
+    ("1940", "Transmission fluid temp (reported)", f"{RESEARCH}: reported on GM VPW trucks"),
+    ("1110", "Torque converter clutch (reported)", f"{RESEARCH}: reported"),
+    ("1954", "Transmission bits (reported)", f"{RESEARCH}: reported"),
+)
+SWEEP_RANGE = ("1100", "11FF")
+
 # Class 2 code status bits (research notes): 80 lamp requested, 40 failed this key-on, 10 history (stored),
 # 08 failed since clear, 04 not run since clear, 02 failing now. 19 D2 FF 00 asks for 80, 40, 10 and 02.
 STATUS_SOURCE = f"GM Class 2 code status bits, {RESEARCH}"
@@ -92,6 +109,9 @@ PROFILE = MakeProfile(
     dtc_mask="D2",
     dtc_form="{code}",
     dtc_source=STATUS_SOURCE,
+    sweep_module="PCM",
+    sweep_pids=SWEEP_PIDS,
+    sweep_range=SWEEP_RANGE,
 )
 
 # GMT800 patterns for the scorecard (purchase/make_patterns.py): codes that point at a known weak spot. Each row:

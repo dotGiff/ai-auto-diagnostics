@@ -76,6 +76,15 @@ core rules:
   `2C`, `10`, `27`, `3B`, `34` to `37`, `11` and `AE` (device control) are refused. The link sets `AT AL`,
   `AT SR F1` and `AT SH 6C <address> F1`, and on every exit puts back `AT AR`, `AT NL`, `AT SH 68 6A F1` and
   headers off. When the protocol check fails it set none of those, so it only turns headers off.
+- The Class 2 probe (`autodiag module discover` on a GM Class 2 truck) has its own allow-list,
+  `guard.CLASS2_PROBE`, that no make profile can enable: `3F` (tester present) only to every node (header
+  `6C FE F1`, the one header outside the module table, and nothing else goes to it); `3C 0A`, `3C 04` and `3C 08`
+  (ID blocks, never the VIN blocks 01 to 03) only to modules in the profile; and with `--sweep` only,
+  `22 <hi> <lo> 01` only to the profile's sweep module. Everything refused above stays refused there, every `4x`
+  service included. The sweep is capped in code: 512 parameters, no read started that could end after 180 seconds, 10 a second, and it stops after 8
+  refusals or errors in a row, or 24 silent answers in a row. Only the probe's call (`ModuleLink.probe`, used only by the probe) may set the every-node
+  header (`guard.probe_link_blocked`), and the session refuses any generic read while it is set. If restore can't move
+  the header off it, the adapter is warm-started (`ATWS`).
 
 Nothing in a make profile, `config.toml` or a command argument can widen these lists.
 

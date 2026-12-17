@@ -3,7 +3,8 @@
 Ported from the old repo's `obd_tool.py` (Elm, open_adapter, the reply checks). Every write goes through the guard:
 `cmd` takes generic OBD-II (`guard.blocked`), `link_cmd` the adapter commands a module link may send for a profile
 (`guard.link_blocked`), `link_request` a make profile's named read to the module the header points at
-(`guard.module_blocked`), and `clear_codes` sends mode 04 only after it reads key on, engine off itself,
+(`guard.module_blocked`), `probe_request` the Class 2 probe's reads (`guard.class2_probe_blocked`), and
+`clear_codes` sends mode 04 only after it reads key on, engine off itself,
 `guard.clear_permit` passes and a new scan of the car is saved. The session holds the port lock (`adapter/lock.py`)
 from open to close.
 """
@@ -62,22 +63,28 @@ class Elm:
     def cmd(self, c: str, wait: float = 5.0) -> list[str]:
         """Send a generic OBD-II request or an informational adapter command. Anything else is refused unsent."""
         why = guard.blocked(c)
+        n = guard.normalize(c)
+        if why is None and self.header == guard.norm(guard.class2_header(guard.CLASS2_ALL_NODES)):
+            if not n.startswith(("AT", "ST")):
+                why = "the header points at every Class 2 node (FE); only the probe's 3F goes there"
         if why:
             raise guard.Refused(f"Refused {c!r}: {why}. Nothing was sent.")
-        n = guard.normalize(c)
         if n in RESETS:
             self.header = None
         return self._write(n, wait)
 
-    def link_cmd(self, c: str, profile: guard.MakeProfile | None, wait: float = 2.0) -> list[str]:
+    def link_cmd(self, c: str, profile: guard.MakeProfile | None, wait: float = 2.0, probe: bool = False) -> list[str]:
         """Send one module-link adapter command (header, receive filter, headers on/off, bus switch) exactly as
-        given. ATSH and ATCRA may only name module IDs in `profile`."""
-        why = guard.link_blocked(c, profile)
+        given. ATSH and ATCRA may only name module IDs in `profile`. probe=True: the Class 2 probe's link, which may
+        also set the every-node header (guard.probe_link_blocked)."""
+        why = guard.probe_link_blocked(c, profile) if probe else guard.link_blocked(c, profile)
         if why:
             raise guard.Refused(f"Refused: {why}. Nothing was sent.")
         reply = self._write(c, wait)
-        if c.startswith("ATSH "):
-            self.header = guard.norm(c.split(" ", 1)[1])  # 7E0, or 6C28F1 on GM Class 2
+        if c.startswith("ATSH ") and any(ln.strip().upper() == "OK" for ln in reply):
+            # Only an ATSH the adapter took moves the header (7E0, or 6C28F1 on GM Class 2). One it refused leaves the
+            # old header, so a failed restore off the every-node header keeps the FE check in cmd() on.
+            self.header = guard.norm(c.split(" ", 1)[1])
         return reply
 
     def link_request(
@@ -90,6 +97,20 @@ class Elm:
             why = f"request {request!r} is not written the way the module link sends it"
         if why is None and self.header != guard.module_header(profile, request_id):
             why = f"the header is {self.header or 'not set'}, not module {guard.norm(request_id)}"
+        if why:
+            raise guard.Refused(f"Refused {request!r}: {why}. Nothing was sent.")
+        return self._write(request, wait)
+
+    def probe_request(
+        self, profile: guard.MakeProfile | None, target: str, request: str, wait: float = 2.0
+    ) -> list[str]:
+        """Send one Class 2 probe read (guard.class2_probe_blocked) to `target`, a module address or FE (every node).
+        The header must already point there (link_cmd ATSH 6C <target> F1)."""
+        why = guard.class2_probe_blocked(profile, target, request)
+        if why is None and guard.LINK_CMDS.fullmatch(request) is None:
+            why = f"request {request!r} is not written the way the module link sends it"
+        if why is None and self.header != guard.module_header(profile, target):
+            why = f"the header is {self.header or 'not set'}, not {guard.norm(target)}"
         if why:
             raise guard.Refused(f"Refused {request!r}: {why}. Nothing was sent.")
         return self._write(request, wait)

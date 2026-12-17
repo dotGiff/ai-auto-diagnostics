@@ -113,7 +113,8 @@ light, after a repair, and more. Each one is written out in [docs/runbooks.md](d
 opens comes from `[agent]` in `config.toml`.
 
 Every command, its arguments and its `--json` keys: [docs/commands.md](docs/commands.md). The file formats:
-[docs/data-format.md](docs/data-format.md).
+[docs/data-format.md](docs/data-format.md). Probing a 2000-2005 GM truck at a seller's:
+[docs/class2-probe.md](docs/class2-probe.md).
 
 ## Safety
 
