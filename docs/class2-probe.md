@@ -1,4 +1,4 @@
-# Class 2 probe: what a GM truck answers, in two minutes
+# Class 2 probe: what a GM truck answers, in two minutes (about five with `--sweep`)
 
 For 2000-2005 GM full-size trucks and SUVs (GMT800: Silverado, Sierra, Tahoe, Yukon, Suburban, Avalanche,
 Escalade). These talk GM Class 2 (SAE J1850 VPW). Most of what autodiag knows about their modules comes from forum

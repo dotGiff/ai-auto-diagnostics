@@ -499,3 +499,35 @@ class TestCli:
         (d / "profile.md").write_text("- Make: Ford\n", encoding="utf-8")
         monkeypatch.setattr(module_command, "open_adapter", lambda *a, **k: pytest.fail("opened"))
         assert main(["module", "discover", "--sweep", "--vehicle", "test-can", "--json"]) == ExitCode.USAGE
+
+
+class RefusesRestoreHeader(FakeCar):
+    """An adapter that answers ? to the restore's default Class 2 header (QA, ticket 40)."""
+
+    def answer(self, c):
+        if guard.normalize(c) == guard.normalize(f"ATSH {guard.CLASS2_DEFAULT_HEADER}"):
+            return ["?"]
+        return super().answer(c)
+
+
+class TestHeaderStuck:
+    def test_refused_atsh_keeps_the_old_header(self):
+        fake = RefusesRestoreHeader(truck(), GM)
+        e = Elm(fake, fake.port, 38400)
+        e.link_cmd("ATSH 6C FE F1", GM, probe=True)
+        e.link_cmd(f"ATSH {guard.CLASS2_DEFAULT_HEADER}", GM)
+        assert e.header == guard.norm("6C FE F1")
+        with pytest.raises(guard.Refused):
+            e.cmd("0100")  # still on every node: no generic read goes there
+
+    def test_failed_restore_off_every_node_warm_starts(self):
+        from autodiag.adapter import link as ml
+
+        fake = RefusesRestoreHeader(truck(), GM)
+        e = Elm(fake, fake.port, 38400)
+        with ml.ModuleLink(e, GM) as link:
+            assert link.probe("FE", "3F").status == "ok"
+        assert fake.written[-1] == "ATWS"
+        assert e.header is None
+        assert not link.restored
+        assert any("FE" in p for p in link.restore_problems)

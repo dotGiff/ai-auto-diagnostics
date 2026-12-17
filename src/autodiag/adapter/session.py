@@ -81,8 +81,10 @@ class Elm:
         if why:
             raise guard.Refused(f"Refused: {why}. Nothing was sent.")
         reply = self._write(c, wait)
-        if c.startswith("ATSH "):
-            self.header = guard.norm(c.split(" ", 1)[1])  # 7E0, or 6C28F1 on GM Class 2
+        if c.startswith("ATSH ") and any(ln.strip().upper() == "OK" for ln in reply):
+            # Only an ATSH the adapter took moves the header (7E0, or 6C28F1 on GM Class 2). One it refused leaves the
+            # old header, so a failed restore off the every-node header keeps the FE check in cmd() on.
+            self.header = guard.norm(c.split(" ", 1)[1])
         return reply
 
     def link_request(

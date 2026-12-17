@@ -386,6 +386,15 @@ class ModuleLink:
                 why = f"{cmd}: {ex or type(ex).__name__}"
             if why:
                 self.restore_problems.append(why)
+        if self.elm.header == guard.norm(guard.class2_header(guard.CLASS2_ALL_NODES)):
+            # Restore could not move the header off every node (FE). Warm-start the adapter so nothing later (the
+            # Pi's key-on watcher opens it without a reset) sends to every node.
+            try:
+                self.elm.cmd("ATWS")
+            except BaseException as ex:  # noqa: BLE001  (report it)
+                self.restore_problems.append(f"ATWS: {ex or type(ex).__name__}")
+            else:
+                self.restore_problems.append("header stayed on every node (FE); adapter warm-started (ATWS)")
         self._bus, self._target, self._c2_ready = self.default, None, False
         self._c2_on = self._c2_on and bool(self.restore_problems)  # a failed step: undo it again next time
         self._h1 = headers_on and not self.restore_problems
