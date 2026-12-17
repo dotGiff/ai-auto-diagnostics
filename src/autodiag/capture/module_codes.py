@@ -222,10 +222,11 @@ def protocol_name(protocol):
     return {"2": "SAE J1850 VPW, GM Class 2"}.get(protocol, "ISO 15765-4 CAN 11-bit")
 
 
-def named_reads(link, profile, results, report=None):
+def named_reads(link, profile, results, report=None, out=None):
     """Every named read in the profile (22 / 3C) from the modules that answered the code read, through the same
-    link -> [read dicts]. A module that gave no answer is not asked again: its reads say "not asked"."""
-    out = []
+    link -> [read dicts], appended to `out` as each is read (so a stop keeps what was read). A module that gave no
+    answer is not asked again: its reads say "not asked"."""
+    out = [] if out is None else out
     for d in profile.dids:
         heard = heard_from(results.get(d.module) or {"result": "not_asked", "raw": [], "response_id": ""})
         if not heard:
@@ -245,6 +246,8 @@ def read_text(r):
         return f"{r['value']}" + ("" if r["unit"] in ("raw", "text") else f" {r['unit']}")
     if r["status"] == "not_asked":
         return "not asked (the module didn't answer)"
+    if r["status"] == "stopped":
+        return "not read (the read stopped first)"
     return ml.STATUS_TEXT.get(r["status"], r["status"])
 
 
@@ -339,7 +342,8 @@ def read_all(elm, profile, vehicle_dir, all_=False, report=None, chosen_by=""):
 
                 _, skipped = mdisc.each_module(link, ask, one, report=report)
                 if profile.class2:
-                    res["reads"] = named_reads(link, profile, res["modules"], report)
+                    res["reads"] = []
+                    named_reads(link, profile, res["modules"], report, out=res["reads"])
                 for b, why in skipped.items():
                     res["skipped_buses"][b] = why
                     for m in ask:
@@ -352,6 +356,15 @@ def read_all(elm, profile, vehicle_dir, all_=False, report=None, chosen_by=""):
             if isinstance(ex, OSError):  # the adapter went away: a scan stops on it (kept out of record())
                 res["adapter_error"] = ex
     finally:
+        if "reads" in res:  # stopped partway: the reads not reached are "not read", never missing
+            done = {(r["module"], r["did"]) for r in res["reads"]}
+            for d in profile.dids:
+                if (d.module, d.did) not in done:
+                    res["reads"].append(
+                        {"did": d.did, "name": d.name, "module": d.module, "status": "stopped", "value": None}
+                        | {"unit": d.unit, "raw": None, "nrc": None, "service": d.service}
+                        | {"confidence": d.confidence, "source": d.source}
+                    )
         try:
             link.restore()
         except KeyboardInterrupt:

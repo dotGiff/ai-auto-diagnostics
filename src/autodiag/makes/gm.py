@@ -135,7 +135,7 @@ PATTERNS = (
 PATTERN_MODULES = {
     "gm_trans_4l60e": ("PCM",),
     "gm_abs_wheel_speed": ("EBCM", "EBCM-29"),
-    "gm_transfer_case": ("EBCM", "EBCM-29", "BCM", "PCM"),  # the transfer case module's address is unknown
+    "gm_transfer_case": (),  # the transfer case module's address is unknown: never "none seen", only a code seen
     "gm_knock": ("PCM",),
     "gm_evap": ("PCM",),
 }

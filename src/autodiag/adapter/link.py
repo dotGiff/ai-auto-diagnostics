@@ -159,6 +159,7 @@ class ModuleLink:
         self.elm, self.profile, self.wait = elm, guard.validate(profile), wait
         self.class2 = profile.class2
         self._c2_ready = False  # AT AL and AT SR F1 sent (Class 2, once per link)
+        self._c2_on = False  # the ATDPN check passed: Class 2 setup may have started, so restore undoes it
         self.default = profile.default_bus()
         self._bus, self._target, self._h1 = self.default, None, False
         self.restored = None
@@ -277,6 +278,7 @@ class ModuleLink:
                             f"the car reports protocol {dpn or '?'} (ATDPN), not {guard.CLASS2_PROTOCOL} "
                             "(SAE J1850 VPW, GM Class 2); nothing was asked"
                         )
+                    self._c2_on = True
                 steps += [] if self._c2_ready else [("ATAL", "OK"), (f"ATSR {guard.CLASS2_TESTER}", "OK")]
                 steps += [(f"ATSH {guard.class2_header(mod.request_id)}", "OK")]
             else:
@@ -317,7 +319,11 @@ class ModuleLink:
         before_step(): called before each step (the logger's heartbeat while it retries a silent adapter)."""
         self.restore_problems = []
         if self.class2:
-            steps = [("ATAR", "OK"), ("ATNL", "OK"), (f"ATSH {guard.CLASS2_DEFAULT_HEADER}", "OK")]
+            # Class 2 steps only once the car was confirmed on J1850 VPW: on a CAN car ATSH 68 6A F1 would leave a
+            # non-diagnostic CAN ID for the rest of the scan. Before that, nothing but the header switch was sent.
+            steps = []
+            if self._c2_on:
+                steps = [("ATAR", "OK"), ("ATNL", "OK"), (f"ATSH {guard.CLASS2_DEFAULT_HEADER}", "OK")]
             steps.append(("ATH1" if headers_on else "ATH0", "OK"))
             return self._run_restore(steps, headers_on, before_step)
         steps = [("ATCRA", "OK")]
@@ -342,6 +348,7 @@ class ModuleLink:
             if why:
                 self.restore_problems.append(why)
         self._bus, self._target, self._c2_ready = self.default, None, False
+        self._c2_on = self._c2_on and bool(self.restore_problems)  # a failed step: undo it again next time
         self._h1 = headers_on and not self.restore_problems
         self.restored = not self.restore_problems
         if stop:

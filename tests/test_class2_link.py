@@ -240,7 +240,7 @@ class TestLinkOnFakeCar:
         with pytest.raises(guard.Refused):
             with ml.ModuleLink(e, C2) as link:
                 link.request("PCM", "AE 04 04 04 00 00 00 00")
-        assert fake.written == RESTORE
+        assert fake.written == ["ATH0"]  # refused before any Class 2 step: nothing else to undo
 
     def test_session_refuses_a_read_when_the_header_points_elsewhere(self):
         e, _ = elm_for()
@@ -273,7 +273,7 @@ class TestProtocolCheck:
         with pytest.raises(ml.LinkError, match="not 2"):
             with ml.ModuleLink(e, C2) as link:
                 link.request("PCM", "22194001")
-        assert e.sent == ["ATDPN"] + RESTORE
+        assert e.sent == ["ATDPN", "ATH0"]  # nothing Class 2 to undo on a CAN car
         assert not any(c.startswith("ATSH 6C") for c in e.sent)
 
 
@@ -318,8 +318,15 @@ class TestRestoreOnEveryExit:
     def test_restore_with_headers_on_for_a_logger(self):
         e = ScriptedElm()
         link = ml.ModuleLink(e, C2)
+        link.request("PCM", "22194001")
+        e.sent.clear()
         assert link.restore(headers_on=True)
         assert e.sent == ["ATAR", "ATNL", "ATSH 68 6A F1", "ATH1"]
+
+    def test_restore_before_any_class2_step_sends_only_the_header_switch(self):
+        e = ScriptedElm()
+        assert ml.ModuleLink(e, C2).restore()
+        assert e.sent == ["ATH0"]
 
 
 # ------------------------------------------------------------------------------------------------ replies

@@ -160,7 +160,25 @@ class TestScanModules:
         fake = FakeCar(car, GM)
         res = mc.read_all(Elm(fake, fake.port, 38400), GM, tmp_path)
         assert "Class 2 only" in res["error"] and "Nothing was sent to a module" in res["error"]
-        assert not any(c.startswith("ATSH 6C") for c in fake.written)
+        assert not [c for c in fake.written if guard.CLASS2_LINK_ONLY.fullmatch(c)]  # no 68 6A F1 left on CAN
+        assert res["restored"] is True
+
+    def test_stop_during_reads_keeps_what_was_read(self, tmp_path, monkeypatch):
+        real, calls = mc.ml.read_did, []
+
+        def stop_on_third(link, d):
+            calls.append(d.did)
+            if len(calls) == 3:
+                raise KeyboardInterrupt
+            return real(link, d)
+
+        monkeypatch.setattr(mc.ml, "read_did", stop_on_third)
+        fake = FakeCar(GMT800, GM)
+        with contextlib.redirect_stdout(io.StringIO()):
+            res = mc.read_all(Elm(fake, fake.port, 38400), GM, tmp_path)
+        assert res["interrupted"] and res["restored"]
+        st = [r["status"] for r in res["reads"]]
+        assert st[:2] == ["ok", "ok"] and set(st[2:]) == {"stopped"} and len(st) == len(GM.dids)
 
 
 class TestMode06Records:
@@ -190,6 +208,12 @@ class TestScorecardRows:
         assert r["gm_evap"]["status"] == "fail"  # P0455 stored in the engine
         assert r["module_reads"]["status"] == "na" and "INOQ00" not in r["module_reads"]["detail"]
         assert r["mode06_class2"]["status"] == "na" and r["mode06_class2"]["value"] == "3 records"
+
+    def test_transfer_case_never_passes_on_silence(self, tmp_path):
+        _, _, rec = truck_scan(tmp_path)
+        rec["module_codes"]["modules"]["BCM"]["codes"] = []
+        r = {x["id"]: x for x in make_patterns.rows(rec, "GM")}
+        assert r["gm_transfer_case"]["status"] == "pending"  # its module's address is unknown: never "none seen"
 
     def test_recall_note_only_for_2000_to_2002(self, tmp_path):
         assert "05V-379" in self.rows(tmp_path, 2001)["gm_abs_wheel_speed"]["detail"]

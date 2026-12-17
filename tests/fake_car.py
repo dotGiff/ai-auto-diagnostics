@@ -153,6 +153,8 @@ class FakeCar:
         command, or a named read to the module the header points at."""
         if self.profile is not None:
             if guard.LINK_CMDS.fullmatch(c) and c.startswith(("AT", "ST")):
+                if guard.CLASS2_LINK_ONLY.fullmatch(c) and self.car.get("protocol") != guard.CLASS2_PROTOCOL:
+                    return f"{c} is a Class 2 command, but this car is on protocol {self.car.get('protocol')}"
                 return guard.link_blocked(c, self.profile)  # a link command the link guard refuses is refused
             if self.target is not None and not c.startswith(("AT", "ST")):
                 bus = self.profile.default_bus().name
