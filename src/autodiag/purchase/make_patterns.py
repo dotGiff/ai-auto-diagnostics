@@ -18,13 +18,6 @@ from __future__ import annotations
 import importlib
 
 PATTERN_SEVERITY = {"drivetrain": "high", "engine": "medium", "emissions": "low"}
-PATTERN_MODULES = {  # which module's code list must have been read for a "pass"
-    "gm_trans_4l60e": ("PCM",),
-    "gm_abs_wheel_speed": ("EBCM", "EBCM-29"),
-    "gm_transfer_case": ("EBCM", "EBCM-29", "BCM", "PCM"),  # the transfer case module's address is unknown
-    "gm_knock": ("PCM",),
-    "gm_evap": ("PCM",),
-}
 
 
 def _make_module(make):
@@ -64,22 +57,24 @@ def rows(rec, make, year=None):
     if mod is None or not getattr(mod, "PATTERNS", ()):
         return []
     seen, engine_read, mods = _codes(rec)
+    modules = getattr(mod, "PATTERN_MODULES", {})
+    recalls = getattr(mod, "RECALLS", ())
     out = []
     for pid, group, label, codes, note, source in mod.PATTERNS:
         hit = {c: sorted(seen[c]) for c in codes if c in seen}
         ch = {"id": pid, "group": group, "label": label, "source": "obd", "dealbreaker": False}
         ch["severity"] = PATTERN_SEVERITY.get(group, "medium")
-        recall = ""
-        lo, hi = getattr(mod, "RECALL_YEARS", (None, None))
-        if pid.endswith("abs_wheel_speed") and year is not None and lo is not None and lo <= int(year) <= hi:
-            recall = " Check NHTSA recall 05V-379 (2000-2002 Suburban and Tahoe ABS) for this VIN."
+        recall = "".join(
+            f" {text}" for rid, lo, hi, text in recalls if rid == pid and year is not None and lo <= year <= hi
+        )
+        read = any(mods.get(m) for m in modules.get(pid, ())) or all(c.startswith("P") for c in codes)
         if hit:
             hows = " ".join(sorted({h for v in hit.values() for h in v}))
             hard = any(w in hows for w in ("stored", "permanent", "failing now"))
             status = "fail" if hard else "warn"
             value = ", ".join(hit)
             detail = "; ".join(f"{c}: {', '.join(v)}" for c, v in hit.items()) + f". {note}.{recall} Source: {source}"
-        elif engine_read and any(mods.get(m) for m in PATTERN_MODULES.get(pid, ())):
+        elif engine_read and read:
             status, value, detail = "pass", "no codes", f"None of {', '.join(codes)} seen.{recall}"
         else:
             status, value = "pending", None
@@ -155,6 +150,9 @@ def apply(sc, rec):
         return []
     if prof.class2 and not mc.get("class2") and "J1850 VPW" not in (rec.get("protocol") or "").upper():
         return []
+    vin = (sc.get("vehicle") or {}).get("vin") or rec.get("vin") or ""
+    if prof.wmis and vin[:3].upper() not in prof.wmis:  # make name alone: could be a car, not one of the trucks
+        return []
     year = (sc.get("vehicle") or {}).get("year")
     try:
         year = int(year) if year is not None else None
@@ -166,6 +164,9 @@ def apply(sc, rec):
         old = next((c for c in checks if c.get("id") == row["id"]), None)
         if old is None:
             checks.append(row)
+        elif row["status"] == "pending" and old.get("status") not in (None, "pending"):
+            old["scan_note"] = f"{rec.get('file') or 'this scan'} couldn't read these codes; kept previous result"
         else:
-            old.update({k: v for k, v in row.items()})
+            old.update(row)
+            old.pop("scan_note", None)
     return new

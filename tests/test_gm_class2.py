@@ -52,9 +52,15 @@ class TestProfile:
         assert makes.select(vin=wmi).make == "GM"
 
     def test_no_gm_data_in_core(self):
-        for f in ("adapter/guard.py", "adapter/link.py", "capture/module_codes.py", "makes/__init__.py"):
+        for f in (
+            "adapter/guard.py",
+            "adapter/link.py",
+            "capture/module_codes.py",
+            "makes/__init__.py",
+            "purchase/make_patterns.py",
+        ):
             src = (SRC / f).read_text(encoding="utf-8")
-            for x in ("1940", "1110", "EBCM", "SDM"):
+            for x in ("1940", "1110", "EBCM", "SDM", "PCM", "BCM", "05V-379", "gm_[a-z_]+"):
                 assert re.search(rf"\b{x}\b", src) is None, (f, x)
 
     def test_reads_are_named_and_writes_refused(self):
@@ -191,15 +197,14 @@ class TestScorecardRows:
 
     def test_unread_module_is_pending_not_pass(self, tmp_path):
         _, _, rec = truck_scan(tmp_path)
-        rec["module_codes"]["modules"]["PCM"]["result"] = "no_answer"
-        rec["codes"]["stored"] = []
-        rec["module_codes"]["modules"]["PCM"]["codes"] = []
+        for m in ("EBCM", "EBCM-29"):
+            rec["module_codes"]["modules"][m].update(result="no_answer", codes=[])
         r = {x["id"]: x for x in make_patterns.rows(rec, "GM")}
-        assert r["gm_knock"]["status"] == "pending"
+        assert r["gm_abs_wheel_speed"]["status"] == "pending"  # C codes, ABS module not read: unknown
 
     def test_fill_obd_adds_the_rows(self, tmp_path):
         _, md, _ = truck_scan(tmp_path)
-        card = {"vehicle": {"year": 2001, "make": "Chevrolet", "model": "test truck"}, "checks": []}
+        card = {"vehicle": {"year": 2001, "make": "Chevrolet", "model": "test truck", "vin": "1GN"}, "checks": []}
         (tmp_path / "scorecard.json").write_text(json.dumps(card), encoding="utf-8")
         args = mock.Mock(dir=str(tmp_path), scan=str(md.with_suffix(".json")), log=None)
         with contextlib.redirect_stdout(io.StringIO()):
@@ -214,13 +219,39 @@ class TestScorecardRows:
     def test_no_rows_without_a_make(self):
         assert make_patterns.apply({}, {"codes": {"stored": ["P1870"]}, "protocol": "SAE J1850 VPW"}) == []
 
+    def test_class2_mask_floor(self):
+        import dataclasses
+
+        assert guard.validate(dataclasses.replace(GM, dtc_mask="D2"))
+        with pytest.raises(ValueError, match="bits 1, 4 and 6"):
+            guard.validate(dataclasses.replace(GM, dtc_mask="10"))
+
     def test_engine_only_scan_still_gives_rows(self):
         rec = {"codes": {"stored": ["P0455"], "pending": [], "permanent": []}, "protocol": "SAE J1850 VPW"}
-        sc = {"vehicle": {"make": "Chevrolet", "year": 2003}, "checks": []}
+        sc = {"vehicle": {"make": "Chevrolet", "year": 2003, "vin": "1GC"}, "checks": []}
         r = {x["id"]: x for x in make_patterns.apply(sc, rec)}
         assert r["gm_evap"]["status"] == "fail"
-        assert r["gm_knock"]["status"] == "pending"  # no module read: unknown, never pass
+        assert r["gm_knock"]["status"] == "pass"  # P codes only: the engine codes settle it
+        assert r["gm_abs_wheel_speed"]["status"] == "pending"  # C codes need the ABS module's list
         assert {c["id"] for c in sc["checks"]} == set(r)
+
+    def test_gm_car_by_make_name_gets_no_truck_rows(self):
+        rec = {"codes": {"stored": ["P0455"]}, "protocol": "SAE J1850 VPW"}
+        assert make_patterns.apply({"vehicle": {"make": "Chevrolet", "vin": "1G1"}}, rec) == []
+        assert make_patterns.apply({"vehicle": {"make": "Chevrolet"}}, rec) == []  # no VIN: not known to be a truck
+
+    def test_later_scan_without_modules_keeps_a_pass(self, tmp_path):
+        _, _, rec = truck_scan(tmp_path)
+        sc = {"vehicle": {"make": "GMC", "vin": "1GT"}, "checks": []}
+        make_patterns.apply(sc, rec)
+        assert scorecard.check_map(sc)["gm_transfer_case"]["status"] == "warn"
+        rec2 = {"codes": {"stored": [], "pending": [], "permanent": []}, "protocol": "SAE J1850 VPW", "file": "s2"}
+        make_patterns.apply(sc, rec2)
+        c = scorecard.check_map(sc)
+        assert (
+            c["gm_transfer_case"]["status"] == "warn" and "kept previous result" in c["gm_transfer_case"]["scan_note"]
+        )
+        assert c["gm_knock"]["status"] == "pass" and "scan_note" not in c["gm_knock"]
 
     def test_no_rows_for_a_can_gm(self):
         rec = {"codes": {"stored": ["P0455"]}, "protocol": "ISO 15765-4 (CAN 11/500)"}
@@ -234,3 +265,4 @@ class TestScorecardRows:
 def test_blank_text_block_is_none():
     d = next(x for x in GM.dids if x.text)
     assert d.decode([0, 0, 0x20]) is None and d.decode(list(b"AB1")) == "AB1"
+    assert d.decode([0x41, 0xFF]) is None  # not ASCII: not read, never shown as text

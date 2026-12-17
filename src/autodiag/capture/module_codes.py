@@ -286,7 +286,10 @@ def read_all(elm, profile, vehicle_dir, all_=False, report=None, chosen_by=""):
         "silent_buses": [],
     }
     if not profile.dtc_mask or ("19" if profile.class2 else "1902") not in map(guard.norm, profile.services):
-        res["reason"] = f"the {profile.make} profile doesn't name a module code read (19 status mask)"
+        res["reason"] = (
+            f"the {profile.make} profile doesn't name a module code read "
+            f"({'19' if profile.class2 else '19 02'} status mask)"
+        )
         return res
     link = ml.ModuleLink(elm, profile)  # validates: a bad profile stops here, before any byte is sent
     bus = profile.default_bus()

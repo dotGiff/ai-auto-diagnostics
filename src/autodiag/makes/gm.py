@@ -131,4 +131,15 @@ PATTERNS = (
         RESEARCH,
     ),
 )
-RECALL_YEARS = (2000, 2002)  # recall 05V-379 note (research notes: 2000-2002 Suburban and Tahoe)
+# Which modules' code lists can show each pattern; a pattern of P codes alone is also settled by the engine codes.
+PATTERN_MODULES = {
+    "gm_trans_4l60e": ("PCM",),
+    "gm_abs_wheel_speed": ("EBCM", "EBCM-29"),
+    "gm_transfer_case": ("EBCM", "EBCM-29", "BCM", "PCM"),  # the transfer case module's address is unknown
+    "gm_knock": ("PCM",),
+    "gm_evap": ("PCM",),
+}
+# (pattern id, first year, last year, note): NHTSA recall 05V-379 (research notes), some trucks of these years.
+RECALLS = (("gm_abs_wheel_speed", 2000, 2002, "Check NHTSA recall 05V-379 (ABS) for this VIN."),)
+# The patterns are for GMT800 trucks: only a VIN with one of the profile's truck WMIs gets them, never a car that
+# was matched by make name alone.

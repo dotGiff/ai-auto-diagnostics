@@ -168,6 +168,7 @@ CLASS2_BLOCKED = MappingProxyType({
 # scan tools (F1 is this one), FE is every node, FF is not an address: none of them is a module.
 CLASS2_ADDRESS_RANGE = (0x00, 0xEF)
 CLASS2_NOT_MODULE = frozenset({"6A", "6B"})
+CLASS2_MASK_REQUIRED = 0x52  # bits 1 failing now, 4 history (stored), 6 failed this key-on (pending)
 CLASS2_STATUS_MASK_DEFAULT = "D2"  # research: 19 D2 FF 00 includes pending codes
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -248,7 +249,10 @@ class Did:
         elif len(data) != self.nbytes:
             return None
         if self.text:
-            t = bytes(data).decode("ascii", errors="replace").strip("\x00 ")
+            try:
+                t = bytes(data).decode("ascii").strip("\x00 ")
+            except UnicodeDecodeError:
+                return None
             return t if t and t.isprintable() else None  # blank (all 00 or spaces) is "not read", never ""
         raw = int.from_bytes(bytes(data), "big", signed=self.signed)
         v = raw * self.mul / self.div + self.add
@@ -426,6 +430,12 @@ def _validate_class2(p: MakeProfile, bad) -> None:
     if p.dtc_mask:
         if not _hex(norm(p.dtc_mask), 2) or norm(p.dtc_mask) != p.dtc_mask:
             bad("dtc_mask must be one status-mask byte (2 upper-case hex digits)")
+        elif int(p.dtc_mask, 16) & CLASS2_MASK_REQUIRED != CLASS2_MASK_REQUIRED:
+            # a narrower mask hides failing and pending codes: a false "no codes"
+            bad(
+                f"dtc_mask {p.dtc_mask} must include Class 2 status bits 1, 4 and 6 (failing now, history, failed "
+                f"this key-on): mask & {CLASS2_MASK_REQUIRED:02X} == {CLASS2_MASK_REQUIRED:02X}"
+            )
         if "19" not in map(norm, p.services):
             bad("dtc_mask needs service 19 (trouble codes by status) in services")
     if not _dtc_form_code_only(p.dtc_form):
