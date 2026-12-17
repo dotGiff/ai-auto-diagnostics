@@ -10,6 +10,12 @@ a cut-short or mismatched reply = "unreadable". None of them is ever a value of 
 #101: restore() sends ATCRA, then ATTP <protocol> on the default bus. A bare ATCRA leaves the OBDLink's CAN
 filter open ("re-armed only when ATSP, ATTP or STP is issued", OBDLink FRPM rev. F p. 13), so every module's
 broadcast frames flood the next request's reply and enhanced and drive logs lose rows.
+
+GM Class 2 (SAE J1850 VPW, ticket 38): per module ATH1, AT AL and AT SR F1 once (only frames sent to the scan tool;
+ELM327 datasheet ELM327DSJ p. 24: SR filters on the target byte, so the module's own frames are picked by their
+sender byte here, from the 6C F1 <address> header), then AT SH 6C <address> F1. No ISO-TP: one frame per line, a
+code list is several frames and ends on code 00 00 status FF. A negative reply is 7F <sid> <request bytes> <code>,
+the code last. restore() sends AT AR (automatic receive address back, p. 12), AT NL, AT SH 68 6A F1 and ATH0.
 """
 
 from __future__ import annotations
@@ -23,6 +29,8 @@ from autodiag import home
 from autodiag import scan_data as sd
 from autodiag.adapter import guard
 from autodiag.adapter.guard import BUS_CMDS, DEFAULT_HEADER, Module, Refused, module_blocked, norm
+
+CLASS2_END = [0x00, 0x00, 0xFF]  # last frame of a Class 2 code list: code 00 00, status FF (research: confirmed)
 
 PENDING_WAIT = 5.0  # seconds to keep listening after 7F xx 78 (UDS P2* extended timing)
 SUPPORT_FILE = "module_support.json"  # per vehicle: which identifiers answered, with the date checked
@@ -58,14 +66,55 @@ class Reply:
     data: list = field(default_factory=list)  # positive reply bytes after the service byte (22: after the DID)
     nrc: int = None
     lines: list = field(default_factory=list)
+    frames: list = field(default_factory=list)  # Class 2 code list: each positive frame's bytes after the 59
 
 
-def _pending(msg):
-    return len(msg) >= 3 and msg[0] == 0x7F and msg[2] == 0x78
+def is_class2_module(module):
+    """A Class 2 module's response ID is its reply header key (6C F1 <address>, 6 hex), a CAN one is 3 hex."""
+    return len(module.response_id) == 6
+
+
+def _pending(msg, class2=False):
+    """7F <sid> ... 78: busy, an answer follows. CAN: the code is the third byte; Class 2: the last."""
+    if len(msg) < 3 or msg[0] != 0x7F:
+        return False
+    return (msg[-1] if class2 else msg[2]) == 0x78
+
+
+def classify_class2(lines, module, request):
+    """Class 2 reply lines (ATH1) for one request -> Reply. Only frames from 6C F1 <the module's address> count.
+    19: every frame must be 59 <code hi> <code lo> <status> and the last 00 00 FF, else unreadable (a list cut
+    short is never "no codes"). Other reads: exactly one positive frame that echoes the parameter or block."""
+    c = norm(request)
+    sid = int(c[:2], 16)
+    msgs = sd.ecu_messages(lines).get(module.response_id, [])
+    finals = [m for m in msgs if not _pending(m, True)]
+    if not finals:
+        return Reply("no_answer", lines=list(lines))
+    neg = [m for m in finals if len(m) >= 3 and m[0] == 0x7F and m[1] == sid]
+    if neg and len(neg) == len(finals):
+        st = {0x31: "not_supported", 0x11: "service_not_supported", 0x12: "service_not_supported"}
+        return Reply(st.get(neg[-1][-1], "refused"), nrc=neg[-1][-1], lines=list(lines))
+    if any(not m or m[0] != sid + 0x40 for m in finals):
+        return Reply("unreadable", lines=list(lines))
+    if sid == 0x19:
+        frames = [list(m[1:]) for m in finals]
+        if any(len(f) != 3 for f in frames) or frames[-1] != CLASS2_END or CLASS2_END in frames[:-1]:
+            return Reply("unreadable", lines=list(lines))
+        return Reply("ok", frames=frames[:-1], lines=list(lines))
+    if len(finals) != 1:
+        return Reply("unreadable", lines=list(lines))
+    m = finals[0]
+    echo = bytes.fromhex(c[2:6]) if c[:2] == "22" else bytes.fromhex(c[2:4]) if c[:2] == "3C" else b""
+    if bytes(m[1 : 1 + len(echo)]) != echo:
+        return Reply("unreadable", lines=list(lines))
+    return Reply("ok", data=list(m[1 + len(echo) :]), lines=list(lines))
 
 
 def classify(lines, module, request):
     """Reply lines (ATH1) for one request -> Reply. Only frames from the module's response ID count."""
+    if is_class2_module(module):
+        return classify_class2(lines, module, request)
     c = norm(request)
     sid = int(c[:2], 16)
     msgs = sd.ecu_messages(lines).get(module.response_id, [])
@@ -108,6 +157,8 @@ class ModuleLink:
 
     def __init__(self, elm, profile, wait=2.0):
         self.elm, self.profile, self.wait = elm, guard.validate(profile), wait
+        self.class2 = profile.class2
+        self._c2_ready = False  # AT AL and AT SR F1 sent (Class 2, once per link)
         self.default = profile.default_bus()
         self._bus, self._target, self._h1 = self.default, None, False
         self.restored = None
@@ -217,22 +268,26 @@ class ModuleLink:
         self._switch(self.profile.bus(mod.bus))
         if self._target != mod:  # keyed on the resolved entry, not just its name
             self._target = None  # until every setup step answered OK
-            steps = ([] if self._h1 else [("ATH1", "OK")]) + [
-                (f"ATSH {mod.request_id}", "OK"),
-                (f"ATCRA {mod.response_id}", "OK"),
-            ]
+            steps = [] if self._h1 else [("ATH1", "OK")]
+            if self.class2:
+                steps += [] if self._c2_ready else [("ATAL", "OK"), (f"ATSR {guard.CLASS2_TESTER}", "OK")]
+                steps += [(f"ATSH {guard.class2_header(mod.request_id)}", "OK")]
+            else:
+                steps += [(f"ATSH {mod.request_id}", "OK"), (f"ATCRA {mod.response_id}", "OK")]
             for cmd, want in steps:
                 why = self._step(cmd, want)
                 if why:
                     raise LinkError(f"adapter setup for the {mod.name} failed ({why}); nothing was asked")
                 if cmd == "ATH1":
                     self._h1 = True
+                if cmd.startswith("ATSR"):
+                    self._c2_ready = True
             self._target = mod
         c = norm(request)
         lines = self.elm.link_request(self.profile, mod.bus, mod.request_id, f"{c[:2]} {c[2:]}".strip(), wait=self.wait)
         rep = classify(lines, mod, c)
         msgs = sd.ecu_messages(lines).get(mod.response_id, [])
-        if rep.status == "no_answer" and msgs and all(_pending(m) for m in msgs):  # busy: keep listening
+        if rep.status == "no_answer" and msgs and all(_pending(m, self.class2) for m in msgs):  # busy: keep listening
             more = getattr(self.elm, "more", None)
             end = time.time() + PENDING_WAIT
             while more and time.time() < end:
@@ -254,12 +309,19 @@ class ModuleLink:
         reset mid-batch comes back with headers off).
         before_step(): called before each step (the logger's heartbeat while it retries a silent adapter)."""
         self.restore_problems = []
+        if self.class2:
+            steps = [("ATAR", "OK"), ("ATNL", "OK"), (f"ATSH {guard.CLASS2_DEFAULT_HEADER}", "OK")]
+            steps.append(("ATH1" if headers_on else "ATH0", "OK"))
+            return self._run_restore(steps, headers_on, before_step)
         steps = [("ATCRA", "OK")]
         if self._bus.default:  # re-arm the hardware filter (REARM_PROTOCOLS); `leave` (STP 33) does it otherwise
             steps.append((f"ATTP {self.default.protocol}", "OK"))
         steps += [(f"ATSH {DEFAULT_HEADER}", "OK"), ("ATH1" if headers_on else "ATH0", "OK")]
         if not self._bus.default:
             steps += self._leave_steps()
+        return self._run_restore(steps, headers_on, before_step)
+
+    def _run_restore(self, steps, headers_on, before_step):
         stop = None
         for cmd, want in steps:
             try:
@@ -272,7 +334,7 @@ class ModuleLink:
                 why = f"{cmd}: {ex or type(ex).__name__}"
             if why:
                 self.restore_problems.append(why)
-        self._bus, self._target = self.default, None
+        self._bus, self._target, self._c2_ready = self.default, None, False
         self._h1 = headers_on and not self.restore_problems
         self.restored = not self.restore_problems
         if stop:
@@ -283,7 +345,7 @@ class ModuleLink:
 def read_did(link, did):
     """One DID through a ModuleLink -> {did, name, status, value, unit, raw, nrc}. value is None unless the
     module answered with exactly the bytes the table expects."""
-    rep = link.request(did.module, f"22{did.did}")
+    rep = link.request(did.module, guard.did_request(link.profile, did))
     status, value = rep.status, None
     if status == "ok":
         value = did.decode(rep.data)

@@ -18,6 +18,10 @@ and it checks one of these before every write:
   and battery voltage show key on, engine off. In between, the session saves a new scan of the car (codes and freeze
   frame) and sends 04 only if that scan was saved with its codes read (`Elm.clear_codes`, `clear_codes_known`).
 
+GM Class 2 (SAE J1850 VPW, ticket 38): a profile whose default bus is protocol 2 talks to one-byte module addresses
+(`10` PCM, `28` EBCM ...) with header `6C <addr> F1` and only the Class 2 reads in CLASS2_ENABLEABLE. Every service
+in CORE_BLOCKED and CLASS2_BLOCKED stays refused there, $AE (device control) included.
+
 Nothing in a make profile, a config file or an argument can widen these lists.
 """
 
@@ -120,7 +124,51 @@ DTC_MASK_REQUIRED = 0x0D  # ISO 14229-1 status bits 0 (testFailed), 2 (pending),
 # module_blocked() first.
 LINK_CMDS = re.compile(
     r"ATH[01]|ATSH [0-9A-F]{3}|ATCRA( [0-9A-F]{3})?|ATTP [6-9]|STP 33|STP 53|STPR|[0-9A-F]{2}( [0-9A-F]+)?"
+    r"|ATSH 6C [0-9A-F]{2} F1|ATSH 68 6A F1|ATSR F1|ATAR|ATAL|ATNL"
 )
+CAN_LINK_ONLY = re.compile(r"ATSH [0-9A-F]{3}|ATCRA( [0-9A-F]{3})?|ATTP [6-9]|STP 33|STP 53|STPR")
+CLASS2_LINK_ONLY = re.compile(r"ATSH 6C [0-9A-F]{2} F1|ATSH 68 6A F1|ATSR F1|ATAR|ATAL|ATNL")
+
+# ------------------------------------------------------------------------------------- GM Class 2 (J1850 VPW)
+# Facts (research notes 2026-12-16, sources named there): Class 2 is SAE J1850 VPW at 10.4 kbit/s, ATDPN 2
+# (ELM327 datasheet, ELM327DSJ, protocol numbers p. 36). A physical request goes out with header 6C <target> F1
+# (F1 = the scan tool), the module answers 6C F1 <source> (fastfieros.com VPW page; PcmHammer VPW.cs, facts only).
+# The legislated OBD header is 68 6A F1, what the adapter sends with no ATSH. No ISO-TP: a long answer is several
+# frames, one per line.
+# Receive filter: ELM327 AT SR / AT RA "only accept responses addressed to hh" (ELM327DSJ p. 24): it filters on the
+# target byte, not the sender. So the link sets AT SR F1 (only frames sent to the scan tool) and keeps the frames of
+# the module it asked by their sender byte in software (the 6C F1 <addr> header key). AT AR (p. 12) puts automatic
+# receive back. AT AL / AT NL: allow long (more than 7 data bytes) messages and back to normal (p. 12).
+CLASS2_PROTOCOL = "2"
+CLASS2_TESTER = "F1"
+CLASS2_DEFAULT_HEADER = "68 6A F1"
+CLASS2_REPLY_PREFIX = "6CF1"  # reply header key before the sender byte (scan_data.parse_frame keys all 3 bytes)
+# Reads a Class 2 profile may enable, with the exact request length (hex digits):
+#   19 <status mask> FF 00  trouble codes by status, all groups (one frame per code, ends 00 00 FF)
+#   22 <hi> <lo> 01         one parameter by ID; GM requests carry a trailing 01 (research: reported, two sites)
+#   3C <block>              read a data block (VIN pieces, part numbers, oil life)
+#   20                      return to normal mode (ends any diagnostic state; sends nothing to the car's outputs)
+# Not here on purpose: $12 (freeze frame) and $3F (tester present to all nodes, FE): their request forms are not in
+# the research, so no profile can name them until a source does.
+CLASS2_ENABLEABLE = MappingProxyType({"19": 8, "22": 8, "3C": 4, "20": 2})
+# Class 2 services that write, clear, actuate, unlock, program or silence modules, on top of CORE_BLOCKED (04 10 11
+# 14 27 28 2C 34-37 3B ...). Research notes: "Read but risky" and "Write/actuate/unlock" lists.
+CLASS2_BLOCKED = MappingProxyType({
+    "23": "read memory by address (raw memory, not a named read)",
+    "2A": "dynamic data streaming (can flood the bus)",
+    "A0": "GM mode switch (A0-A5: 4x, programming and test modes)",
+    "A1": "GM mode switch (A0-A5: 4x, programming and test modes)",
+    "A2": "GM mode switch (A0-A5: 4x, programming and test modes)",
+    "A3": "GM mode switch (A0-A5: 4x, programming and test modes)",
+    "A4": "GM mode switch (A0-A5: 4x, programming and test modes)",
+    "A5": "GM mode switch (A0-A5: 4x, programming and test modes)",
+    "AE": "device control (active test; opens only through ticket 41's checked path)",
+})  # fmt: skip
+# One-byte module addresses a Class 2 profile may name: 00-EF, minus the legislated OBD targets 6A / 6B. F0-FD are
+# scan tools (F1 is this one), FE is every node, FF is not an address: none of them is a module.
+CLASS2_ADDRESS_RANGE = (0x00, 0xEF)
+CLASS2_NOT_MODULE = frozenset({"6A", "6B"})
+CLASS2_STATUS_MASK_DEFAULT = "D2"  # research: 19 D2 FF 00 includes pending codes
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -185,11 +233,17 @@ class Did:
     add: float = 0
     signed: bool = False
     column: str = ""
+    # GM Class 2 only: "22" (one parameter, did = 4 hex) or "3C" (one data block, did = its 2-hex block number).
+    service: str = "22"
+    text: bool = False  # the bytes are ASCII text (a part number), not a number
 
     def decode(self, data):
         """Value from the data bytes after the echoed DID, or None when the length is wrong."""
         if len(data) != self.nbytes:
             return None
+        if self.text:
+            t = bytes(data).decode("ascii", errors="replace").strip("\x00 ")
+            return t if t.isprintable() else None
         raw = int.from_bytes(bytes(data), "big", signed=self.signed)
         v = raw * self.mul / self.div + self.add
         return int(v) if float(v).is_integer() and self.mul == self.div == 1 and not self.add else v
@@ -242,6 +296,11 @@ class MakeProfile:
     def dids_for(self, module):
         return [d for d in self.dids if d.module == module]
 
+    @property
+    def class2(self):
+        """True for a GM Class 2 (J1850 VPW) profile: its default bus is protocol 2."""
+        return any(b.default and b.protocol == CLASS2_PROTOCOL for b in self.buses)
+
 
 def norm(s) -> str:
     """As sent: whitespace removed (so an embedded CR can't smuggle a second command), upper case."""
@@ -272,12 +331,125 @@ def _dtc_form_ok(form) -> bool:
     return sorted(fields) == ["code", "ft"]
 
 
+def _dtc_form_code_only(form) -> bool:
+    """Class 2 codes have no failure-type byte: literal text plus exactly one {code}."""
+    try:
+        parts = list(string.Formatter().parse(form)) if isinstance(form, str) else None
+    except ValueError:
+        return False
+    if not parts:
+        return False
+    fields = []
+    for text, name, spec, conv in parts:
+        if re.search(r"[|`{}\x00-\x1f\x7f]", text):
+            return False
+        if name is None:
+            continue
+        if name != "code" or spec or conv:
+            return False
+        fields.append(name)
+    return fields == ["code"]
+
+
+def class2_header(addr) -> str:
+    """The physical request header for a Class 2 module address, as sent: "6C 28 F1"."""
+    return f"6C {norm(addr)} {CLASS2_TESTER}"
+
+
+def module_header(profile: MakeProfile | None, request_id) -> str:
+    """The header (normalized) a module link sets to talk to this module: 6C28F1 on Class 2, the CAN ID on CAN."""
+    rid = norm(request_id)
+    return norm(class2_header(rid)) if profile is not None and profile.class2 else rid
+
+
+def default_header(profile: MakeProfile | None) -> str:
+    """The header a module link puts back: 68 6A F1 on Class 2, 7DF on CAN."""
+    return CLASS2_DEFAULT_HEADER if profile is not None and profile.class2 else DEFAULT_HEADER
+
+
+def dtc_request(profile: MakeProfile) -> str:
+    """The module trouble-code request the profile names, as hex: 19 02 <mask> (UDS) or 19 <mask> FF 00 (Class 2)."""
+    mask = norm(profile.dtc_mask)
+    return f"19{mask}FF00" if profile.class2 else f"1902{mask}"
+
+
+def did_request(profile: MakeProfile, d: Did) -> str:
+    """The request for one named read: 22 <did> (CAN), 22 <did> 01 or 3C <block> (Class 2)."""
+    if profile.class2:
+        return f"3C{d.did}" if d.service == "3C" else f"22{d.did}01"
+    return f"22{d.did}"
+
+
+def _validate_class2(p: MakeProfile, bad) -> None:
+    """The Class 2 half of validate(): one bus, one-byte addresses, Class 2 reads only."""
+    for s in map(norm, p.services):
+        if s[:2] in CORE_BLOCKED or s[:2] in CLASS2_BLOCKED:
+            why = CORE_BLOCKED.get(s[:2]) or CLASS2_BLOCKED[s[:2]]
+            bad(f"service {s[:2]} = {why} is blocked on Class 2; a make profile can't enable it")
+        if s not in CLASS2_ENABLEABLE:
+            bad(f"service {s} is not one core allows a Class 2 profile to enable ({', '.join(CLASS2_ENABLEABLE)})")
+    if len(p.buses) != 1:
+        bad("a Class 2 profile has exactly one bus (J1850 VPW); no bus switch")
+    b = p.buses[0]
+    if b.enter or b.leave or b.confirm or b.enter_confirm:
+        bad(f"default bus {b.name} can't have switch commands")
+    names = set()
+    for m in p.modules:
+        if m.name in names:
+            bad(f"module name {m.name} used twice")
+        names.add(m.name)
+        if not _hex(m.request_id, 2):
+            bad(f"module {m.name}: a Class 2 address is one byte (2 upper-case hex digits), not {m.request_id!r}")
+        a = int(m.request_id, 16)
+        if not CLASS2_ADDRESS_RANGE[0] <= a <= CLASS2_ADDRESS_RANGE[1] or m.request_id in CLASS2_NOT_MODULE:
+            bad(
+                f"module {m.name}: address {m.request_id} is not a module (00-EF, not the OBD targets 6A/6B; F0-FD "
+                "are scan tools, FE is every node)"
+            )
+        if m.response_id != CLASS2_REPLY_PREFIX + m.request_id:
+            bad(
+                f"module {m.name}: response must be {CLASS2_REPLY_PREFIX}{m.request_id} (6C F1 <address>: the "
+                "module's physical reply to the scan tool)"
+            )
+        if m.bus != b.name:
+            bad(f"module {m.name}: unknown bus {m.bus}")
+        if m.presence_did:
+            bad(f"module {m.name}: no presence DID on Class 2 (discovery there is a later ticket)")
+    if len({x.request_id for x in p.modules}) != len(p.modules):
+        bad("a module address is used twice")
+    if p.dtc_mask:
+        if not _hex(norm(p.dtc_mask), 2) or norm(p.dtc_mask) != p.dtc_mask:
+            bad("dtc_mask must be one status-mask byte (2 upper-case hex digits)")
+        if "19" not in map(norm, p.services):
+            bad("dtc_mask needs service 19 (trouble codes by status) in services")
+    if not _dtc_form_code_only(p.dtc_form):
+        bad("dtc_form on Class 2 must be literal text plus exactly one {code} (no failure-type byte)")
+    for d in p.dids:
+        if d.service not in ("22", "3C"):
+            bad(f"DID {d.did}: service must be 22 or 3C on Class 2")
+        if d.service == "22" and not _hex(d.did, 4):
+            bad(f"DID {d.did}: a 22 parameter ID must be 4 hex digits")
+        if d.service == "3C" and not _hex(d.did, 2):
+            bad(f"block {d.did}: a 3C block number must be 2 hex digits")
+        if d.service not in map(norm, p.services):
+            bad(f"DID {d.did}: service {d.service} is not in the profile's services")
+        if not p.module(d.module):
+            bad(f"DID {d.did}: unknown module {d.module}")
+        if not 1 <= d.nbytes <= 8 or not d.div:
+            bad(f"DID {d.did}: bad size or divisor")
+    if p.log_dids:
+        bad("log DIDs are CAN only (the enhanced logger addresses the CAN engine module)")
+
+
 def validate(p: MakeProfile) -> MakeProfile:
     """Raise ProfileError if the profile would widen the core rules or is malformed; else return it."""
 
     def bad(msg):
         raise ProfileError(f"{getattr(p, 'make', '?')} profile: {msg}")
 
+    if p.class2:
+        _validate_class2(p, bad)
+        return p
     for s in p.services:
         s = norm(s)
         if s[:2] in CORE_BLOCKED:
@@ -385,6 +557,8 @@ def validate(p: MakeProfile) -> MakeProfile:
             "or format spec; no | ` { } or control characters in the text)"
         )
     for d in p.dids:
+        if d.service != "22":
+            bad(f"DID {d.did}: service {d.service} is Class 2 only; CAN profiles read with 22")
         if not _hex(d.did, 4):
             bad(f"DID {d.did}: must be 4 hex digits")
         if not p.module(d.module):
@@ -427,6 +601,8 @@ def module_blocked(profile: MakeProfile | None, bus: str, request_id: str, reque
     sid = c[:2]
     if sid in CORE_BLOCKED:
         return f"service {sid} = {CORE_BLOCKED[sid]}: blocked in core, no make profile can allow it"
+    if profile.class2:
+        return _class2_blocked(profile, bus, request_id, c)
     if not profile.bus(bus):
         return f"bus {bus} is not in the {profile.make} profile"
     mod = profile.module_at(bus, request_id)
@@ -448,6 +624,34 @@ def module_blocked(profile: MakeProfile | None, bus: str, request_id: str, reque
     return None
 
 
+def _class2_blocked(profile: MakeProfile, bus: str, request_id: str, c: str) -> str | None:
+    """module_blocked() for a Class 2 profile: c is the normalized request, already past CORE_BLOCKED."""
+    sid = c[:2]
+    if sid in CLASS2_BLOCKED:
+        return f"service {sid} = {CLASS2_BLOCKED[sid]}: blocked on Class 2, no make profile can allow it"
+    if not profile.bus(bus):
+        return f"bus {bus} is not in the {profile.make} profile"
+    mod = profile.module_at(bus, request_id)
+    if not mod:
+        return f"address {norm(request_id) or '(none)'} on {bus} is not in the {profile.make} module table"
+    if sid not in map(norm, profile.services):
+        return f"service {sid} is not a read the {profile.make} profile names"
+    if sid not in CLASS2_ENABLEABLE:  # only a profile that skipped validate() gets here
+        return f"service {sid} is not one core allows a Class 2 profile to enable"
+    if len(c) != CLASS2_ENABLEABLE[sid]:
+        return f"service {sid} request must be {CLASS2_ENABLEABLE[sid] // 2} bytes on Class 2"
+    if sid == "19" and c != dtc_request(profile):
+        return f"the only code read is the profile's own ({dtc_request(profile)})"
+    if sid == "22":
+        if c[6:] != "01":
+            return "a Class 2 22 read is 22 <hi> <lo> 01"
+        if not any(d.did == c[2:6] and d.service == "22" for d in profile.dids_for(mod.name)):
+            return f"parameter {c[2:6]} is not in the {profile.make} profile for the {mod.name}"
+    if sid == "3C" and not any(d.did == c[2:4] and d.service == "3C" for d in profile.dids_for(mod.name)):
+        return f"block {c[2:4]} is not in the {profile.make} profile for the {mod.name}"
+    return None
+
+
 def link_blocked(cmd: str, profile: MakeProfile | None) -> str | None:
     """None if a module link may write this adapter command exactly as given; else the reason. Requests are not
     adapter commands: they go through `module_blocked` (the session's `link_request`). A control character (CR, LF,
@@ -463,6 +667,14 @@ def link_blocked(cmd: str, profile: MakeProfile | None) -> str | None:
     if profile is None:
         return "no make profile for this car: no module link"
     arg = cmd.split(" ", 1)[1] if " " in cmd else ""
+    if profile.class2:
+        if CAN_LINK_ONLY.fullmatch(cmd):
+            return f"adapter command {cmd!r} is CAN only; the {profile.make} profile is Class 2 (J1850 VPW)"
+        if cmd.startswith("ATSH 6C") and arg[3:5] not in {m.request_id for m in profile.modules}:
+            return f"header {arg} is not a module address in the {profile.make} profile"
+        return None
+    if CLASS2_LINK_ONLY.fullmatch(cmd):
+        return f"adapter command {cmd!r} is Class 2 (J1850 VPW) only; the {profile.make} profile is CAN"
     if cmd.startswith("ATSH") and arg != DEFAULT_HEADER and arg not in {m.request_id for m in profile.modules}:
         return f"header {arg} is not a module request ID in the {profile.make} profile"
     if cmd.startswith("ATCRA") and arg and arg not in {m.response_id for m in profile.modules}:
