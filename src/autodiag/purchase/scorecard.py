@@ -28,7 +28,7 @@ from html import escape as html_escape
 from pathlib import Path
 
 from autodiag import home
-from autodiag.analysis import clear_check  # codes_not_cleared verdict and its thresholds
+from autodiag.analysis import charging, clear_check  # codes_not_cleared verdict and its thresholds
 from autodiag.home import resolve_dir  # the vehicle lookup moved to autodiag.home (slice 2b)
 from autodiag.obd_values import NORTH_AMERICA, VIN_YEARS, light_vehicle, model_year  # VIN year (ticket 22)
 from autodiag.purchase import check_info as info  # limits, range text and plain words per check (ticket 25)
@@ -40,6 +40,7 @@ from autodiag.readers import (  # noqa: F401  (moved here from this module in sl
     is_cruise,
     is_warm_idle,
     load_log,
+    load_log_reads,
     m6_row_status,
     mph,
     parse_scan,
@@ -284,8 +285,42 @@ def bank_count(sc, scan=None, log_cols=None):
 # ----------------------------------------------------------------------------- log analysis
 
 
+def running_reads(rows, reads, col, settle_s):
+    """Values of `col` read (not forward-filled) with the engine running (rpm > 500) at least `settle_s` seconds
+    after that running stretch began: the cranking dip and the first seconds after a start are not judged."""
+    out, start = [], None
+    for r, read in zip(rows, reads, strict=False):
+        t = r.get("t_s")
+        if (r.get("rpm") or 0) <= info.RUNNING_RPM or t is None:
+            start = None
+            continue
+        if start is None:
+            start = t
+        if col in read and r.get(col) is not None and t - start >= settle_s:
+            out.append(r[col])
+    return out
+
+
+def running_minutes(rows):
+    """Minutes with the engine running (rpm > 500), summed over steps under 5 s: key-on time with the engine off
+    doesn't count as warm-up time."""
+    s = 0.0
+    for a, b in zip(rows, rows[1:], strict=False):
+        if (a.get("rpm") or 0) > info.RUNNING_RPM and a.get("t_s") is not None and b.get("t_s") is not None:
+            d = b["t_s"] - a["t_s"]
+            if 0 < d < 5:
+                s += d
+    return round(s / 60, 1)
+
+
+def pct(vals, q):
+    """The q-th fraction of vals by nearest rank (0 = lowest, 1 = highest)."""
+    v = sorted(vals)
+    return v[round(q * (len(v) - 1))]
+
+
 def analyze_log(path):
-    cols, rows = load_log(path)
+    cols, rows, reads = load_log_reads(path)
     has = lambda c: c in cols and any(r.get(c) is not None for r in rows)  # noqa: E731
 
     def total(r, b):
@@ -331,8 +366,9 @@ def analyze_log(path):
             d = rows[i]["t_s"] - rows[i - 1]["t_s"]
             if 0 < d < 5:
                 cruise_s += d
-    running = [r for r in rows if (r.get("rpm") or 0) > 500]
-    volts = [r["module_V"] for r in running if r.get("module_V") is not None]
+    # charging: settled reads only (charging.py's 10 s settle), and the 5th to 95th percentile, so one read taken
+    # while cranking or a lone spike can't set the verdict (audit B-2)
+    volts = running_reads(rows, reads, "module_V", charging.SETTLE["idle"])
     cool = [r["coolant_C"] for r in rows if r.get("coolant_C") is not None]
     # minutes until coolant first reached 80 °C
     warm_min = None
@@ -352,7 +388,7 @@ def analyze_log(path):
         "cruise_samples": len(cruise),
         "lambda_cruise": [lam("b1s1_lambda"), lam("b2s1_lambda")] if wide else None,
         "coolant_max_C": round(max(cool)) if cool else None,
-        "volts": [round(min(volts), 1), round(max(volts), 1)] if volts else None,
+        "volts": [round(pct(volts, info.VOLT_LOW_Q), 1), round(pct(volts, 1 - info.VOLT_LOW_Q), 1)] if volts else None,
         "s2_crossings": (
             {
                 "b1": crossings("o2_b1s2_V") if has("o2_b1s2_V") else None,

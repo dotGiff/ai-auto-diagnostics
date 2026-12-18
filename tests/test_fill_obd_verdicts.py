@@ -117,3 +117,40 @@ def test_evap_that_ran_and_passed_still_passes(data_home, capsys):
     ]
     write_scan(d, rows, evap="")
     assert fill(capsys, d)["evap"]["status"] == "pass"
+
+
+# ----------------------------------------------------------------------------- drive logs
+def write_log(d, rows, name="2026-12-10_test_drive.csv", cols="t_s,wall,rpm,coolant_C,speed_kph,module_V"):
+    (d / "logs" / name).write_text("\n".join([cols, *rows]) + "\n", encoding="utf-8")
+
+
+def engine_start_log(volts_running=14.2, n=2400):
+    """Key on, one cranking read, the engine catches (slow columns not re-read yet), then a long idle."""
+    rows, t = [], 0.0
+    for _ in range(10):
+        rows.append(f"{t:.1f},10:00:00,0,20,0,12.2")
+        t += 0.5
+    rows.append(f"{t:.1f},10:00:05,250,20,0,10.6")  # cranking: the slow voltage read lands here
+    t += 0.5
+    for _ in range(3):
+        rows.append(f"{t:.1f},10:00:06,900,,,")  # caught; slow columns empty until the next read cycle
+        t += 0.5
+    for i in range(n):
+        rows.append(f"{t:.1f},10:00:10,750,{min(92, 20 + i // 10)},0,{volts_running}")
+        t += 0.5
+    return rows
+
+
+# B-2 charging
+def test_charging_ignores_the_cranking_read(data_home, capsys):
+    d = car(data_home, capsys)
+    write_log(d, engine_start_log())
+    c = fill(capsys, d)
+    assert c["charging"]["status"] == "pass", c["charging"]
+    assert "10.6" not in c["charging"]["value"]
+
+
+def test_charging_still_fails_a_low_running_voltage(data_home, capsys):
+    d = car(data_home, capsys)
+    write_log(d, engine_start_log(volts_running=12.4))
+    assert fill(capsys, d)["charging"]["status"] == "fail"

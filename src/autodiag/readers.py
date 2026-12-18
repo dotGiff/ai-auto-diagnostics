@@ -178,21 +178,30 @@ def fnum(x):
 
 def load_log(path):
     """Read an `autodiag log` CSV, forward-filling slow PIDs (read every ~4th row)."""
+    cols, rows, _ = load_log_reads(path)
+    return cols, rows
+
+
+def load_log_reads(path):
+    """load_log plus, per row, the set of columns actually read in that row (not forward-filled). A verdict that
+    must not judge a stale copy (the cranking voltage carried into the first running rows) uses it."""
     with open(path, newline="", encoding="utf-8") as f:
         rdr = csv.DictReader(f)
         cols = rdr.fieldnames or []
-        rows, last = [], {}
+        rows, reads, last = [], [], {}
         for r in rdr:
-            row = {}
+            row, read = {}, set()
             for c in cols:
                 v = fnum(r.get(c))
                 if v is None:
                     v = last.get(c)
                 else:
                     last[c] = v
+                    read.add(c)
                 row[c] = v
             rows.append(row)
-    return cols, rows
+            reads.append(read)
+    return cols, rows, reads
 
 
 def mph(r):

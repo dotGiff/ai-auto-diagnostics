@@ -36,6 +36,8 @@ COOL_MIN_MINUTES = 10  # a drive this long that never reaches COOL_WARM: thermos
 VOLT_FAIL_LO = 13.0  # charging, engine running: under this is bad
 VOLT_WARN_LO = 13.2  # under this is worth a look
 VOLT_FAIL_HI = 15.0  # over this is bad
+RUNNING_RPM = 500  # over this the engine is running (drive-log verdicts judge only running rows)
+VOLT_LOW_Q = 0.05  # charging judges the 5th to 95th percentile of settled running reads, not one stray read
 UNDER_LOAD_RPM = 3000  # the drive must rev at least this far to judge pulling under load
 
 # Checks fill-obd grades from the test-drive log (the rest of the obd checks come from the key-on scan).
