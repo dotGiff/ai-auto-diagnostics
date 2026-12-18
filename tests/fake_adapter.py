@@ -4,7 +4,8 @@
 `install(monkeypatch)` makes `session.open_serial` open fakes for FAKE_PORT and fail for any other port.
 
 Like a real ELM327 (audit A-5), it keeps the header an ATSH set (`header`, cleared by ATZ, ATWS and ATD), answers
-ATZ and ATWS with its banner, and answers in order: a reply still on its way holds back the ones after it. Options:
+ATZ and ATWS with its banner, echoes commands after a reset until ATE0, and answers in order: a reply still on its
+way holds back the ones after it. Options:
 - `strict=True`: `?` for an adapter command it doesn't know, `NO DATA` for an OBD request with no scripted reply
   (the loose default answers OK to anything unknown).
 - `silent={cmd, ...}`: the adapter takes the command but its reply and prompt are lost (a timeout).
@@ -66,6 +67,7 @@ class FakeSerial:
         self.can_headers = can_headers  # with ATH1, OBD replies carry the ECU's CAN ID and length, like a CAN car
         self.headers = False
         self.header: str | None = None  # the ATSH the adapter holds (spaces removed); None = its default
+        self.echo = False  # a reset turns echo back on, as on a real ELM327, until ATE0
         self.strict = strict
         self.silent = set(silent)
         self.late = dict(late or {})
@@ -98,6 +100,7 @@ class FakeSerial:
             if not c:
                 continue
             reply = self._answer(c)
+            echoed = self.echo  # a real ELM327 echoes the command before it acts on it
             if c in ("ATH0", "ATH1", "ATZ", "ATD"):
                 self.headers = c == "ATH1"
             if reply != ["?"]:
@@ -106,6 +109,11 @@ class FakeSerial:
                     self.header = n[4:]
                 elif n in RESETS:
                     self.header = None
+                    self.echo = True
+                elif n in ("ATE0", "ATE1"):
+                    self.echo = n == "ATE1"
+            if echoed:
+                reply = [c, *reply]
             if self.can_headers and self.headers:
                 reply = [ln for r in reply for ln in (_can_frames(r) if r[:1] == "4" else [r])]
             if c in self.silent:
@@ -156,6 +164,7 @@ class LinkFake:
     trusted = True
     link_cmd = session.Elm.link_cmd
     link_request = session.Elm.link_request
+    _confirmed = session.Elm._confirmed
 
     def _write(self, c, wait):
         return self.cmd(c, wait=wait)

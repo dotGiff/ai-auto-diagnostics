@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from autodiag import config, home, plans, report, runbooks, term
-from autodiag.contract import Command, DataError, ExitCode, GuardRefusal, Result, UsageError, UserError
+from autodiag.contract import Command, DataError, ExitCode, GuardRefusal, Result, StopSignal, UsageError, UserError
 from autodiag.runbooks import Runbook, Step
 from autodiag.skill_files import skills_dir
 
@@ -59,14 +59,16 @@ def run_command(argv: list[str], data_home: Path) -> int:
     Returns its exit code.
 
     Ctrl-C reaches the child too (same terminal); this waits for it to finish what it saves on Ctrl-C, then raises
-    KeyboardInterrupt."""
+    KeyboardInterrupt. SIGTERM or SIGHUP (StopSignal) reaches only go, so it is passed on to the child first."""
     env = {**os.environ, home.ENV_HOME: str(data_home)}
     if not term.active():  # go is plain (--plain, NO_COLOR or not a terminal): so are its steps
         env["NO_COLOR"] = "1"
     child = subprocess.Popen([sys.executable, "-m", "autodiag", *argv], env=env, cwd=data_home)
     try:
         return child.wait()
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as ex:
+        if isinstance(ex, StopSignal):
+            child.send_signal(ex.signum)
         while True:
             try:
                 child.wait()
@@ -583,6 +585,9 @@ class _Run:
             say(f"$ {shown}")
             try:
                 code = run_command(argv, self.home)
+            except StopSignal as ex:
+                self.record(step, f"stopped ({ex})", shown)
+                raise
             except KeyboardInterrupt:
                 say("")
                 say("Step stopped (Ctrl-C). Files it already wrote are kept.")

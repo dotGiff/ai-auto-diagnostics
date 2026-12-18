@@ -297,3 +297,79 @@ class TestStopSignals:
         monkeypatch.setattr(cli, "_run", run)
         assert cli.main(["ports"]) == cli.INTERRUPTED
         assert "Stopped (SIGTERM)" in capsys.readouterr().err
+
+
+# ----------------------------------------------------------------------------------------------- review round 1
+class TestReviewRound1:
+    def test_nothing_is_sent_to_an_adapter_that_never_settles(self, monkeypatch):
+        monkeypatch.setattr(session, "DRAIN_WAIT", 0.01)
+        monkeypatch.setattr(session, "SYNC_WAIT", 0.01)
+        fake = FakeSerial(silent={"0100", "ATI"})
+        e = elm(fake)
+        e.cmd("0100", wait=0.01)
+        assert e.cmd("010C") == [] and not e.trusted
+        assert "010C" not in fake.written
+
+    def test_module_and_probe_reads_refused_while_header_may_be_every_node(self, quick):
+        fake = FakeSerial(strict=True, silent={FE})
+        e = elm(fake)
+        e.link_cmd("ATSH 6C 10 F1", GM)
+        assert e.header == "6C10F1"
+        e.link_cmd(FE, GM, probe=True, wait=0.05)
+        with pytest.raises(guard.Refused, match="every Class 2 node"):
+            e.probe_request(GM, "10", "3C 04")
+        with pytest.raises(guard.Refused, match="every Class 2 node"):
+            e.link_request(GM, "CLASS2", "10", "22 194001")
+        assert not [w for w in fake.written if not w.startswith("AT")]
+
+    def test_reset_turns_echo_on_and_replies_still_parse(self):
+        e = elm(FakeSerial(strict=True))
+        assert e.cmd("ATZ") == ["ELM327 v1.4b"] and e.cmd("ATE0") == ["OK"] and e.cmd("ATRV") == ["12.4V"]
+
+    def test_ignored_sighup_stays_ignored(self):
+        before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        try:
+            with cli.stop_signals_as_ctrl_c():
+                assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+                assert signal.getsignal(signal.SIGTERM) is cli._stop
+        finally:
+            signal.signal(signal.SIGHUP, before)
+
+    def test_silent_baud_costs_no_resync(self, data_home, monkeypatch, quick):
+        opened = []
+
+        def fake_open(port, baud):
+            opened.append(FakeSerial(strict=True, silent={"ATI"} if not opened else ()))
+            return opened[-1]
+
+        monkeypatch.setattr(session, "open_serial", fake_open)
+        monkeypatch.setattr(session, "WAKE_S", 0)
+        monkeypatch.setattr(session.Elm, "cmd", _short_waits(session.Elm.cmd))
+        with session.open_adapter(FAKE_PORT, home.adapter_lock_path(data_home)):
+            pass
+        assert opened[0].written == ["ATI", "ATI"]  # the two wake tries, no ATI resync between them
+
+    def test_go_passes_a_stop_signal_to_its_step(self, monkeypatch, tmp_path):
+        from autodiag.commands import go
+        from autodiag.contract import StopSignal
+
+        class Child:
+            sent = []
+            calls = 0
+
+            def __init__(self, *a, **k):
+                pass
+
+            def wait(self):
+                Child.calls += 1
+                if Child.calls == 1:
+                    raise StopSignal("SIGTERM", signal.SIGTERM)
+                return 143
+
+            def send_signal(self, sig):
+                Child.sent.append(sig)
+
+        monkeypatch.setattr(go.subprocess, "Popen", Child)
+        with pytest.raises(StopSignal):
+            go.run_command(["scan"], tmp_path)
+        assert Child.sent == [signal.SIGTERM]

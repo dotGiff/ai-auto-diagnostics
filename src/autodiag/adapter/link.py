@@ -239,7 +239,7 @@ class ModuleLink:
     def _step(self, cmd, want):
         """Send one adapter command; None when its reply has the expected line, else what went wrong."""
         r = self._send(cmd)
-        if any(ln.strip().upper() == want for ln in r):
+        if getattr(self.elm, "trusted", True) and any(ln.strip().upper() == want for ln in r):
             return None
         return f"{cmd}: expected {want}, got {' | '.join(r) if r else 'no reply'}"
 

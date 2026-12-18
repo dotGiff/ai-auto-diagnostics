@@ -89,12 +89,15 @@ class Elm:
 
     def _write(self, c: str, wait: float) -> list[str]:
         """Send one command and read its reply lines. Private: every caller checks the guard first. `trusted`
-        afterwards: the reply ended with the prompt and nothing late from an earlier command can be in it."""
-        settled = self._settled or self._sync()
+        afterwards: the reply ended with the prompt and nothing late from an earlier command can be in it. An
+        adapter that won't settle (`_sync`) is sent nothing: the reply is [] and untrusted."""
+        if not (self._settled or self._sync()):
+            self.trusted = False
+            return []
         self.s.reset_input_buffer()
         self.s.write((c + "\r").encode())
         buf, self._settled = self._read(wait)
-        self.trusted = settled and self._settled
+        self.trusted = self._settled
         txt = buf.decode(errors="replace").replace("\r", "\n").replace(">", "")
         return [ln.strip() for ln in txt.split("\n") if ln.strip() and ln.strip() != c]
 
@@ -115,7 +118,7 @@ class Elm:
             if not n.startswith(("AT", "ST")):
                 why = (
                     "the header points (or may point) at every Class 2 node (FE); only the probe's 3F goes there "
-                    "until the adapter confirms a reset (ATZ or ATWS)"
+                    "until the adapter confirms a reset or another header"
                 )
         if why:
             raise guard.Refused(f"Refused {c!r}: {why}. Nothing was sent.")
@@ -153,6 +156,8 @@ class Elm:
             why = f"request {request!r} is not written the way the module link sends it"
         if why is None and self.header != guard.module_header(profile, request_id):
             why = f"the header is {self.header or 'not set'}, not module {guard.norm(request_id)}"
+        if why is None and self.maybe_every_node:
+            why = "the header may still point at every Class 2 node (FE): an ATSH or reset wasn't confirmed"
         if why:
             raise guard.Refused(f"Refused {request!r}: {why}. Nothing was sent.")
         return self._write(request, wait)
@@ -167,6 +172,8 @@ class Elm:
             why = f"request {request!r} is not written the way the module link sends it"
         if why is None and self.header != guard.module_header(profile, target):
             why = f"the header is {self.header or 'not set'}, not {guard.norm(target)}"
+        if why is None and self.maybe_every_node and self.header != EVERY_NODE:
+            why = "the header may still point at every Class 2 node (FE): an ATSH or reset wasn't confirmed"
         if why:
             raise guard.Refused(f"Refused {request!r}: {why}. Nothing was sent.")
         return self._write(request, wait)
@@ -201,7 +208,8 @@ class Elm:
         if self.header is not None or self.maybe_every_node:  # 04 would reach one module (or every node), not the car
             raise GuardRefusal(
                 "clear_header_set",
-                f"This session still addresses module {self.header}, so a clear would not go to the engine ECU.",
+                f"This session still addresses module {self.header or 'FE (every node, maybe)'}, so a clear would "
+                "not go to the engine ECU.",
                 "Run clear in a fresh session (`autodiag clear` opens its own).",
             )
 
@@ -268,7 +276,7 @@ def open_adapter(setting: str, lock_path: Path, start_ecu: bool = False) -> Elm:
                 e = Elm(s, port, baud, lock)
                 try:
                     time.sleep(WAKE_S)
-                    if any(_is_elm(e.cmd("ATI", wait=1.5)) for _ in range(WAKE_TRIES)):
+                    if any(_is_elm(_wake(e)) for _ in range(WAKE_TRIES)):
                         for c in INIT_CMDS:
                             _setup_step(e, c)
                         if start_ecu:
@@ -295,6 +303,12 @@ def open_adapter(setting: str, lock_path: Path, start_ecu: bool = False) -> Elm:
             e._close_port()
         lock.release()
         raise
+
+
+def _wake(e: Elm) -> list[str]:
+    """One wake-up ATI while opening. A silent wrong baud rate is expected here, so no resync before it."""
+    e._settled = True
+    return e.cmd("ATI", wait=1.5)
 
 
 def _setup_step(e: Elm, c: str, wait: float = 3) -> list[str]:

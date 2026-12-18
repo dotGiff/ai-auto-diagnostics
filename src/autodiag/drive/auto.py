@@ -1130,7 +1130,8 @@ _baud = [None]
 
 
 def open_port(setting=config.SETTINGS["adapter.port"].default, lock_path=None):
-    """Open the adapter for one poll (session.open_for_poll: the adapter lock, then the port, exclusive, ATI only).
+    """Open the adapter for one poll (session.open_for_poll: the adapter lock, then the port, exclusive, ATI, then
+    the known state: ATDPN, ATD, ATE0, ATL0, ATS1, ATH0, ATTP<protocol>; no ATZ).
     None if nothing answers. A busy lock or port raises OSError, which the watcher reports and retries. Every write
     goes through the session's read-only guard as well as Guarded's allow-list."""
     try:

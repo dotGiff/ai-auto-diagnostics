@@ -22,6 +22,7 @@ from autodiag.contract import (
     Command,
     ExitCode,
     Result,
+    StopSignal,
     UsageError,
     UserError,
     add_command_arguments,
@@ -39,23 +40,20 @@ INTERRUPTED = 130  # 128 + SIGINT, what a shell reports for a Ctrl-C
 STOP_SIGNALS = tuple(getattr(signal, n) for n in ("SIGTERM", "SIGHUP") if hasattr(signal, n))
 
 
-class StopSignal(KeyboardInterrupt):
-    """SIGTERM or SIGHUP, raised where a Ctrl-C would be, so every `with` block restores the adapter and frees the
-    port and the lock exactly as on Ctrl-C."""
-
-
 def _stop(signum: int, frame: object) -> None:
-    raise StopSignal(signal.Signals(signum).name)
+    raise StopSignal(signal.Signals(signum).name, signum)
 
 
 @contextlib.contextmanager
 def stop_signals_as_ctrl_c():
     """While inside, SIGTERM and SIGHUP raise StopSignal (a KeyboardInterrupt); the old handlers come back after.
-    Off the main thread (where Python can't set handlers) it changes nothing."""
+    A signal already ignored (SIGHUP under nohup) stays ignored. Off the main thread (where Python can't set
+    handlers) it changes nothing."""
     old = {}
     try:
         for sig in STOP_SIGNALS:
-            old[sig] = signal.signal(sig, _stop)
+            if signal.getsignal(sig) is not signal.SIG_IGN:
+                old[sig] = signal.signal(sig, _stop)
     except ValueError:
         pass
     try:
