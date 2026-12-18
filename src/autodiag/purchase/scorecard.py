@@ -40,6 +40,7 @@ from autodiag.readers import (  # noqa: F401  (moved here from this module in sl
     is_cruise,
     is_warm_idle,
     load_log,
+    m6_row_status,
     mph,
     parse_scan,
     read_scan,
@@ -866,15 +867,22 @@ def apply_scan(sc, scan, banks):
         )
     else:
         setc(C["cam_timing"], "na", None, "No VVT results in Mode 06")
-    cat = {}
+    cat, cat_not_run = {}, set()
     for r in m6:
         mm = re.match(r"Catalyst Monitor Bank (\d)", r["name"])
-        if mm:
-            cat[int(mm.group(1))] = r
+        if not mm:
+            continue
+        b = int(mm.group(1))
+        if not ran(r):  # all zeros: the test hasn't run since the last clear, never a 0.000 pass (audit B-1)
+            cat_not_run.add(b)
+        elif b not in cat or (r["fail"], r["val"] or 0) > (cat[b]["fail"], cat[b]["val"] or 0):
+            cat[b] = r  # the worst row that ran: a failing row is never hidden by a later one
     for b in (1, 2):
         ch = C[f"catalyst_b{b}"]
         if b > banks:
             setc(ch, "na", None, "Single-bank engine")
+        elif b not in cat and b in cat_not_run:
+            setc(ch, "pending", "not run", "Catalyst monitor has not run since the codes were last cleared")
         elif b in cat:
             r = cat[b]
             st = "fail" if r["fail"] else "pass"
@@ -910,10 +918,12 @@ def apply_scan(sc, scan, banks):
     ev = [r for r in m6 if "EVAP" in r["name"].upper() or r["name"].startswith("Purge")]
     if scan.get("record"):  # judge real tests, not rows: an evap split-limit pair is one test (scan_data)
         ev = [
-            {"name": t["mid_name"] or f"MID 0x{t['mid']:02X}", "fail": t["status"] == "FAIL"}
+            {"name": t["mid_name"] or f"MID 0x{t['mid']:02X}", "fail": t["status"] == "FAIL", "status": t["status"]}
             for t in mode06_tests(scan["record"])
             if t.get("mid") is not None and 0x39 <= t["mid"] <= 0x3D
         ]
+    ev_not_run = bool(ev) and not any(ran(r) for r in ev)
+    ev = [r for r in ev if ran(r)]  # a NOT RUN test is not a pass (audit B-1; evap_check reads it the same way)
     evap_mon = next((s for k, s in scan["monitors"].items() if k.startswith("EVAPORATIVE")), None)
     if any(r["fail"] for r in ev):
         names = sorted({r["name"] for r in ev if r["fail"]})
@@ -928,8 +938,16 @@ def apply_scan(sc, scan, banks):
         setc(C["evap"], "pending", "incomplete", "monitor not complete")
     elif ev or evap_mon == "complete":
         setc(C["evap"], "pass", "pass", "Evap tests pass")
+    elif ev_not_run:
+        setc(C["evap"], "pending", "not run", "Evap tests have not run since the codes were last cleared")
     if scan.get("record"):  # a make's known weak spots from engine and module codes (ticket 39: GMT800)
         make_patterns.apply(sc, scan["record"])
+
+
+def ran(r):
+    """False for a Mode 06 row or test that hasn't run since the last clear (status NOT RUN, or value and limits all
+    zero: scan_data.m6_status). Rows without a status (hand-made dicts) are judged by their numbers."""
+    return m6_row_status(r) != "NOT RUN"
 
 
 def apply_log(sc, drive, extra, banks):

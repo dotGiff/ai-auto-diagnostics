@@ -96,7 +96,8 @@ def parse_scan(path):
             name = parts[0].strip()
             desc = parts[1].strip() if len(parts) > 1 else ""
             fail = "<-- FAIL" in right
-            right = right.replace("<-- FAIL", "")
+            not_run = "(not run)" in right
+            right = right.replace("<-- FAIL", "").replace("(not run)", "")
             nums = re.findall(r"(?:^|\b(min|max)=)(-?[\d.]+(?:e-?\d+)?)\s*([^=]*?)(?=\s+(?:min|max)=|$)", right.strip())
             rec = {"name": name, "desc": desc, "fail": fail, "val": None, "min": None, "max": None, "unit": ""}
             for key, num, unit in nums:
@@ -108,8 +109,19 @@ def parse_scan(path):
                     rec["val"], rec["unit"] = f, unit.strip()
                 else:
                     rec[key] = f
+            rec["status"] = m6_row_status(rec, not_run)
             out["mode06"].append(rec)
     return out
+
+
+def m6_row_status(r, not_run=False):
+    """PASS / FAIL / NOT RUN for one parse_scan Mode 06 row (scan_data.m6_status: all zeros = not run). A row
+    the .md marks "(not run)", or one with value, min and max all 0, never ran since the last clear."""
+    if r.get("status"):
+        return r["status"]
+    if not_run or (r.get("val") == 0 and r.get("min") == 0 and r.get("max") == 0):
+        return "NOT RUN"
+    return "FAIL" if r.get("fail") else "PASS"
 
 
 def read_scan(path):
@@ -147,6 +159,8 @@ def read_scan(path):
                 "min": r.get("min"),
                 "max": r.get("max"),
                 "unit": r.get("units") or "",
+                "status": r.get("status")
+                or m6_row_status({"val": r.get("value"), "min": r.get("min"), "max": r.get("max")}),
             }
             for r in rec.get("mode06") or []
         ],

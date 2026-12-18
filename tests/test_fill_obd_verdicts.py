@@ -1,0 +1,119 @@
+"""Audit B: `scorecard fill-obd` verdicts that disagreed with the analysis commands on the same data (B-1, B-2,
+B-3, B-5, B-6). Every scan and log here is made up: a fictional Acme Roadster, no VIN, no real car's numbers."""
+
+import json
+
+from autodiag.cli import main
+
+SCAN_HEAD = """# Scan 2026-12-10_1000
+Battery: 14.4V
+Protocol: AUTO, ISO 15765-4 (CAN 11/500)
+VIN: n/a
+Stored (confirmed)   PCM: none
+Pending              PCM: none
+Permanent            PCM: none
+
+## Readiness monitors & live snapshot
+MIL (check engine light): OFF   DTC count: 0
+  MISFIRE_MONITORING               complete
+  FUEL_SYSTEM_MONITORING           complete
+  COMPONENT_MONITORING             complete
+  CATALYST_MONITORING              {cat}
+  {evap_line}
+  OXYGEN_SENSOR_MONITORING         complete
+  EGR_VVT_SYSTEM_MONITORING        complete
+  Distance traveled since codes cleared 30.0 kilometer
+  Number of warm-ups since codes cleared 2.0 count
+
+## Mode 6 (on-board test results) — FAIL = value outside limits, (not run) = all zeros
+"""
+
+
+def m6(name, val, lo, hi, unit="ratio", mark=""):
+    """One Mode 06 line as `autodiag scan` writes it in the .md."""
+    if not mark:
+        mark = "(not run)" if val == lo == hi == 0 else ("<-- FAIL" if not lo <= val <= hi else "")
+    return f"  {name:<38s} {'Unknown':<34s} val={val} {unit} min={lo} {unit} max={hi} {unit}   {mark}".rstrip() + "\n"
+
+
+def run(capsys, *argv):
+    code = main([*argv, "--json"])
+    out = capsys.readouterr().out
+    return code, json.loads(out)
+
+
+def car(data_home, capsys):
+    code, _ = run(capsys, "scorecard", "init", "roadster", "--year", "2015", "--make", "Acme", "--model", "Roadster")
+    assert code == 0
+    return data_home / "listings" / "roadster"
+
+
+def write_scan(d, rows, cat="complete", evap="complete"):
+    evap_line = f"EVAPORATIVE_SYSTEM_MONITORING    {evap}" if evap else ""
+    text = SCAN_HEAD.format(cat=cat, evap_line=evap_line) + "".join(rows)
+    (d / "scans" / "scan_2026-12-10_1000.md").write_text(text, encoding="utf-8")
+
+
+def fill(capsys, d):
+    code, out = run(capsys, "scorecard", "fill-obd", d.name)
+    assert code == 0, out
+    return {c["id"]: c for c in out["checks"]}
+
+
+# ----------------------------------------------------------------------------- B-1 catalyst and evap NOT RUN
+def test_catalyst_not_run_is_pending_not_pass(data_home, capsys):
+    d = car(data_home, capsys)
+    write_scan(d, [m6("Catalyst Monitor Bank 1", 0.0, 0.0, 0.0)], cat="INCOMPLETE")
+    c = fill(capsys, d)
+    assert c["catalyst_b1"]["status"] == "pending"
+    assert "not run" in c["catalyst_b1"]["detail"].lower()
+    sc = json.loads((d / "scorecard.json").read_text())
+    hist = (sc.get("mode06_history") or {}).get("catalyst") or []
+    assert all(e.get("b1") is None for e in hist)  # a test that never ran is not a 0.000 reading
+
+
+def test_failing_catalyst_row_wins_over_a_later_not_run_row(data_home, capsys):
+    d = car(data_home, capsys)
+    write_scan(
+        d,
+        [
+            m6("Catalyst Monitor Bank 1", 0.1, 0.0, 0.45),
+            m6("Catalyst Monitor Bank 2", 0.9, 0.0, 0.45),
+            m6("Catalyst Monitor Bank 2", 0.0, 0.0, 0.0),
+        ],
+    )
+    c = fill(capsys, d)
+    assert c["catalyst_b1"]["status"] == "pass"
+    assert c["catalyst_b2"]["status"] == "fail"
+    assert c["catalyst_b2"]["value"].startswith("0.900")
+
+
+def test_worst_catalyst_row_that_ran_is_judged(data_home, capsys):
+    d = car(data_home, capsys)
+    write_scan(
+        d,
+        [
+            m6("Catalyst Monitor Bank 1", 0.9, 0.0, 0.45),
+            m6("Catalyst Monitor Bank 1", 0.2, 0.0, 0.45),
+        ],
+    )
+    assert fill(capsys, d)["catalyst_b1"]["status"] == "fail"
+
+
+def test_evap_rows_that_never_ran_are_not_a_pass(data_home, capsys):
+    d = car(data_home, capsys)
+    rows = [m6('EVAP Monitor (0.020")', 0.0, 0.0, 0.0, "pascal"), m6('EVAP Monitor (0.040")', 0.0, 0.0, 0.0, "pascal")]
+    write_scan(d, rows, evap="")  # a car that doesn't report the evap readiness monitor
+    c = fill(capsys, d)
+    assert c["evap"]["status"] == "pending"
+    assert "not run" in (c["evap"]["detail"] or "").lower()
+
+
+def test_evap_that_ran_and_passed_still_passes(data_home, capsys):
+    d = car(data_home, capsys)
+    rows = [
+        m6('EVAP Monitor (0.020")', -900.0, -1000.0, 0.0, "pascal"),
+        m6('EVAP Monitor (0.040")', 0.0, 0.0, 0.0, "pascal"),
+    ]
+    write_scan(d, rows, evap="")
+    assert fill(capsys, d)["evap"]["status"] == "pass"
