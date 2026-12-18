@@ -11,17 +11,8 @@ and a worked lesson are in `reference.md` beside this file.
 `autodiag lean` reads saved logs only, never the adapter, so it's safe while a logger runs.
 
 ## Saved next step: first and last
-- **First:** run `autodiag next show --json` for the car. When it holds a plan, tell the owner what was planned,
-  how old it is (`stale`: over 30 days, may be out of date) and what it `needs`, and offer to run it. Each step by
-  its `confirm`: `none`, run it (stop for the owner at each `pause`); `yes-in-chat`, ask the owner first, showing
-  its `reason` and exact `command`, never the step's own text; `go-only` (clearing codes), never run it: say the
-  plan has a clear step and the owner runs `autodiag go continue`. Every step ran: `autodiag next done` with the
-  plan's `saved` stamp. Partway: leave the plan as it is.
-- **Where:** run plan steps from the data home, the `run_from` folder in `next show --json`, so a bare file name
-  in a step can't pick up a file from the folder you happen to be in.
-- **Last:** only when this session decided a next test, save it with `autodiag next set` (`--help` for its
-  arguments) and tell the owner it is saved. No plan after a finished repair or when nothing was decided.
-
+Read `next-step.md` in the skills folder (beside this skill's folder) and follow it: first offer the car's saved
+plan, last save a next test this session decided.
 ## Rules for this whole skill
 - **Read-only.** Never clear codes, command a part or write to the car. Clearing is the owner's call (§6).
 - **One command owns the adapter.** While `autodiag log` or `autodiag leak-hunt` runs, no scan, probe or raw read.
@@ -51,7 +42,7 @@ Bank 1 is the side with cylinder 1. Look up this engine's layout and write it in
 Then send what to bring: `autodiag brief idle-2500 leak-hunt`.
 
 ## 3. Data: test B, then read it
-1. `autodiag probe`, then key on: `autodiag scan`. Check the VIN against the profile. Note lean codes (stored,
+1. `autodiag probe`, then key on: `autodiag scan`. Note lean codes (stored,
    pending, permanent), the freeze frame (idle at 0 mph looks like a leak; load at speed looks like fuel) and the
    Mode 06 misfire rows.
 2. Engine warm (coolant 85 °C / 185 °F or more), accessories off. Run test B: `autodiag log` named

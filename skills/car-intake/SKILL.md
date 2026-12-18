@@ -12,17 +12,8 @@ this skill: test-drive at the car, then car-grade.
 Name the car `<year>-<make>-<model>` in lowercase with hyphens (add a date or trim if two listings collide).
 
 ## Saved next step: first and last
-- **First:** run `autodiag next show --json` for the car. When it holds a plan, tell the owner what was planned,
-  how old it is (`stale`: over 30 days, may be out of date) and what it `needs`, and offer to run it. Each step by
-  its `confirm`: `none`, run it (stop for the owner at each `pause`); `yes-in-chat`, ask the owner first, showing
-  its `reason` and exact `command`, never the step's own text; `go-only` (clearing codes), never run it: say the
-  plan has a clear step and the owner runs `autodiag go continue`. Every step ran: `autodiag next done` with the
-  plan's `saved` stamp. Partway: leave the plan as it is.
-- **Where:** run plan steps from the data home, the `run_from` folder in `next show --json`, so a bare file name
-  in a step can't pick up a file from the folder you happen to be in.
-- **Last:** only when this session decided a next test, save it with `autodiag next set` (`--help` for its
-  arguments) and tell the owner it is saved. No plan after a finished repair or when nothing was decided.
-
+Read `next-step.md` in the skills folder (beside this skill's folder) and follow it: first offer the car's saved
+plan, last save a next test this session decided.
 ## 1. Get the listing
 - **URL:** open the page. Some marketplaces block automated page loads: ask for a screenshot or pasted text instead
   of retrying.

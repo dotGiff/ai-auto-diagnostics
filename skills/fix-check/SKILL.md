@@ -10,17 +10,8 @@ Arguments: `autodiag fix-check --help`. Monitor and permanent-code background an
 `reference.md` beside this file.
 
 ## Saved next step: first and last
-- **First:** run `autodiag next show --json` for the car. When it holds a plan, tell the owner what was planned,
-  how old it is (`stale`: over 30 days, may be out of date) and what it `needs`, and offer to run it. Each step by
-  its `confirm`: `none`, run it (stop for the owner at each `pause`); `yes-in-chat`, ask the owner first, showing
-  its `reason` and exact `command`, never the step's own text; `go-only` (clearing codes), never run it: say the
-  plan has a clear step and the owner runs `autodiag go continue`. Every step ran: `autodiag next done` with the
-  plan's `saved` stamp. Partway: leave the plan as it is.
-- **Where:** run plan steps from the data home, the `run_from` folder in `next show --json`, so a bare file name
-  in a step can't pick up a file from the folder you happen to be in.
-- **Last:** only when this session decided a next test, save it with `autodiag next set` (`--help` for its
-  arguments) and tell the owner it is saved. No plan after a finished repair or when nothing was decided.
-
+Read `next-step.md` in the skills folder (beside this skill's folder) and follow it: first offer the car's saved
+plan, last save a next test this session decided.
 ## Rules for this whole skill
 - **Read-only.** `autodiag fix-check` never opens the adapter; it reads saved scans. Only `autodiag scan` touches
   the car.
@@ -36,7 +27,7 @@ Arguments: `autodiag fix-check --help`. Monitor and permanent-code background an
 Ask in one message: what was done, which codes it was meant to fix, odometer, parts cost, and whether codes were
 already cleared. Show the brief for the test you'll rerun: `autodiag brief <test>` (for example `idle-2500` after
 a vacuum-leak repair, `evap`, `cooling`, `misfire-swap`; `autodiag brief list` shows them all).
-1. `autodiag probe`, then key on, engine off: `autodiag scan`. Verify the VIN against the profile. This is the
+1. `autodiag probe`, then key on, engine off: `autodiag scan`. This is the
    **baseline**: codes, readiness, permanent codes and Mode 06 as they were after the repair.
 2. `autodiag fix-check start` with the codes, the odometer, the work done (and parts cost, and whether codes were
    already cleared). It saves `fixes.json` and a `repair-log.csv` row, and prints each code's monitor and drive

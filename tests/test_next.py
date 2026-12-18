@@ -475,10 +475,14 @@ def test_the_hand_off_prompt_shows_the_plan(demo, capsys, answers, ran):
 
 @pytest.mark.parametrize("skill", sorted(p.parent.name for p in (REPO / "skills").glob("*/SKILL.md")))
 def test_each_skill_starts_with_next_show_and_ends_with_next_set(skill):
+    """The rule is kept once, in skills/next-step.md (audit C-5); each skill points at it in its first section."""
     text = (REPO / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
-    first = text.index("autodiag next show --json")
+    first = text.index("`next-step.md`")
     assert first < text.index("\n## ", text.index("## Saved next step") + 1)  # in the first section
-    assert "autodiag next set" in text and "autodiag next done" in text and "autodiag go continue" in text
+    assert "autodiag next show" not in text  # the one copy is next-step.md, never pasted again
+    shared = (REPO / "skills" / "next-step.md").read_text(encoding="utf-8")
+    assert "autodiag next show --json" in shared and "autodiag next set" in shared
+    assert "autodiag next done" in shared and "autodiag go continue" in shared
 
 
 def test_show_marks_a_plan_refused_when_a_filled_step_fails(demo, capsys, monkeypatch):

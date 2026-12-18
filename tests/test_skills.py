@@ -153,3 +153,14 @@ def test_the_wheel_ships_the_skills():
     pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert '"skills" = "autodiag/skills"' in pyproject
     assert skill_files_mod.PACKAGED.parts[-2:] == ("autodiag", "skills")
+
+
+def test_the_saved_next_step_block_is_kept_once():
+    """Audit C-5: the 'Saved next step' rules live in skills/next-step.md only; every skill points there."""
+    shared = (SKILLS / "next-step.md").read_text(encoding="utf-8")
+    rule = "how old it is (`stale`: over 30 days, may be out of date)"
+    assert rule in shared
+    copies = [p for p in skill_files() if rule in p.read_text(encoding="utf-8")]
+    assert copies == [SKILLS / "next-step.md"]
+    for d in skill_dirs():
+        assert "`next-step.md`" in (d / "SKILL.md").read_text(encoding="utf-8"), d.name
