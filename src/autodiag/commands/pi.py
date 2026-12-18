@@ -19,7 +19,9 @@ from __future__ import annotations
 import argparse
 
 from autodiag import config, home, pi
-from autodiag.contract import Command, ExitCode, Result, UsageError
+from autodiag.commands._common import live_output, text_of
+from autodiag.contract import Command, ExitCode, Result, UsageError, UserError
+from autodiag.drive import control
 
 ACTIONS = ("install", "uninstall", "status", "boot", "update", "off", "reboot", "power-setup", "power-remove")
 
@@ -47,6 +49,31 @@ def _vehicle(ns: argparse.Namespace, h) -> str | None:
     return home.resolve_vehicle(h, name).name
 
 
+def _stop_drives() -> list[str]:
+    """`drive stop` for every car with a drive still running, so the logger closes its captures and writes its
+    summary before systemd ends it. Without a data home there is no drive to stop. Returns the cars' names."""
+    try:
+        h = home.require_home()
+    except UserError:
+        return []
+    stopped = []
+    for folder in (home.vehicles_dir(h), home.listings_dir(h)):
+        for vdir in sorted(p for p in folder.glob("*") if p.is_dir()) if folder.is_dir() else ():
+            if not control.state_path(vdir).is_file():
+                continue
+            try:
+                st = control.load(vdir)
+                if not (st and any(control.running(st).values())):
+                    continue
+                print(f"A drive is running for {vdir.name}: stopping it first.")
+                control.stop(vdir)
+            except (UserError, OSError) as ex:  # the power still goes: say what was not stopped cleanly
+                print(f"Couldn't stop the drive for {vdir.name} first ({getattr(ex, 'cause', ex)}).")
+                continue
+            stopped.append(vdir.name)
+    return stopped
+
+
 def _run(ns: argparse.Namespace) -> Result:
     if ns.action != "install" and (ns.vehicle or ns.no_drive):
         raise UsageError("bad_usage", f"--vehicle and --no-drive are for install, not {ns.action}.", "Leave them off.")
@@ -63,7 +90,16 @@ def _run(ns: argparse.Namespace) -> Result:
     elif ns.action == "update":
         rep = pi.update_now()
     elif ns.action in ("off", "reboot"):
+        pi.check_systemd()  # before any drive is stopped: no systemd, no power off
+        with live_output() as tee:
+            stopped = _stop_drives()  # a running drive gets its clean ending before the power goes (audit C-9)
         rep = pi.power(ns.action)
+        rep.data["drives_stopped"] = stopped
+        said = text_of(tee)
+        rep.lines[:0] = [
+            *([said] if said else []),
+            *(f"Run `autodiag drive notes --vehicle {name}` after the restart for its notes." for name in stopped),
+        ]
     elif ns.action == "power-setup":
         rep = pi.power_setup()
     else:

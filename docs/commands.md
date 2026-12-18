@@ -22,9 +22,10 @@ styled.
 | 0 | ok |
 | 1 | a bug in autodiag (the fix says how to report it) |
 | 2 | bad usage: unknown command, missing or bad argument |
-| 3 | adapter or serial port |
+| 3 | adapter, serial port or network |
 | 4 | data home or file format |
 | 5 | refused by the read-only guard |
+| 130 | stopped by Ctrl-C or SIGTERM (with `--json`, error `interrupted`); files already written are kept |
 
 ## `autodiag brief`
 
@@ -697,12 +698,13 @@ Result keys: `command`, `format`, `files`, `replies`.
 Rewrite the car file (reports/car-file.md): status, codes, last scan, open repairs, trends, grade.
 
 ```
-autodiag report [<vehicle>] [--out <PATH>] [--json]
+autodiag report [<vehicle>] [--vehicle <NAME>] [--out <PATH>] [--json]
 ```
 
 Arguments:
 
-- `vehicle` (positional, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `car` (positional, optional): vehicle folder name, the same as --vehicle (kept for old scripts).
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
 - `--out` (option, optional): write the car file to this exact path instead (relative to the current folder). Refuses a file that isn't a car file written by `autodiag report`.
 
 Result keys: `command`, `format`, `files`, `vehicle`, `path`, `changed`, `status`, `codes`, `last_scan`, `open_repairs`, `purchase_grade`.

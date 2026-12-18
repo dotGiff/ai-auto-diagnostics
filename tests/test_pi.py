@@ -801,6 +801,65 @@ def test_off_and_reboot(box, capsys, monkeypatch):
     assert said == ["Shutting down. Unplug when the green light stops blinking.", "Rebooting."]
 
 
+def test_off_and_reboot_stop_a_running_drive_first(box, capsys, monkeypatch):
+    """Audit C-9: a running drive gets `drive stop` (its clean ending) before systemctl powers off."""
+    from autodiag.drive import control
+
+    order = []
+    car = box.data / "vehicles" / "demo-wagon"
+    control.state_path(car).parent.mkdir(parents=True)
+    control.state_path(car).write_text(json.dumps({"started": "2026-01-01 08:00:00", "log_pid": 4242}))
+    idle = box.data / "vehicles" / "test-hatch"
+    control.state_path(idle).parent.mkdir(parents=True)
+    control.state_path(idle).write_text(json.dumps({"started": "2026-01-01 07:00:00", "stopped": "x"}))
+    monkeypatch.setattr(control, "running", lambda st: {"log": bool(st.get("log_pid"))})
+    monkeypatch.setattr(control, "stop", lambda vdir: order.append(("drive stop", vdir.name)) or {})
+    monkeypatch.setattr(pi, "say", lambda text: order.append(("power", text)))
+    for action in ("off", "reboot"):
+        order.clear()
+        rc, out = run(capsys, action)
+        assert rc == 0 and out["details"]["drives_stopped"] == ["demo-wagon"]
+        assert order[0] == ("drive stop", "demo-wagon") and order[1][0] == "power"
+        assert len(order) == 2  # the idle car was left alone
+
+
+def test_off_without_systemd_stops_no_drive(box, capsys, monkeypatch):
+    from autodiag.drive import control
+
+    (box.bin / "systemctl").unlink()
+    monkeypatch.setattr(control, "stop", lambda vdir: pytest.fail("a drive was stopped, but there is no power off"))
+    assert main(["pi", "off", "--json"]) == 2
+
+
+def test_sigterm_unwinds_like_ctrl_c(data_home, monkeypatch, capsys):
+    """Audit C-9: systemd ends a command with SIGTERM; it unwinds as KeyboardInterrupt (exit 130), so `finally`
+    blocks run, and the handler is put back after."""
+    import os
+    import signal
+
+    import fake_adapter
+    from autodiag.adapter import session
+    from autodiag.cli import INTERRUPTED
+
+    ignore = lambda *a: None  # noqa: E731  (if main sets no handler, the kill is ignored and the test fails cleanly)
+    old = signal.signal(signal.SIGTERM, ignore)
+    try:
+        opened = fake_adapter.install(monkeypatch)
+        real_cmd = session.Elm.cmd
+
+        def killed(self, c, wait=5.0):
+            if c == "0100":
+                os.kill(os.getpid(), signal.SIGTERM)
+            return real_cmd(self, c, wait)
+
+        monkeypatch.setattr(session.Elm, "cmd", killed)
+        assert main(["raw", "ATRV", "0100"]) == INTERRUPTED
+        assert opened and opened[-1].closed
+        assert signal.getsignal(signal.SIGTERM) is ignore
+    finally:
+        signal.signal(signal.SIGTERM, old)
+
+
 def test_online_gives_up_on_a_hung_lookup(monkeypatch):
     import threading
 

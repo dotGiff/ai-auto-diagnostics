@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from autodiag.catalog import describe_all
+from autodiag.cli import INTERRUPTED
 from autodiag.contract import ExitCode
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -23,9 +24,10 @@ EXIT_CODES = (
     (ExitCode.OK, "ok"),
     (ExitCode.INTERNAL, "a bug in autodiag (the fix says how to report it)"),
     (ExitCode.USAGE, "bad usage: unknown command, missing or bad argument"),
-    (ExitCode.ADAPTER, "adapter or serial port"),
+    (ExitCode.ADAPTER, "adapter, serial port or network"),
     (ExitCode.DATA, "data home or file format"),
     (ExitCode.GUARD, "refused by the read-only guard"),
+    (INTERRUPTED, "stopped by Ctrl-C or SIGTERM (with `--json`, error `interrupted`); files already written are kept"),
 )
 
 

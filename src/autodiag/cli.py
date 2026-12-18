@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import argparse
 import os
+import signal
 import sys
+import threading
 from collections.abc import Sequence
 from typing import Any, NoReturn
 
@@ -32,6 +34,7 @@ from autodiag.contract import (
 from autodiag.registry import all_commands
 
 INTERRUPTED = 130  # 128 + SIGINT, what a shell reports for a Ctrl-C
+INTERRUPTED_FIX = "Run the command again to finish; what it saved before the stop is listed in its folder."
 
 
 class _Parser(argparse.ArgumentParser):
@@ -134,10 +137,26 @@ def _from_a_bug(err: UserError) -> bool:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    before = _stop_on_sigterm()
     try:
         return _main(args)
     finally:
         term.stop()
+        if before is not None:
+            signal.signal(signal.SIGTERM, before)
+
+
+def _interrupt(signum: int, frame: object) -> None:
+    raise KeyboardInterrupt
+
+
+def _stop_on_sigterm() -> Any:
+    """SIGTERM (systemd at shutdown, `kill`) ends a command the way Ctrl-C does, so its clean ending runs: the
+    logger closes its captures and writes its summary (audit C-9). Returns the handler to put back; None when this is
+    not the main thread, where Python can't set one."""
+    if threading.current_thread() is not threading.main_thread():
+        return None
+    return signal.signal(signal.SIGTERM, _interrupt)
 
 
 def _main(args: list[str]) -> int:
@@ -176,7 +195,9 @@ def _main(args: list[str]) -> int:
     except KeyboardInterrupt:
         # Ctrl-C: the command's `with` blocks have already closed the port and released the adapter lock.
         stopped = "Stopped (Ctrl-C). Files already written are kept."
-        if term.active():
+        if as_json:  # the contract's {error, cause, fix} on stdout, so a harness that stops a command can parse it
+            print(render_error_json(UserError("interrupted", stopped, INTERRUPTED_FIX)))
+        elif term.active():
             term.print_note(stopped)
         else:
             print(stopped, file=sys.stderr)
