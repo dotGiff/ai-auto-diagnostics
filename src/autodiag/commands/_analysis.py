@@ -26,6 +26,7 @@ from unittest import mock
 from autodiag import term
 from autodiag.commands._common import _Tee, add_vehicle_argument, text_of, vehicle_dir
 from autodiag.contract import DataError, Result
+from autodiag.scan_data import UnreadableFile
 
 __all__ = ["OldRun", "add_vehicle_argument", "jsonable", "run_old", "vehicle_dir"]
 
@@ -141,6 +142,8 @@ def run_old(
             if ex.code not in (None, 0) and not isinstance(ex.code, int):
                 raise DataError(error, str(ex.code), fix) from None
             status = ex.code
+        except UnreadableFile as ex:  # names the file and what is wrong with it
+            raise DataError("unreadable_file", str(ex), UNREADABLE_FIX) from ex
         except (json.JSONDecodeError, UnicodeDecodeError, csv.Error, FileNotFoundError, IsADirectoryError) as ex:
             # A file the module read is corrupt, binary or missing. The old tools crashed with a traceback here.
             # Anything else (a bug) goes on to the cli's internal-error handler.

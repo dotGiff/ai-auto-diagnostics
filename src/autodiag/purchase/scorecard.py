@@ -50,6 +50,7 @@ from autodiag.readers import (  # noqa: F401  (moved here from this module in sl
 from autodiag.scan_data import (
     DECODE_GAP,
     NOT_READ_MARK,
+    UnreadableFile,
     code_gaps,
     load_scan,
     mode0a_reply,
@@ -161,7 +162,15 @@ def load(d):
     f = sc_path(d)
     if not f.exists():
         sys.exit(f"no scorecard: {f}  (run init first)")
-    return mask_vin_match(json.loads(f.read_text(encoding="utf-8")))
+    try:
+        sc = json.loads(f.read_bytes().decode("utf-8"))
+    except UnicodeDecodeError as ex:
+        raise UnreadableFile(f, f"not UTF-8 text (byte {ex.start})") from None
+    except json.JSONDecodeError as ex:
+        raise UnreadableFile(f, f"not valid JSON ({ex}); a cut save, or edited by hand") from None
+    if not isinstance(sc, dict):
+        raise UnreadableFile(f, f"holds a JSON {type(sc).__name__}, not a scorecard")
+    return mask_vin_match(sc)
 
 
 FULL_VIN = re.compile(r"\b[A-HJ-NPR-Z0-9]{17}\b", re.I)

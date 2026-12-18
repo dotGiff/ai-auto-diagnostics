@@ -30,7 +30,7 @@ import sys
 from pathlib import Path
 
 from autodiag.home import resolve_dir
-from autodiag.readers import newest_log
+from autodiag.readers import log_text, newest_log
 
 RUNNING = 400  # rpm: engine running
 CRANKING = 50  # rpm: starter turning
@@ -88,7 +88,7 @@ def pct(v):
 def load_rows(path, no_fill=()):
     """Rows as dicts of floats, slow PIDs forward-filled (read ~1 row in 4). A partly written last line
     (log still running) is dropped. Columns in `no_fill` are not carried forward: a blank cell reads None."""
-    with open(path, newline="", encoding="utf-8") as f:  # not UTF-8: UnicodeDecodeError, an unreadable file
+    with log_text(path) as f:  # not UTF-8 or not CSV: UnreadableFile naming the file
         rdr = csv.reader(f)
         cols = next(rdr, [])
         raw = [r for r in rdr if r]

@@ -16,12 +16,22 @@ Vehicle lookup (`resolve_dir`) moved to `autodiag.home`, the only module that kn
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import datetime as dt
+import io
 import re
 from pathlib import Path
 
-from autodiag.scan_data import NO_ANSWER_FROM, NOT_READ_MARK, UNANSWERED, load_scan, mode0a_reply, unreadable
+from autodiag.scan_data import (
+    NO_ANSWER_FROM,
+    NOT_READ_MARK,
+    UNANSWERED,
+    UnreadableFile,
+    load_scan,
+    mode0a_reply,
+    unreadable,
+)
 
 KM_TO_MI = 0.621371
 
@@ -170,6 +180,20 @@ def read_scan(path):
 
 
 # ----------------------------------------------------------------------------- log analysis
+@contextlib.contextmanager
+def log_text(path):
+    """A log CSV opened for csv.reader; a file that isn't UTF-8 text or CSV raises UnreadableFile naming it
+    (audit B-11), never a bare UnicodeDecodeError."""
+    try:
+        text = Path(path).read_bytes().decode("utf-8")
+    except UnicodeDecodeError as ex:
+        raise UnreadableFile(path, f"not UTF-8 text (byte {ex.start})") from None
+    try:
+        yield io.StringIO(text, newline="")
+    except csv.Error as ex:
+        raise UnreadableFile(path, f"not a readable CSV ({ex})") from None
+
+
 def log_stamp(path):
     """The sort stamp of a log: the date (and HHMM, when the name has one) at the start of its name, as
     `autodiag log` names it ("2026-12-01_test.csv", "2026-12-01_1530_test.csv"); a name without one falls back
@@ -203,7 +227,7 @@ def load_log(path):
 def load_log_reads(path):
     """load_log plus, per row, the set of columns actually read in that row (not forward-filled). A verdict that
     must not judge a stale copy (the cranking voltage carried into the first running rows) uses it."""
-    with open(path, newline="", encoding="utf-8") as f:
+    with log_text(path) as f:
         rdr = csv.DictReader(f)
         cols = rdr.fieldnames or []
         rows, reads, last = [], [], {}
