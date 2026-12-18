@@ -73,3 +73,11 @@ def test_lean_trims_leaves_out_maf_when_the_log_has_none(tmp_path):
     assert "None g/s" not in text
     assert "MAF" not in "\n".join(r.get("lines") or [])
 
+
+def test_fnum_reads_nan_and_inf_as_no_value():
+    """B-18: "nan" and "inf" in a log cell are not numbers to judge."""
+    from autodiag.readers import fnum
+
+    for cell in ("nan", "NaN", "inf", "-inf", "Infinity"):
+        assert fnum(cell) is None
+    assert fnum("13.5") == 13.5

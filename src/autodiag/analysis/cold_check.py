@@ -25,6 +25,7 @@ Thresholds follow CLAUDE.md "Analysis rules" and the /cold-start skill. Stdlib o
 import argparse
 import csv
 import json
+import math
 import statistics
 import sys
 from pathlib import Path
@@ -52,9 +53,10 @@ LOOP_OK, LOOP_SLOW = 60, 120  # s to closed loop
 
 def fnum(x):
     try:
-        return float(x)
+        v = float(x)
     except (TypeError, ValueError):
         return None
+    return v if math.isfinite(v) else None  # "nan"/"inf" in a cell is no reading (audit B-18)
 
 
 def cf(c):

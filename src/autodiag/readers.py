@@ -20,6 +20,7 @@ import contextlib
 import csv
 import datetime as dt
 import io
+import math
 import re
 from pathlib import Path
 
@@ -212,10 +213,12 @@ def newest_log(paths):
 
 
 def fnum(x):
+    """A cell as a float, or None when empty, not a number, or "nan"/"inf" (no reading to judge, audit B-18)."""
     try:
-        return float(x)
+        v = float(x)
     except (TypeError, ValueError):
         return None
+    return v if math.isfinite(v) else None
 
 
 def load_log(path):

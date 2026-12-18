@@ -14,6 +14,7 @@ import argparse
 import csv
 import datetime as dt
 import json
+import math
 import re
 import statistics
 import sys
@@ -93,9 +94,10 @@ def pa_txt(pa):
 
 def fnum(x):
     try:
-        return float(x)
+        v = float(x)
     except (TypeError, ValueError):
         return None
+    return v if math.isfinite(v) else None  # "nan"/"inf" in a cell is no reading (audit B-18)
 
 
 def pick_dir_and_file(paths, want):
