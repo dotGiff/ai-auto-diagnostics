@@ -461,7 +461,8 @@ def _analyse_trims(path):
     L.append(
         f"Warm idle: {fmt(ib)} total trim (extra fuel the computer adds)"
         + (f", λ {lam_txt}" if lam_txt else "")
-        + f", MAF {ph['idle']['maf_gps']} g/s."
+        + (f", MAF {ph['idle']['maf_gps']} g/s" if ph["idle"].get("maf_gps") is not None else "")  # none: B-16
+        + "."
     )
     if lp["rows"] >= 10:
         hl = ", ".join(f"B{b} {hl_lam[b]:.2f}" for b in banks if hl_lam[b] is not None)

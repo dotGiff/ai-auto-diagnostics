@@ -61,3 +61,15 @@ def test_newest_log_goes_by_the_date_in_its_name(tmp_path):
         p.write_text("t_s,rpm\n0,750\n", encoding="utf-8")
     os.utime(d / "logs" / "2026-11-28_cold_start.csv", (3_000_000, 3_000_000))
     assert cold_check.newest_cold_log(d).name == "2026-12-01_cold_start.csv"
+
+
+def test_lean_trims_leaves_out_maf_when_the_log_has_none(tmp_path):
+    """B-16: a speed-density car (no MAF column) read "MAF None g/s"."""
+    from autodiag.analysis import lean_check
+
+    log = idle_only(LEAN_FIX / "normal.csv", tmp_path / "2026-12-07_0900_warm_idle_2500.csv", drop=("maf_gps",))
+    r = lean_check.analyse_trims(log)
+    text = "\n".join(r.get("lines") or []) + " " + str(r.get("verdict"))
+    assert "None g/s" not in text
+    assert "MAF" not in "\n".join(r.get("lines") or [])
+
