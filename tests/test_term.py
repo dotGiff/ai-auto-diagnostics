@@ -221,7 +221,7 @@ def test_ctrl_c_in_a_live_command_leaves_its_lines_then_the_note(capsys, tty, mo
     assert main(["triage", "--codes", "P0171"]) == cli.INTERRUPTED
     lines = ANSI.sub("", tty[1].getvalue()).splitlines()
     assert lines.index("read the codes") < lines.index(
-        "Stopped (Ctrl-C or a stop signal). Files already written are kept."
+        "Stopped (Ctrl-C). Files already written are kept."
     )
 
 

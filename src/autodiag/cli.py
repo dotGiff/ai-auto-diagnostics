@@ -176,7 +176,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         term.stop()
 
 
-
 def _main(args: list[str]) -> int:
     as_json = _json_requested(args)
     term.start(not as_json and term.wants_style(_flag_given(args, "--plain")))
