@@ -398,7 +398,9 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
         print("Reading Mode 09 (VIN, calibration ID, CVN)...")
         e.cmd("ATH1")
         vin = vin_text(rd.cmd("0902", wait=5))
-        vin_note = vin_check.check(vehicle_dir, vin)  # the wrong car stops here, before anything is saved (C-3)
+        vin_note = vin_check.check(
+            vehicle_dir, vin, require=taken_by == "clear"
+        )  # the wrong car stops here, before anything is saved (C-3)
         sd.set_vin(rec, vin[-17:] if vin else None)
         # printed with the last 6 only (audit B-4); this line of the saved .md and the .json keep it whole (readers and
         # the scorecard's vin_match read it back from the .md). The decoded 09 02 row shows the last 6 everywhere.

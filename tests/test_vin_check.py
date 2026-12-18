@@ -124,6 +124,22 @@ def test_clear_on_this_car_still_clears(tmp_path, monkeypatch):
     assert "04" in s.written
 
 
+def test_clear_refuses_a_car_that_gives_no_vin_when_one_is_on_file(tmp_path, monkeypatch):
+    """QA, audit C-3: a clear never goes to a car it could not identify."""
+    monkeypatch.setattr(clear.time, "sleep", lambda s: None)
+    car = profile(tmp_path / "car", "- VIN ending: 123456\n")
+    s = FakeSerial(dict(CAR_OFF), can_headers=True)  # no 0902 reply
+    with pytest.raises(vin_check.VinMismatch) as ex:
+        clear.run(Elm(s, "fake", 38400), True, car)
+    assert ex.value.error == "vin_unread"
+    assert "04" not in s.written
+    assert not list((car / "scans").glob("scan_*"))
+
+
+def test_scan_without_a_vin_still_only_notes_it(tmp_path):
+    assert "skipped" in vin_check.check(profile(tmp_path / "c", "- VIN ending: 123456\n"), None)
+
+
 class Recording:
     """An open adapter that answers 0902 with headers on and records every request."""
 

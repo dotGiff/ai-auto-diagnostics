@@ -68,7 +68,7 @@ def _stop_drives() -> list[str]:
                 print(f"A drive is running for {vdir.name}: stopping it first.")
                 control.stop(vdir)
             except (UserError, OSError) as ex:  # the power still goes: say what was not stopped cleanly
-                print(f"Couldn't stop the drive for {vdir.name} first ({getattr(ex, 'cause', ex)}).")
+                print(f"Couldn't stop the drive for {vdir.name} first ({getattr(ex, 'error', type(ex).__name__)}).")
                 continue
             stopped.append(vdir.name)
     return stopped
