@@ -370,6 +370,8 @@ def analyze_log(path):
     # while cranking or a lone spike can't set the verdict (audit B-2)
     volts = running_reads(rows, reads, "module_V", charging.SETTLE["idle"])
     cool = [r["coolant_C"] for r in rows if r.get("coolant_C") is not None]
+    cool_reads = sorted((r["coolant_C"] for r, rd in zip(rows, reads, strict=False) if "coolant_C" in rd), reverse=True)
+    speeds = [r["speed_kph"] for r in rows if r.get("speed_kph") is not None]
     # minutes until coolant first reached 80 °C
     warm_min = None
     for r in rows:
@@ -388,6 +390,12 @@ def analyze_log(path):
         "cruise_samples": len(cruise),
         "lambda_cruise": [lam("b1s1_lambda"), lam("b2s1_lambda")] if wide else None,
         "coolant_max_C": round(max(cool)) if cool else None,
+        # the hottest temperature at least COOL_HELD_READS reads reached: one glitched read isn't an overheat
+        "coolant_held_C": round(cool_reads[info.COOL_HELD_READS - 1])
+        if len(cool_reads) >= info.COOL_HELD_READS
+        else None,
+        "run_minutes": running_minutes(rows),  # warm-up time counts the engine running, not key-on time (B-3)
+        "moved": any(v > 0 for v in speeds) if speeds else None,
         "volts": [round(pct(volts, info.VOLT_LOW_Q), 1), round(pct(volts, 1 - info.VOLT_LOW_Q), 1)] if volts else None,
         "s2_crossings": (
             {
@@ -1076,24 +1084,34 @@ def apply_log(sc, drive, extra, banks):
     )
     cmax = drive.get("coolant_max_C")
     if cmax is not None:
-        if cmax > info.COOL_FAIL:
+        held = drive.get("coolant_held_C", cmax)  # older callers (and tests) pass only the peak
+        held = cmax if held is None else held
+        run_min = drive.get("run_minutes", drive["minutes"])
+        if held > info.COOL_FAIL:
             setc(C["cooling"], "fail", f"peak {cmax} °C", "Overheated during the drive")
-        elif cmax > info.COOL_WARN:
+        elif held > info.COOL_WARN:
             setc(C["cooling"], "warn", f"peak {cmax} °C", "Ran hotter than normal")
+        elif cmax > info.COOL_WARN:
+            setc(C["cooling"], "warn", f"peak {cmax} °C", "One coolant read ran hot but didn't hold: check the sensor")
         elif cmax >= info.COOL_WARM:
             setc(C["cooling"], "pass", f"peak {cmax} °C", "Warmed up and held steady")
-        elif drive["minutes"] >= info.COOL_MIN_MINUTES:
+        elif drive.get("moved") is False:
+            setc(C["cooling"], "pending", f"peak {cmax} °C", "The car never moved: drive it to judge warm-up")
+        elif run_min >= info.COOL_MIN_MINUTES:
             setc(
-                C["cooling"], "fail", f"peak {cmax} °C", "Never reached 80 °C after 10+ minutes: thermostat stuck open"
+                C["cooling"],
+                "fail",
+                f"peak {cmax} °C",
+                f"Never reached 80 °C after {info.COOL_MIN_MINUTES}+ minutes running: thermostat stuck open",
             )
         else:
-            setc(C["cooling"], "pending", f"peak {cmax} °C", "Drive too short to judge warm-up")
+            setc(C["cooling"], "pending", f"peak {cmax} °C", "Engine ran too briefly to judge warm-up")
         info.attach(
             C["cooling"],
             info.range_text("cooling"),
             [
                 info.reading("Hottest coolant", info.deg_c(cmax)),
-                info.reading("Drive length", f"{drive['minutes']} min"),
+                info.reading("Engine running", f"{drive.get('run_minutes', drive['minutes'])} min"),
             ],
             gauge=info.gauge("cooling", [("Hottest", cmax)]),
         )

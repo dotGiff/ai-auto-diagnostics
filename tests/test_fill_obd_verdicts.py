@@ -154,3 +154,54 @@ def test_charging_still_fails_a_low_running_voltage(data_home, capsys):
     d = car(data_home, capsys)
     write_log(d, engine_start_log(volts_running=12.4))
     assert fill(capsys, d)["charging"]["status"] == "fail"
+
+
+# B-3 cooling
+def cold_visit_log(off_min=7, run_min=5, peak=62, speed=30):
+    """Key on with the engine off at -5 °C, then the engine runs and climbs to `peak` °C."""
+    rows, t = [], 0.0
+    for _ in range(int(off_min * 60)):
+        rows.append(f"{t:.1f},10:00:00,0,-5,0,12.3")
+        t += 1
+    n = int(run_min * 60)
+    for i in range(n):
+        rows.append(f"{t:.1f},10:10:00,1500,{-5 + (peak + 5) * (i + 1) / n:.1f},{speed},14.1")
+        t += 1
+    return rows
+
+
+def test_key_on_time_is_not_warm_up_time(data_home, capsys):
+    d = car(data_home, capsys)
+    write_log(d, cold_visit_log(off_min=7, run_min=5))
+    c = fill(capsys, d)
+    assert c["cooling"]["status"] == "pending", c["cooling"]  # not the dealbreaker fail that grades the car F
+
+
+def test_ten_running_minutes_cold_is_still_stuck_open(data_home, capsys):
+    d = car(data_home, capsys)
+    write_log(d, cold_visit_log(off_min=1, run_min=12))
+    c = fill(capsys, d)
+    assert c["cooling"]["status"] == "fail"
+    assert "stuck open" in c["cooling"]["detail"]
+
+
+def test_idling_in_the_driveway_does_not_judge_the_thermostat(data_home, capsys):
+    d = car(data_home, capsys)
+    write_log(d, cold_visit_log(off_min=1, run_min=12, speed=0))
+    assert fill(capsys, d)["cooling"]["status"] == "pending"
+
+
+def test_one_hot_coolant_read_is_not_an_overheat(data_home, capsys):
+    d = car(data_home, capsys)
+    rows = [f"{t},10:00:00,800,{120 if t == 300 else 90},40,14.1" for t in range(900)]
+    write_log(d, rows)
+    assert fill(capsys, d)["cooling"]["status"] != "fail"
+
+
+def test_a_held_overheat_still_fails(data_home, capsys):
+    d = car(data_home, capsys)
+    rows = [f"{t},10:00:00,800,{118 if 300 <= t < 330 else 90},40,14.1" for t in range(900)]
+    write_log(d, rows)
+    c = fill(capsys, d)
+    assert c["cooling"]["status"] == "fail"
+    assert "Overheated" in c["cooling"]["detail"]

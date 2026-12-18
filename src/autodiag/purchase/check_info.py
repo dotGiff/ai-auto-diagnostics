@@ -32,7 +32,8 @@ READY_WARN_MAX = 1  # readiness monitors not complete (evap not counted): this m
 COOL_WARM = 80  # coolant, deg C: the engine should reach this
 COOL_WARN = 108  # a peak over this is worth a look
 COOL_FAIL = 112  # a peak over this is overheating
-COOL_MIN_MINUTES = 10  # a drive this long that never reaches COOL_WARM: thermostat stuck open
+COOL_MIN_MINUTES = 10  # this long with the engine running, never reaching COOL_WARM: thermostat stuck open
+COOL_HELD_READS = 3  # a peak must be read this many times to count (one glitched read isn't an overheat)
 VOLT_FAIL_LO = 13.0  # charging, engine running: under this is bad
 VOLT_WARN_LO = 13.2  # under this is worth a look
 VOLT_FAIL_HI = 15.0  # over this is bad
@@ -80,7 +81,7 @@ def range_text(cid, limit=None):
         return (
             f"Good: peaks at {_n(COOL_WARM)} to {_n(COOL_WARN)} °C. Worth a look: over {_n(COOL_WARN)} to "
             f"{_n(COOL_FAIL)} °C. Bad: over {_n(COOL_FAIL)} °C, or under {_n(COOL_WARM)} °C after "
-            f"{COOL_MIN_MINUTES} minutes."
+            f"{COOL_MIN_MINUTES} minutes running."
         )
     if cid == "charging":
         return (
