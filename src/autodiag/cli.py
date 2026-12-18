@@ -10,7 +10,9 @@ exactly `render_text`. `--json` is never styled.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
+import signal
 import sys
 from collections.abc import Sequence
 from typing import Any, NoReturn
@@ -20,6 +22,7 @@ from autodiag.contract import (
     Command,
     ExitCode,
     Result,
+    StopSignal,
     UsageError,
     UserError,
     add_command_arguments,
@@ -32,6 +35,37 @@ from autodiag.contract import (
 from autodiag.registry import all_commands
 
 INTERRUPTED = 130  # 128 + SIGINT, what a shell reports for a Ctrl-C
+# Stopping signals that take the Ctrl-C path (audit A-4): systemd stops the Pi service with SIGTERM, and a closed
+# terminal sends SIGHUP. Without this they end the process before a module link puts the adapter back.
+STOP_SIGNALS = tuple(getattr(signal, n) for n in ("SIGTERM", "SIGHUP") if hasattr(signal, n))
+
+
+def _stop(signum: int, frame: object) -> None:
+    """Raise once. Later SIGTERMs and SIGHUPs (a closed terminal sends SIGHUP more than once) are ignored, so they
+    can't cut the restore short; stop_signals_as_ctrl_c puts the old handlers back on the way out."""
+    for sig in STOP_SIGNALS:
+        if signal.getsignal(sig) is _stop:
+            signal.signal(sig, signal.SIG_IGN)
+    raise StopSignal(signal.Signals(signum).name, signum)
+
+
+@contextlib.contextmanager
+def stop_signals_as_ctrl_c():
+    """While inside, SIGTERM and SIGHUP raise StopSignal (a KeyboardInterrupt); the old handlers come back after.
+    A signal already ignored (SIGHUP under nohup) stays ignored. Off the main thread (where Python can't set
+    handlers) it changes nothing."""
+    old = {}
+    try:
+        for sig in STOP_SIGNALS:
+            if signal.getsignal(sig) is not signal.SIG_IGN:
+                old[sig] = signal.signal(sig, _stop)
+    except ValueError:
+        pass
+    try:
+        yield
+    finally:
+        for sig, handler in old.items():
+            signal.signal(sig, handler)
 
 
 class _Parser(argparse.ArgumentParser):
@@ -135,7 +169,8 @@ def _from_a_bug(err: UserError) -> bool:
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     try:
-        return _main(args)
+        with stop_signals_as_ctrl_c():
+            return _main(args)
     finally:
         term.stop()
 
@@ -173,9 +208,11 @@ def _main(args: list[str]) -> int:
         if os.environ.get("AUTODIAG_DEBUG") and _from_a_bug(err):
             raise  # the bug's traceback, as the fix text promises
         return _emit_error(err, as_json)
-    except KeyboardInterrupt:
-        # Ctrl-C: the command's `with` blocks have already closed the port and released the adapter lock.
-        stopped = "Stopped (Ctrl-C). Files already written are kept."
+    except KeyboardInterrupt as ex:
+        # Ctrl-C (or SIGTERM / SIGHUP): the command's `with` blocks have already put the adapter back, closed the
+        # port and released the adapter lock.
+        why = str(ex) if isinstance(ex, StopSignal) else "Ctrl-C"
+        stopped = f"Stopped ({why}). Files already written are kept."
         if term.active():
             term.print_note(stopped)
         else:

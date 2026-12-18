@@ -32,6 +32,15 @@ class ExitCode(IntEnum):
     GUARD = 5  # refused by the read-only guard
 
 
+class StopSignal(KeyboardInterrupt):
+    """SIGTERM or SIGHUP, raised where a Ctrl-C would be (cli.stop_signals_as_ctrl_c), so every `with` block
+    restores the adapter and frees the port and the lock exactly as on Ctrl-C. `signum`: the signal."""
+
+    def __init__(self, name: str, signum: int) -> None:
+        super().__init__(name)
+        self.signum = signum
+
+
 class UserError(Exception):
     """A problem the user can fix. `error` is a short stable code, `cause` says what happened, `fix` says what to do."""
 

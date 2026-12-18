@@ -186,6 +186,9 @@ CLASS2_PROBE = MappingProxyType({"3F": 2, "3C": 4, "22": 8})
 CLASS2_ALL_NODES = "FE"
 # 04 hardware number, 08 calibration ID, 0A operating system ID (research notes). Never 01-03: the VIN pieces.
 CLASS2_ID_BLOCKS = frozenset({"04", "08", "0A"})
+# 3C blocks 01-03 hold the VIN in three pieces (5 + 6 + 6 characters). No Class 2 read asks for them: a split VIN
+# gets past the VIN mask in anything a user shares, and the scan already has the VIN from mode 09 (audit A-2).
+CLASS2_VIN_BLOCKS = frozenset({"01", "02", "03"})
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -468,6 +471,8 @@ def _validate_class2(p: MakeProfile, bad) -> None:
             bad(f"DID {d.did}: a 22 parameter ID must be 4 hex digits")
         if d.service == "3C" and not _hex(d.did, 2):
             bad(f"block {d.did}: a 3C block number must be 2 hex digits")
+        if d.service == "3C" and norm(d.did) in CLASS2_VIN_BLOCKS:
+            bad(f"block {d.did}: 3C 01-03 are pieces of the VIN, which no Class 2 read asks for")
         if d.service not in map(norm, p.services):
             bad(f"DID {d.did}: service {d.service} is not in the profile's services")
         if not p.module(d.module):
@@ -697,6 +702,8 @@ def _class2_blocked(profile: MakeProfile, bus: str, request_id: str, c: str) -> 
             return "a Class 2 22 read is 22 <hi> <lo> 01"
         if not any(d.did == c[2:6] and d.service == "22" for d in profile.dids_for(mod.name)):
             return f"parameter {c[2:6]} is not in the {profile.make} profile for the {mod.name}"
+    if sid == "3C" and c[2:4] in CLASS2_VIN_BLOCKS:
+        return f"block {c[2:4]} is a piece of the VIN (3C 01-03), which no Class 2 read asks for"
     if sid == "3C" and not any(d.did == c[2:4] and d.service == "3C" for d in profile.dids_for(mod.name)):
         return f"block {c[2:4]} is not in the {profile.make} profile for the {mod.name}"
     return None

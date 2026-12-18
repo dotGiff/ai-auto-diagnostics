@@ -11,6 +11,7 @@ from open to close.
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -30,6 +31,15 @@ WAKE_S = 0.2  # after the wake-up CRs, before ATI
 SESSION_START_WAIT = 10.0
 SESSION_START_REQUEST = "0100"
 RESETS = ("ATZ", "ATWS", "ATD")  # put the adapter's header back to its default
+EVERY_NODE = guard.norm(guard.class2_header(guard.CLASS2_ALL_NODES))  # 6CFEF1: the Class 2 probe's every-node header
+# After a reply that never ended with the `>` prompt (a timeout), the adapter may still be answering: before the next
+# command, wait this long for the prompt, then ask ATI and read to its banner (audit A-11).
+DRAIN_WAIT = 1.0
+SYNC_WAIT = 1.5
+QUIET_WAIT = 0.3  # after a resync, no more bytes for this long, or an earlier reply is still in flight
+# The poll opener (open_for_poll, audit A-4) puts the adapter back to defaults without ATZ, then re-selects the
+# protocol it was on: ATD resets the header, receive filters, headers on/off and any bus switch.
+POLL_DEFAULTS = ("ATE0", "ATL0", "ATS1", "ATH0")
 # A wake-up ATI can come back as garbage after whatever the adapter had half-read; ask twice. (The old repo sent bare
 # CRs first, but a bare CR makes an ELM repeat its last command, which could have been 04.)
 WAKE_TRIES = 2
@@ -46,32 +56,91 @@ class Elm:
 
     def __init__(self, s, port: str, baud: int, lock: PortLock | None = None) -> None:
         self.s, self.port, self.baud, self.lock = s, port, baud, lock
-        self.header: str | None = None  # the ATSH a module link set; None = the adapter's default
+        self.header: str | None = None  # the ATSH the adapter confirmed; None = the adapter's default
+        # True from the moment an every-node ATSH is written until the adapter confirms a later ATSH or a reset: the
+        # header may be FE even when its OK was lost, so generic reads are refused (audit A-3).
+        self.maybe_every_node = False
+        self._settled = True  # the last reply ended with the prompt: nothing more is on its way
+        self.trusted = True  # the last reply was read from a settled adapter, so it answers the command just sent
 
-    def _write(self, c: str, wait: float) -> list[str]:
-        """Send one command and read its reply lines. Private: every caller checks the guard first."""
-        self.s.reset_input_buffer()
-        self.s.write((c + "\r").encode())
+    def _read(self, wait: float) -> tuple[bytes, bool]:
+        """Read until the prompt or `wait` runs out -> (bytes, prompt seen)."""
         buf, end = b"", time.time() + wait
         while time.time() < end:
             buf += self.s.read(256)
             if buf.rstrip().endswith(b">"):
-                break
+                return buf, True
+        return buf, False
+
+    def _sync(self) -> bool:
+        """The last reply never ended with the prompt, so its late lines could land in the next read (audit A-11).
+        Wait for the prompt; failing that, send one space and read to the prompt (a busy ELM327 stops on any
+        character and answers STOPPED; an idle one ignores spaces), then ask ATI once (informational, in
+        guard.ADAPTER_CMDS) and read up to its banner, which comes after anything late. ATI's CR never reaches a busy
+        adapter, so it can't be taken as a bare CR (which repeats the last command). Either way the adapter must
+        then stay quiet for QUIET_WAIT: bytes still arriving mean an earlier reply is in flight, so not settled.
+        True when settled again."""
+        if self._read(DRAIN_WAIT)[1] and self._quiet():
+            return True
+        self.s.write(b" ")
+        self._read(SYNC_WAIT)
+        self.s.reset_input_buffer()
+        self.s.write(b"ATI\r")
+        buf, end = b"", time.time() + SYNC_WAIT * WAKE_TRIES
+        while time.time() < end:
+            buf += self.s.read(256)
+            if _is_elm([buf.decode(errors="replace")]) and buf.rstrip().endswith(b">"):
+                return self._quiet()
+        return False
+
+    def _quiet(self) -> bool:
+        """True when nothing arrives for QUIET_WAIT."""
+        end = time.time() + QUIET_WAIT
+        while time.time() < end:
+            if self.s.read(256):
+                return False
+        return True
+
+    def _write(self, c: str, wait: float) -> list[str]:
+        """Send one command and read its reply lines. Private: every caller checks the guard first. `trusted`
+        afterwards: the reply ended with the prompt and nothing late from an earlier command can be in it. An
+        adapter that won't settle (`_sync`) is sent nothing: the reply is [] and untrusted."""
+        if not (self._settled or self._sync()):
+            self.trusted = False
+            return []
+        self.s.reset_input_buffer()
+        self._settled = self.trusted = False  # until the read completes: an interrupt mid-read leaves it unsettled
+        self.s.write((c + "\r").encode())
+        buf, settled = self._read(wait)
+        self._settled = self.trusted = settled
         txt = buf.decode(errors="replace").replace("\r", "\n").replace(">", "")
         return [ln.strip() for ln in txt.split("\n") if ln.strip() and ln.strip() != c]
+
+    def _confirmed(self, c: str, reply: list[str]) -> bool:
+        """Did the adapter answer `c` as having done it? ATZ / ATWS: its banner; anything else: OK. Only a trusted
+        reply counts."""
+        if not self.trusted:
+            return False
+        if guard.normalize(c) in ("ATZ", "ATWS"):
+            return _is_elm(reply)
+        return any(ln.strip().upper() == "OK" for ln in reply)
 
     def cmd(self, c: str, wait: float = 5.0) -> list[str]:
         """Send a generic OBD-II request or an informational adapter command. Anything else is refused unsent."""
         why = guard.blocked(c)
         n = guard.normalize(c)
-        if why is None and self.header == guard.norm(guard.class2_header(guard.CLASS2_ALL_NODES)):
+        if why is None and (self.header == EVERY_NODE or self.maybe_every_node):
             if not n.startswith(("AT", "ST")):
-                why = "the header points at every Class 2 node (FE); only the probe's 3F goes there"
+                why = (
+                    "the header points (or may point) at every Class 2 node (FE); only the probe's 3F goes there "
+                    "until the adapter confirms a reset or another header"
+                )
         if why:
             raise guard.Refused(f"Refused {c!r}: {why}. Nothing was sent.")
-        if n in RESETS:
-            self.header = None
-        return self._write(n, wait)
+        reply = self._write(n, wait)
+        if n in RESETS and self._confirmed(n, reply):  # an unconfirmed reset leaves what the session knew
+            self.header, self.maybe_every_node = None, False
+        return reply
 
     def link_cmd(self, c: str, profile: guard.MakeProfile | None, wait: float = 2.0, probe: bool = False) -> list[str]:
         """Send one module-link adapter command (header, receive filter, headers on/off, bus switch) exactly as
@@ -80,11 +149,16 @@ class Elm:
         why = guard.probe_link_blocked(c, profile) if probe else guard.link_blocked(c, profile)
         if why:
             raise guard.Refused(f"Refused: {why}. Nothing was sent.")
+        new = guard.norm(c.split(" ", 1)[1]) if c.startswith("ATSH ") else None
+        if new == EVERY_NODE:  # before the write: a lost reply may still have set it
+            self.maybe_every_node = True
         reply = self._write(c, wait)
-        if c.startswith("ATSH ") and any(ln.strip().upper() == "OK" for ln in reply):
-            # Only an ATSH the adapter took moves the header (7E0, or 6C28F1 on GM Class 2). One it refused leaves the
-            # old header, so a failed restore off the every-node header keeps the FE check in cmd() on.
-            self.header = guard.norm(c.split(" ", 1)[1])
+        if new is not None and self._confirmed(c, reply):
+            # Only an ATSH the adapter confirmed moves the header (7E0, or 6C28F1 on GM Class 2). One it refused or
+            # never answered leaves the old header, so a failed restore off the every-node header keeps the FE
+            # check in cmd() on.
+            self.header = new
+            self.maybe_every_node = new == EVERY_NODE
         return reply
 
     def link_request(
@@ -97,6 +171,8 @@ class Elm:
             why = f"request {request!r} is not written the way the module link sends it"
         if why is None and self.header != guard.module_header(profile, request_id):
             why = f"the header is {self.header or 'not set'}, not module {guard.norm(request_id)}"
+        if why is None and self.maybe_every_node:
+            why = "the header may still point at every Class 2 node (FE): an ATSH or reset wasn't confirmed"
         if why:
             raise guard.Refused(f"Refused {request!r}: {why}. Nothing was sent.")
         return self._write(request, wait)
@@ -111,6 +187,8 @@ class Elm:
             why = f"request {request!r} is not written the way the module link sends it"
         if why is None and self.header != guard.module_header(profile, target):
             why = f"the header is {self.header or 'not set'}, not {guard.norm(target)}"
+        if why is None and self.maybe_every_node and self.header != EVERY_NODE:
+            why = "the header may still point at every Class 2 node (FE): an ATSH or reset wasn't confirmed"
         if why:
             raise guard.Refused(f"Refused {request!r}: {why}. Nothing was sent.")
         return self._write(request, wait)
@@ -142,10 +220,11 @@ class Elm:
         return permit, saved, self._write(guard.CLEAR_REQUEST, wait)
 
     def _clear_header_check(self) -> None:
-        if self.header is not None:  # a module link set ATSH: 04 would reach that one module, not the car
+        if self.header is not None or self.maybe_every_node:  # 04 would reach one module (or every node), not the car
             raise GuardRefusal(
                 "clear_header_set",
-                f"This session still addresses module {self.header}, so a clear would not go to the engine ECU.",
+                f"This session still addresses module {self.header or 'FE (every node, maybe)'}, so a clear would "
+                "not go to the engine ECU.",
                 "Run clear in a fresh session (`autodiag clear` opens its own).",
             )
 
@@ -164,6 +243,7 @@ class Elm:
         while time.time() < end:
             buf += self.s.read(256)
             if buf.rstrip().endswith(b">"):
+                self._settled = True
                 break
         txt = buf.decode(errors="replace").replace("\r", "\n").replace(">", "")
         return [ln.strip() for ln in txt.split("\n") if ln.strip()]
@@ -211,9 +291,9 @@ def open_adapter(setting: str, lock_path: Path, start_ecu: bool = False) -> Elm:
                 e = Elm(s, port, baud, lock)
                 try:
                     time.sleep(WAKE_S)
-                    if any(_is_elm(e.cmd("ATI", wait=1.5)) for _ in range(WAKE_TRIES)):
+                    if any(_is_elm(_wake(e)) for _ in range(WAKE_TRIES)):
                         for c in INIT_CMDS:
-                            e.cmd(c, wait=3)
+                            _setup_step(e, c)
                         if start_ecu:
                             e.start_session()
                         return e
@@ -240,11 +320,50 @@ def open_adapter(setting: str, lock_path: Path, start_ecu: bool = False) -> Elm:
         raise
 
 
+def _wake(e: Elm) -> list[str]:
+    """One wake-up ATI while opening. A silent wrong baud rate is expected here, so no full resync before it: only a
+    read that throws away a late banner from the try before."""
+    if not e._settled:
+        e._read(DRAIN_WAIT)
+    e._settled = True
+    return e.cmd("ATI", wait=1.5)
+
+
+def _setup_step(e: Elm, c: str, wait: float = 3) -> list[str]:
+    """Send one setup command; AdapterError naming the step unless the adapter confirms it (audit A-7)."""
+    r = e.cmd(c, wait=wait)
+    if not e._confirmed(c, r):
+        got = " | ".join(r) if r else "no reply"
+        raise AdapterError(
+            "adapter_setup_failed",
+            f"The adapter on {e.port} didn't accept {c} during setup (expected "
+            f"{'its banner' if c in ('ATZ', 'ATWS') else 'OK'}, got {got}).",
+            "Unplug the adapter, plug it back in and rerun. If the same step fails again, this adapter doesn't "
+            "support it: use an ELM327 v1.4 or newer, or an OBDLink.",
+        )
+    return r
+
+
+def _known_state(e: Elm) -> None:
+    """Put the adapter in the state the readers assume, keeping its protocol (audit A-4): ATDPN (the protocol it is
+    on), ATD (defaults: header, receive filters, headers off, bus), ATE0, ATL0, ATS1, ATH0, then ATTP<n> or
+    ATTPA<n> back to protocol n (1-9) when ATDPN named one (no ATTP when it named none). A step that isn't confirmed
+    raises AdapterError adapter_setup_failed."""
+    dpn = " ".join(e.cmd("ATDPN", wait=1.5)).strip().upper()
+    steps = ["ATD", *POLL_DEFAULTS]
+    if e.trusted and re.fullmatch(r"A?[1-9]", dpn):
+        steps.append(f"ATTP{dpn}")
+    for c in steps:
+        _setup_step(e, c, wait=1.5)
+
+
 def open_for_poll(setting: str, lock_path: Path | None = None, prefer_baud: int | None = None) -> Elm | None:
-    """Open the adapter for one short poll (the key-on watcher): the adapter lock, then the first port (exclusive),
-    ATI only: no ATZ or init, so the protocol the logger found stays. None if there is no port or nothing answers.
-    A held lock raises AdapterError port_busy; a port that won't open raises its OSError. The lock is held until
-    close(). `prefer_baud`: try this rate first (the one that answered last time)."""
+    """Open the adapter for one short poll (the key-on watcher): the adapter lock, then the first port (exclusive), ATI,
+    then the known state (`_known_state`: ATD and the display settings, protocol re-selected, no ATZ, so the protocol
+    the logger found stays). None if there is no port or nothing answers. An adapter that doesn't confirm the known
+    state (a killed module link may have left a module or every-node header) raises AdapterError adapter_setup_failed. A
+    held lock raises AdapterError port_busy; a port that won't open raises its OSError. The lock is held until close().
+    `prefer_baud`: try this rate first (the one that answered last time)."""
     ports = find_ports(setting)
     if not ports:
         return None
@@ -255,8 +374,12 @@ def open_for_poll(setting: str, lock_path: Path | None = None, prefer_baud: int 
             s = open_serial(port, baud)  # busy: SerialException (an OSError), released below
             e = Elm(s, port, baud, lock)
             try:
-                if any("ELM" in ln or "STN" in ln for ln in e.cmd("ATI", wait=1.5)):
+                if _is_elm(e.cmd("ATI", wait=1.5)):
+                    _known_state(e)
                     return e
+            except AdapterError:  # it answered but won't confirm a known state: no poll this time
+                e._close_port()
+                raise
             except OSError:
                 e.close()
                 return None
@@ -274,6 +397,7 @@ WAIT_SAYS = {
     "no_port": "Waiting for the OBD adapter to be plugged in...",
     "no_answer": "The adapter's port is there but the adapter doesn't answer (its plug isn't in the car yet?); "
     "waiting...",
+    "adapter_setup_failed": "The adapter answered but didn't accept its setup (still powering up?); waiting...",
 }
 
 

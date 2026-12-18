@@ -239,7 +239,7 @@ class ModuleLink:
     def _step(self, cmd, want):
         """Send one adapter command; None when its reply has the expected line, else what went wrong."""
         r = self._send(cmd)
-        if any(ln.strip().upper() == want for ln in r):
+        if getattr(self.elm, "trusted", True) and any(ln.strip().upper() == want for ln in r):
             return None
         return f"{cmd}: expected {want}, got {' | '.join(r) if r else 'no reply'}"
 
@@ -386,15 +386,23 @@ class ModuleLink:
                 why = f"{cmd}: {ex or type(ex).__name__}"
             if why:
                 self.restore_problems.append(why)
-        if self.elm.header == guard.norm(guard.class2_header(guard.CLASS2_ALL_NODES)):
-            # Restore could not move the header off every node (FE). Warm-start the adapter so nothing later (the
-            # Pi's key-on watcher opens it without a reset) sends to every node.
+        fe = guard.norm(guard.class2_header(guard.CLASS2_ALL_NODES))
+        if self.elm.header == fe or getattr(self.elm, "maybe_every_node", False):
+            # Restore could not confirm the header is off every node (FE): an ATSH refused, or a reply lost. Warm-start
+            # the adapter so nothing later sends to every node. Only a confirmed warm start clears it (audit A-3).
             try:
                 self.elm.cmd("ATWS")
             except BaseException as ex:  # noqa: BLE001  (report it)
                 self.restore_problems.append(f"ATWS: {ex or type(ex).__name__}")
+            if self.elm.header == fe or getattr(self.elm, "maybe_every_node", False):
+                self.restore_problems.append(
+                    "header may still be on every node (FE) and the warm start (ATWS) was not confirmed: generic "
+                    "reads stay refused; unplug and replug the adapter"
+                )
             else:
-                self.restore_problems.append("header stayed on every node (FE); adapter warm-started (ATWS)")
+                self.restore_problems.append(
+                    "header was not confirmed off every node (FE); adapter warm-started (ATWS)"
+                )
         self._bus, self._target, self._c2_ready = self.default, None, False
         self._c2_on = self._c2_on and bool(self.restore_problems)  # a failed step: undo it again next time
         self._h1 = headers_on and not self.restore_problems

@@ -8,8 +8,9 @@ Sources (research notes 2026-12-16, which name each one; facts only, no table co
 - Addresses: PCM 10 is confirmed; BCM 40, IPC 60, EBCM 28 (one report of 29), SDM 58 and HVAC 99 are reported. So
   every module here is "reported" until a real truck answers (ticket 40 records that).
 - Services: 19 <mask> FF 00 (codes by status, one frame per code, ends with code 00 00 status FF; D2 includes
-  pending), 22 <hi> <lo> 01 (a parameter by ID, trailing 01 reported on two sites), 3C <block> (01-03 VIN pieces,
-  04 hardware number, 08 calibration ID, 0A operating system ID, 6D oil life).
+  pending), 22 <hi> <lo> 01 (a parameter by ID, trailing 01 reported on two sites), 3C <block> (04 hardware
+  number, 08 calibration ID, 0A operating system ID, 6D oil life; 01-03 are VIN pieces, never read: the scan has the
+  VIN from mode 09, and a split VIN gets past the VIN mask).
 - Parameters: trans temp 22 1940 answers on GM VPW trucks (reported); TCC 22 1110 (reported). Neither source gives
   a length or a formula, so both are read raw (nbytes 0): the bytes as sent, no value made up.
 
@@ -68,9 +69,6 @@ DIDS = (
     _raw("1940", "Transmission fluid temp (raw, scaling not confirmed)", f"{RESEARCH}: reported on GM VPW trucks"),
     _raw("1110", "Torque converter clutch (raw, meaning not confirmed)", f"{RESEARCH}: reported"),
     _raw("6D", "Oil life (raw, scaling not confirmed)", f"{RESEARCH}: reported", service="3C"),
-    _raw("01", "VIN, part 1", f"{RESEARCH}: 3C 01-03 VIN", service="3C", text=True),
-    _raw("02", "VIN, part 2", f"{RESEARCH}: 3C 01-03 VIN", service="3C", text=True),
-    _raw("03", "VIN, part 3", f"{RESEARCH}: 3C 01-03 VIN", service="3C", text=True),
     _raw("04", "Hardware number", f"{RESEARCH}: 3C 04", service="3C"),
     _raw("08", "Calibration ID", f"{RESEARCH}: 3C 08", service="3C"),
     _raw("0A", "Operating system ID", f"{RESEARCH}: 3C 0A", service="3C"),

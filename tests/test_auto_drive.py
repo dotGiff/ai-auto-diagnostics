@@ -2227,7 +2227,10 @@ class PortSafety(unittest.TestCase):
         with self.assertRaises(ad.Refused):
             g.cmd("04")
         e.close()
-        self.assertEqual(self.serials[0].written, ["ATI", "ATRV", "0100"])  # no ATZ: the logger's protocol stays
+        # no ATZ: ATD and the display settings put the adapter in a known state; the logger's protocol stays
+        self.assertEqual(
+            self.serials[0].written, ["ATI", "ATDPN", "ATD", "ATE0", "ATL0", "ATS1", "ATH0", "ATRV", "0100"]
+        )
         self.assertTrue(self.serials[0].closed)
         PortLock(self.lock).acquire().release()  # free again for a scan or `drive start`
 

@@ -33,7 +33,7 @@ PROTOCOL_NAMES = {
     "3": "ISO 9141-2",
     "2": "SAE J1850 VPW",
 }
-ADAPTER_REPLIES = {"ATI": "ELM327 v1.5", "ATZ": "ELM327 v1.5", "STI": "?", "STDI": "?"}
+ADAPTER_REPLIES = {"ATI": "ELM327 v1.5", "ATZ": "ELM327 v1.5", "ATWS": "ELM327 v1.5", "STI": "?", "STDI": "?"}
 
 
 def hx(bs):
@@ -98,15 +98,16 @@ class FakeCar:
         self._out = b""
         self.headers = False
         self.closed = False
+        self.silent: set[str] = set()  # commands the adapter takes but whose reply and prompt are lost
         self.baudrate, self.timeout, self.port, self.portstr = 38400, 1, "/dev/autodiag-fake-obd", "fake"
 
     # -- what the car says
     def answer(self, c):
         n = guard.normalize(c)
         if n.startswith(("AT", "ST")):
-            if n in ("ATH0", "ATH1", "ATZ", "ATD"):
+            if n in ("ATH0", "ATH1", "ATZ", "ATWS", "ATD"):
                 self.headers = n == "ATH1"
-            if n in ("ATZ", "ATD", "ATSH686AF1"):
+            if n in ("ATZ", "ATWS", "ATD", "ATSH686AF1"):
                 self.target = None
             elif n.startswith("ATSH6C") and n.endswith("F1"):
                 self.target = n[6:8]
@@ -152,12 +153,15 @@ class FakeCar:
             line, self._in = self._in.split(b"\r", 1)
             c = line.decode().strip()
             if not c:
+                self.written.append(c)  # a bare CR: a real ELM327 repeats its last command, so a test can see it
                 continue
             why = self._refused(c)
             if why:
                 raise AssertionError(f"fake car got {c!r}, which the guard refuses: {why}")
             self.written.append(c)
-            self._out += ("\r".join(self.answer(c)) + "\r\r>").encode()
+            reply = self.answer(c)
+            if c not in self.silent:
+                self._out += ("\r".join(reply) + "\r\r>").encode()
         return len(data)
 
     def _refused(self, c):

@@ -91,7 +91,8 @@ def test_run_polls_the_fake_adapter_then_status_reports_it(car, capsys, monkeypa
     assert sorted(out["files"]) == sorted(
         [str(car / "logs" / ".auto_drive.json"), str(car / "logs" / "auto_drive.log")]
     )
-    assert [s.written for s in opened] == [["ATI", "ATRV"], ["ATI", "ATRV"]]  # no OBD request with the key off
+    poll = ["ATI", "ATDPN", "ATD", "ATE0", "ATL0", "ATS1", "ATH0", "ATRV"]  # known state first (audit A-4)
+    assert [s.written for s in opened] == [poll, poll]  # no OBD request with the key off
     assert all(s.closed for s in opened)
     code, out = run(capsys, "auto", "status", "--vehicle", "demo-car")
     d = out["details"]
