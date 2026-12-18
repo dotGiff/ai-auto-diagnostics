@@ -1108,7 +1108,8 @@ def _is_num(v):
 def check_record(rec, path):
     """Raise UnreadableFile unless `rec` has the shapes the analysis commands rely on: an object; codes,
     since_clear, readiness, pids and freeze_frame objects (or null); code lists of strings; since_clear numbers
-    (or null); mode06 a list of objects whose value is a number (min and max a number or null)."""
+    (or null); dtc_undecoded a list of strings; mode06 a list of objects whose value is a number (min and max a
+    number or null, status a string or null)."""
     if not isinstance(rec, dict):
         raise UnreadableFile(path, f"holds a JSON {type(rec).__name__}, not a scan record")
     for key in ("codes", "since_clear", "readiness", "pids", "freeze_frame"):
@@ -1120,6 +1121,9 @@ def check_record(rec, path):
     for key, v in (rec.get("since_clear") or {}).items():
         if v is not None and not _is_num(v):
             raise UnreadableFile(path, f'"since_clear.{key}" is not a number')
+    und = rec.get("dtc_undecoded")
+    if und is not None and not (isinstance(und, list) and all(isinstance(x, str) for x in und)):
+        raise UnreadableFile(path, '"dtc_undecoded" is not a list of strings')
     if not all(isinstance(v, str) for v in (rec.get("readiness") or {}).values()):
         raise UnreadableFile(path, '"readiness" values are not strings')
     m6 = rec.get("mode06")
@@ -1128,6 +1132,8 @@ def check_record(rec, path):
     for i, r in enumerate(m6 or []):
         if not _is_num(r.get("value")):
             raise UnreadableFile(path, f'"mode06[{i}].value" is not a number')
+        if r.get("status") is not None and not isinstance(r["status"], str):
+            raise UnreadableFile(path, f'"mode06[{i}].status" is not a string')
         for key in ("min", "max"):  # a one-sided limit may be null
             if r.get(key) is not None and not _is_num(r[key]):
                 raise UnreadableFile(path, f'"mode06[{i}].{key}" is not a number')

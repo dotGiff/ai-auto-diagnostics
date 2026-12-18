@@ -34,6 +34,15 @@ def damage_codes_list(rec):
     rec["codes"] = ["P0420"]
 
 
+def damage_undecoded_int(rec):
+    rec["dtc_undecoded"] = 5
+
+
+def damage_status_number(rec):
+    for row in rec["mode06"]:
+        row["status"] = 1
+
+
 @pytest.fixture
 def car(data_home):
     d = data_home / "vehicles" / "demo"
@@ -46,7 +55,9 @@ def run(capsys, *argv):
     return code, json.loads(capsys.readouterr().out)
 
 
-@pytest.mark.parametrize("damage", [damage_m06_nulls, damage_since_strings, damage_codes_list])
+@pytest.mark.parametrize(
+    "damage", [damage_m06_nulls, damage_since_strings, damage_codes_list, damage_undecoded_int, damage_status_number]
+)
 @pytest.mark.parametrize("cmd", COMMANDS, ids=lambda c: " ".join(c))
 def test_a_record_that_breaks_the_schema_is_unreadable_not_a_bug(car, capsys, damage, cmd):
     """B-12."""

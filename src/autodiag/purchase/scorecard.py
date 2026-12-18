@@ -296,8 +296,9 @@ def bank_count(sc, scan=None, log_cols=None):
 
 
 def running_reads(rows, reads, col, settle_s):
-    """Values of `col` read (not forward-filled) with the engine running (rpm > 500) at least `settle_s` seconds
-    after that running stretch began: the cranking dip and the first seconds after a start are not judged."""
+    """Values of `col` in rows that hold one (not a blank cell) with the engine running (rpm > 500), at least
+    `settle_s` seconds after that running stretch began: the cranking dip, which `autodiag log` copies into the
+    next few rows until the next read, and the first seconds after a start are not judged."""
     out, start = [], None
     for r, read in zip(rows, reads, strict=False):
         t = r.get("t_s")
@@ -392,8 +393,8 @@ def analyze_log(path):
             d = rows[i]["t_s"] - rows[i - 1]["t_s"]
             if 0 < d < 5:
                 cruise_s += d
-    # charging: settled reads only (charging.py's 10 s settle), and the 5th to 95th percentile, so one read taken
-    # while cranking or a lone spike can't set the verdict (audit B-2)
+    # charging: settled reads only (charging.py's 10 s settle); low judged on the median, as charging.py does, with
+    # the 5th to 95th percentile shown, so one read taken while cranking can't set the verdict (audit B-2)
     volts = running_reads(rows, reads, "module_V", charging.SETTLE["idle"])
     cool = [r["coolant_C"] for r in rows if r.get("coolant_C") is not None]
     cool_reads = sorted((r["coolant_C"] for r, rd in zip(rows, reads, strict=False) if "coolant_C" in rd), reverse=True)
@@ -425,8 +426,9 @@ def analyze_log(path):
         "run_minutes": running_minutes(rows),  # warm-up time counts the engine running, not key-on time (B-3)
         "moved": any(v > 0 for v in speeds) if speeds else None,
         "volts": [round(pct(volts, info.VOLT_LOW_Q), 1), round(pct(volts, 1 - info.VOLT_LOW_Q), 1)] if volts else None,
-        # charging.py's regulator rule: 3+ settled reads over 15.5 V fail even when the 95th percentile looks fine
-        "volts_spikes": sum(1 for x in volts if x > charging.THRESHOLDS["over_spike"]),
+        # charging.py's regulator rule: 3+ rows in a row over 15.5 V (longest_run) fail
+        "volts_median": round(statistics.median(volts), 2) if volts else None,
+        "volts_spikes": charging.longest_run(volts, charging.THRESHOLDS["over_spike"]),
         "s2_crossings": (
             {
                 "b1": crossings("o2_b1s2_V") if has("o2_b1s2_V") else None,
@@ -935,7 +937,8 @@ def apply_scan(sc, scan, banks):
         if other_fail:
             st = "fail"
             det = "The car failed its own VVT test: " + ", ".join(sorted({r["name"] for r in other_fail}))
-        setc(C["cam_timing"], st, f"{min(vvt):.1f}–{mx:.1f}° error", det)
+        val = f"{min(vvt):.1f}–{mx:.1f}° error" + (" · the car failed a VVT test" if other_fail else "")
+        setc(C["cam_timing"], st, val, det)
         info.attach(
             C["cam_timing"],
             info.range_text("cam_timing"),
@@ -1021,6 +1024,7 @@ def apply_scan(sc, scan, banks):
             if t.get("mid") is not None and 0x39 <= t["mid"] <= 0x3D
         ]
     ev_not_run = bool(ev) and not any(ran(r) for r in ev)
+    ev_skipped = sorted({r["name"] for r in ev if not ran(r)})
     ev = [r for r in ev if ran(r)]  # a NOT RUN test is not a pass (audit B-1; evap_check reads it the same way)
     evap_mon = next((s for k, s in scan["monitors"].items() if k.startswith("EVAPORATIVE")), None)
     if any(r["fail"] for r in ev):
@@ -1035,7 +1039,12 @@ def apply_scan(sc, scan, banks):
     elif evap_mon == "incomplete":
         setc(C["evap"], "pending", "incomplete", "monitor not complete")
     elif ev or evap_mon == "complete":
-        setc(C["evap"], "pass", "pass", "Evap tests pass")
+        setc(
+            C["evap"],
+            "pass",
+            "pass",
+            "Evap tests that ran pass; not run yet: " + ", ".join(ev_skipped) if ev_skipped else "Evap tests pass",
+        )
     elif ev_not_run:
         setc(C["evap"], "pending", "not run", "Evap tests have not run since the codes were last cleared")
     if scan.get("record"):  # a make's known weak spots from engine and module codes (ticket 39: GMT800)
@@ -1184,17 +1193,20 @@ def apply_log(sc, drive, extra, banks):
     if v:
         lo, hi = v
         spikes = drive.get("volts_spikes") or 0
+        med = drive.get("volts_median", lo)  # older callers (and tests) give only the range
+        med = lo if med is None else med
+        # low: a median under 13.0 V fails; a low tail with a good median is smart charging, a look (charging.py)
         st = (
             "fail"
-            if lo < info.VOLT_FAIL_LO or hi > info.VOLT_FAIL_HI or spikes >= info.VOLT_SPIKES
+            if med < info.VOLT_FAIL_LO or hi > info.VOLT_FAIL_HI or spikes >= info.VOLT_SPIKES
             else ("warn" if lo < info.VOLT_WARN_LO else "pass")
         )
         setc(
             C["charging"],
             st,
             f"{lo:.1f}–{hi:.1f} V",
-            f"{spikes} reads over {charging.THRESHOLDS['over_spike']:.1f} V: the voltage regulator overcharges"
-            if st == "fail" and not (lo < info.VOLT_FAIL_LO or hi > info.VOLT_FAIL_HI)
+            f"{spikes} reads in a row over {charging.THRESHOLDS['over_spike']:.1f} V: the voltage regulator overcharges"
+            if st == "fail" and not (med < info.VOLT_FAIL_LO or hi > info.VOLT_FAIL_HI)
             else {
                 "pass": "Steady with the engine running",
                 "warn": "A little low; some cars use smart charging",

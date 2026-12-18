@@ -133,7 +133,7 @@ def engine_start_log(volts_running=14.2, n=2400):
     rows.append(f"{t:.1f},10:00:05,250,20,0,10.6")  # cranking: the slow voltage read lands here
     t += 0.5
     for _ in range(3):
-        rows.append(f"{t:.1f},10:00:06,900,,,")  # caught; slow columns empty until the next read cycle
+        rows.append(f"{t:.1f},10:00:06,900,20,0,10.6")  # caught; `autodiag log` copies the slow reads forward
         t += 0.5
     for i in range(n):
         rows.append(f"{t:.1f},10:00:10,750,{min(92, 20 + i // 10)},0,{volts_running}")
@@ -279,7 +279,7 @@ def test_pulling_hard_on_the_move_passes_and_says_what_was_checked(data_home, ca
 # ----------------------------------------------------------------------------- review round 1
 def test_overcharge_spikes_fail_even_inside_the_percentiles(data_home, capsys):
     d = car(data_home, capsys)
-    rows = [f"{t},10:00:00,1500,90,60,{15.6 if t % 25 == 0 else 14.2}" for t in range(300)]  # 12 reads at 15.6 V
+    rows = [f"{t},10:00:00,1500,90,60,{15.6 if 100 <= t < 104 else 14.2}" for t in range(300)]  # 4 in a row
     write_log(d, rows)
     c = fill(capsys, d)["charging"]
     assert c["status"] == "fail"
@@ -298,3 +298,29 @@ def test_a_cut_scorecard_is_unreadable_for_set_too(data_home, capsys):
     code, out = run(capsys, "scorecard", "set", d.name, "evap", "pass")
     assert out.get("error") == "unreadable_file", out
     assert "scorecard.json" in out["cause"]
+
+
+def test_scattered_single_high_reads_are_not_overcharging(data_home, capsys):
+    d = car(data_home, capsys)
+    rows = [f"{t},10:00:00,1500,90,60,{15.6 if t % 50 == 0 else 14.2}" for t in range(300)]
+    write_log(d, rows)
+    assert fill(capsys, d)["charging"]["status"] == "pass"
+
+
+def test_smart_charging_low_tail_is_a_look_not_a_fail(data_home, capsys):
+    """Median 14.0 V with 20% of reads at 12.8 V (decel and idle): charging.py calls this smart charging."""
+    d = car(data_home, capsys)
+    write_log(d, [f"{t},10:00:00,1500,90,60,{12.8 if t % 5 == 0 else 14.0}" for t in range(600)])
+    assert fill(capsys, d)["charging"]["status"] == "warn"
+
+
+def test_evap_pass_says_which_tests_have_not_run(data_home, capsys):
+    d = car(data_home, capsys)
+    rows = [
+        m6('EVAP Monitor (0.020")', -900.0, -1000.0, 0.0, "pascal"),
+        m6('EVAP Monitor (0.040")', 0.0, 0.0, 0.0, "pascal"),
+    ]
+    write_scan(d, rows, evap="")
+    c = fill(capsys, d)["evap"]
+    assert c["status"] == "pass"
+    assert "not run yet" in c["detail"]
