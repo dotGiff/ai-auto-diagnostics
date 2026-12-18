@@ -64,8 +64,21 @@ def _run(ns: argparse.Namespace) -> Result:
     try:
         out = call()
     except nhtsa.Fail as ex:
-        raise AdapterError("nhtsa_unreachable", str(ex), "Retry once the internet connection is back.") from None
+        raise AdapterError(
+            "nhtsa_unreachable", no_vin(str(ex)), "Retry once the internet connection is back."
+        ) from None
+    if ns.action == "decode":  # the last 6 only, never the full VIN (audit C-23)
+        out = {"vin_ending": vin[-6:], **{k: v for k, v in out.items() if k != "vin"}}
     return Result(data={"action": ns.action, "details": out}, text=_text(ns.action, out))
+
+
+URL = re.compile(r"https?://([^/\s]+)\S*")
+ANY_VIN = re.compile(r"(?<![A-Z0-9])[A-HJ-NPR-Z0-9]{11}([A-HJ-NPR-Z0-9]{6})(?![A-Z0-9])")
+
+
+def no_vin(text: str) -> str:
+    """An error as autodiag shows it: a request URL as its service's name, and any VIN as its last 6 (audit C-23)."""
+    return ANY_VIN.sub(lambda m: "*" * 11 + m.group(1), URL.sub(lambda m: m.group(1), text))
 
 
 COMMAND = Command(
