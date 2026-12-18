@@ -131,7 +131,7 @@ commands find both.
 | `logs/.drive.json` | `autodiag drive`: what is running now, replaced by the next drive (written whole, never half) |
 | `logs/.auto_drive.json`, `logs/auto_drive.log` | `autodiag drive auto run`: the key-on watcher's memory and its log |
 | `photos/<name>.jpg` | `autodiag photo` (no EXIF, GPS, XMP or comments) |
-| `scorecard.json` | `autodiag scorecard`, `previsit` and `inspection` (the one file they update in place) |
+| `scorecard.json` | `autodiag scorecard`, `previsit` and `inspection` (the one file they update; each save replaces it whole, never half) |
 | `reports/<date>_purchase-report.html` | `autodiag scorecard render` |
 | `reports/<date>_offer-sheet.html` | `autodiag scorecard sheet` |
 | `reports/<date>_mechanic-handoff.html` and its `.txt` twin | `autodiag scorecard handoff` |

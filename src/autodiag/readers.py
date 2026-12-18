@@ -16,11 +16,23 @@ Vehicle lookup (`resolve_dir`) moved to `autodiag.home`, the only module that kn
 
 from __future__ import annotations
 
+import contextlib
 import csv
+import datetime as dt
+import io
+import math
 import re
 from pathlib import Path
 
-from autodiag.scan_data import NO_ANSWER_FROM, NOT_READ_MARK, UNANSWERED, load_scan, mode0a_reply, unreadable
+from autodiag.scan_data import (
+    NO_ANSWER_FROM,
+    NOT_READ_MARK,
+    UNANSWERED,
+    UnreadableFile,
+    load_scan,
+    mode0a_reply,
+    unreadable,
+)
 
 KM_TO_MI = 0.621371
 
@@ -96,7 +108,8 @@ def parse_scan(path):
             name = parts[0].strip()
             desc = parts[1].strip() if len(parts) > 1 else ""
             fail = "<-- FAIL" in right
-            right = right.replace("<-- FAIL", "")
+            not_run = "(not run)" in right
+            right = right.replace("<-- FAIL", "").replace("(not run)", "")
             nums = re.findall(r"(?:^|\b(min|max)=)(-?[\d.]+(?:e-?\d+)?)\s*([^=]*?)(?=\s+(?:min|max)=|$)", right.strip())
             rec = {"name": name, "desc": desc, "fail": fail, "val": None, "min": None, "max": None, "unit": ""}
             for key, num, unit in nums:
@@ -108,8 +121,19 @@ def parse_scan(path):
                     rec["val"], rec["unit"] = f, unit.strip()
                 else:
                     rec[key] = f
+            rec["status"] = m6_row_status(rec, not_run)
             out["mode06"].append(rec)
     return out
+
+
+def m6_row_status(r, not_run=False):
+    """PASS / FAIL / NOT RUN for one parse_scan Mode 06 row (scan_data.m6_status: all zeros = not run). A row
+    the .md marks "(not run)", or one with value, min and max all 0, never ran since the last clear."""
+    if r.get("status"):
+        return r["status"]
+    if not_run or (r.get("val") == 0 and r.get("min") == 0 and r.get("max") == 0):
+        return "NOT RUN"
+    return "FAIL" if r.get("fail") else "PASS"
 
 
 def read_scan(path):
@@ -147,6 +171,8 @@ def read_scan(path):
                 "min": r.get("min"),
                 "max": r.get("max"),
                 "unit": r.get("units") or "",
+                "status": r.get("status")
+                or m6_row_status({"val": r.get("value"), "min": r.get("min"), "max": r.get("max")}),
             }
             for r in rec.get("mode06") or []
         ],
@@ -155,30 +181,95 @@ def read_scan(path):
 
 
 # ----------------------------------------------------------------------------- log analysis
-def fnum(x):
+@contextlib.contextmanager
+def log_text(path):
+    """A log CSV opened for csv.reader; a file that isn't UTF-8 text or CSV raises UnreadableFile naming it
+    (audit B-11), never a bare UnicodeDecodeError."""
     try:
-        return float(x)
+        text = Path(path).read_bytes().decode("utf-8")
+    except UnicodeDecodeError as ex:
+        raise UnreadableFile(path, f"not UTF-8 text (byte {ex.start})") from None
+    try:
+        yield io.StringIO(text, newline="")
+    except csv.Error as ex:
+        raise UnreadableFile(path, f"not a readable CSV ({ex})") from None
+
+
+def log_stamp(path):
+    """The sort stamp of a log: the date at the start of its name, as `autodiag log` names it
+    ("2026-12-01_test.csv"); a name without one falls back to its file time's date. Only the date: the HHMM
+    `autodiag log` adds is there only for a second log of the same name that day, so it can't order two tests."""
+    p = Path(path)
+    m = re.match(r"(\d{4}-\d{2}-\d{2})", p.name)
+    if m:
+        return m.group(1)
+    return dt.datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d")
+
+
+REPEAT = re.compile(r"(\d{4}-\d{2}-\d{2})_([01]\d|2[0-3])([0-5]\d)_(.+)")
+TWIN = re.compile(r"(.+)_([2-9]|[1-9]\d)(\.[^.]*)")  # open_new's _2.._99, not a test named "..._2500"
+
+
+def repeat_rank(path):
+    """(first-log name, (HHMM, twin number)) of a log: `autodiag log` names a second log of the same test that
+    day "<date>_<HHMM>_<test>.csv", so it is newer than "<date>_<test>.csv" and any earlier HHMM repeat; a third
+    in the same minute gets home.open_new's "_2". The first log of the day ranks lowest ("", 1)."""
+    name = Path(path).name
+    n = 1
+    t = TWIN.fullmatch(name)
+    if t:
+        name, n = t.group(1) + t.group(3), int(t.group(2))
+    m = REPEAT.match(name)
+    return (f"{m.group(1)}_{m.group(4)}", (m.group(2) + m.group(3), n)) if m else (name, ("", n))
+
+
+def newest_log(paths):
+    """The newest of `paths` by the date in its name (log_stamp), file time and name breaking a same-day tie. A
+    copied, restored or synced data home has file times that don't follow the dates (audit B-14). A timed
+    repeat of the winner's test that day beats it whatever the file times say (repeat_rank)."""
+    paths = list(paths)
+    best = max(paths, key=lambda p: (log_stamp(p), p.stat().st_mtime, p.name), default=None)
+    if best is None:
+        return None
+    first = repeat_rank(best)[0]
+    return max((p for p in paths if repeat_rank(p)[0] == first), key=lambda p: repeat_rank(p)[1])
+
+
+def fnum(x):
+    """A cell as a float, or None when empty, not a number, or "nan"/"inf" (no reading to judge, audit B-18)."""
+    try:
+        v = float(x)
     except (TypeError, ValueError):
         return None
+    return v if math.isfinite(v) else None
 
 
 def load_log(path):
     """Read an `autodiag log` CSV, forward-filling slow PIDs (read every ~4th row)."""
-    with open(path, newline="", encoding="utf-8") as f:
+    cols, rows, _ = load_log_reads(path)
+    return cols, rows
+
+
+def load_log_reads(path):
+    """load_log plus, per row, the set of columns actually read in that row (not forward-filled). A verdict that
+    must not judge a stale copy (the cranking voltage carried into the first running rows) uses it."""
+    with log_text(path) as f:
         rdr = csv.DictReader(f)
         cols = rdr.fieldnames or []
-        rows, last = [], {}
+        rows, reads, last = [], [], {}
         for r in rdr:
-            row = {}
+            row, read = {}, set()
             for c in cols:
                 v = fnum(r.get(c))
                 if v is None:
                     v = last.get(c)
                 else:
                     last[c] = v
+                    read.add(c)
                 row[c] = v
             rows.append(row)
-    return cols, rows
+            reads.append(read)
+    return cols, rows, reads
 
 
 def mph(r):

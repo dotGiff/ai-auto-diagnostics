@@ -100,7 +100,7 @@ from autodiag.analysis import converter_gate
 from autodiag.analysis.converter_gate import CAT_FAILS
 from autodiag.home import home_dir, vehicles_dir
 from autodiag.readers import is_cruise, load_log
-from autodiag.scan_data import code_gaps, load_scan, not_read, scan_files, unreadable, unreadable_text
+from autodiag.scan_data import UnreadableFile, code_gaps, load_scan, not_read, scan_files, unreadable, unreadable_text
 
 SCHEMA = 1
 
@@ -427,7 +427,7 @@ def o2_switching(path):
 def has_cruise_o2(path):
     try:
         cols, rows = load_log(path)
-    except (OSError, UnicodeDecodeError):
+    except (OSError, UnicodeDecodeError, UnreadableFile):  # one bad log is skipped, as before
         return False
     if not any(c.startswith("o2_b") and c.endswith("s2_V") for c in cols) or "speed_kph" not in cols:
         return False
@@ -866,11 +866,16 @@ def render(r):
     if ln.get("pattern") and ln["pattern"] != "not_tested":
         lean_txt += f": {ln['pattern'].replace('_', ' ')}"
         it, lt = ln.get("idle_total_pct") or {}, ln.get("load_total_pct") or {}
+        pcts = lambda d: "/".join("n/a" if v is None else f"{v:+.0f}%" for v in d.values())  # noqa: E731
         if it:
             lean_txt += (
                 f" (test B {ln.get('log')}: idle "
-                + "/".join(f"{v:+.0f}%" for v in it.values())
-                + (", 2,500 " + "/".join(f"{v:+.0f}%" for v in lt.values()) if lt else "")
+                + pcts(it)
+                + (
+                    ", 2,500 " + pcts(lt)
+                    if any(v is not None for v in lt.values())
+                    else (", no 2,500 rpm hold" if lt else "")
+                )
                 + ")"
             )
         lean_txt += "."

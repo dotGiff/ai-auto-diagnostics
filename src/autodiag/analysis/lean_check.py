@@ -66,6 +66,7 @@ from pathlib import Path
 
 from autodiag.analysis.cold_check import load_rows, med, round_floats
 from autodiag.home import resolve_dir
+from autodiag.readers import newest_log
 
 # trims (test B)
 LEAN = 15.0  # % total trim: significant lean correction
@@ -202,7 +203,7 @@ def newest(d, words):
         for p in (d / "logs").glob("*.csv")
         if any(w in p.name.lower() for w in words) and not p.name.endswith("_annotated.csv")
     ]
-    return max(hits, key=lambda p: (p.stat().st_mtime, p.name)) if hits else None
+    return newest_log(hits)
 
 
 def pick_log(paths, words, hint):
@@ -460,7 +461,8 @@ def _analyse_trims(path):
     L.append(
         f"Warm idle: {fmt(ib)} total trim (extra fuel the computer adds)"
         + (f", λ {lam_txt}" if lam_txt else "")
-        + f", MAF {ph['idle']['maf_gps']} g/s."
+        + (f", MAF {ph['idle']['maf_gps']} g/s" if ph["idle"].get("maf_gps") is not None else "")  # none: B-16
+        + "."
     )
     if lp["rows"] >= 10:
         hl = ", ".join(f"B{b} {hl_lam[b]:.2f}" for b in banks if hl_lam[b] is not None)

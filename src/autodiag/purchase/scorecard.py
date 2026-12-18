@@ -28,7 +28,7 @@ from html import escape as html_escape
 from pathlib import Path
 
 from autodiag import home
-from autodiag.analysis import clear_check  # codes_not_cleared verdict and its thresholds
+from autodiag.analysis import charging, clear_check  # codes_not_cleared verdict and its thresholds
 from autodiag.home import resolve_dir  # the vehicle lookup moved to autodiag.home (slice 2b)
 from autodiag.obd_values import NORTH_AMERICA, VIN_YEARS, light_vehicle, model_year  # VIN year (ticket 22)
 from autodiag.purchase import check_info as info  # limits, range text and plain words per check (ticket 25)
@@ -40,13 +40,17 @@ from autodiag.readers import (  # noqa: F401  (moved here from this module in sl
     is_cruise,
     is_warm_idle,
     load_log,
+    load_log_reads,
+    m6_row_status,
     mph,
+    newest_log,
     parse_scan,
     read_scan,
 )
 from autodiag.scan_data import (
     DECODE_GAP,
     NOT_READ_MARK,
+    UnreadableFile,
     code_gaps,
     load_scan,
     mode0a_reply,
@@ -158,7 +162,15 @@ def load(d):
     f = sc_path(d)
     if not f.exists():
         sys.exit(f"no scorecard: {f}  (run init first)")
-    return mask_vin_match(json.loads(f.read_text(encoding="utf-8")))
+    try:
+        sc = json.loads(f.read_bytes().decode("utf-8"))
+    except UnicodeDecodeError as ex:
+        raise UnreadableFile(f, f"not UTF-8 text (byte {ex.start})") from None
+    except json.JSONDecodeError as ex:
+        raise UnreadableFile(f, f"not valid JSON ({ex}); a cut save, or edited by hand") from None
+    if not isinstance(sc, dict):
+        raise UnreadableFile(f, f"holds a JSON {type(sc).__name__}, not a scorecard")
+    return mask_vin_match(sc)
 
 
 FULL_VIN = re.compile(r"\b[A-HJ-NPR-Z0-9]{17}\b", re.I)
@@ -192,7 +204,7 @@ def mask_vin_match(sc):
 
 def save(d, sc):
     mask_vin_match(sc)  # a hand-typed `scorecard set vin_match --value <VIN>` is stored as the last 6 too
-    sc_path(d).write_text(json.dumps(sc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    home.replace_text(sc_path(d), json.dumps(sc, indent=2, ensure_ascii=False) + "\n")  # never half (B-10)
 
 
 def money(v):
@@ -283,8 +295,59 @@ def bank_count(sc, scan=None, log_cols=None):
 # ----------------------------------------------------------------------------- log analysis
 
 
+def running_reads(rows, reads, col, settle_s):
+    """Values of `col` in rows that hold one (not a blank cell) with the engine running (rpm > 500), at least
+    `settle_s` seconds after that running stretch began: the cranking dip, which `autodiag log` copies into the
+    next few rows until the next read, and the first seconds after a start are not judged."""
+    out, start = [], None
+    for r, read in zip(rows, reads, strict=False):
+        t = r.get("t_s")
+        if (r.get("rpm") or 0) <= info.RUNNING_RPM or t is None:
+            start = None
+            continue
+        if start is None:
+            start = t
+        if col in read and r.get(col) is not None and t - start >= settle_s:
+            out.append(r[col])
+    return out
+
+
+def running_minutes(rows):
+    """Minutes with the engine running (rpm > 500), summed over steps under 5 s: key-on time with the engine off
+    doesn't count as warm-up time."""
+    s = 0.0
+    for a, b in zip(rows, rows[1:], strict=False):
+        if (a.get("rpm") or 0) > info.RUNNING_RPM and a.get("t_s") is not None and b.get("t_s") is not None:
+            d = b["t_s"] - a["t_s"]
+            if 0 < d < 5:
+                s += d
+    return round(s / 60, 1)
+
+
+def loaded_rpm(rows, has_load):
+    """Highest rpm in a row where the car is moving and (when the log has load_pct) the engine is working
+    (load at least UNDER_LOAD_PCT): a rev in park or a coasting flare isn't a pull under load (audit B-6)."""
+    return round(
+        max(
+            (
+                r.get("rpm") or 0
+                for r in rows
+                if (mph(r) or 0) >= info.UNDER_LOAD_MPH
+                and (not has_load or (r.get("load_pct") or 0) >= info.UNDER_LOAD_PCT)
+            ),
+            default=0,
+        )
+    )
+
+
+def pct(vals, q):
+    """The q-th fraction of vals by nearest rank (0 = lowest, 1 = highest)."""
+    v = sorted(vals)
+    return v[round(q * (len(v) - 1))]
+
+
 def analyze_log(path):
-    cols, rows = load_log(path)
+    cols, rows, reads = load_log_reads(path)
     has = lambda c: c in cols and any(r.get(c) is not None for r in rows)  # noqa: E731
 
     def total(r, b):
@@ -330,9 +393,12 @@ def analyze_log(path):
             d = rows[i]["t_s"] - rows[i - 1]["t_s"]
             if 0 < d < 5:
                 cruise_s += d
-    running = [r for r in rows if (r.get("rpm") or 0) > 500]
-    volts = [r["module_V"] for r in running if r.get("module_V") is not None]
+    # charging: settled reads only (charging.py's 10 s settle); low judged on the median, as charging.py does, with
+    # the 5th to 95th percentile shown, so one read taken while cranking can't set the verdict (audit B-2)
+    volts = running_reads(rows, reads, "module_V", charging.SETTLE["idle"])
     cool = [r["coolant_C"] for r in rows if r.get("coolant_C") is not None]
+    cool_reads = sorted((r["coolant_C"] for r, rd in zip(rows, reads, strict=False) if "coolant_C" in rd), reverse=True)
+    speeds = [r["speed_kph"] for r in rows if r.get("speed_kph") is not None]
     # minutes until coolant first reached 80 °C
     warm_min = None
     for r in rows:
@@ -346,12 +412,23 @@ def analyze_log(path):
         "cruise_minutes": round(cruise_s / 60, 1),
         "max_mph": round(max((mph(r) for r in rows if mph(r) is not None), default=0)),
         "max_rpm": round(max((r.get("rpm") or 0 for r in rows), default=0)),
+        "loaded_rpm": loaded_rpm(rows, has("load_pct")),
+        "has_speed": has("speed_kph"),
         "trims": {"idle": trims(idle), "cruise": trims(cruise)},
         "idle_samples": len(idle),
         "cruise_samples": len(cruise),
         "lambda_cruise": [lam("b1s1_lambda"), lam("b2s1_lambda")] if wide else None,
         "coolant_max_C": round(max(cool)) if cool else None,
-        "volts": [round(min(volts), 1), round(max(volts), 1)] if volts else None,
+        # the hottest temperature at least COOL_HELD_READS reads reached: one glitched read isn't an overheat
+        "coolant_held_C": round(cool_reads[info.COOL_HELD_READS - 1])
+        if len(cool_reads) >= info.COOL_HELD_READS
+        else None,
+        "run_minutes": running_minutes(rows),  # warm-up time counts the engine running, not key-on time (B-3)
+        "moved": any(v > 0 for v in speeds) if speeds else None,
+        "volts": [round(pct(volts, info.VOLT_LOW_Q), 1), round(pct(volts, 1 - info.VOLT_LOW_Q), 1)] if volts else None,
+        # charging.py's regulator rule: 3+ rows in a row over 15.5 V (longest_run) fail
+        "volts_median": round(statistics.median(volts), 2) if volts else None,
+        "volts_spikes": charging.longest_run(volts, charging.THRESHOLDS["over_spike"]),
         "s2_crossings": (
             {
                 "b1": crossings("o2_b1s2_V") if has("o2_b1s2_V") else None,
@@ -847,34 +924,66 @@ def apply_scan(sc, scan, banks):
             info.misfire_readings(mis),
             gauge=info.gauge("misfires", [(f"Cyl {k}", int(mis[k])) for k in sorted(mis)]),
         )
-    vvt_rows = [r for r in m6 if r["name"].startswith("VVT Monitor") and r["val"] is not None]
+    vvt_all = [r for r in m6 if r["name"].startswith("VVT Monitor") and r["val"] is not None]
+    vvt_ran = [r for r in vvt_all if ran(r)]  # NOT RUN rows are no reading (audit B-5, as B-1)
+    vvt_rows = [r for r in vvt_ran if is_degrees(r)]  # the 3/6° buying limits read degrees only
+    vvt_other = [r for r in vvt_ran if not is_degrees(r)]  # other units: the car's own PASS/FAIL
+    other_fail = [r for r in vvt_ran if r.get("fail")]  # the car's own FAIL counts on any row, degrees too
     vvt = [abs(r["val"]) for r in vvt_rows]
     if vvt:
         mx = max(vvt)
         st = "pass" if mx < info.CAM_OK else ("warn" if mx < info.CAM_WARN else "fail")
-        setc(
-            C["cam_timing"],
-            st,
-            f"{min(vvt):.1f}–{mx:.1f}° error",
-            "Cam phasers on target" if st == "pass" else "Cam timing error is high: chain stretch or phaser wear",
-        )
+        det = "Cam phasers on target" if st == "pass" else "Cam timing error is high: chain stretch or phaser wear"
+        if other_fail:
+            st = "fail"
+            det = "The car failed its own VVT test: " + ", ".join(sorted({r["name"] for r in other_fail}))
+        val = f"{min(vvt):.1f}–{mx:.1f}° error" + (" · the car failed a VVT test" if other_fail else "")
+        setc(C["cam_timing"], st, val, det)
         info.attach(
             C["cam_timing"],
             info.range_text("cam_timing"),
             info.cam_readings(vvt_rows),
             gauge=info.gauge("cam_timing", info.cam_pairs(vvt_rows)),
         )
+    elif vvt_other:
+        setc(
+            C["cam_timing"],
+            "fail" if other_fail else "pass",
+            " / ".join(f"{r['val']:g} {r['unit']}".strip() for r in vvt_other),
+            "The car failed its own VVT test: chain stretch or phaser wear"
+            if other_fail
+            else "VVT tests inside the car's own limits",
+        )
+        info.attach(
+            C["cam_timing"],
+            "Judged by the car's own limits: these VVT tests are not in degrees.",
+            [
+                info.reading(
+                    r["name"], f"{r['val']:g} {r['unit']}".strip(), "the car failed this test" if r["fail"] else None
+                )
+                for r in vvt_other
+            ],
+        )
+    elif vvt_all:
+        setc(C["cam_timing"], "pending", "not run", "VVT tests have not run since the codes were last cleared")
     else:
         setc(C["cam_timing"], "na", None, "No VVT results in Mode 06")
-    cat = {}
+    cat, cat_not_run = {}, set()
     for r in m6:
         mm = re.match(r"Catalyst Monitor Bank (\d)", r["name"])
-        if mm:
-            cat[int(mm.group(1))] = r
+        if not mm:
+            continue
+        b = int(mm.group(1))
+        if not ran(r):  # all zeros: the test hasn't run since the last clear, never a 0.000 pass (audit B-1)
+            cat_not_run.add(b)
+        elif b not in cat or (r["fail"], r["val"] or 0) > (cat[b]["fail"], cat[b]["val"] or 0):
+            cat[b] = r  # the worst row that ran: a failing row is never hidden by a later one
     for b in (1, 2):
         ch = C[f"catalyst_b{b}"]
         if b > banks:
             setc(ch, "na", None, "Single-bank engine")
+        elif b not in cat and b in cat_not_run:
+            setc(ch, "pending", "not run", "Catalyst monitor has not run since the codes were last cleared")
         elif b in cat:
             r = cat[b]
             st = "fail" if r["fail"] else "pass"
@@ -910,10 +1019,13 @@ def apply_scan(sc, scan, banks):
     ev = [r for r in m6 if "EVAP" in r["name"].upper() or r["name"].startswith("Purge")]
     if scan.get("record"):  # judge real tests, not rows: an evap split-limit pair is one test (scan_data)
         ev = [
-            {"name": t["mid_name"] or f"MID 0x{t['mid']:02X}", "fail": t["status"] == "FAIL"}
+            {"name": t["mid_name"] or f"MID 0x{t['mid']:02X}", "fail": t["status"] == "FAIL", "status": t["status"]}
             for t in mode06_tests(scan["record"])
             if t.get("mid") is not None and 0x39 <= t["mid"] <= 0x3D
         ]
+    ev_not_run = bool(ev) and not any(ran(r) for r in ev)
+    ev_skipped = sorted({r["name"] for r in ev if not ran(r)})
+    ev = [r for r in ev if ran(r)]  # a NOT RUN test is not a pass (audit B-1; evap_check reads it the same way)
     evap_mon = next((s for k, s in scan["monitors"].items() if k.startswith("EVAPORATIVE")), None)
     if any(r["fail"] for r in ev):
         names = sorted({r["name"] for r in ev if r["fail"]})
@@ -927,9 +1039,32 @@ def apply_scan(sc, scan, banks):
     elif evap_mon == "incomplete":
         setc(C["evap"], "pending", "incomplete", "monitor not complete")
     elif ev or evap_mon == "complete":
-        setc(C["evap"], "pass", "pass", "Evap tests pass")
+        setc(
+            C["evap"],
+            "pass",
+            "pass",
+            "Evap tests pass"
+            if not ev_skipped
+            else ("Evap tests that ran pass; not run yet: " if ev else "Evap monitor complete; not run yet: ")
+            + ", ".join(ev_skipped),
+        )
+    elif ev_not_run:
+        setc(C["evap"], "pending", "not run", "Evap tests have not run since the codes were last cleared")
     if scan.get("record"):  # a make's known weak spots from engine and module codes (ticket 39: GMT800)
         make_patterns.apply(sc, scan["record"])
+
+
+def is_degrees(r):
+    """True for a Mode 06 row in degrees of angle (not °C). A row with no unit (older hand-made rows) counts as
+    degrees, as before."""
+    u = (r.get("unit") or "").strip().lower()
+    return u in ("", "°", "deg", "degree", "degrees")
+
+
+def ran(r):
+    """False for a Mode 06 row or test that hasn't run since the last clear (status NOT RUN, or value and limits all
+    zero: scan_data.m6_status). Rows without a status (hand-made dicts) are judged by their numbers."""
+    return m6_row_status(r) != "NOT RUN"
 
 
 def apply_log(sc, drive, extra, banks):
@@ -1000,19 +1135,23 @@ def apply_log(sc, drive, extra, banks):
             info.lambda_readings(lam, banks),
             gauge=info.gauge("lambda_cruise", info.bank_pairs(lam, banks)),
         )
-    if drive["max_rpm"] >= info.UNDER_LOAD_RPM and C.get("misfires", {}).get("status") != "fail":
+    pulled = drive.get("loaded_rpm", drive["max_rpm"])  # older callers (and tests) give only max_rpm
+    mis = C.get("misfires", {}).get("status")
+    if pulled >= info.UNDER_LOAD_RPM and mis != "fail":
         setc(
             C["under_load"],
             "pass",
-            f"{drive['max_rpm']:,} rpm · {drive['max_mph']} mph",
-            "No stumble, misfire or lean running at full load",
+            f"{pulled:,} rpm · {drive['max_mph']} mph",
+            f"Reached {pulled:,} rpm under load on the move"
+            + ("; misfire counters clean" if mis == "pass" else "; misfire counters not read"),
         )
     else:
         setc(
             C["under_load"],
             "pending",
-            f"{drive['max_rpm']:,} rpm max",
-            f"Rev past {info.UNDER_LOAD_RPM:,} rpm under load during the drive",
+            f"{drive['max_rpm']:,} rpm max" + (f", {pulled:,} under load" if pulled != drive["max_rpm"] else ""),
+            f"Rev past {info.UNDER_LOAD_RPM:,} rpm under load during the drive, on the move"
+            + ("" if drive.get("has_speed", True) else " (this log has no speed column)"),
         )
     info.attach(
         C["under_load"],
@@ -1022,42 +1161,70 @@ def apply_log(sc, drive, extra, banks):
     )
     cmax = drive.get("coolant_max_C")
     if cmax is not None:
-        if cmax > info.COOL_FAIL:
+        held = drive.get("coolant_held_C", cmax)  # older callers (and tests) pass only the peak
+        held = cmax if held is None else held
+        run_min = drive.get("run_minutes", drive["minutes"])
+        if held > info.COOL_FAIL:
             setc(C["cooling"], "fail", f"peak {cmax} °C", "Overheated during the drive")
-        elif cmax > info.COOL_WARN:
+        elif held > info.COOL_WARN:
             setc(C["cooling"], "warn", f"peak {cmax} °C", "Ran hotter than normal")
-        elif cmax >= info.COOL_WARM:
+        elif cmax > info.COOL_WARN:
+            setc(C["cooling"], "warn", f"peak {cmax} °C", "One coolant read ran hot but didn't hold: check the sensor")
+        elif held >= info.COOL_WARM:  # warm on 3+ reads, not one glitched read (as the overheat test)
             setc(C["cooling"], "pass", f"peak {cmax} °C", "Warmed up and held steady")
-        elif drive["minutes"] >= info.COOL_MIN_MINUTES:
+        elif drive.get("moved") is False:
+            setc(C["cooling"], "pending", f"peak {cmax} °C", "The car never moved: drive it to judge warm-up")
+        elif cmax >= info.COOL_WARM and held >= info.COOL_WARM - 5 and run_min >= info.COOL_MIN_MINUTES:  # held
+            # near 80 °C and passed it on under 3 reads (one hot read over a cold engine still reads as stuck open):
+            # a warm-up, not stuck open either (a short run that ends as it passes 80 °C stays pending below)
             setc(
-                C["cooling"], "fail", f"peak {cmax} °C", "Never reached 80 °C after 10+ minutes: thermostat stuck open"
+                C["cooling"],
+                "warn",
+                f"peak {cmax} °C",
+                f"Reached {info.COOL_WARM} °C only briefly and didn't hold it: check the thermostat and sensor",
+            )
+        elif run_min >= info.COOL_MIN_MINUTES:
+            setc(
+                C["cooling"],
+                "fail",
+                f"peak {cmax} °C",
+                f"Never reached 80 °C after {info.COOL_MIN_MINUTES}+ minutes running: thermostat stuck open",
             )
         else:
-            setc(C["cooling"], "pending", f"peak {cmax} °C", "Drive too short to judge warm-up")
+            setc(C["cooling"], "pending", f"peak {cmax} °C", "Engine ran too briefly to judge warm-up")
         info.attach(
             C["cooling"],
             info.range_text("cooling"),
             [
                 info.reading("Hottest coolant", info.deg_c(cmax)),
-                info.reading("Drive length", f"{drive['minutes']} min"),
+                info.reading("Engine running", f"{drive.get('run_minutes', drive['minutes'])} min"),
             ],
             gauge=info.gauge("cooling", [("Hottest", cmax)]),
         )
     v = drive.get("volts")
     if v:
         lo, hi = v
+        spikes = drive.get("volts_spikes") or 0
+        med = drive.get("volts_median")  # older callers (and tests) give only the range: judge its ends, as before
+        med_lo, med_hi = (lo, hi) if med is None else (med, med)
+        # a median under 13.0 or over 15.0 V fails, as charging.py judges step medians; a low tail with a good median
+        # is smart charging and a high tail is recharging after the start: both a look, not a fail
         st = (
             "fail"
-            if lo < info.VOLT_FAIL_LO or hi > info.VOLT_FAIL_HI
-            else ("warn" if lo < info.VOLT_WARN_LO else "pass")
+            if med_lo < info.VOLT_FAIL_LO or med_hi > info.VOLT_FAIL_HI or spikes >= info.VOLT_SPIKES
+            else ("warn" if lo < info.VOLT_WARN_LO or hi > info.VOLT_FAIL_HI else "pass")
         )
         setc(
             C["charging"],
             st,
             f"{lo:.1f}–{hi:.1f} V",
-            {
-                "pass": "Steady for the whole drive",
-                "warn": "A little low; some cars use smart charging",
+            f"{spikes} reads in a row over {charging.THRESHOLDS['over_spike']:.1f} V: the voltage regulator overcharges"
+            if st == "fail" and not (med_lo < info.VOLT_FAIL_LO or med_hi > info.VOLT_FAIL_HI)
+            else {
+                "pass": "Steady with the engine running",
+                "warn": "A little high at times (normal for a while after a start)"
+                if lo >= info.VOLT_WARN_LO
+                else "A little low; some cars use smart charging",
                 "fail": "Outside 13.0–15.0 V with the engine running",
             }[st],
         )
@@ -1065,8 +1232,16 @@ def apply_log(sc, drive, extra, banks):
             C["charging"],
             info.range_text("charging"),
             [
-                info.reading("Lowest", f"{lo:.1f} V", "outside the good range" if lo < info.VOLT_WARN_LO else None),
-                info.reading("Highest", f"{hi:.1f} V", "outside the good range" if hi > info.VOLT_FAIL_HI else None),
+                info.reading(
+                    "Low (most reads above)",
+                    f"{lo:.1f} V",
+                    "outside the good range" if lo < info.VOLT_WARN_LO else None,
+                ),
+                info.reading(
+                    "High (most reads below)",
+                    f"{hi:.1f} V",
+                    "outside the good range" if hi > info.VOLT_FAIL_HI else None,
+                ),
             ],
             gauge=info.gauge("charging", [("Low", lo), ("High", hi)]),
         )
@@ -1086,6 +1261,11 @@ def apply_log(sc, drive, extra, banks):
                 stamp(ch, "obd")
 
 
+def newest_test_drive(d):
+    """The newest test-drive log by the date in its name (readers.newest_log), cold starts left out."""
+    return newest_log(p for p in (d / "logs").glob("*test_drive*.csv") if "cold_start" not in p.name)
+
+
 def cmd_fill_obd(a):
     d = resolve_dir(a.dir)
     sc = load(d)
@@ -1093,15 +1273,7 @@ def cmd_fill_obd(a):
     scan_p = (
         Path(a.scan) if a.scan else max(scan_files(d), default=None, key=lambda p: p.stem)
     )  # the newest scan by name, .md or .json alone (the demo car ships .json only, ticket 29)
-    log_p = (
-        Path(a.log)
-        if a.log
-        else max(
-            (p for p in (d / "logs").glob("*test_drive*.csv") if "cold_start" not in p.name),
-            default=None,
-            key=lambda p: (p.stat().st_mtime, p.name),
-        )
-    )
+    log_p = Path(a.log) if a.log else newest_test_drive(d)
     if scan_p and not scan_p.is_absolute() and not scan_p.exists():
         scan_p = d / scan_p
     if log_p and not log_p.is_absolute() and not log_p.exists():

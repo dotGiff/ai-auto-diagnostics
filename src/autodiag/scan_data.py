@@ -1092,12 +1092,67 @@ def dumps(rec):
     return text + "\n"
 
 
+class UnreadableFile(ValueError):
+    """A data file autodiag can't read: cut short, not text, not JSON, or not the shape its schema says. The
+    message names the file, so the user knows which one to move aside (audit B-11, B-12)."""
+
+    def __init__(self, path, why):
+        self.path, self.why = Path(path), why
+        super().__init__(f"{path}: {why}")
+
+
+def _is_num(v):
+    return isinstance(v, int | float) and not isinstance(v, bool)
+
+
+def check_record(rec, path):
+    """Raise UnreadableFile unless `rec` has the shapes the analysis commands rely on: an object; codes,
+    since_clear, readiness, pids and freeze_frame objects (or null); code lists of strings; since_clear numbers
+    (or null); dtc_undecoded a list of strings; mode06 a list of objects whose value is a number (min and max a
+    number or null, status a string or null)."""
+    if not isinstance(rec, dict):
+        raise UnreadableFile(path, f"holds a JSON {type(rec).__name__}, not a scan record")
+    for key in ("codes", "since_clear", "readiness", "pids", "freeze_frame"):
+        if rec.get(key) is not None and not isinstance(rec[key], dict):
+            raise UnreadableFile(path, f'"{key}" is not an object')
+    for kind, codes in (rec.get("codes") or {}).items():
+        if codes is not None and not (isinstance(codes, list) and all(isinstance(c, str) for c in codes)):
+            raise UnreadableFile(path, f'"codes.{kind}" is not a list of strings')
+    for key, v in (rec.get("since_clear") or {}).items():
+        if v is not None and not _is_num(v):
+            raise UnreadableFile(path, f'"since_clear.{key}" is not a number')
+    und = rec.get("dtc_undecoded")
+    if und is not None and not (isinstance(und, list) and all(isinstance(x, str) for x in und)):
+        raise UnreadableFile(path, '"dtc_undecoded" is not a list of strings')
+    if not all(isinstance(v, str) for v in (rec.get("readiness") or {}).values()):
+        raise UnreadableFile(path, '"readiness" values are not strings')
+    m6 = rec.get("mode06")
+    if m6 is not None and not (isinstance(m6, list) and all(isinstance(r, dict) for r in m6)):
+        raise UnreadableFile(path, '"mode06" is not a list of objects')
+    for i, r in enumerate(m6 or []):
+        if not _is_num(r.get("value")):
+            raise UnreadableFile(path, f'"mode06[{i}].value" is not a number')
+        if r.get("status") is not None and not isinstance(r["status"], str):
+            raise UnreadableFile(path, f'"mode06[{i}].status" is not a string')
+        for key in ("min", "max"):  # a one-sided limit may be null
+            if r.get(key) is not None and not _is_num(r[key]):
+                raise UnreadableFile(path, f'"mode06[{i}].{key}" is not a number')
+    return rec
+
+
 def load_scan(path):
-    """Structured record for one scan: its .json if present, else converted from the .md (nothing written)."""
+    """Structured record for one scan: its .json if present, else converted from the .md (nothing written).
+    UnreadableFile (a ValueError naming the file) when the file is cut, not text, or not a scan record."""
     p = Path(path)
     j = json_path(p)
     if j.exists():
-        rec = json.loads(j.read_text(encoding="utf-8"))
+        try:
+            rec = json.loads(j.read_bytes().decode("utf-8"))
+        except UnicodeDecodeError as ex:
+            raise UnreadableFile(j, f"not UTF-8 text (byte {ex.start})") from None
+        except json.JSONDecodeError as ex:
+            raise UnreadableFile(j, f"not valid JSON ({ex})") from None
+        check_record(rec, j)
     else:
         md = p.with_suffix(".md")
         rec = from_markdown(md.read_text(encoding="utf-8", errors="replace"), md.name)

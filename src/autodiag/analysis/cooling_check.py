@@ -29,6 +29,7 @@ from pathlib import Path
 
 from autodiag.analysis import cold_check as cc
 from autodiag.analysis.cold_check import CRANKING, HOT, NORMAL, RUNNING, SOAK_GAP, WARM, cf, load_rows
+from autodiag.readers import newest_log
 
 OVERHEAT = 110  # °C: overheating, stop (P0217 territory on many cars)
 FAN_DROP = 2.0  # °C fall at parked idle = the fan switched on
@@ -98,7 +99,7 @@ def default_log(d):
         for p in (d / "logs").glob("*.csv")
         if any(k in p.name.lower() for k in ("cool", "cold", "drive", "warm")) and not p.name.endswith("_annotated.csv")
     ]
-    return max(hits, key=lambda p: (p.stat().st_mtime, p.name)) if hits else None
+    return newest_log(hits)
 
 
 # ------------------------------------------------------------------------------------------- sensor

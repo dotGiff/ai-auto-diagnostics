@@ -32,11 +32,17 @@ READY_WARN_MAX = 1  # readiness monitors not complete (evap not counted): this m
 COOL_WARM = 80  # coolant, deg C: the engine should reach this
 COOL_WARN = 108  # a peak over this is worth a look
 COOL_FAIL = 112  # a peak over this is overheating
-COOL_MIN_MINUTES = 10  # a drive this long that never reaches COOL_WARM: thermostat stuck open
+COOL_MIN_MINUTES = 10  # this long with the engine running, never reaching COOL_WARM: thermostat stuck open
+COOL_HELD_READS = 3  # a peak must be read this many times to count (one glitched read isn't an overheat)
 VOLT_FAIL_LO = 13.0  # charging, engine running: under this is bad
 VOLT_WARN_LO = 13.2  # under this is worth a look
 VOLT_FAIL_HI = 15.0  # over this is bad
+RUNNING_RPM = 500  # over this the engine is running (drive-log verdicts judge only running rows)
+VOLT_SPIKES = 3  # this many settled reads over 15.5 V (analysis/charging.py's over_spike) is overcharging
+VOLT_LOW_Q = 0.05  # charging judges the 5th to 95th percentile of settled running reads, not one stray read
 UNDER_LOAD_RPM = 3000  # the drive must rev at least this far to judge pulling under load
+UNDER_LOAD_MPH = 5  # ... while moving at least this fast
+UNDER_LOAD_PCT = 50  # ... with calculated load at least this (when the log has load_pct)
 
 # Checks fill-obd grades from the test-drive log (the rest of the obd checks come from the key-on scan).
 DRIVE_CHECKS = ("idle_trims", "cruise_trims", "lambda_cruise", "under_load", "cooling", "charging")
@@ -77,16 +83,22 @@ def range_text(cid, limit=None):
     if cid == "cooling":
         return (
             f"Good: peaks at {_n(COOL_WARM)} to {_n(COOL_WARN)} °C. Worth a look: over {_n(COOL_WARN)} to "
-            f"{_n(COOL_FAIL)} °C. Bad: over {_n(COOL_FAIL)} °C, or under {_n(COOL_WARM)} °C after "
-            f"{COOL_MIN_MINUTES} minutes."
+            f"{_n(COOL_FAIL)} °C, or reaching {_n(COOL_WARM)} °C only briefly. "
+            f"Bad: over {_n(COOL_FAIL)} °C, or under {_n(COOL_WARM)} °C after "
+            f"{COOL_MIN_MINUTES} minutes running."
         )
     if cid == "charging":
         return (
             f"Good: {VOLT_WARN_LO:.1f} to {VOLT_FAIL_HI:.1f} V. Worth a look: {VOLT_FAIL_LO:.1f} to "
-            f"{VOLT_WARN_LO:.1f} V. Bad: under {VOLT_FAIL_LO:.1f} or over {VOLT_FAIL_HI:.1f} V."
+            f"{VOLT_WARN_LO:.1f} V, or over {VOLT_FAIL_HI:.1f} V at times. Bad: a median under {VOLT_FAIL_LO:.1f} or "
+            f"over {VOLT_FAIL_HI:.1f} V, or {VOLT_SPIKES}+ reads in a row over 15.5 V. Judged on reads 10 s after the "
+            "engine starts, leaving out the top and bottom 5%."
         )
     if cid == "under_load":
-        return f"Good: {UNDER_LOAD_RPM:,} rpm or more with no misfires. Under that: not judged yet."
+        return (
+            f"Good: {UNDER_LOAD_RPM:,} rpm or more on the move with {UNDER_LOAD_PCT}%+ load and no misfires. "
+            "Under that: not judged yet."
+        )
     if cid == "codes_not_cleared":
         return (
             f"Good: {WARN_MI} mi and {WARN_WARMUPS} warm-ups or more since a clear. Worth a look: fewer. "

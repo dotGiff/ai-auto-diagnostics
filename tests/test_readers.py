@@ -131,6 +131,7 @@ def test_synthetic_scan_fields(tmp_path):
             "min": 0.0,
             "max": 10.0,
             "unit": "count",
+            "status": "FAIL",
         }
     ]
 
@@ -228,3 +229,9 @@ def test_shared_helpers_are_defined_once():
         if name in HOMES
     ]
     assert sorted(found) == sorted(HOMES.items())
+
+
+def test_mode06_status_survives_both_readers(tmp_path):
+    """Audit B-1: a "(not run)" row stays NOT RUN through the .md reader and the .json reader alike."""
+    md = "## Mode 6\n  Catalyst Monitor Bank 1   Unknown   val=0.0 ratio min=0.0 ratio max=0.0 ratio   (not run)\n"
+    assert parse_scan(write(tmp_path, "scan_2026-12-02_0900.md", md))["mode06"][0]["status"] == "NOT RUN"

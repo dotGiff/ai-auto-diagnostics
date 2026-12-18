@@ -46,6 +46,7 @@ import argparse
 import csv
 import datetime as dt
 import json
+import math
 import re
 import statistics
 import sys
@@ -53,6 +54,7 @@ import time
 from pathlib import Path
 
 from autodiag.analysis.clock import MidnightUnwrap, nearest_day
+from autodiag.readers import log_text, newest_log
 
 THRESHOLDS = {
     "rest_ok": 12.4,
@@ -181,9 +183,10 @@ def guide_cmd(glob="logs/*charging*.csv", speed=1.0, poll=0.5, vdir=None):
 # ======================================================================================== check (offline)
 def fnum(x):
     try:
-        return float(x)
+        v = float(x)
     except (TypeError, ValueError):
         return None
+    return v if math.isfinite(v) else None  # "nan"/"inf" in a cell is no reading (audit B-18)
 
 
 def secs_of_day(hms):
@@ -193,7 +196,7 @@ def secs_of_day(hms):
 
 def load(path):
     """Rows: t_s, wall, rpm (forward-filled), raw volts columns (not filled: a blank cell = not read)."""
-    with open(path, newline="", encoding="utf-8") as f:
+    with log_text(path) as f:  # not UTF-8 or not CSV: UnreadableFile naming the file
         rdr = csv.reader(f)
         cols = next(rdr, [])
         raw = [r for r in rdr if r]
@@ -874,7 +877,7 @@ def pick(paths):
                 f"no logs/*charging*.csv in {d}: run `autodiag charging log --vehicle <vehicle>` and "
                 "`autodiag charging guide` first (see /charging), or pass a log.csv"
             )
-        f = max(hits, key=lambda p: (p.stat().st_mtime, p.name))
+        f = newest_log(hits)
     if not f.exists():
         sys.exit(f"no such log: {f}")
     return f

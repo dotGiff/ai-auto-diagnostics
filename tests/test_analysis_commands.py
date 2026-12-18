@@ -76,7 +76,7 @@ def test_a_log_that_is_not_utf8_is_unreadable(car, capsys, argv):
     (car / "logs" / "bad.csv").write_bytes(b"time,\xff\xfecoolant\n1,\x80\x81\n")
     assert main([*argv, "bad.csv", "--vehicle", "kestrel", "--json"]) == 4
     err = json.loads(capsys.readouterr().out)
-    assert err["error"] == "unreadable_file" and "UnicodeDecodeError" in err["cause"]
+    assert err["error"] == "unreadable_file" and "bad.csv: not UTF-8 text" in err["cause"]  # names the file (B-11)
 
 
 def test_text_output_is_the_old_report(car, capsys):

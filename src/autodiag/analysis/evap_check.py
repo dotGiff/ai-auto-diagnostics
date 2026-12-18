@@ -14,6 +14,7 @@ import argparse
 import csv
 import datetime as dt
 import json
+import math
 import re
 import statistics
 import sys
@@ -21,7 +22,8 @@ from pathlib import Path
 
 from autodiag.analysis.cold_check import COLD_MAX, SOAK_GAP
 from autodiag.home import resolve_dir
-from autodiag.readers import PARTIAL, read_scan
+from autodiag.readers import PARTIAL, log_text, read_scan
+from autodiag.readers import newest_log as readers_newest_log
 from autodiag.scan_data import (
     code_gaps,
     load_scan,
@@ -93,9 +95,10 @@ def pa_txt(pa):
 
 def fnum(x):
     try:
-        return float(x)
+        v = float(x)
     except (TypeError, ValueError):
         return None
+    return v if math.isfinite(v) else None  # "nan"/"inf" in a cell is no reading (audit B-18)
 
 
 def pick_dir_and_file(paths, want):
@@ -545,7 +548,7 @@ def print_scan(r):
 # ----------------------------------------------------------------------------- log
 def load_rows(path):
     """CSV rows with every numeric column forward-filled (slow PIDs are read about 1 row in 4)."""
-    with open(path, newline="", encoding="utf-8") as f:
+    with log_text(path) as f:  # not UTF-8 or not CSV: UnreadableFile naming the file
         rdr = csv.DictReader(f)
         cols = rdr.fieldnames or []
         rows, last = [], {}
@@ -559,17 +562,15 @@ def load_rows(path):
 
 
 def newest_log(d):
-    best = None
+    hits = []
     for p in (d / "logs").glob("*.csv"):
         if "annotated" in p.name:
             continue
-        with p.open(encoding="utf-8") as f:
+        with p.open(encoding="utf-8", errors="replace") as f:  # a binary log is picked here; load_rows names it
             head = f.readline()
-        if "purge_cmd_pct" in head and (
-            best is None or (p.stat().st_mtime, p.name) > (best.stat().st_mtime, best.name)
-        ):
-            best = p
-    return best
+        if "purge_cmd_pct" in head:
+            hits.append(p)
+    return readers_newest_log(hits)  # by the date in the name (audit B-14)
 
 
 def stats(vals):
