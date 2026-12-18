@@ -67,8 +67,9 @@ The session trusts only what the adapter confirmed:
   the header as every node until the adapter confirms a later `ATSH` or a reset, even if the `OK` was lost.
 - After a reply that never ended with the `>` prompt (a timeout), the next command first waits for the prompt;
   failing that, it sends one space (a busy adapter stops on it, an idle one ignores it), then `ATI`, and reads up
-  to its banner, so a late reply is never read as the next command's answer and no bare carriage return reaches a
-  busy adapter. If the adapter still won't settle, the command is not sent. While the header may be every node,
+  to its banner. Either way the adapter must then stay quiet for 0.3 s. So a late reply is not read as the next
+  command's answer, and no bare carriage return reaches a busy adapter. If the adapter won't settle, the command is
+  not sent (its reply is empty) and the next command tries again. While the header may be every node,
   module and probe reads are refused too.
 - The key-on watcher's poll (`drive auto`, which never sends `ATZ`) first puts the adapter in a known state and
   keeps its protocol: `ATDPN`, `ATD`, `ATE0`, `ATL0`, `ATS1`, `ATH0`, then `ATTP<n>` (or `ATTPA<n>`) back to the

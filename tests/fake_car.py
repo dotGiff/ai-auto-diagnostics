@@ -153,6 +153,7 @@ class FakeCar:
             line, self._in = self._in.split(b"\r", 1)
             c = line.decode().strip()
             if not c:
+                self.written.append(c)  # a bare CR: a real ELM327 repeats its last command, so a test can see it
                 continue
             why = self._refused(c)
             if why:

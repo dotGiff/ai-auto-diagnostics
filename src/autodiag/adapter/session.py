@@ -36,6 +36,7 @@ EVERY_NODE = guard.norm(guard.class2_header(guard.CLASS2_ALL_NODES))  # 6CFEF1: 
 # command, wait this long for the prompt, then ask ATI and read to its banner (audit A-11).
 DRAIN_WAIT = 1.0
 SYNC_WAIT = 1.5
+QUIET_WAIT = 0.3  # after a resync, no more bytes for this long, or an earlier reply is still in flight
 # The poll opener (open_for_poll, audit A-4) puts the adapter back to defaults without ATZ, then re-selects the
 # protocol it was on: ATD resets the header, receive filters, headers on/off and any bus switch.
 POLL_DEFAULTS = ("ATE0", "ATL0", "ATS1", "ATH0")
@@ -74,22 +75,31 @@ class Elm:
     def _sync(self) -> bool:
         """The last reply never ended with the prompt, so its late lines could land in the next read (audit A-11).
         Wait for the prompt; failing that, send one space and read to the prompt (a busy ELM327 stops on any
-        character and answers STOPPED; an idle one ignores spaces), then ask ATI (informational, in
+        character and answers STOPPED; an idle one ignores spaces), then ask ATI once (informational, in
         guard.ADAPTER_CMDS) and read up to its banner, which comes after anything late. ATI's CR never reaches a busy
-        adapter, so it can't be taken as a bare CR (which repeats the last command). True when settled again."""
-        if self._read(DRAIN_WAIT)[1]:
+        adapter, so it can't be taken as a bare CR (which repeats the last command). Either way the adapter must
+        then stay quiet for QUIET_WAIT: bytes still arriving mean an earlier reply is in flight, so not settled.
+        True when settled again."""
+        if self._read(DRAIN_WAIT)[1] and self._quiet():
             return True
         self.s.write(b" ")
         self._read(SYNC_WAIT)
-        for _ in range(WAKE_TRIES):
-            self.s.reset_input_buffer()
-            self.s.write(b"ATI\r")
-            buf, end = b"", time.time() + SYNC_WAIT
-            while time.time() < end:
-                buf += self.s.read(256)
-                if _is_elm([buf.decode(errors="replace")]) and buf.rstrip().endswith(b">"):
-                    return True
+        self.s.reset_input_buffer()
+        self.s.write(b"ATI\r")
+        buf, end = b"", time.time() + SYNC_WAIT * WAKE_TRIES
+        while time.time() < end:
+            buf += self.s.read(256)
+            if _is_elm([buf.decode(errors="replace")]) and buf.rstrip().endswith(b">"):
+                return self._quiet()
         return False
+
+    def _quiet(self) -> bool:
+        """True when nothing arrives for QUIET_WAIT."""
+        end = time.time() + QUIET_WAIT
+        while time.time() < end:
+            if self.s.read(256):
+                return False
+        return True
 
     def _write(self, c: str, wait: float) -> list[str]:
         """Send one command and read its reply lines. Private: every caller checks the guard first. `trusted`
@@ -99,9 +109,10 @@ class Elm:
             self.trusted = False
             return []
         self.s.reset_input_buffer()
+        self._settled = self.trusted = False  # until the read completes: an interrupt mid-read leaves it unsettled
         self.s.write((c + "\r").encode())
-        buf, self._settled = self._read(wait)
-        self.trusted = self._settled
+        buf, settled = self._read(wait)
+        self._settled = self.trusted = settled
         txt = buf.decode(errors="replace").replace("\r", "\n").replace(">", "")
         return [ln.strip() for ln in txt.split("\n") if ln.strip() and ln.strip() != c]
 
@@ -310,7 +321,10 @@ def open_adapter(setting: str, lock_path: Path, start_ecu: bool = False) -> Elm:
 
 
 def _wake(e: Elm) -> list[str]:
-    """One wake-up ATI while opening. A silent wrong baud rate is expected here, so no resync before it."""
+    """One wake-up ATI while opening. A silent wrong baud rate is expected here, so no full resync before it: only a
+    read that throws away a late banner from the try before."""
+    if not e._settled:
+        e._read(DRAIN_WAIT)
     e._settled = True
     return e.cmd("ATI", wait=1.5)
 

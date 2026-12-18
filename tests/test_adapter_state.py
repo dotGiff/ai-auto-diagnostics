@@ -49,6 +49,7 @@ def read_all(fake, wait=0.5):
 def quick(monkeypatch):
     monkeypatch.setattr(session, "DRAIN_WAIT", 0.05)
     monkeypatch.setattr(session, "SYNC_WAIT", 1.0)
+    monkeypatch.setattr(session, "QUIET_WAIT", 0.05)
 
 
 # ----------------------------------------------------------------------------------------------- A-5 the fake
@@ -77,14 +78,19 @@ class TestStrictFake:
         f.write(f"{FE}\r".encode())
         assert f.header == "6CFEF1" and read_all(f, 0.05) == ""
 
-    def test_late_reply_arrives_later_and_in_order(self):
+    def test_late_reply_arrives_later(self):
         f = FakeSerial(late={"0100": 0.2})
         f.write(b"0100\r")
-        f.write(b"ATRV\r")
         assert read_all(f, 0.02) == ""
-        time.sleep(0.25)
-        both = f.read(512).decode()
-        assert both.index("41 00") < both.index("12.4V")
+        assert "41 00" in read_all(f)
+
+    def test_a_write_stops_a_busy_reply(self):
+        f = FakeSerial(strict=True, late={"0100": 5})
+        f.write(b"0100\r")
+        f.write(b"ATRV\r")  # the A stops 0100 and is dropped: the adapter gets TRV
+        out = read_all(f)
+        assert out.startswith("STOPPED") and "41 00" not in out
+        assert f.written == ["0100", "TRV"]
 
 
 # ----------------------------------------------------------------------------------------------- A-3 header
@@ -424,3 +430,82 @@ class TestReviewRound2:
 
         assert session.wait_for_adapter(FAKE_PORT, None, limit=5, poll=0, opener=opener) == "adapter"
         assert "setup" in capsys.readouterr().out
+
+
+# ----------------------------------------------------------------------------------------------- review round 3
+class TestReviewRound3:
+    def test_interrupt_mid_read_leaves_the_session_unsettled(self, quick):
+        fake = FakeSerial(late={"0100": 0.2})
+        e = elm(fake)
+        real_read = fake.read
+
+        def interrupted(n):
+            raise KeyboardInterrupt
+
+        fake.read = interrupted
+        with pytest.raises(KeyboardInterrupt):
+            e.cmd("0100")
+        fake.read = real_read
+        assert not e.trusted
+        assert e.cmd("ATRV") == ["12.4V"] and e.trusted  # resynced first, not 0100's late reply
+
+    def test_a_late_banner_from_a_slow_ati_is_not_the_next_reply(self, monkeypatch):
+        monkeypatch.setattr(session, "DRAIN_WAIT", 0.05)
+        monkeypatch.setattr(session, "SYNC_WAIT", 0.05)
+        fake = FakeSerial(late={"0100": 0.3, "ATI": 0.08})
+        e = elm(fake)
+        e.cmd("0100", wait=0.01)
+        r = e.cmd("ATRV", wait=1)
+        assert r == ["12.4V"] or (r == [] and not e.trusted)  # never ATI's banner read as ATRV's answer
+
+    def test_bytes_after_the_banner_mean_not_settled(self, monkeypatch):
+        monkeypatch.setattr(session, "DRAIN_WAIT", 0.01)
+        monkeypatch.setattr(session, "SYNC_WAIT", 0.5)
+        monkeypatch.setattr(session, "QUIET_WAIT", 0.3)
+
+        class InFlight:  # a reply still in transit (Bluetooth lag) arrives just after ATI's banner
+            def __init__(self):
+                self.written, self.due = [], []
+
+            def reset_input_buffer(self):
+                pass
+
+            def write(self, data):
+                self.written.append(data)
+                if data == b"ATI\r":
+                    now = time.time()
+                    self.due = [(now, b"ELM327 v1.4b\r\r>"), (now + 0.1, b"41 00 BE 3F A8 13\r\r>")]
+                return len(data)
+
+            def read(self, n):
+                if self.due and self.due[0][0] <= time.time():
+                    return self.due.pop(0)[1]
+                return b""
+
+        fake = InFlight()
+        e = elm(fake)
+        e._settled = False
+        assert e.cmd("ATRV") == [] and not e.trusted
+        assert b"ATRV\r" not in fake.written
+
+    def test_wake_retry_throws_away_a_slow_first_banner(self, data_home, monkeypatch):
+        monkeypatch.setattr(session, "DRAIN_WAIT", 1.0)
+
+        class SlowFirstAti(FakeSerial):
+            def write(self, data):
+                n = super().write(data)
+                self.late = {}  # only the first ATI is slow
+                return n
+
+        opened = []
+
+        def fake_open(port, baud):
+            opened.append(SlowFirstAti(strict=True, late={"ATI": 0.3}))
+            return opened[-1]
+
+        monkeypatch.setattr(session, "open_serial", fake_open)
+        monkeypatch.setattr(session, "WAKE_S", 0)
+        monkeypatch.setattr(session.Elm, "cmd", _short_waits(session.Elm.cmd))
+        with session.open_adapter(FAKE_PORT, home.adapter_lock_path(data_home)):
+            pass
+        assert opened[-1].written[-len(session.INIT_CMDS) :] == list(session.INIT_CMDS)

@@ -5,7 +5,7 @@
 
 Like a real ELM327 (audit A-5), it keeps the header an ATSH set (`header`, cleared by ATZ, ATWS and ATD), answers
 ATZ and ATWS with its banner, echoes commands after a reset until ATE0, and answers in order: a reply still on its
-way holds back the ones after it, and any character but CR stops it (STOPPED). Options:
+way is stopped by the next character written (STOPPED; that character is dropped). Options:
 - `strict=True`: `?` for an adapter command it doesn't know, `NO DATA` for an OBD request with no scripted reply
   (the loose default answers OK to anything unknown).
 - `silent={cmd, ...}`: the adapter takes the command but its reply and prompt are lost (a timeout).
@@ -92,9 +92,10 @@ class FakeSerial:
         return ["NO DATA"]
 
     def write(self, data: bytes) -> int:
-        if b"\r" not in data and self._coming:  # a real ELM327 stops a busy request on any character
+        self._arrive()
+        if self._coming:  # a real ELM327 stops a busy request on any character, and that character is dropped
             self._coming = [(time.time(), b"STOPPED\r\r>")]
-            return len(data)
+            data = data[1:]
         self._in += data
         while b"\r" in self._in:
             line, self._in = self._in.split(b"\r", 1)
