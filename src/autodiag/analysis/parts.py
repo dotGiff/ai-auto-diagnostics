@@ -70,7 +70,7 @@ from autodiag.analysis import (
     converter_gate,  # noqa: E402
     lean_check,  # noqa: E402
 )
-from autodiag.home import home_dir, vehicles_dir
+from autodiag.home import home_dir, replace_text, vehicles_dir
 from autodiag.scan_data import load_scans
 
 PARTS_SCHEMA = 1
@@ -683,7 +683,7 @@ def save_record(d, rec):
         if not (x.get("part", "").lower() == rec["part"].lower() and x.get("date") == rec["date"])
     ]
     data["lookups"].append(rec)
-    (d / "parts.json").write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    replace_text(d / "parts.json", json.dumps(data, indent=1, ensure_ascii=False) + "\n")  # never half (audit B-10)
     return d / "parts.json"
 
 

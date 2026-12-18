@@ -61,7 +61,7 @@ import sys
 from pathlib import Path
 
 from autodiag.analysis.clear_check import counters_dropped
-from autodiag.home import home_dir, vehicles_dir
+from autodiag.home import home_dir, replace_text, vehicles_dir
 from autodiag.scan_data import load_scan, mode06_tests, not_read, scan_files, unreadable, unreadable_text
 
 SCHEMA = 1
@@ -254,7 +254,7 @@ def load_fixes(d):
 
 
 def save_fixes(d, data):
-    fixes_path(d).write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    replace_text(fixes_path(d), json.dumps(data, indent=1, ensure_ascii=False) + "\n")  # never half (audit B-10)
 
 
 def all_scans(d):

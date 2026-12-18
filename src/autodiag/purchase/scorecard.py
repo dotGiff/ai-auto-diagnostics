@@ -195,7 +195,7 @@ def mask_vin_match(sc):
 
 def save(d, sc):
     mask_vin_match(sc)  # a hand-typed `scorecard set vin_match --value <VIN>` is stored as the last 6 too
-    sc_path(d).write_text(json.dumps(sc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    home.replace_text(sc_path(d), json.dumps(sc, indent=2, ensure_ascii=False) + "\n")  # never half (B-10)
 
 
 def money(v):

@@ -80,7 +80,7 @@ import sys
 from pathlib import Path
 
 from autodiag.analysis import clear_check
-from autodiag.home import home_dir, vehicles_dir
+from autodiag.home import home_dir, replace_text, vehicles_dir
 from autodiag.scan_data import (
     DECODE_GAP,
     code_gaps,
@@ -868,7 +868,7 @@ def main(argv=None):
         v = swap_verdict(plan, load_scan(f))
         if v["verdict"] not in NOT_A_VERDICT:
             plan["results"] = [r for r in plan.get("results", []) if r.get("after_scan") != v["after_scan"]] + [v]
-            pp.write_text(json.dumps(plan, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+            replace_text(pp, json.dumps(plan, indent=1, ensure_ascii=False) + "\n")  # never half (audit B-10)
         if a.json:
             jdump(v)
         else:
@@ -891,7 +891,7 @@ def main(argv=None):
         sys.exit(f"--parts: choose from {', '.join(PARTS)}")
     plan = make_plan(d, f, a.cyl, parts, {p: getattr(a, f"{p}_to") for p in PARTS}, a.banks, a.coil_type)
     path = d / PLAN
-    path.write_text(json.dumps(plan, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    replace_text(path, json.dumps(plan, indent=1, ensure_ascii=False) + "\n")
     jdump(plan) if a.json else print_plan(plan, path)
 
 
