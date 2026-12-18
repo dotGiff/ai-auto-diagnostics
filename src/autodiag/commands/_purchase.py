@@ -40,6 +40,8 @@ def new_car_dir(arg: str) -> Path:
     h = home.require_home(write=True)
     path = Path(arg).expanduser().resolve() if "/" in arg or arg.startswith((".", "~")) else None
     name = path.name if path is not None else home.check_vehicle_name(arg)
+    if path is not None:
+        refuse_code_checkout(path, h, name)
     if (home.vehicles_dir(h) / name).is_dir():
         raise UsageError(
             "name_taken",
@@ -47,6 +49,25 @@ def new_car_dir(arg: str) -> Path:
             f"Pick another name for the listing, like {name}-listing.",
         )
     return path if path is not None else home.listings_dir(h) / name
+
+
+def refuse_code_checkout(path: Path, h: Path, name: str) -> None:
+    """A listing folder must not land in a code checkout or a git repo (other than the data home): its scorecard can
+    hold a full VIN, one `git add -A` from a commit (audit C-21)."""
+    data_home = h.resolve()
+    if path == data_home or data_home in path.parents:
+        return
+    marker = home.code_checkout_marker(path)
+    if marker is None:
+        marker = next((f / ".git" for f in (path, *path.parents) if (f / ".git").exists()), None)
+    if marker is not None:
+        raise DataError(
+            "code_checkout",
+            f"{path} is inside a code checkout or git repo ({marker} exists). A listing can hold a full VIN, so it "
+            "stays out of any repo.",
+            f"Give the listing a name instead, like `autodiag scorecard init {name} ...`: it goes under "
+            f"{home.listings_dir(h)}.",
+        )
 
 
 def run(
