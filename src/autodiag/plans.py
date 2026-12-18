@@ -40,7 +40,7 @@ STEP_KEYS = {"run": ("kind", "text", "command"), "pause": ("kind", "text")}
 CAR_ARGS = {
     **dict.fromkeys(("charging", "clear", "clear-check", "cold", "evap", "fix-check", "live", "log"), "option"),
     **dict.fromkeys(("maintenance", "scan", "trend"), "option"),
-    "report": "vehicle",
+    "report": "car",  # the bare word (dest car) or --vehicle
     "triage": "scan",
     **dict.fromkeys(("scorecard", "inspection", "previsit"), "action-car"),
     "compare": "cars",
@@ -295,7 +295,9 @@ def tie_to_car(command: str) -> str:
         try:
             ns = _parse(argv)
         except UserError:
-            if len(argv) < 2 or argv[1].startswith("-"):
+            # retry with the plan's car only when no car was given (nothing, or an option, after the action); a step
+            # that names its car and fails for another reason keeps its own refusal (audit C-13)
+            if len(argv) < 2 or argv[1].startswith("-") or (len(argv) > 2 and not argv[2].startswith("-")):
                 raise
             argv = [*argv[:2], "{vehicle}", *argv[2:]]  # no car given: the plan's car, right after the action
             ns = _parse(argv)
@@ -311,7 +313,14 @@ def tie_to_car(command: str) -> str:
         ns = _parse(argv)
         dest = "vehicle" if how == "option" else how
         want = "{newest_scan}" if how == "scan" else "{vehicle}"
-        if getattr(ns, dest) is None and not (cmd == "triage" and ns.codes):
+        if how == "car" and ns.vehicle is not None:  # report --vehicle: the option names the car
+            if ns.vehicle != want:
+                raise _not_its_car(
+                    cmd,
+                    f"names --vehicle {ns.vehicle}",
+                    "Write --vehicle {vehicle} (filled with the plan's car when it runs), or leave --vehicle out.",
+                )
+        elif getattr(ns, dest) is None and not (cmd == "triage" and ns.codes):
             argv = [*argv, "--vehicle", want] if how == "option" else [*argv, want]
             ns = _parse(argv)
         value = getattr(ns, dest)

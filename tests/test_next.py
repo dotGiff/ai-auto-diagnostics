@@ -502,6 +502,7 @@ def test_show_marks_a_plan_refused_when_a_filled_step_fails(demo, capsys, monkey
         ("run: scan", "scan --vehicle {vehicle}"),
         ("run: cold --vehicle={vehicle}", "cold --vehicle={vehicle}"),
         ("run: report", "report {vehicle}"),
+        ("run: report --vehicle {vehicle}", "report --vehicle {vehicle}"),
         ("run: triage", "triage {newest_scan}"),
         ("run: scorecard grade", "scorecard grade {vehicle}"),
         ("run: brief cruise", "brief cruise"),
@@ -519,6 +520,8 @@ def test_a_run_step_is_tied_to_the_plans_car(demo, capsys, step, saved):
         "run: clear --vehicle other-car",
         "run: scan --vehicle={vehicle} --vehicle other-car",
         "run: report other-car",
+        "run: report --vehicle other-car",
+        "run: report {vehicle} --vehicle other-car",
         "run: scorecard grade other-car",
         "run: triage scans/other.json",
         "run: compare corolla other",
@@ -532,6 +535,17 @@ def test_another_car_is_refused_at_set_and_load(demo, capsys, step):
     _write_plan(demo, [{"kind": "run", "command": step.removeprefix("run: ")}])
     code, out = _next(capsys, "show", "--vehicle", "demo-car", "--json")
     assert out["refused"][0]["step"] == 1 and "own car" in out["refused"][0]["why"]
+
+
+@pytest.mark.parametrize(
+    ("step", "bad"),
+    [("run: inspection record {vehicle} x y", "x y"), ("run: scorecard status {vehicle} --bogus", "--bogus")],
+)
+def test_a_step_that_names_its_car_keeps_its_own_refusal(demo, capsys, step, bad):
+    """Audit C-13: the car is not inserted a second time; the refusal names what is really wrong."""
+    code, out = _set(capsys, step)
+    assert code != 0 and bad in out["cause"], out
+    assert "'{vehicle}' '{vehicle}'" not in out["cause"]
 
 
 def test_show_and_drop_never_print_a_full_vin_from_a_hand_edited_file(demo, capsys):

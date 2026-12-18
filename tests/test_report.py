@@ -90,6 +90,16 @@ def test_demo_car_matches_expected_file(demo, capsys):
     assert out["files"] == [out["path"]]
 
 
+def test_vehicle_flag_like_every_other_car_command(demo, capsys):
+    """Audit C-25: `--vehicle` works, as on every other car command; the bare word still works."""
+    code, out = _run(capsys, "--vehicle", "demo-car")
+    assert code == 0 and out["vehicle"] == "demo-car"
+    assert _file(demo) == EXPECTED.read_text(encoding="utf-8")
+    assert _run(capsys, "demo-car", "--vehicle", "demo-car")[0] == 0
+    code, out = _run(capsys, "demo-car", "--vehicle", "other-car")
+    assert (code, out["error"]) == (2, "two_vehicles") and "--vehicle" in out["fix"]
+
+
 def test_idempotent(demo, capsys):
     _run(capsys, "demo-car")
     first = _file(demo)
