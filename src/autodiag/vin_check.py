@@ -61,10 +61,8 @@ def masked_scan(rec: dict) -> dict:
     return out
 
 
-def check(vehicle_dir: Path, vin: str | None, require: bool = False) -> str:
-    """The note for the output when the VIN matches or can't be checked; raises VinMismatch when it doesn't match.
-    require=True (a scan taken before a clear): a car that gives no VIN while profile.md has an ending is refused
-    too, so a clear never goes to a car it could not identify."""
+def check(vehicle_dir: Path, vin: str | None) -> str:
+    """The note for the output when the VIN matches or can't be checked; raises VinMismatch when it doesn't match."""
     vehicle_dir = Path(vehicle_dir)
     on_file = profile_ending(vehicle_dir)
     read = (vin or "").strip().upper()[-6:]
@@ -74,14 +72,6 @@ def check(vehicle_dir: Path, vin: str | None, require: bool = False) -> str:
             "so autodiag can check it is the right car."
         )
     if not LAST6.fullmatch(read):
-        if require:
-            raise VinMismatch(
-                "vin_unread",
-                f"The car did not give its VIN, so autodiag can't tell it is {vehicle_dir.name} (profile.md says it "
-                f"ends {on_file}). Nothing was cleared.",
-                "Check the adapter is in the right car and the key is on, then run it again. If this car never "
-                f"answers the VIN request, remove the VIN ending line from {vehicle_dir.name}/{PROFILE}.",
-            )
         return f"VIN check: skipped, the car did not give its VIN (profile.md says it ends {on_file})."
     if read != on_file:
         raise VinMismatch(

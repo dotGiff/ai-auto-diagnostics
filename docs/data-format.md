@@ -112,7 +112,7 @@ commands find both.
 | File | Written by |
 | --- | --- |
 | `scans/scan_<stamp>.md` and its `.json` twin | `autodiag scan`, and `autodiag clear` before it clears (JSON keys below) |
-| `scans/enhanced_<stamp>.md` | `autodiag module read` (the make profile's Mode 22 values). No VIN: no profile reads the GM Class 2 VIN blocks (3C 01-03), and the guard refuses them |
+| `scans/enhanced_<stamp>.md` | `autodiag module read` (the make profile's Mode 22 values) |
 | `scans/class2_probe_<stamp>.md` and its `.json` twin | `autodiag module discover` on a GM Class 2 truck: who answered 3F, each module's ID blocks, and with `--sweep` the parameter sweep (raw hex). No VIN; check it before sharing ([class2-probe.md](class2-probe.md)) |
 | `scans/<date>_cat_temp_capture.txt` | `autodiag cat-temp`: one `<request>: ['<reply line>', ...]` per line |
 | `logs/<date>_<test>.csv`, then `logs/<date>_<HHMM>_<test>.csv` if taken | `autodiag log` (`--out` writes exactly the path given) |

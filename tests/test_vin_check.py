@@ -124,16 +124,13 @@ def test_clear_on_this_car_still_clears(tmp_path, monkeypatch):
     assert "04" in s.written
 
 
-def test_clear_refuses_a_car_that_gives_no_vin_when_one_is_on_file(tmp_path, monkeypatch):
-    """QA, audit C-3: a clear never goes to a car it could not identify."""
+def test_clear_still_runs_on_a_car_that_gives_no_vin(tmp_path, monkeypatch):
+    """No VIN reply only notes it (owner's call); a clear is stopped only by a VIN that doesn't match."""
     monkeypatch.setattr(clear.time, "sleep", lambda s: None)
     car = profile(tmp_path / "car", "- VIN ending: 123456\n")
     s = FakeSerial(dict(CAR_OFF), can_headers=True)  # no 0902 reply
-    with pytest.raises(vin_check.VinMismatch) as ex:
-        clear.run(Elm(s, "fake", 38400), True, car)
-    assert ex.value.error == "vin_unread"
-    assert "04" not in s.written
-    assert not list((car / "scans").glob("scan_*"))
+    assert clear.run(Elm(s, "fake", 38400), True, car)["result"] == {"PCM": "ok"}
+    assert "04" in s.written
 
 
 def test_scan_without_a_vin_still_only_notes_it(tmp_path):

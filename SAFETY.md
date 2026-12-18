@@ -22,7 +22,7 @@ In 0.1 autodiag is read-only. Clearing codes is the owner's call, never the tool
    (`autodiag leak-hunt`), use short bursts, away from exhaust manifolds and belts.
 3. **The VIN is checked in code.** `scan`, `module` and `clear` read the car's VIN and stop, saving and sending
    nothing, when it doesn't match the VIN ending in the vehicle's `profile.md`; a car with no ending on file is
-   not checked, so add one. `clear` also refuses a car that gives no VIN when `profile.md` has an ending. Take the odometer from the owner or the dash when the car doesn't report it, and
+   not checked, so add one. Take the odometer from the owner or the dash when the car doesn't report it, and
    never guess it.
 
 ## How the guard works

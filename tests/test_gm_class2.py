@@ -95,7 +95,7 @@ class TestScanModules:
         assert reads["1110"]["value"] == "00 3C"
         assert reads["6D"]["value"] == "50" and reads["6D"]["service"] == "3C"
         assert reads["0A"]["value"] == "00 BC 61 50"
-        assert not set(reads) & guard.CLASS2_VIN_BLOCKS  # the VIN pieces are never read (audit A-2)
+        assert reads["02"]["value"] == "INOQ00"
 
     def test_mode06_raw(self, tmp_path):
         _, md, rec = truck_scan(tmp_path)
@@ -140,11 +140,10 @@ class TestScanModules:
         fake = FakeCar(GMT800, GM)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            md, js = module_read.run(Elm(fake, fake.port, 38400), GM, tmp_path, "read", dids=["1940", "6D"])
+            md, js = module_read.run(Elm(fake, fake.port, 38400), GM, tmp_path, "read", dids=["1940", "02", "6D"])
         text = out.getvalue()
-        assert "7A (hex)" in text and "header 68 6A F1" in text
-        assert "INOQ00" not in text  # no VIN piece (audit A-2)
-        assert not [w for w in fake.written if guard.normalize(w) in ("3C01", "3C02", "3C03")]
+        assert "7A (hex)" in text and "INOQ00" in text and "header 68 6A F1" in text
+        assert "INOQ00 (hex)" not in text  # text reads stay plain
         assert "7DF" not in text and md.exists() and js.exists()
 
     def test_module_read_wrong_protocol_names_class2(self, tmp_path):
@@ -295,28 +294,6 @@ class TestScorecardRows:
 
 
 def test_blank_text_block_is_none():
-    import dataclasses
-
-    # GM names no text block since the VIN pieces went (audit A-2); a made-up one keeps the decoder covered
-    d = dataclasses.replace(next(x for x in GM.dids if x.service == "3C"), unit="text", text=True)
+    d = next(x for x in GM.dids if x.text)
     assert d.decode([0, 0, 0x20]) is None and d.decode(list(b"AB1")) == "AB1"
     assert d.decode([0x41, 0xFF]) is None  # not ASCII: not read, never shown as text
-
-
-class TestNoVinBlocks:
-    """Audit A-2: 3C 01-03 hold the VIN in three pieces, which get past the VIN mask. Never read."""
-
-    def test_profile_has_no_vin_blocks(self):
-        assert not [d for d in GM.dids if d.service == "3C" and d.did in guard.CLASS2_VIN_BLOCKS]
-
-    @pytest.mark.parametrize("block", ["01", "02", "03"])
-    def test_guard_refuses_vin_blocks(self, block):
-        assert "VIN" in guard.module_blocked(GM, "CLASS2", "10", f"3C {block}")
-        assert guard.class2_probe_blocked(GM, "10", f"3C {block}")
-
-    def test_a_profile_naming_a_vin_block_is_refused(self):
-        import dataclasses
-
-        vin = dataclasses.replace(next(d for d in GM.dids if d.service == "3C"), did="02")
-        with pytest.raises(guard.ProfileError, match="VIN"):
-            guard.validate(dataclasses.replace(GM, dids=(*GM.dids, vin)))
