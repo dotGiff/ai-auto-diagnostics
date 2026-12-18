@@ -231,12 +231,13 @@ class AutodiagRefs(unittest.TestCase):
             errs, _ = brief.check(self.data, make_skills(tmp, {"lean": "## 1\n`autodiag brief leak-hunt nope`\n"}))
         self.assertTrue(any("'nope'" in e for e in errs), errs)
 
-    def test_every_skill_planned_until_skills_land(self):
-        if brief.SKILLS.is_dir():
-            self.skipTest("skills/ exists")
+    def test_every_brief_names_skills_that_exist(self):
+        """Audit C-24: was skipped ever since skills/ landed; now every brief's skills are real skill folders."""
+        self.assertTrue(brief.SKILLS.is_dir())
         for bid, b in brief.load()["briefs"].items():
-            self.assertEqual(b["skills"], [], bid)
-            self.assertTrue(b["planned"], bid)
+            self.assertTrue(b["skills"], bid)
+            for name in b["skills"]:
+                self.assertTrue((brief.SKILLS / name / "SKILL.md").is_file(), f"{bid}: {name}")
 
 
 class Cli(unittest.TestCase):
