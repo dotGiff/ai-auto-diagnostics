@@ -400,12 +400,12 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
         vin = vin_text(rd.cmd("0902", wait=5))
         vin_note = vin_check.check(vehicle_dir, vin)  # the wrong car stops here, before anything is saved (C-3)
         sd.set_vin(rec, vin[-17:] if vin else None)
-        # printed with the last 6 only (audit B-4); the saved .md and .json keep it whole (readers and the scorecard's
-        # vin_match read it back from the .md)
+        # printed with the last 6 only (audit B-4); this line of the saved .md and the .json keep it whole (readers and
+        # the scorecard's vin_match read it back from the .md). The decoded 09 02 row shows the last 6 everywhere.
         print(f"VIN: {vin_check.masked(vin[-17:]) if vin else 'n/a'}")
         report.append(f"VIN: {vin[-17:] if vin else 'n/a'}")
         said.add(at[0])
-        say(vin_note)
+        print(vin_note)  # printed, not saved: the .md keeps the car's own replies
         shown.add("vin")
         cal = {h: [t for t in calid_text(r) if t] for h, r in mode09_records(rd.cmd("0904", wait=5), 0x04, 16).items()}
         sd.set_calibration(rec, cal, {})

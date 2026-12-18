@@ -15,6 +15,7 @@ car and speaks the cue). **Never improvise shell wait loops or sleep loops, and 
 ## Saved next step: first and last
 Read `next-step.md` in the skills folder (beside this skill's folder) and follow it: first offer the car's saved
 plan, last save a next test this session decided.
+
 ## Rules for this whole skill
 - **The engine starts only after the logger is recording.** The owner cranks on the spoken cue ("Logging. Start the
   engine.") or your chat **CRANK NOW**, never before. If it started early, say so plainly (§7); don't call it a

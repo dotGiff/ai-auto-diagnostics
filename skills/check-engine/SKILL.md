@@ -12,6 +12,7 @@ the freeze-frame reading, symptom paths and escalation are in `reference.md` bes
 ## Saved next step: first and last
 Read `next-step.md` in the skills folder (beside this skill's folder) and follow it: first offer the car's saved
 plan, last save a next test this session decided.
+
 ## Rules for this whole skill
 - **Read-only.** autodiag only sends reads. Never clear codes, command a part or write to a module. Clearing is
   the owner's call, through `autodiag clear` and its own checks, after a repair (§7).

@@ -13,6 +13,7 @@ and a worked lesson are in `reference.md` beside this file.
 ## Saved next step: first and last
 Read `next-step.md` in the skills folder (beside this skill's folder) and follow it: first offer the car's saved
 plan, last save a next test this session decided.
+
 ## Rules for this whole skill
 - **Read-only.** Never clear codes, command a part or write to the car. Clearing is the owner's call (§6).
 - **One command owns the adapter.** While `autodiag log` or `autodiag leak-hunt` runs, no scan, probe or raw read.

@@ -12,6 +12,7 @@ test and a worked lesson are in `reference.md` beside this file.
 ## Saved next step: first and last
 Read `next-step.md` in the skills folder (beside this skill's folder) and follow it: first offer the car's saved
 plan, last save a next test this session decided.
+
 ## Rules for this whole skill
 - **Read-only.** Mode 06 and codes from `autodiag scan`. No clears: Mode 06 already holds the last drive's count,
   so the swap needs none. No commanding parts, no writes.

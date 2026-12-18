@@ -13,6 +13,7 @@ a 10 A range:** say so up front.
 ## Saved next step: first and last
 Read `next-step.md` in the skills folder (beside this skill's folder) and follow it: first offer the car's saved
 plan, last save a next test this session decided.
+
 ## Rules for this whole skill
 - **Read-only.** The logger reads adapter volts and RPM and module volts only. Never clear codes, command a part
   or write to the car.

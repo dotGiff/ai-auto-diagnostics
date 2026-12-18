@@ -823,6 +823,20 @@ def test_off_and_reboot_stop_a_running_drive_first(box, capsys, monkeypatch):
         assert len(order) == 2  # the idle car was left alone
 
 
+def test_a_refused_power_off_still_says_the_drive_was_stopped(box, capsys, monkeypatch):
+    from autodiag.drive import control
+
+    car = box.data / "vehicles" / "demo-wagon"
+    control.state_path(car).parent.mkdir(parents=True)
+    control.state_path(car).write_text(json.dumps({"started": "2026-01-01 08:00:00", "log_pid": 4242}))
+    monkeypatch.setattr(control, "running", lambda st: {"log": True})
+    monkeypatch.setattr(control, "stop", lambda vdir: {})
+    monkeypatch.setenv("FAKE_POWER_RC", "1")
+    assert main(["pi", "off", "--json"]) == 2
+    err = json.loads(capsys.readouterr().out)
+    assert err["error"] == "power_refused" and "demo-wagon" in err["cause"]
+
+
 def test_off_without_systemd_stops_no_drive(box, capsys, monkeypatch):
     from autodiag.drive import control
 

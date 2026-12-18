@@ -11,6 +11,7 @@ Arguments: `autodiag cooling --help`. Patterns and a reference case are in `refe
 ## Saved next step: first and last
 Read `next-step.md` in the skills folder (beside this skill's folder) and follow it: first offer the car's saved
 plan, last save a next test this session decided.
+
 ## Rules for this whole skill
 - **Safety first.** Never open a hot radiator or reservoir cap. Coolant over 110 °C (230 °F), steam, or the gauge
   in the red: engine off. Hands, hair and sleeves away from the fan: an electric fan can start with the key off.

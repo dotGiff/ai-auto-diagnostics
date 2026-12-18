@@ -194,7 +194,7 @@ def _main(args: list[str]) -> int:
         return _emit_error(err, as_json)
     except KeyboardInterrupt:
         # Ctrl-C: the command's `with` blocks have already closed the port and released the adapter lock.
-        stopped = "Stopped (Ctrl-C). Files already written are kept."
+        stopped = "Stopped (Ctrl-C or a stop signal). Files already written are kept."
         if as_json:  # the contract's {error, cause, fix} on stdout, so a harness that stops a command can parse it
             print(render_error_json(UserError("interrupted", stopped, INTERRUPTED_FIX)))
         elif term.active():

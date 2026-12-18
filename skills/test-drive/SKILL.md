@@ -14,6 +14,7 @@ research later in car-grade.
 ## Saved next step: first and last
 Read `next-step.md` in the skills folder (beside this skill's folder) and follow it: first offer the car's saved
 plan, last save a next test this session decided.
+
 ## Rules for this whole skill
 - **Handshake every physical step.** Ask the owner to do one thing and say "done" or "ready". Never assume a step
   happened; confirm from the data where you can (volts, RPM).

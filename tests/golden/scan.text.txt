@@ -4,6 +4,7 @@ Battery: 12.4V
 Protocol: OK
 Reading Mode 09 (VIN, calibration ID, CVN)...
 VIN: n/a
+VIN check: skipped, the car did not give its VIN (profile.md says it ends 100023).
 Calibration ID: n/a
 CVN: n/a
 Stored (confirmed)   PCM: none

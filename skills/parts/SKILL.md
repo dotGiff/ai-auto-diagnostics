@@ -13,6 +13,7 @@ file.
 ## Saved next step: first and last
 Read `next-step.md` in the skills folder (beside this skill's folder) and follow it: first offer the car's saved
 plan, last save a next test this session decided.
+
 ## Rules for this whole skill
 - **No part before the data supports it.** Run the gate first. BLOCKED: say why in one line and give the test that
   would open it. Don't post part numbers or prices as a buying suggestion. A lookup "for later" is fine only when

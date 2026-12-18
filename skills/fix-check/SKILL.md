@@ -12,6 +12,7 @@ Arguments: `autodiag fix-check --help`. Monitor and permanent-code background an
 ## Saved next step: first and last
 Read `next-step.md` in the skills folder (beside this skill's folder) and follow it: first offer the car's saved
 plan, last save a next test this session decided.
+
 ## Rules for this whole skill
 - **Read-only.** `autodiag fix-check` never opens the adapter; it reads saved scans. Only `autodiag scan` touches
   the car.

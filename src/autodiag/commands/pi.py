@@ -93,7 +93,13 @@ def _run(ns: argparse.Namespace) -> Result:
         pi.check_systemd()  # before any drive is stopped: no systemd, no power off
         with live_output() as tee:
             stopped = _stop_drives()  # a running drive gets its clean ending before the power goes (audit C-9)
-        rep = pi.power(ns.action)
+        try:
+            rep = pi.power(ns.action)
+        except UserError as err:  # the drives were stopped all the same: say so
+            if stopped:
+                err.cause = f"{err.cause} The drive was stopped first for: {', '.join(stopped)}."
+                err.args = (err.cause,)
+            raise
         rep.data["drives_stopped"] = stopped
         said = text_of(tee)
         rep.lines[:0] = [

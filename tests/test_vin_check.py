@@ -31,6 +31,7 @@ def profile(vdir, text):
         ("# Car\n- VIN ending: 123456\n", "123456"),
         ("# Car\n- vin ending: ABC123\n", "ABC123"),
         ("Check the VIN ending listed above.\n", None),
+        ("- VIN ending: abc123\n", "ABC123"),
         ("# Car\n- VIN ending: not set\n", None),
         ("Made-up test car. VIN ending 123456.\n", "123456"),
         ("- **VIN `3FA**************`** (verified)\n", None),
@@ -73,9 +74,13 @@ def test_scan_of_this_car_says_so_and_prints_only_the_last_6(tmp_path, capsys):
     assert json.loads(js.read_text(encoding="utf-8"))["vin"] == SYNTH_VIN
 
 
-def test_scan_with_no_vin_on_file_still_saves_and_says_so(tmp_path):
-    md, _ = run_fake_scan(profile(tmp_path / "car", "# Car\n- Make: Ford\n"))
-    assert "VIN check: skipped" in md.read_text(encoding="utf-8")
+def test_scan_with_no_vin_on_file_still_saves_and_says_so(tmp_path, capsys):
+    md, js = scan_mod.scan(FakeElm(), profile(tmp_path / "car", "# Car\n- Make: Ford\n"))
+    printed = capsys.readouterr().out
+    assert "VIN check: skipped, car/profile.md has no VIN ending" in printed
+    note = next(ln for ln in printed.splitlines() if ln.startswith("VIN check:"))
+    assert str(tmp_path) not in note  # the car's name, never the home's path
+    assert md.is_file() and js.is_file()
 
 
 def test_autodiag_scan_refuses_another_car(data_home, capsys, monkeypatch):
@@ -94,6 +99,8 @@ def test_autodiag_scan_prints_and_returns_only_the_last_6(data_home, capsys, mon
     out = capsys.readouterr()
     assert SYNTH_VIN not in out.out + out.err
     assert json.loads(out.out)["scan"]["vin"] == "*" * 11 + "123456"
+    hexed = " ".join(f"{ord(c):02X}" for c in SYNTH_VIN[3:10])  # the VIN in hex, as a reply carries it
+    assert hexed not in out.out
     assert main(["scan", "--vehicle", "demo-car"]) == 0
     out = capsys.readouterr()
     assert SYNTH_VIN not in out.out + out.err

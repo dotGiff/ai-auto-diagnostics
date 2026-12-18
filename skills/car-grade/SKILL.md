@@ -11,6 +11,7 @@ car). Arguments: `autodiag scorecard --help`, `autodiag compare --help`. Usually
 ## Saved next step: first and last
 Read `next-step.md` in the skills folder (beside this skill's folder) and follow it: first offer the car's saved
 plan, last save a next test this session decided.
+
 ## 1. Status
 `autodiag scorecard status`. For each **pending** item, high severity first:
 - Can the data settle it? (e.g. fill the OBD checks again from the right scan and drive log.)

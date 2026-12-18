@@ -14,6 +14,7 @@ Name the car `<year>-<make>-<model>` in lowercase with hyphens (add a date or tr
 ## Saved next step: first and last
 Read `next-step.md` in the skills folder (beside this skill's folder) and follow it: first offer the car's saved
 plan, last save a next test this session decided.
+
 ## 1. Get the listing
 - **URL:** open the page. Some marketplaces block automated page loads: ask for a screenshot or pasted text instead
   of retrying.

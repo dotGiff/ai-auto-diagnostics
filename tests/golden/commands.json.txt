@@ -3173,15 +3173,26 @@ exit 0
     {
       "name": "report",
       "summary": "Rewrite the car file (reports/car-file.md): status, codes, last scan, open repairs, trends, grade.",
-      "usage": "autodiag report [<vehicle>] [--out <PATH>]",
+      "usage": "autodiag report [<vehicle>] [--vehicle <NAME>] [--out <PATH>]",
       "arguments": [
         {
-          "name": "vehicle",
+          "name": "car",
           "positional": true,
           "required": false,
           "takes_value": true,
           "nargs": "?",
           "metavar": "vehicle",
+          "help": "vehicle folder name, the same as --vehicle (kept for old scripts)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
           "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
           "default": null,
           "choices": null
