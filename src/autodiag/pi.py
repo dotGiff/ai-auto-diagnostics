@@ -211,7 +211,7 @@ class Report:
     files: list[str] = field(default_factory=list)
 
 
-def _check_systemd() -> None:
+def check_systemd() -> None:
     if which("systemctl") is None:
         raise UsageError("no_systemd", "`systemctl` was not found: this machine has no systemd.", NOT_SYSTEMD_FIX)
 
@@ -219,7 +219,7 @@ def _check_systemd() -> None:
 def install(home: Path, vehicle: str | None) -> Report:
     """Write and enable the units. `vehicle`: the key-on unit's car; None installs the agent unit only and takes
     away a key-on unit an earlier install wrote."""
-    _check_systemd()
+    check_systemd()
     _need("tmux", "Install it: sudo apt install tmux")
     units = unit_dir()
     wanted = {AGENT_UNIT: render_unit(AGENT_UNIT, home=home)}
@@ -316,7 +316,7 @@ def _prune(path: Path, root: Path) -> list[str]:
 
 
 def uninstall() -> Report:
-    _check_systemd()
+    check_systemd()
     units = unit_dir()
     rep = Report()
     present = [u for u in UNITS if (units / u).exists()]
@@ -618,7 +618,7 @@ def update_now() -> Report:
 # --- power ---------------------------------------------------------------------------------------------------------
 def power(action: str) -> Report:
     """`off` or `reboot`, without a password once power-setup has run."""
-    _check_systemd()
+    check_systemd()
     if action == "off":
         say("Shutting down. Unplug when the green light stops blinking.")
         argv = ["poweroff", "--no-ask-password"]
@@ -649,7 +649,7 @@ def polkit_rule(user: str) -> str:
 
 
 def power_setup() -> Report:
-    _check_systemd()
+    check_systemd()
     sudo = _need("sudo", "Run `autodiag pi power-setup` as a user that can use sudo.")
     if not POLKIT_RULE.parent.parent.is_dir():
         raise UsageError(

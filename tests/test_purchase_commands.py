@@ -106,3 +106,27 @@ def test_unknown_check_or_step_is_usage(data_home, capsys):
     assert run(capsys, "inspection", "plan", "car")[0] == 0
     code, out = run(capsys, "inspection", "record", "car", "no_such_step", "--result", "fail", "--reason", "x")
     assert (code, out["error"]) == (2, "unknown_step"), out
+
+
+def test_init_refuses_a_path_inside_a_code_checkout(data_home, tmp_path, capsys):
+    """Audit C-21: a listing's scorecard can hold a full VIN, so it never lands in a repo."""
+    for marker in ("pyproject.toml", ".git"):
+        repo = tmp_path / f"repo-{marker.strip('.')}"
+        (repo / "sub").mkdir(parents=True)
+        (repo / marker).mkdir() if marker == ".git" else (repo / marker).write_text("", encoding="utf-8")
+        target = repo / "sub" / "civic"
+        code, out = run(
+            capsys, "scorecard", "init", str(target), "--year", "2014", "--make", "Honda", "--model", "Civic"
+        )
+        assert (code, out["error"]) == (4, "code_checkout")
+        assert "scorecard init civic" in out["fix"]
+        assert not target.exists()
+
+
+def test_init_by_path_outside_any_repo_or_inside_the_data_home_still_works(data_home, tmp_path, capsys):
+    (data_home / ".git").mkdir()  # a data home kept in git (sync) is fine
+    for target in (tmp_path / "plain" / "civic", data_home / "listings" / "by-path"):
+        code, out = run(
+            capsys, "scorecard", "init", str(target), "--year", "2014", "--make", "Honda", "--model", "Civic"
+        )
+        assert code == 0 and (target / "scorecard.json").is_file()

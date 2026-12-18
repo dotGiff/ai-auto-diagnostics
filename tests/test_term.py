@@ -220,7 +220,9 @@ def test_ctrl_c_in_a_live_command_leaves_its_lines_then_the_note(capsys, tty, mo
     monkeypatch.setattr(cli, "_run", lambda command, ns: run(ns))
     assert main(["triage", "--codes", "P0171"]) == cli.INTERRUPTED
     lines = ANSI.sub("", tty[1].getvalue()).splitlines()
-    assert lines.index("read the codes") < lines.index("Stopped (Ctrl-C). Files already written are kept.")
+    assert lines.index("read the codes") < lines.index(
+        "Stopped (Ctrl-C or a stop signal). Files already written are kept."
+    )
 
 
 def test_a_live_guide_that_ends_in_an_error_keeps_its_lines(tty, data_home):

@@ -3,7 +3,8 @@ exit 0
 Battery: 12.4V
 Protocol: OK
 Reading Mode 09 (VIN, calibration ID, CVN)...
-VIN: n/a
+VIN: ***********100023
+VIN check: the VIN ends 100023, as profile.md says.
 Calibration ID: n/a
 CVN: n/a
 Stored (confirmed)   PCM: none
@@ -45,6 +46,8 @@ Supported Mode 09 info types: none
 Mode 01:
   PCM    01 01  Monitor status since codes cleared: mil: off; dtc_count: 0 count; ignition: spark; MISFIRE_MONITORING: complete; FUEL_SYSTEM_MONITORING: complete; COMPONENT_MONITORING: complete; CATALYST_MONITORING: complete; EVAPORATIVE_SYSTEM_MONITORING: complete; OXYGEN_SENSOR_MONITORING: complete; OXYGEN_SENSOR_HEATER_MONITORING: complete
   PCM    01 0C  Engine speed: 0.0 revolutions_per_minute
+Mode 09:
+  PCM    09 02  VIN: ***********100023
 ## Car shopping
   Odometer (01 A6): not supported
   Engine run time (01 7F): not supported

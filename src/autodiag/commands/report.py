@@ -10,11 +10,15 @@ import argparse
 from pathlib import Path
 
 from autodiag import config, home, report, views
+from autodiag.commands._common import add_vehicle_argument
 from autodiag.contract import Command, ExitCode, Result, UsageError
 
 
 def _add_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("vehicle", nargs="?", help="vehicle folder name (default: [defaults] vehicle in config.toml)")
+    parser.add_argument(
+        "car", nargs="?", metavar="vehicle", help="vehicle folder name, the same as --vehicle (kept for old scripts)"
+    )
+    add_vehicle_argument(parser)
     parser.add_argument(
         "--out",
         metavar="PATH",
@@ -50,7 +54,13 @@ def _target(ns: argparse.Namespace, vdir: Path) -> Path:
 
 def _run(ns: argparse.Namespace) -> Result:
     h = home.require_home(write=True)
-    vdir = home.resolve_vehicle(h, config.get("defaults.vehicle", ns.vehicle, h))
+    if ns.car and ns.vehicle and ns.car != ns.vehicle:
+        raise UsageError(
+            "two_vehicles",
+            f"report got two cars: {ns.car!r} and --vehicle {ns.vehicle!r}.",
+            "Name the car once, with --vehicle.",
+        )
+    vdir = home.resolve_vehicle(h, config.get("defaults.vehicle", ns.vehicle or ns.car, h))
     out = _target(ns, vdir)
     car = report.build(vdir)
     changed = not (out.is_file() and out.read_text(encoding="utf-8", errors="replace") == car["text"])

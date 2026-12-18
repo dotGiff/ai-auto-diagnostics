@@ -9,8 +9,8 @@ exit 0
     "taken_at": "<NOW>",
     "battery_v": 12.4,
     "protocol": "OK",
-    "vin": null,
-    "vin_last6": null,
+    "vin": "***********100023",
+    "vin_last6": "100023",
     "calibration": {
       "calid": {},
       "cvn": {}
@@ -104,7 +104,7 @@ exit 0
     },
     "raw_replies": {
       "0902": [
-        "OK"
+        "(the VIN reply: kept in the saved scan, not shown)"
       ],
       "0904": [
         "OK"
@@ -246,6 +246,19 @@ exit 0
       }
     },
     "values": [
+      {
+        "request": "0902",
+        "mode": "09",
+        "id": "02",
+        "ecu": "PCM",
+        "name": "VIN",
+        "raw": [
+          "(the VIN reply: kept in the saved scan, not shown)"
+        ],
+        "decoded": true,
+        "value": "***********100023",
+        "units": null
+      },
       {
         "request": "0100",
         "mode": "01",

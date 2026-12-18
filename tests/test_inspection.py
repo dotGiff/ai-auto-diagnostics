@@ -20,6 +20,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+import real_chrome  # noqa: E402
 from autodiag.capture import photo  # noqa: E402
 from autodiag.purchase import inspection, scorecard  # noqa: E402
 
@@ -1236,7 +1237,7 @@ class TestSetOverrulesPhoto(Base):
         run(["record", str(self.d), "engine_top", "--result", "concern", "--reason", "damp", "--by-eye"])
         scorecard_cli(["set", str(self.d), "leaks", "pass"])
         tpl = inspection.scorecard.TEMPLATE.read_text(encoding="utf-8")
-        node = shutil.which("node")
+        node = real_chrome.node()
         if not node:
             self.skipTest("node not installed")
         import re
@@ -1451,7 +1452,7 @@ class TestSetOverrulesPhoto(Base):
                 "retake in daylight",
             ]
         )
-        node = shutil.which("node")
+        node = real_chrome.node()
         if not node:
             self.skipTest("node not installed")
         import re
@@ -1511,7 +1512,7 @@ class TestSetOverrulesPhoto(Base):
 
     def shown_in_report(self, ch):
         """The detail the report's JS renders for this check (shownDetail), or the Python view if node is missing."""
-        node = shutil.which("node")
+        node = real_chrome.node()
         if not node:
             return scorecard.display_detail(ch) or ""
         import re
@@ -1768,7 +1769,7 @@ class TestSetOverrulesPhoto(Base):
         self.assertEqual(ch["status"], "pending")
         tpl = inspection.scorecard.TEMPLATE.read_text(encoding="utf-8")
         self.assertIn('sevPill(c.severity) + (ovPill(c) ? " " + ovPill(c) : "")', tpl)
-        node = shutil.which("node")
+        node = real_chrome.node()
         if not node:
             self.skipTest("node not installed")
         import re
@@ -1860,7 +1861,7 @@ class TestSetOverrulesPhoto(Base):
 
     def pill_in_report(self, ch):
         """The override the report's pill shows (overrideInEffect), or the Python view if node is missing."""
-        node = shutil.which("node")
+        node = real_chrome.node()
         act = [o for o in ch.get("overrides") or [] if not o.get("undone")]
         if not node:
             return act[-1] if act else None
@@ -1885,7 +1886,7 @@ class TestReportScriptParses(Base):
         import re
         import subprocess
 
-        node = shutil.which("node")
+        node = real_chrome.node()
         if not node:
             self.skipTest("node not installed")
         out = self.tmp / "r.html"

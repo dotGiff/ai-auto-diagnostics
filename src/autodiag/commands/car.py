@@ -194,7 +194,7 @@ def profile_text(f: dict[str, object]) -> str:
         f"- Trim: {show('trim')}\n"
         f"- VIN ending: {show('vin_ending')}\n\n"
         "Made by `autodiag car new`. Add what you know below (engine, transmission, bank layout, history). Each "
-        "session, check that the VIN ending a scan shows matches this file.\n"
+        "session, `autodiag scan`, `module` and `clear` check the car's VIN against the VIN ending above.\n"
     )
 
 

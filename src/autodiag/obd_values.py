@@ -983,7 +983,25 @@ def _text(row):
         return f"{NOT_DECODED_NOTE}: {' | '.join(row['raw'])}"
     if row.get("parts"):
         return "; ".join(f"{k}: {_fmt(v['value'], v['units'])}" for k, v in row["parts"].items())
+    if is_vin_row(row):  # shown with the last 6 only; the .json keeps the whole VIN (audit B-4)
+        return _fmt(mask_vin(row["value"]), row["units"])
     return _fmt(row["value"], row["units"])
+
+
+def is_vin_row(row):
+    return row.get("mode") == "09" and row.get("id") == "02"
+
+
+def mask_vin(value):
+    """A VIN as autodiag shows it: every character but the last 6 masked with *."""
+    if not isinstance(value, str) or not value:
+        return value
+    return "*" * max(len(value) - 6, 0) + value[-6:]
+
+
+def masked_values(rows):
+    """The values rows with any VIN shown as the last 6 (for output; the saved record keeps it whole)."""
+    return [{**r, "value": mask_vin(r.get("value"))} if is_vin_row(r) else r for r in rows or []]
 
 
 def markdown(rec):

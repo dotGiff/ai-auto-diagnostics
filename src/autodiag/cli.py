@@ -35,6 +35,7 @@ from autodiag.contract import (
 from autodiag.registry import all_commands
 
 INTERRUPTED = 130  # 128 + SIGINT, what a shell reports for a Ctrl-C
+INTERRUPTED_FIX = "Run the command again to finish; what it saved before the stop is listed in its folder."
 # Stopping signals that take the Ctrl-C path (audit A-4): systemd stops the Pi service with SIGTERM, and a closed
 # terminal sends SIGHUP. Without this they end the process before a module link puts the adapter back.
 STOP_SIGNALS = tuple(getattr(signal, n) for n in ("SIGTERM", "SIGHUP") if hasattr(signal, n))
@@ -175,6 +176,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         term.stop()
 
 
+
 def _main(args: list[str]) -> int:
     as_json = _json_requested(args)
     term.start(not as_json and term.wants_style(_flag_given(args, "--plain")))
@@ -213,7 +215,9 @@ def _main(args: list[str]) -> int:
         # port and released the adapter lock.
         why = str(ex) if isinstance(ex, StopSignal) else "Ctrl-C"
         stopped = f"Stopped ({why}). Files already written are kept."
-        if term.active():
+        if as_json:  # the contract's {error, cause, fix} on stdout, so a harness that stops a command can parse it
+            print(render_error_json(UserError("interrupted", stopped, INTERRUPTED_FIX)))
+        elif term.active():
             term.print_note(stopped)
         else:
             print(stopped, file=sys.stderr)

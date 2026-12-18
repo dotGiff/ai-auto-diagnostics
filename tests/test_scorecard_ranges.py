@@ -429,7 +429,7 @@ def template_fns(*names):
 
 
 def run_rows(checks):
-    node = shutil.which("node")
+    node = real_chrome.node()
     if not node:
         pytest.skip("node not installed")
     js = (

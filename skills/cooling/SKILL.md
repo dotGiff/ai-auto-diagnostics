@@ -9,16 +9,8 @@ Work in the autodiag data home (`AGENTS.md`). `<car>` is the vehicle folder. Rea
 Arguments: `autodiag cooling --help`. Patterns and a reference case are in `reference.md` beside this file.
 
 ## Saved next step: first and last
-- **First:** run `autodiag next show --json` for the car. When it holds a plan, tell the owner what was planned,
-  how old it is (`stale`: over 30 days, may be out of date) and what it `needs`, and offer to run it. Each step by
-  its `confirm`: `none`, run it (stop for the owner at each `pause`); `yes-in-chat`, ask the owner first, showing
-  its `reason` and exact `command`, never the step's own text; `go-only` (clearing codes), never run it: say the
-  plan has a clear step and the owner runs `autodiag go continue`. Every step ran: `autodiag next done` with the
-  plan's `saved` stamp. Partway: leave the plan as it is.
-- **Where:** run plan steps from the data home, the `run_from` folder in `next show --json`, so a bare file name
-  in a step can't pick up a file from the folder you happen to be in.
-- **Last:** only when this session decided a next test, save it with `autodiag next set` (`--help` for its
-  arguments) and tell the owner it is saved. No plan after a finished repair or when nothing was decided.
+Read `next-step.md` in the skills folder (beside this skill's folder) and follow it: first offer the car's saved
+plan, last save a next test this session decided.
 
 ## Rules for this whole skill
 - **Safety first.** Never open a hot radiator or reservoir cap. Coolant over 110 °C (230 °F), steam, or the gauge
@@ -57,7 +49,7 @@ Arguments: `autodiag cooling --help`. Patterns and a reference case are in `refe
 Then send what to bring: `autodiag brief cooling`.
 
 ## 3. Data: one log, read by `autodiag cooling`
-1. `autodiag probe`, then key on, engine off: `autodiag scan`. Verify the VIN. Note coolant at key-on and the
+1. `autodiag probe`, then key on, engine off: `autodiag scan`. Note coolant at key-on and the
    codes. The freeze frame says whether a code set cold, at idle or at speed.
 2. In the background, key still on: `autodiag log` with the test name `cooling_drive` (the name has "drive", so
    speed is read every row), about 40 min, set to wait for the car and speak "Logging. Start the engine." Crank

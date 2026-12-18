@@ -510,3 +510,14 @@ class KestrelReference(Temp):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_opts_keeps_a_zero(tmp_path):
+    """Audit C-22: `--drives 0` and `--odometer 0` reach the verdict code; 0 is a count, not "not given"."""
+    import argparse
+
+    from autodiag.commands import fix_check as fix_check_command
+
+    ns = argparse.Namespace(drives=0, odometer=0, apply=True, note="", scan=None, dry=False)
+    got = fix_check_command._opts(ns, ("drives", "odometer", "apply", "note", "scan", "dry"))
+    assert got == ["--drives", "0", "--odometer", "0", "--apply"]

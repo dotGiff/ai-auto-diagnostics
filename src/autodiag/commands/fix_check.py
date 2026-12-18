@@ -60,7 +60,7 @@ def _opts(ns: argparse.Namespace, names: tuple[str, ...]) -> list[str]:
         flag = "--" + name.replace("_", "-")
         if value is True:
             out.append(flag)
-        elif value not in (None, False, ""):
+        elif value is not None and value is not False and value != "":  # 0 is a count (0 == False in Python)
             out += [flag, str(value)]
     return out
 

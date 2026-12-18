@@ -46,7 +46,7 @@ def test_creates_the_car_and_profile(data_home, capsys):
         "# 2015 Example Demo Wagon Base\n\n"
         "- Year: 2015\n- Make: Example\n- Model: Demo Wagon\n- Trim: Base\n- VIN ending: 100023\n\n"
         "Made by `autodiag car new`. Add what you know below (engine, transmission, bank layout, history). Each "
-        "session, check that the VIN ending a scan shows matches this file.\n"
+        "session, `autodiag scan`, `module` and `clear` check the car's VIN against the VIN ending above.\n"
     )
 
 
