@@ -14,7 +14,8 @@ transmission health. None of that is in the generic scan.
    (try 29 too), SDM 58, BCM 40, IPC 60, HVAC 99. Addresses that don't answer are reported "no answer", not an error.
 2. `scan --modules`: `$19 D2 FF 00` per module, codes with status (lamp, history, pending, failing now).
 3. Named reads, each labelled `reported` until a real truck confirms it: trans temp `22 1940`, TCC `22 1110`,
-   oil life `$3C 6D`, IDs `$3C 01-03, 04, 08, 0A`.
+   oil life `$3C 6D`, IDs `$3C 04, 08, 0A`. Never `$3C 01-03` (VIN pieces; audit A-2, 2026-12-17: removed
+   from the profile and refused by the guard).
 4. GM Class 2 Mode `$06`: decode the scan's Mode 06 on J1850 using GM's free definitions PDF (today Mode 06 is
    skipped off CAN). Cite the PDF.
 5. Scorecard and purchase report rows for GMT800 patterns: 4L60E P1870/P0757, ABS C0265 and wheel-speed codes
