@@ -83,7 +83,8 @@ def range_text(cid, limit=None):
     if cid == "cooling":
         return (
             f"Good: peaks at {_n(COOL_WARM)} to {_n(COOL_WARN)} °C. Worth a look: over {_n(COOL_WARN)} to "
-            f"{_n(COOL_FAIL)} °C. Bad: over {_n(COOL_FAIL)} °C, or under {_n(COOL_WARM)} °C after "
+            f"{_n(COOL_FAIL)} °C, or reaching {_n(COOL_WARM)} °C only briefly. "
+            f"Bad: over {_n(COOL_FAIL)} °C, or under {_n(COOL_WARM)} °C after "
             f"{COOL_MIN_MINUTES} minutes running."
         )
     if cid == "charging":

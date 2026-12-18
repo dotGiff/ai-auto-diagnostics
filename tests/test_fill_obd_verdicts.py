@@ -328,11 +328,36 @@ def test_evap_pass_says_which_tests_have_not_run(data_home, capsys):
 
 def test_one_glitched_warm_read_is_not_a_warm_up(data_home, capsys):
     d = car(data_home, capsys)
-    write_log(d, [f"{t},10:00:00,1500,{85 if t == 400 else 62},40,14.1" for t in range(900)])
-    assert fill(capsys, d)["cooling"]["status"] == "fail"
+    write_log(d, [f"{t},10:00:00,1500,{85 if t == 400 else 62},40,14.1" for t in range(900)])  # 15 min running
+    c = fill(capsys, d)["cooling"]
+    assert c["status"] == "warn"  # not a pass; one read past 80 °C isn't proof of stuck open either (QA)
+    assert "briefly" in c["detail"]
 
 
 def test_a_high_tail_after_the_start_is_a_look_not_a_fail(data_home, capsys):
     d = car(data_home, capsys)
     write_log(d, [f"{t},10:00:00,1500,90,60,{15.2 if t < 40 else 14.4}" for t in range(400)])
     assert fill(capsys, d)["charging"]["status"] == "warn"
+
+
+def test_a_peak_reached_only_briefly_is_not_stuck_open(data_home, capsys):
+    """QA of B-3: a 20-minute drive warming slowly to 78 °C, then 2 reads at 81 °C. The peak passed 80 °C but
+    didn't hold, so it is not a warm-up, and not the stuck-open fail either."""
+    d = car(data_home, capsys)
+    n = 20 * 60
+    rows = [f"{t},10:00:00,1500,{81 if t >= n - 2 else 40 + 38 * t / (n - 3):.1f},50,14.1" for t in range(n)]
+    write_log(d, rows)
+    c = fill(capsys, d)["cooling"]
+    assert c["status"] == "warn", c
+    assert "stuck open" not in c["detail"]
+    assert "briefly" in c["detail"]
+
+
+def test_a_short_drive_that_just_reached_80_is_pending(data_home, capsys):
+    """Review of the QA fix: 6 minutes warming normally, the log ending as it passes 80 °C, is too short to
+    judge, not a brief-peak warning."""
+    d = car(data_home, capsys)
+    n = 6 * 60
+    rows = [f"{t},10:00:00,1500,{81 if t >= n - 2 else 40 + 38 * t / (n - 3):.1f},50,14.1" for t in range(n)]
+    write_log(d, rows)
+    assert fill(capsys, d)["cooling"]["status"] == "pending"

@@ -821,7 +821,7 @@ def update_profile(d, line):
         else:
             lines.insert(idx + 1, block)
             text = "\n".join(lines)
-    p.write_text(text, encoding="utf-8")
+    replace_text(p, text)  # one step: a cut write leaves the old profile (audit B-10)
 
 
 def now_iso():

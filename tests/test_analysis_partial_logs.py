@@ -101,3 +101,58 @@ def test_one_binary_log_is_skipped_by_catalyst_and_trend(tmp_path):
     good = tmp_path / "2026-12-30_idle.csv"
     good.write_text("t_s,rpm\n0,750\n", encoding="utf-8")
     assert trend.window_stats([bad, good]) is not None  # the bad log is skipped, the good one read
+
+
+def test_a_timed_repeat_beats_the_first_log_of_that_day_after_a_copy(tmp_path):
+    """QA of B-14: `autodiag log` adds HHMM only to a second log of the same test that day, so the timed name
+    is the newer one even when a copy gave both the same file time."""
+    import os
+
+    from autodiag.readers import newest_log
+
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    first = logs / "2026-12-10_test_drive.csv"
+    repeat = logs / "2026-12-10_1530_test_drive.csv"
+    for p in (first, repeat):
+        p.write_text("t_s,rpm\n0,750\n", encoding="utf-8")
+        os.utime(p, (1_000_000, 1_000_000))
+    assert newest_log([first, repeat]) == repeat
+    assert newest_log([repeat, first]) == repeat
+    os.utime(first, (2_000_000, 2_000_000))  # a copy that touched the first one last
+    assert newest_log([first, repeat]) == repeat
+    twin = logs / "2026-12-10_1530_test_drive_2.csv"  # a third run in the same minute (home.open_new's _2)
+    twin.write_text("t_s,rpm\n0,750\n", encoding="utf-8")
+    os.utime(twin, (1_000_000, 1_000_000))
+    assert newest_log([first, repeat, twin]) == twin
+    midnight = logs / "2026-12-11_0000_test_drive.csv"
+    first11 = logs / "2026-12-11_test_drive.csv"
+    for p in (midnight, first11):
+        p.write_text("t_s,rpm\n0,750\n", encoding="utf-8")
+        os.utime(p, (1_000_000, 1_000_000))
+    assert newest_log([midnight, first11]) == midnight
+    assert newest_log([first11, midnight]) == midnight
+
+
+def test_evap_log_names_a_binary_log(tmp_path):
+    """QA of B-11: `evap log` on a log that isn't text names the file, as the other log commands do."""
+    import pytest
+
+    from autodiag.analysis import evap_check
+    from autodiag.scan_data import UnreadableFile
+
+    bad = tmp_path / "2026-12-10_evap_purge.csv"
+    bad.write_bytes(b"t_s,wall,rpm,purge_cmd_pct\n\xff\xfe\x00\x01")
+    with pytest.raises(UnreadableFile, match=bad.name):
+        evap_check.load_rows(bad)
+    (tmp_path / "logs").mkdir()
+    bad.rename(tmp_path / "logs" / bad.name)
+    assert evap_check.newest_log(tmp_path) == tmp_path / "logs" / bad.name  # the picker reads it; the load names it
+
+
+def test_a_test_name_ending_in_digits_is_not_a_twin():
+    """Review of the QA fix: "warm_idle_2500" is a test name, not open_new's "_2500" twin of "warm_idle"."""
+    from autodiag.readers import repeat_rank
+
+    assert repeat_rank("2026-12-07_0900_warm_idle_2500.csv") == ("2026-12-07_warm_idle_2500.csv", ("0900", 1))
+    assert repeat_rank("2026-12-07_0900_test_drive_2.csv") == ("2026-12-07_test_drive.csv", ("0900", 2))

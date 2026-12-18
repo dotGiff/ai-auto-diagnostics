@@ -22,7 +22,7 @@ from pathlib import Path
 
 from autodiag.analysis.cold_check import COLD_MAX, SOAK_GAP
 from autodiag.home import resolve_dir
-from autodiag.readers import PARTIAL, read_scan
+from autodiag.readers import PARTIAL, log_text, read_scan
 from autodiag.readers import newest_log as readers_newest_log
 from autodiag.scan_data import (
     code_gaps,
@@ -548,7 +548,7 @@ def print_scan(r):
 # ----------------------------------------------------------------------------- log
 def load_rows(path):
     """CSV rows with every numeric column forward-filled (slow PIDs are read about 1 row in 4)."""
-    with open(path, newline="", encoding="utf-8") as f:
+    with log_text(path) as f:  # not UTF-8 or not CSV: UnreadableFile naming the file
         rdr = csv.DictReader(f)
         cols = rdr.fieldnames or []
         rows, last = [], {}
@@ -566,7 +566,7 @@ def newest_log(d):
     for p in (d / "logs").glob("*.csv"):
         if "annotated" in p.name:
             continue
-        with p.open(encoding="utf-8") as f:
+        with p.open(encoding="utf-8", errors="replace") as f:  # a binary log is picked here; load_rows names it
             head = f.readline()
         if "purge_cmd_pct" in head:
             hits.append(p)

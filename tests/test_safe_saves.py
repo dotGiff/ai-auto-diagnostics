@@ -35,3 +35,15 @@ def test_a_cut_write_leaves_the_old_file(tmp_path, monkeypatch, name, save):
     monkeypatch.undo()
     assert json.loads((tmp_path / name).read_text(encoding="utf-8")) == old
     assert [p.name for p in tmp_path.iterdir()] == [name]  # no temp file left behind
+
+
+def test_a_cut_profile_write_leaves_the_old_profile(tmp_path, monkeypatch):
+    """QA of B-10: fix-check's status line in profile.md is replaced in one step too."""
+    old = "# Car\n\n## Current status\n- old line\n"
+    (tmp_path / "profile.md").write_text(old, encoding="utf-8")
+    monkeypatch.setattr(Path, "write_text", half_then_fail)
+    with pytest.raises(OSError):
+        fix_check.update_profile(tmp_path, "- new status " * 20)
+    monkeypatch.undo()
+    assert (tmp_path / "profile.md").read_text(encoding="utf-8") == old
+    assert [p.name for p in tmp_path.iterdir()] == ["profile.md"]

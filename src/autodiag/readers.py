@@ -206,10 +206,33 @@ def log_stamp(path):
     return dt.datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d")
 
 
+REPEAT = re.compile(r"(\d{4}-\d{2}-\d{2})_([01]\d|2[0-3])([0-5]\d)_(.+)")
+TWIN = re.compile(r"(.+)_([2-9]|[1-9]\d)(\.[^.]*)")  # open_new's _2.._99, not a test named "..._2500"
+
+
+def repeat_rank(path):
+    """(first-log name, (HHMM, twin number)) of a log: `autodiag log` names a second log of the same test that
+    day "<date>_<HHMM>_<test>.csv", so it is newer than "<date>_<test>.csv" and any earlier HHMM repeat; a third
+    in the same minute gets home.open_new's "_2". The first log of the day ranks lowest ("", 1)."""
+    name = Path(path).name
+    n = 1
+    t = TWIN.fullmatch(name)
+    if t:
+        name, n = t.group(1) + t.group(3), int(t.group(2))
+    m = REPEAT.match(name)
+    return (f"{m.group(1)}_{m.group(4)}", (m.group(2) + m.group(3), n)) if m else (name, ("", n))
+
+
 def newest_log(paths):
     """The newest of `paths` by the date in its name (log_stamp), file time and name breaking a same-day tie. A
-    copied, restored or synced data home has file times that don't follow the dates (audit B-14)."""
-    return max(paths, key=lambda p: (log_stamp(p), p.stat().st_mtime, p.name), default=None)
+    copied, restored or synced data home has file times that don't follow the dates (audit B-14). A timed
+    repeat of the winner's test that day beats it whatever the file times say (repeat_rank)."""
+    paths = list(paths)
+    best = max(paths, key=lambda p: (log_stamp(p), p.stat().st_mtime, p.name), default=None)
+    if best is None:
+        return None
+    first = repeat_rank(best)[0]
+    return max((p for p in paths if repeat_rank(p)[0] == first), key=lambda p: repeat_rank(p)[1])
 
 
 def fnum(x):
