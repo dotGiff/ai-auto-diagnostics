@@ -1,6 +1,6 @@
 # Runbook 1 in docs/runbooks.md. `autodiag go buy` runs it. Step kinds: see autodiag/runbooks/__init__.py.
-# Part A (at home) makes the listing; part B (at the car) picks it by name. Read-only on the car: never clears codes,
-# never reads modules on a car you don't own.
+# Part A (at home) makes the listing; part B (at the car) picks it by name. Read-only on the car: never clears codes
+# on a car you don't own.
 name = "buy"
 title = "A used car: is it worth a test drive, then the test drive"
 summary = "At home: make the listing, recalls, the seller message, the grade. At the car: scans, cold start, drive, photos."
@@ -152,7 +152,7 @@ text = "Where are you?"
 
     [[steps.options.steps]]
     kind = "run"
-    text = "The key-on scan. Plain scan only: no module read on a car you don't own."
+    text = "The key-on scan."
     command = "scan --vehicle {vehicle}"
 
     [[steps.options.steps]]
@@ -232,7 +232,7 @@ text = "Where are you?"
 
 [[steps]]
 kind = "pause"
-text = "Never clear codes on a seller's car, never read its modules, and never leave the laptop running while you drive. Press Enter."
+text = "Never clear codes on a seller's car, and never leave the laptop running while you drive. Press Enter."
 
 [[steps]]
 kind = "agent"

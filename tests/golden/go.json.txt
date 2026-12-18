@@ -194,7 +194,7 @@ exit 0
             },
             {
               "kind": "run",
-              "text": "The key-on scan. Plain scan only: no module read on a car you don't own.",
+              "text": "The key-on scan.",
               "command": "autodiag scan --vehicle <vehicle>"
             },
             {
@@ -281,7 +281,7 @@ exit 0
     },
     {
       "kind": "pause",
-      "text": "Never clear codes on a seller's car, never read its modules, and never leave the laptop running while you drive. Press Enter.",
+      "text": "Never clear codes on a seller's car, and never leave the laptop running while you drive. Press Enter.",
       "command": null
     },
     {

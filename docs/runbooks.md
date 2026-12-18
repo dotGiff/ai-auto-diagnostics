@@ -38,7 +38,7 @@ Bring what `autodiag brief test-drive` lists (adapter, cable, laptop charged, ph
 1. **Before you start:** ask whether the car was started today. Warmed up by the seller is a mild yellow flag.
 2. Adapter into the port under the dash, key off. `autodiag ports`, then `autodiag probe` (battery about 12.4 to
    12.7 V off).
-3. **Key ON, engine off. `autodiag scan`.** Plain scan only: no `--modules` on a car you don't own. Then
+3. **Key ON, engine off. `autodiag scan`.** Then
    `autodiag scorecard fill-obd <name>` and `autodiag clear-check <name>`. If it says codes were cleared recently,
    that is your first red flag. VIN must match the listing.
 4. **Cold start** (if cold): the agent starts the logger, waits for its cue, then you crank. Verdict:
@@ -53,7 +53,7 @@ Bring what `autodiag brief test-drive` lists (adapter, cable, laptop charged, ph
    (offer numbers for the seller talk) and `handoff` (one page for a shop inspection, no price on it).
    Two cars: `autodiag compare <name1> <name2>`.
 
-Never: clear codes on their car, scan modules, or leave the laptop running while you drive.
+Never: clear codes on their car, or leave the laptop running while you drive.
 
 ---
 
@@ -113,7 +113,7 @@ wants it gone (see Leave out).
 1. `autodiag car new <friend-car> --year Y --make M --model N --vin-ending XXXXXX`
    (no `--set-default`, so your own car stays the default; add `--vehicle <friend-car>` to every command below.)
 2. Adapter in, key ON, engine off. `autodiag ports`, `autodiag probe` (shows battery volts).
-3. `autodiag scan --vehicle <friend-car>`. Skip `--modules` unless he is fine with it and the adapter is stable.
+3. `autodiag scan --vehicle <friend-car>`. Add `--modules` for the deeper read once the adapter is stable.
 
 ### The show, quickest and most visual first
 1. **The scan.** Read it out: codes, readiness monitors, freeze frame, and the odd extras the car reports

@@ -36,8 +36,8 @@ plan, last save a next test this session decided.
 
 ## 2. Key-on scan (the hidden-history check), BEFORE the engine starts
 1. "Turn the key to ON, engine off (push-button: press twice without the brake). Say ready."
-2. `autodiag scan`, plain. No module read on a seller's car: it switches the adapter, and a failed restore can lose
-   the readiness and since-clear counters this scan exists for.
+2. `autodiag scan`, plain, first. A module read can come after it; doing it first risks the
+   readiness and since-clear counters this scan exists for if the adapter restore fails.
 3. At once: `autodiag scorecard fill-obd` from that scan (no drive log yet), then `autodiag clear-check` for a buyer
    (it can speak the verdict). Its first line is the first line of your report.
 4. Report in 5 lines or fewer:

@@ -64,7 +64,7 @@ command = "probe"
 
 [[steps]]
 kind = "run"
-text = "The scan. Plain scan only: no module read on his car. Read it out: codes, readiness monitors, freeze frame, and the extras the car reports."
+text = "The scan. Read it out: codes, readiness monitors, freeze frame, and the extras the car reports."
 command = "scan --vehicle {vehicle}"
 
 [[steps]]

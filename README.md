@@ -102,7 +102,7 @@ At the car: `autodiag scan --vehicle blue-wagon`, then `autodiag scorecard fill-
 `autodiag clear-check --vehicle blue-wagon` (were the codes cleared just before you arrived?).
 `autodiag inspection next blue-wagon` walks the photo checks. `autodiag scorecard sheet blue-wagon` gives offer
 numbers for the talk with the seller, and `autodiag compare blue-wagon red-hatch` ranks two or more cars by price
-plus the repairs found. Never clear codes or scan modules on a car you don't own.
+plus the repairs found. Never clear codes on a car you don't own.
 
 ## Guided runbooks
 

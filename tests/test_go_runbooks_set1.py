@@ -154,7 +154,7 @@ def test_buy_starts_with_home_or_car():
     assert [o["label"] for o in first["options"]] == ["At home: is it worth a visit", "At the car: the test drive"]
     home_car = [s for s in _walk(first["options"][0]["steps"]) if s["kind"] == "car"]
     assert home_car and home_car[0]["command"].startswith("scorecard init ")
-    assert not any("--modules" in c for c in _commands("buy"))  # never a module read on a seller's car
+    assert not any("--modules" in c for c in _commands("buy"))  # the key-on scan is the plain scan
 
 
 def test_friend_keeps_the_default_and_asks_only_a_vin_ending():

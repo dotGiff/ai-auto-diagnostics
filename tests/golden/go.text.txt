@@ -44,7 +44,7 @@ Car: made by the run
         Battery volts with the engine off: about 12.4 to 12.7 V is normal.
      - [pause] Key ON, engine off. Do not start the engine. Press Enter when the key is on.
      - [run] autodiag scan --vehicle <vehicle>
-        The key-on scan. Plain scan only: no module read on a car you don't own.
+        The key-on scan.
      - [run] autodiag scorecard fill-obd <vehicle>
         Fill the scorecard from that scan.
      - [run] autodiag clear-check --vehicle <vehicle>
@@ -76,7 +76,7 @@ Car: made by the run
      - [run] autodiag scorecard handoff <vehicle>
         One page for a shop inspection (no price on it).
    option: none, hand off to the agent
-2. [pause] Never clear codes on a seller's car, never read its modules, and never leave the laptop running while you drive. Press Enter.
+2. [pause] Never clear codes on a seller's car, and never leave the laptop running while you drive. Press Enter.
 3. [agent] Hand off to an agent with what this run saw.
    the agent starts with: At home: read the listing, check the VIN against it with `autodiag nhtsa decode` if it has one, fill market value, finish the seller message and record the seller's answers with `autodiag previsit answer`. At the car: record each photo step with `autodiag inspection record`, then grade the car (skill car-grade).
 
