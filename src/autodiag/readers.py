@@ -17,6 +17,7 @@ Vehicle lookup (`resolve_dir`) moved to `autodiag.home`, the only module that kn
 from __future__ import annotations
 
 import csv
+import datetime as dt
 import re
 from pathlib import Path
 
@@ -169,6 +170,23 @@ def read_scan(path):
 
 
 # ----------------------------------------------------------------------------- log analysis
+def log_stamp(path):
+    """The sort stamp of a log: the date (and HHMM, when the name has one) at the start of its name, as
+    `autodiag log` names it ("2026-12-01_test.csv", "2026-12-01_1530_test.csv"); a name without one falls back
+    to its file time in the same form."""
+    p = Path(path)
+    m = re.match(r"(\d{4}-\d{2}-\d{2})(?:_(\d{4})(?=_))?", p.name)
+    if m:
+        return m.group(1) + ("_" + m.group(2) if m.group(2) else "")
+    return dt.datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d_%H%M")
+
+
+def newest_log(paths):
+    """The newest of `paths` by the date in its name (log_stamp), file time and name breaking a tie, or None. A
+    copied, restored or synced data home has file times that don't follow the dates (audit B-14)."""
+    return max(paths, key=lambda p: (log_stamp(p), p.stat().st_mtime, p.name), default=None)
+
+
 def fnum(x):
     try:
         return float(x)

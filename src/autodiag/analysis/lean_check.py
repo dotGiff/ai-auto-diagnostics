@@ -66,6 +66,7 @@ from pathlib import Path
 
 from autodiag.analysis.cold_check import load_rows, med, round_floats
 from autodiag.home import resolve_dir
+from autodiag.readers import newest_log
 
 # trims (test B)
 LEAN = 15.0  # % total trim: significant lean correction
@@ -202,7 +203,7 @@ def newest(d, words):
         for p in (d / "logs").glob("*.csv")
         if any(w in p.name.lower() for w in words) and not p.name.endswith("_annotated.csv")
     ]
-    return max(hits, key=lambda p: (p.stat().st_mtime, p.name)) if hits else None
+    return newest_log(hits)
 
 
 def pick_log(paths, words, hint):

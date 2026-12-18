@@ -30,6 +30,7 @@ import sys
 from pathlib import Path
 
 from autodiag.home import resolve_dir
+from autodiag.readers import newest_log
 
 RUNNING = 400  # rpm: engine running
 CRANKING = 50  # rpm: starter turning
@@ -115,7 +116,7 @@ def newest_cold_log(d):
         for p in (d / "logs").glob("*.csv")
         if "cold" in p.name.lower() and "start" in p.name.lower() and not p.name.endswith("_annotated.csv")
     ]
-    return max(hits, key=lambda p: (p.stat().st_mtime, p.name)) if hits else None
+    return newest_log(hits)
 
 
 def pick(paths, finder=None, missing=None):

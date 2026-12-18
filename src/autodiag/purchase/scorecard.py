@@ -43,6 +43,7 @@ from autodiag.readers import (  # noqa: F401  (moved here from this module in sl
     load_log_reads,
     m6_row_status,
     mph,
+    newest_log,
     parse_scan,
     read_scan,
 )
@@ -1209,6 +1210,11 @@ def apply_log(sc, drive, extra, banks):
                 stamp(ch, "obd")
 
 
+def newest_test_drive(d):
+    """The newest test-drive log by the date in its name (readers.newest_log), cold starts left out."""
+    return newest_log(p for p in (d / "logs").glob("*test_drive*.csv") if "cold_start" not in p.name)
+
+
 def cmd_fill_obd(a):
     d = resolve_dir(a.dir)
     sc = load(d)
@@ -1216,15 +1222,7 @@ def cmd_fill_obd(a):
     scan_p = (
         Path(a.scan) if a.scan else max(scan_files(d), default=None, key=lambda p: p.stem)
     )  # the newest scan by name, .md or .json alone (the demo car ships .json only, ticket 29)
-    log_p = (
-        Path(a.log)
-        if a.log
-        else max(
-            (p for p in (d / "logs").glob("*test_drive*.csv") if "cold_start" not in p.name),
-            default=None,
-            key=lambda p: (p.stat().st_mtime, p.name),
-        )
-    )
+    log_p = Path(a.log) if a.log else newest_test_drive(d)
     if scan_p and not scan_p.is_absolute() and not scan_p.exists():
         scan_p = d / scan_p
     if log_p and not log_p.is_absolute() and not log_p.exists():

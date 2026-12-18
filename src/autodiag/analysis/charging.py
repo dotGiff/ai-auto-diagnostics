@@ -53,6 +53,7 @@ import time
 from pathlib import Path
 
 from autodiag.analysis.clock import MidnightUnwrap, nearest_day
+from autodiag.readers import newest_log
 
 THRESHOLDS = {
     "rest_ok": 12.4,
@@ -874,7 +875,7 @@ def pick(paths):
                 f"no logs/*charging*.csv in {d}: run `autodiag charging log --vehicle <vehicle>` and "
                 "`autodiag charging guide` first (see /charging), or pass a log.csv"
             )
-        f = max(hits, key=lambda p: (p.stat().st_mtime, p.name))
+        f = newest_log(hits)
     if not f.exists():
         sys.exit(f"no such log: {f}")
     return f

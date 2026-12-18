@@ -34,3 +34,30 @@ def test_catalyst_renders_an_idle_only_test_b_log(tmp_path):
     text = cc.render(r)
     assert "Lean running" in text
     assert "None" not in text
+
+
+def test_newest_log_goes_by_the_date_in_its_name(tmp_path):
+    """B-14: a copied or restored data home has file times that don't follow the dates. Every log picker uses
+    the date in the name; the file time only breaks a tie."""
+    import os
+
+    from autodiag.analysis import cold_check, cooling_check, lean_check
+    from autodiag.purchase import scorecard
+
+    d = tmp_path / "car"
+    (d / "logs").mkdir(parents=True)
+    old = d / "logs" / "2026-11-28_warm_idle_2500_test_drive.csv"
+    new = d / "logs" / "2026-12-01_test_drive.csv"
+    same_day = d / "logs" / "2026-12-01_1530_test_drive.csv"
+    for p in (old, new, same_day):
+        p.write_text("t_s,rpm\n0,750\n", encoding="utf-8")
+    os.utime(same_day, (1_000_000, 1_000_000))
+    os.utime(new, (2_000_000, 2_000_000))
+    os.utime(old, (3_000_000, 3_000_000))  # the oldest drive has the newest file time
+    assert cooling_check.default_log(d) == same_day
+    assert lean_check.newest(d, ["drive"]) == same_day
+    assert scorecard.newest_test_drive(d) == same_day
+    for p in (old.with_name("2026-11-28_cold_start.csv"), new.with_name("2026-12-01_cold_start.csv")):
+        p.write_text("t_s,rpm\n0,750\n", encoding="utf-8")
+    os.utime(d / "logs" / "2026-11-28_cold_start.csv", (3_000_000, 3_000_000))
+    assert cold_check.newest_cold_log(d).name == "2026-12-01_cold_start.csv"
