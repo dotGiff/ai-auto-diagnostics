@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.0 (2026-12-18)
+
+GM Class 2 modules, sturdier scorecard verdicts, and the car's VIN checked before anything talks to it.
+
+- **GM Class 2 (J1850 VPW).** `module` reads on older GM trucks: a GM make profile, and `module discover` on Class 2
+  with an opt-in PCM sweep. See [docs/class2-probe.md](docs/class2-probe.md). Not yet run on a real truck.
+- **VIN check.** `scan`, `module` and `clear` check the car's VIN against the car's `profile.md` first and refuse a
+  different car. Output shows only the VIN's last 6 characters.
+- **Scorecard verdicts.** A Mode 06 catalyst or evap test that never ran is not a pass. Charging ignores the cranking
+  read and lone spikes; cooling counts engine-running minutes and needs a held overheat; cam timing reads only degree
+  rows; under load needs real load on the move.
+- **Damaged files.** A damaged scan, log or scorecard is reported as `unreadable_file` naming the file, not a crash.
+  Scorecard, fixes, parts and plan files are saved whole, never half.
+- **Adapter state.** autodiag trusts only adapter settings the adapter confirmed, and puts the adapter back after a
+  module read, Ctrl-C or SIGTERM. `pi off` and `pi reboot` stop a running drive first.
+- **Pi guide.** A note on ELM327 clones that refuse the key-on poll's setup commands.
+
 ## 0.2.0 (2026-12-16)
 
 Drive mode and the Raspberry Pi. See [docs/raspberry-pi.md](docs/raspberry-pi.md).

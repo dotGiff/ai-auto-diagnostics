@@ -79,6 +79,10 @@ Reboot. About a minute later the agent session shows up in your phone's agent ap
 
 The Pi has no battery clock. Until it syncs time over the internet, boot log lines are marked `(clock not synced)`.
 
+Each key-on poll sets the adapter up with `ATD`, `ATS1` and `ATTP`. Some cheap ELM327 clones answer `?` to these.
+On one of those every poll fails with `adapter_setup_failed` and drives never start by themselves; use a genuine
+ELM327 or an STN adapter (see [adapters.md](adapters.md)).
+
 ## Settings
 
 In `config.toml` in the data home, or the env var (env wins):
