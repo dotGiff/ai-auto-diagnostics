@@ -86,8 +86,10 @@ RUN_TIME = {
 }
 CLOCK = re.compile(r"\b(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\b")
 
+DEMO_VIN = "1ZZZZ" + "ZZZZ0" + "0100023"  # made up; ends 100023, the demo car's VIN ending (audit C-3 check)
 REPLIES = {
     **FAKE_REPLIES,
+    "0902": ["49 02 01 " + " ".join(f"{ord(c):02X}" for c in DEMO_VIN)],
     "0100": ["41 00 BF 3F A8 13"],
     "0120": ["41 20 00 00 11 00"],
     "010C1006083438": ["41 0C 0B B8 10 01 F4 06 80 08 80 34 80 00 80 00 38 80 00 80 00"],
