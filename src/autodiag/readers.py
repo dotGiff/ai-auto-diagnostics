@@ -196,20 +196,18 @@ def log_text(path):
 
 
 def log_stamp(path):
-    """The sort stamp of a log: the date (and HHMM, when the name has one) at the start of its name, as
-    `autodiag log` names it ("2026-12-01_test.csv", "2026-12-01_1530_test.csv"); a name without one falls back
-    to its file time in the same form."""
+    """The sort stamp of a log: the date at the start of its name, as `autodiag log` names it
+    ("2026-12-01_test.csv"); a name without one falls back to its file time's date. Only the date: the HHMM
+    `autodiag log` adds is there only for a second log of the same name that day, so it can't order two tests."""
     p = Path(path)
-    m = re.match(r"(\d{4}-\d{2}-\d{2})(?:_(\d{4})(?=_))?", p.name)
+    m = re.match(r"(\d{4}-\d{2}-\d{2})", p.name)
     if m:
-        hhmm = m.group(2)
-        is_time = hhmm and int(hhmm[:2]) < 24 and int(hhmm[2:]) < 60  # "2026-12-01_2500_hold": a test, not 25:00
-        return m.group(1) + ("_" + hhmm if is_time else "")
-    return dt.datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d_%H%M")
+        return m.group(1)
+    return dt.datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d")
 
 
 def newest_log(paths):
-    """The newest of `paths` by the date in its name (log_stamp), file time and name breaking a tie, or None. A
+    """The newest of `paths` by the date in its name (log_stamp), file time and name breaking a same-day tie. A
     copied, restored or synced data home has file times that don't follow the dates (audit B-14)."""
     return max(paths, key=lambda p: (log_stamp(p), p.stat().st_mtime, p.name), default=None)
 

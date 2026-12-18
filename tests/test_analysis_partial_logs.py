@@ -51,8 +51,8 @@ def test_newest_log_goes_by_the_date_in_its_name(tmp_path):
     same_day = d / "logs" / "2026-12-01_1530_test_drive.csv"
     for p in (old, new, same_day):
         p.write_text("t_s,rpm\n0,750\n", encoding="utf-8")
-    os.utime(same_day, (1_000_000, 1_000_000))
-    os.utime(new, (2_000_000, 2_000_000))
+    os.utime(new, (1_000_000, 1_000_000))
+    os.utime(same_day, (2_000_000, 2_000_000))  # same date: the later file time wins (HHMM only marks a repeat)
     os.utime(old, (3_000_000, 3_000_000))  # the oldest drive has the newest file time
     assert cooling_check.default_log(d) == same_day
     assert lean_check.newest(d, ["drive"]) == same_day
@@ -88,7 +88,7 @@ def test_a_test_named_with_four_digits_is_not_a_time(tmp_path):
     from autodiag.readers import log_stamp
 
     assert log_stamp(tmp_path / "2026-12-01_2500_hold.csv") == "2026-12-01"
-    assert log_stamp(tmp_path / "2026-12-01_1530_test_drive.csv") == "2026-12-01_1530"
+    assert log_stamp(tmp_path / "2026-12-01_1530_test_drive.csv") == "2026-12-01"
 
 
 def test_one_binary_log_is_skipped_by_catalyst_and_trend(tmp_path):

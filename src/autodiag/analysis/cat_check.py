@@ -871,7 +871,11 @@ def render(r):
             lean_txt += (
                 f" (test B {ln.get('log')}: idle "
                 + pcts(it)
-                + (", 2,500 " + pcts(lt) if any(v is not None for v in lt.values()) else ", no 2,500 rpm hold")
+                + (
+                    ", 2,500 " + pcts(lt)
+                    if any(v is not None for v in lt.values())
+                    else (", no 2,500 rpm hold" if lt else "")
+                )
                 + ")"
             )
         lean_txt += "."

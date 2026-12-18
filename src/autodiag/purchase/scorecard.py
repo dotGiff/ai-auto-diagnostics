@@ -1043,7 +1043,10 @@ def apply_scan(sc, scan, banks):
             C["evap"],
             "pass",
             "pass",
-            "Evap tests that ran pass; not run yet: " + ", ".join(ev_skipped) if ev_skipped else "Evap tests pass",
+            "Evap tests pass"
+            if not ev_skipped
+            else ("Evap tests that ran pass; not run yet: " if ev else "Evap monitor complete; not run yet: ")
+            + ", ".join(ev_skipped),
         )
     elif ev_not_run:
         setc(C["evap"], "pending", "not run", "Evap tests have not run since the codes were last cleared")
@@ -1167,7 +1170,7 @@ def apply_log(sc, drive, extra, banks):
             setc(C["cooling"], "warn", f"peak {cmax} °C", "Ran hotter than normal")
         elif cmax > info.COOL_WARN:
             setc(C["cooling"], "warn", f"peak {cmax} °C", "One coolant read ran hot but didn't hold: check the sensor")
-        elif cmax >= info.COOL_WARM:
+        elif held >= info.COOL_WARM:  # warm on 3+ reads, not one glitched read (as the overheat test)
             setc(C["cooling"], "pass", f"peak {cmax} °C", "Warmed up and held steady")
         elif drive.get("moved") is False:
             setc(C["cooling"], "pending", f"peak {cmax} °C", "The car never moved: drive it to judge warm-up")
@@ -1193,23 +1196,26 @@ def apply_log(sc, drive, extra, banks):
     if v:
         lo, hi = v
         spikes = drive.get("volts_spikes") or 0
-        med = drive.get("volts_median", lo)  # older callers (and tests) give only the range
-        med = lo if med is None else med
-        # low: a median under 13.0 V fails; a low tail with a good median is smart charging, a look (charging.py)
+        med = drive.get("volts_median")  # older callers (and tests) give only the range: judge its ends, as before
+        med_lo, med_hi = (lo, hi) if med is None else (med, med)
+        # a median under 13.0 or over 15.0 V fails, as charging.py judges step medians; a low tail with a good median
+        # is smart charging and a high tail is recharging after the start: both a look, not a fail
         st = (
             "fail"
-            if med < info.VOLT_FAIL_LO or hi > info.VOLT_FAIL_HI or spikes >= info.VOLT_SPIKES
-            else ("warn" if lo < info.VOLT_WARN_LO else "pass")
+            if med_lo < info.VOLT_FAIL_LO or med_hi > info.VOLT_FAIL_HI or spikes >= info.VOLT_SPIKES
+            else ("warn" if lo < info.VOLT_WARN_LO or hi > info.VOLT_FAIL_HI else "pass")
         )
         setc(
             C["charging"],
             st,
             f"{lo:.1f}–{hi:.1f} V",
             f"{spikes} reads in a row over {charging.THRESHOLDS['over_spike']:.1f} V: the voltage regulator overcharges"
-            if st == "fail" and not (med < info.VOLT_FAIL_LO or hi > info.VOLT_FAIL_HI)
+            if st == "fail" and not (med_lo < info.VOLT_FAIL_LO or med_hi > info.VOLT_FAIL_HI)
             else {
                 "pass": "Steady with the engine running",
-                "warn": "A little low; some cars use smart charging",
+                "warn": "A little high at times (normal for a while after a start)"
+                if lo >= info.VOLT_WARN_LO
+                else "A little low; some cars use smart charging",
                 "fail": "Outside 13.0–15.0 V with the engine running",
             }[st],
         )

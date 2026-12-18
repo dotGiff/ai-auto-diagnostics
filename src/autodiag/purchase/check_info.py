@@ -89,9 +89,9 @@ def range_text(cid, limit=None):
     if cid == "charging":
         return (
             f"Good: {VOLT_WARN_LO:.1f} to {VOLT_FAIL_HI:.1f} V. Worth a look: {VOLT_FAIL_LO:.1f} to "
-            f"{VOLT_WARN_LO:.1f} V. Bad: under {VOLT_FAIL_LO:.1f} or over {VOLT_FAIL_HI:.1f} V, "
-            f"or {VOLT_SPIKES}+ reads over 15.5 V. Judged on reads 10 s after the engine starts, "
-            "leaving out the top and bottom 5%."
+            f"{VOLT_WARN_LO:.1f} V, or over {VOLT_FAIL_HI:.1f} V at times. Bad: a median under {VOLT_FAIL_LO:.1f} or "
+            f"over {VOLT_FAIL_HI:.1f} V, or {VOLT_SPIKES}+ reads in a row over 15.5 V. Judged on reads 10 s after the "
+            "engine starts, leaving out the top and bottom 5%."
         )
     if cid == "under_load":
         return (

@@ -124,7 +124,7 @@ def write_log(d, rows, name="2026-12-10_test_drive.csv", cols="t_s,wall,rpm,cool
     (d / "logs" / name).write_text("\n".join([cols, *rows]) + "\n", encoding="utf-8")
 
 
-def engine_start_log(volts_running=14.2, n=2400):
+def engine_start_log(volts_running=14.2, n=40):
     """Key on, one cranking read, the engine catches (slow columns not re-read yet), then a long idle."""
     rows, t = [], 0.0
     for _ in range(10):
@@ -135,8 +135,8 @@ def engine_start_log(volts_running=14.2, n=2400):
     for _ in range(3):
         rows.append(f"{t:.1f},10:00:06,900,20,0,10.6")  # caught; `autodiag log` copies the slow reads forward
         t += 0.5
-    for i in range(n):
-        rows.append(f"{t:.1f},10:00:10,750,{min(92, 20 + i // 10)},0,{volts_running}")
+    for _ in range(n):
+        rows.append(f"{t:.1f},10:00:10,750,90,0,{volts_running}")  # short: the 3 copied cranking reads are >5%
         t += 0.5
     return rows
 
@@ -324,3 +324,15 @@ def test_evap_pass_says_which_tests_have_not_run(data_home, capsys):
     c = fill(capsys, d)["evap"]
     assert c["status"] == "pass"
     assert "not run yet" in c["detail"]
+
+
+def test_one_glitched_warm_read_is_not_a_warm_up(data_home, capsys):
+    d = car(data_home, capsys)
+    write_log(d, [f"{t},10:00:00,1500,{85 if t == 400 else 62},40,14.1" for t in range(900)])
+    assert fill(capsys, d)["cooling"]["status"] == "fail"
+
+
+def test_a_high_tail_after_the_start_is_a_look_not_a_fail(data_home, capsys):
+    d = car(data_home, capsys)
+    write_log(d, [f"{t},10:00:00,1500,90,60,{15.2 if t < 40 else 14.4}" for t in range(400)])
+    assert fill(capsys, d)["charging"]["status"] == "warn"
