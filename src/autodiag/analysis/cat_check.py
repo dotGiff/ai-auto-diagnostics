@@ -866,11 +866,12 @@ def render(r):
     if ln.get("pattern") and ln["pattern"] != "not_tested":
         lean_txt += f": {ln['pattern'].replace('_', ' ')}"
         it, lt = ln.get("idle_total_pct") or {}, ln.get("load_total_pct") or {}
+        pcts = lambda d: "/".join("n/a" if v is None else f"{v:+.0f}%" for v in d.values())  # noqa: E731
         if it:
             lean_txt += (
                 f" (test B {ln.get('log')}: idle "
-                + "/".join(f"{v:+.0f}%" for v in it.values())
-                + (", 2,500 " + "/".join(f"{v:+.0f}%" for v in lt.values()) if lt else "")
+                + pcts(it)
+                + (", 2,500 " + pcts(lt) if any(v is not None for v in lt.values()) else ", no 2,500 rpm hold")
                 + ")"
             )
         lean_txt += "."

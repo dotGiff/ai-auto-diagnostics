@@ -1,0 +1,36 @@
+"""Audit B: analysis commands on partial logs (B-7, B-16). Data: the made-up misfire fixture car and a made-up
+lean_check test B log cut to its idle rows (no 2,500 rpm hold)."""
+
+import csv
+import shutil
+from pathlib import Path
+
+from autodiag.analysis import cat_check as cc
+
+ROOT = Path(__file__).resolve().parent.parent
+LEAN_FIX = ROOT / "tests" / "fixtures" / "lean_check"
+
+
+def idle_only(src, dst, drop=()):
+    """`src` without the rows at 1,000 rpm or more (and without the `drop` columns)."""
+    with open(src, newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    cols = [c for c in rows[0] if c not in drop]
+    with open(dst, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, cols, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(r for r in rows if float(r["rpm"]) < 1000)
+    return dst
+
+
+def test_catalyst_renders_an_idle_only_test_b_log(tmp_path):
+    """B-7: a test B log with warm idle but no 2,500 rpm hold used to crash the text render (None formatted)."""
+    d = tmp_path / "car"
+    shutil.copytree(ROOT / "tests" / "fixtures" / "misfire" / "spread", d)
+    (d / "logs").mkdir()
+    idle_only(LEAN_FIX / "normal.csv", d / "logs" / "2026-12-07_0900_warm_idle_2500.csv")
+    r = cc.analyse(d)
+    assert r["gate"]["lean"]["load_total_pct"]  # the test B log was read; its 2,500 part is empty
+    text = cc.render(r)
+    assert "Lean running" in text
+    assert "None" not in text
