@@ -19,7 +19,7 @@ every ECU on it answered with a code list. Values come from the engine ECU's ans
 
 from __future__ import annotations
 
-from autodiag import class2_mode06, code_titles, home, j1979, obd_values
+from autodiag import class2_mode06, code_titles, home, j1979, obd_values, vin_check
 from autodiag import scan_data as sd
 from autodiag.adapter.session import hexbytes
 from autodiag.capture import module_codes
@@ -398,8 +398,14 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
         print("Reading Mode 09 (VIN, calibration ID, CVN)...")
         e.cmd("ATH1")
         vin = vin_text(rd.cmd("0902", wait=5))
+        vin_note = vin_check.check(vehicle_dir, vin)  # the wrong car stops here, before anything is saved (C-3)
         sd.set_vin(rec, vin[-17:] if vin else None)
-        say(f"VIN: {vin[-17:] if vin else 'n/a'}")
+        # printed with the last 6 only (audit B-4); the saved .md and .json keep it whole (readers and the scorecard's
+        # vin_match read it back from the .md)
+        print(f"VIN: {vin_check.masked(vin[-17:]) if vin else 'n/a'}")
+        report.append(f"VIN: {vin[-17:] if vin else 'n/a'}")
+        said.add(at[0])
+        say(vin_note)
         shown.add("vin")
         cal = {h: [t for t in calid_text(r) if t] for h, r in mode09_records(rd.cmd("0904", wait=5), 0x04, 16).items()}
         sd.set_calibration(rec, cal, {})
@@ -454,6 +460,8 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
             )
         else:
             decoded_sections(lines0100)
+    except vin_check.VinMismatch:  # not this folder's car: nothing is saved
+        raise
     except (KeyboardInterrupt, Exception) as ex:  # noqa: BLE001  (any stop: save what was read, then raise it)
         stop = ex
 

@@ -20,8 +20,10 @@ In 0.1 autodiag is read-only. Clearing codes is the owner's call, never the tool
 2. **Nobody operates the laptop while driving.** Start a log before driving and stop it after parking, or let a
    passenger run it. Run the engine only outdoors or with ventilation. When spraying carb cleaner on a hot engine
    (`autodiag leak-hunt`), use short bursts, away from exhaust manifolds and belts.
-3. **Verify the VIN** against the vehicle's `profile.md` every session. Take the odometer from the owner or the
-   dash when the car doesn't report it, and never guess it.
+3. **The VIN is checked in code.** `scan`, `module` and `clear` read the car's VIN and stop, saving and sending
+   nothing, when it doesn't match the VIN ending in the vehicle's `profile.md`; a car with no ending on file is
+   not checked, so add one. Take the odometer from the owner or the dash when the car doesn't report it, and
+   never guess it.
 
 ## How the guard works
 

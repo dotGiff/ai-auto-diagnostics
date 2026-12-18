@@ -8,10 +8,11 @@ import json
 import re
 import time
 
-from autodiag import makes
+from autodiag import makes, vin_check
 from autodiag.adapter import add_port_argument, port_setting
 from autodiag.adapter.session import open_adapter
 from autodiag.capture import class2_probe, discover, module_read
+from autodiag.capture.scan import vin_text as scan_vin_text
 from autodiag.commands._common import ADAPTER_FIX, add_vehicle_argument, live_output, old_exits, text_of, vehicle_dir
 from autodiag.contract import Command, DataError, ExitCode, Result, UsageError
 
@@ -70,6 +71,17 @@ def _info_data(profile, how, vdir) -> dict:
     }
 
 
+def check_car(e, vdir) -> str:
+    """Read the car's VIN (Mode 09, headers on) and check it against the folder's profile.md: the note for the output,
+    or VinMismatch before any module is addressed."""
+    e.cmd("ATH1")
+    try:
+        vin = scan_vin_text(e.cmd("0902", wait=5))
+    finally:
+        e.cmd("ATH0")
+    return vin_check.check(vdir, vin)
+
+
 def _run(ns: argparse.Namespace) -> Result:
     vdir = vehicle_dir(ns, write=ns.action != "info")
     profile, how = makes.for_vehicle(vdir)
@@ -106,6 +118,7 @@ def _run(ns: argparse.Namespace) -> Result:
                     module_read.pick_dids(profile, vdir, "read", ns.dids)
             setting, lock_path = port_setting(ns)
             with open_adapter(setting, lock_path) as e, old_exits("module_" + ns.action + "_failed", ADAPTER_FIX):
+                print(check_car(e, vdir))  # the wrong car stops here, before anything reaches a module (C-3)
                 if ns.action == "discover" and profile.class2:
                     md, js = class2_probe.run(e, profile, vdir, chosen_by=how, sweep=ns.sweep, pid_range=pid_range)
                 elif ns.action == "discover":

@@ -8,7 +8,7 @@ import argparse
 import json
 from functools import partial
 
-from autodiag import views
+from autodiag import views, vin_check
 from autodiag.adapter import add_port_argument, port_setting
 from autodiag.adapter.session import open_adapter
 from autodiag.capture import scan as scan_mod
@@ -67,7 +67,7 @@ def _run(ns: argparse.Namespace) -> Result:
             "Turn the ignition to ON (engine off is fine), then retry.",
         )
     md, js = saved
-    rec = json.loads(js.read_text(encoding="utf-8"))
+    rec = vin_check.masked_scan(json.loads(js.read_text(encoding="utf-8")))  # the saved .json keeps the whole VIN
     return Result(
         data={"scan": rec}, text=text_of(tee), files=[str(md), str(js)], view=partial(views.scan, rec, text_of(tee))
     )

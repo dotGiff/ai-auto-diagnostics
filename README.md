@@ -81,7 +81,7 @@ autodiag fix-check status --vehicle demo-car   # did the last repair work yet?
    autodiag car new my-car --year 2015 --make Example --model "Demo Wagon" --vin-ending 100023 --set-default
    ```
 
-   Each session, check that the VIN ending a scan shows matches the car's `profile.md`.
+   `scan`, `module` and `clear` check the car's VIN against that ending and stop on a mismatch.
 2. Plug the adapter into the car and the laptop. `autodiag ports` lists serial ports; `autodiag probe` checks the
    adapter answers. [docs/adapters.md](docs/adapters.md) says which adapters work and what to do when one won't
    connect.

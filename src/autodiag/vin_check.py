@@ -1,0 +1,78 @@
+"""Is this the car the folder says it is? The VIN a command reads from the car (Mode 09) against the VIN ending in
+the car folder's profile.md, checked in code before anything is saved or sent to a module (audit C-3).
+
+profile.md holds the last 6 VIN characters (`- VIN ending: ABC123`, written by `autodiag car new`) or a VIN with
+masked characters (`VIN 3FA***********`). A car with no ending on file, or a car that gives no VIN, is not checked
+and the note says so; a mismatch is refused with VinMismatch. Only the last 6 characters are ever shown.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from autodiag import obd_values
+from autodiag.contract import GuardRefusal
+
+PROFILE = "profile.md"
+ENDING = re.compile(r"(?i:VIN\W*ending)\W*([A-HJ-NPR-Z0-9]{6})(?![A-Za-z0-9])")  # the value: upper case only
+MASKED = re.compile(r"(?<![A-Z0-9*])([A-HJ-NPR-Z0-9*]{17})(?![A-Z0-9*])")
+LAST6 = re.compile(r"[A-HJ-NPR-Z0-9]{6}")
+
+
+class VinMismatch(GuardRefusal):
+    """The car on the adapter is not the car the folder is for: nothing is saved, cleared or sent to a module."""
+
+
+def profile_ending(vehicle_dir: Path) -> str | None:
+    """The last 6 VIN characters profile.md gives, upper case; None when it gives none (not set, or masked)."""
+    path = Path(vehicle_dir) / PROFILE
+    if not path.is_file():
+        return None
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if "vin" not in line.lower():
+            continue
+        m = ENDING.search(line)
+        if m:
+            return m.group(1).upper()
+        m = MASKED.search(line.upper())
+        if m and LAST6.fullmatch(m.group(1)[-6:]):
+            return m.group(1)[-6:]
+    return None
+
+
+def masked(vin: str | None) -> str | None:
+    """A VIN as autodiag shows it: every character but the last 6 masked with *."""
+    return obd_values.mask_vin(vin)
+
+
+def masked_scan(rec: dict) -> dict:
+    """A scan record for output: the VIN, and the decoded Mode 09 VIN row, show only the last 6."""
+    out = dict(rec, vin=masked(rec.get("vin")))
+    if "values" in rec:
+        out["values"] = obd_values.masked_values(rec["values"])
+    return out
+
+
+def check(vehicle_dir: Path, vin: str | None) -> str:
+    """The note for the output when the VIN matches or can't be checked; raises VinMismatch when it doesn't match."""
+    vehicle_dir = Path(vehicle_dir)
+    on_file = profile_ending(vehicle_dir)
+    read = (vin or "").strip().upper()[-6:]
+    if on_file is None:
+        return (
+            f"VIN check: skipped, {vehicle_dir / PROFILE} has no VIN ending. Add a line `- VIN ending: <last 6>` "
+            "so autodiag can check it is the right car."
+        )
+    if not LAST6.fullmatch(read):
+        return f"VIN check: skipped, the car did not give its VIN (profile.md says it ends {on_file})."
+    if read != on_file:
+        raise VinMismatch(
+            "vin_mismatch",
+            f"This car's VIN ends {read}, but {vehicle_dir.name}'s profile.md says {on_file}. "
+            "Nothing was saved or sent to a module.",
+            "Pass the right car with --vehicle <name>, or make a folder for it with `autodiag car new <name> "
+            f"--year <year> --make <make> --model <model> --vin-ending {read}`. If {vehicle_dir / PROFILE} is wrong, "
+            "fix its VIN ending.",
+        )
+    return f"VIN check: the VIN ends {read}, as profile.md says."
