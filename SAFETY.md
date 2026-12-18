@@ -66,15 +66,18 @@ The session trusts only what the adapter confirmed:
   when it answers with its banner or `OK`. Once the every-node header (`6C FE F1`) is written, the session treats
   the header as every node until the adapter confirms a later `ATSH` or a reset, even if the `OK` was lost.
 - After a reply that never ended with the `>` prompt (a timeout), the next command first waits for the prompt;
-  failing that, it sends `ATI` and reads up to its banner, so a late reply is never read as the next command's
-  answer. If the adapter still won't settle, the command is not sent. While the header may be every node, module
-  and probe reads are refused too.
+  failing that, it sends one space (a busy adapter stops on it, an idle one ignores it), then `ATI`, and reads up
+  to its banner, so a late reply is never read as the next command's answer and no bare carriage return reaches a
+  busy adapter. If the adapter still won't settle, the command is not sent. While the header may be every node,
+  module and probe reads are refused too.
 - The key-on watcher's poll (`drive auto`, which never sends `ATZ`) first puts the adapter in a known state and
   keeps its protocol: `ATDPN`, `ATD`, `ATE0`, `ATL0`, `ATS1`, `ATH0`, then `ATTP<n>` (or `ATTPA<n>`) back to the
-  protocol `ATDPN` named. If any step is not confirmed, it skips that poll.
-- SIGTERM (how systemd stops the Pi service) and SIGHUP (a closed terminal; not under `nohup`) take the Ctrl-C path, so a module link
-  puts the adapter back before the process ends. Only a kill that can't be caught (SIGKILL, power loss) skips it;
-  the watcher's next poll then resets the adapter as above.
+  protocol `ATDPN` named (none when it names no protocol). If any other step is not confirmed, that poll stops
+  with `adapter_setup_failed` and nothing is asked of the car.
+- SIGTERM (how systemd stops the Pi service) and SIGHUP (a closed terminal; not under `nohup`) take the Ctrl-C
+  path, so a module link puts the adapter back before the process ends. Repeats of either signal are ignored while
+  that happens. Only a kill that can't be caught (SIGKILL, power loss) skips it; the watcher's next poll then
+  resets the adapter as above.
 
 ### Make profiles
 

@@ -22,6 +22,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tomllib
@@ -59,7 +60,8 @@ def run_command(argv: list[str], data_home: Path) -> int:
     Returns its exit code.
 
     Ctrl-C reaches the child too (same terminal); this waits for it to finish what it saves on Ctrl-C, then raises
-    KeyboardInterrupt. SIGTERM or SIGHUP (StopSignal) reaches only go, so it is passed on to the child first."""
+    KeyboardInterrupt. SIGTERM (StopSignal) reaches only go, so it is passed on to the child first; a closed
+    terminal's SIGHUP already reaches the child (same process group)."""
     env = {**os.environ, home.ENV_HOME: str(data_home)}
     if not term.active():  # go is plain (--plain, NO_COLOR or not a terminal): so are its steps
         env["NO_COLOR"] = "1"
@@ -67,7 +69,7 @@ def run_command(argv: list[str], data_home: Path) -> int:
     try:
         return child.wait()
     except KeyboardInterrupt as ex:
-        if isinstance(ex, StopSignal):
+        if isinstance(ex, StopSignal) and ex.signum == signal.SIGTERM:
             child.send_signal(ex.signum)
         while True:
             try:

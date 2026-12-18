@@ -73,10 +73,14 @@ class Elm:
 
     def _sync(self) -> bool:
         """The last reply never ended with the prompt, so its late lines could land in the next read (audit A-11).
-        Wait for the prompt; failing that, ask ATI (informational, in guard.ADAPTER_CMDS) and read up to its banner,
-        which comes after anything late. True when the adapter is settled again."""
+        Wait for the prompt; failing that, send one space and read to the prompt (a busy ELM327 stops on any
+        character and answers STOPPED; an idle one ignores spaces), then ask ATI (informational, in
+        guard.ADAPTER_CMDS) and read up to its banner, which comes after anything late. ATI's CR never reaches a busy
+        adapter, so it can't be taken as a bare CR (which repeats the last command). True when settled again."""
         if self._read(DRAIN_WAIT)[1]:
             return True
+        self.s.write(b" ")
+        self._read(SYNC_WAIT)
         for _ in range(WAKE_TRIES):
             self.s.reset_input_buffer()
             self.s.write(b"ATI\r")
@@ -326,27 +330,26 @@ def _setup_step(e: Elm, c: str, wait: float = 3) -> list[str]:
     return r
 
 
-def _known_state(e: Elm) -> bool:
+def _known_state(e: Elm) -> None:
     """Put the adapter in the state the readers assume, keeping its protocol (audit A-4): ATDPN (the protocol it is
     on), ATD (defaults: header, receive filters, headers off, bus), ATE0, ATL0, ATS1, ATH0, then ATTP<n> or
-    ATTPA<n> back to protocol n (1-9) when ATDPN named one. True only when every step was confirmed."""
+    ATTPA<n> back to protocol n (1-9) when ATDPN named one (no ATTP when it named none). A step that isn't confirmed
+    raises AdapterError adapter_setup_failed."""
     dpn = " ".join(e.cmd("ATDPN", wait=1.5)).strip().upper()
     steps = ["ATD", *POLL_DEFAULTS]
     if e.trusted and re.fullmatch(r"A?[1-9]", dpn):
         steps.append(f"ATTP{dpn}")
     for c in steps:
-        if not e._confirmed(c, e.cmd(c, wait=1.5)):
-            return False
-    return True
+        _setup_step(e, c, wait=1.5)
 
 
 def open_for_poll(setting: str, lock_path: Path | None = None, prefer_baud: int | None = None) -> Elm | None:
-    """Open the adapter for one short poll (the key-on watcher): the adapter lock, then the first port (exclusive),
-    ATI, then the known state (`_known_state`: ATD and the display settings, protocol re-selected, no ATZ, so the
-    protocol the logger found stays). None if there is no port, nothing answers, or the adapter doesn't confirm the
-    known state (a killed module link may have left a module or every-node header). A held lock raises AdapterError
-    port_busy; a port that won't open raises its OSError. The lock is held until close(). `prefer_baud`: try this
-    rate first (the one that answered last time)."""
+    """Open the adapter for one short poll (the key-on watcher): the adapter lock, then the first port (exclusive), ATI,
+    then the known state (`_known_state`: ATD and the display settings, protocol re-selected, no ATZ, so the protocol
+    the logger found stays). None if there is no port or nothing answers. An adapter that doesn't confirm the known
+    state (a killed module link may have left a module or every-node header) raises AdapterError adapter_setup_failed. A
+    held lock raises AdapterError port_busy; a port that won't open raises its OSError. The lock is held until close().
+    `prefer_baud`: try this rate first (the one that answered last time)."""
     ports = find_ports(setting)
     if not ports:
         return None
@@ -358,10 +361,11 @@ def open_for_poll(setting: str, lock_path: Path | None = None, prefer_baud: int 
             e = Elm(s, port, baud, lock)
             try:
                 if _is_elm(e.cmd("ATI", wait=1.5)):
-                    if _known_state(e):
-                        return e
-                    e._close_port()
-                    break  # it answered but won't confirm a known state: no poll this time
+                    _known_state(e)
+                    return e
+            except AdapterError:  # it answered but won't confirm a known state: no poll this time
+                e._close_port()
+                raise
             except OSError:
                 e.close()
                 return None
@@ -379,6 +383,7 @@ WAIT_SAYS = {
     "no_port": "Waiting for the OBD adapter to be plugged in...",
     "no_answer": "The adapter's port is there but the adapter doesn't answer (its plug isn't in the car yet?); "
     "waiting...",
+    "adapter_setup_failed": "The adapter answered but didn't accept its setup (still powering up?); waiting...",
 }
 
 

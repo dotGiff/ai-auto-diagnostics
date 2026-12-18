@@ -251,11 +251,19 @@ class TestPollKnownState:
         assert opened[-1].written == ["ATI", "ATDPN", "ATD", "ATE0", "ATL0", "ATS1", "ATH0", "ATTPA6"]
 
     def test_poll_after_a_killed_probe_clears_the_every_node_header(self, data_home, monkeypatch):
-        opened = install(monkeypatch, replies={"ATI": ["ELM327 v1.4b"], "ATDPN": ["2"]}, strict=True)
+        fake = FakeSerial(replies={"ATI": ["ELM327 v1.4b"], "ATDPN": ["2"]}, strict=True)
+        fake.header = "6CFEF1"  # left by a probe killed mid roll-call
+        monkeypatch.setattr(session, "open_serial", lambda port, baud: fake)
+        monkeypatch.setattr(session, "find_ports", lambda setting: [FAKE_PORT])
         e = session.open_for_poll(FAKE_PORT, home.adapter_lock_path(data_home))
-        fake = opened[-1]
-        assert fake.written[-1] == "ATTP2" and fake.header is None
+        assert fake.written == ["ATI", "ATDPN", "ATD", "ATE0", "ATL0", "ATS1", "ATH0", "ATTP2"]
+        assert fake.header is None and not e.maybe_every_node
         e.close()
+
+    def test_unclear_protocol_sends_no_attp(self, data_home, monkeypatch, quick):
+        opened = install(monkeypatch, strict=True, silent={"ATDPN"})
+        session.open_for_poll(FAKE_PORT, home.adapter_lock_path(data_home)).close()
+        assert not any(w.startswith("ATTP") for w in opened[-1].written)
 
     def test_no_protocol_yet_sends_no_attp(self, data_home, monkeypatch):
         opened = install(monkeypatch, replies={"ATI": ["ELM327 v1.4b"], "ATDPN": ["A0"]}, strict=True)
@@ -265,7 +273,9 @@ class TestPollKnownState:
     def test_unconfirmed_reset_means_no_poll(self, data_home, monkeypatch):
         lock = home.adapter_lock_path(data_home)
         opened = install(monkeypatch, replies={"ATI": ["ELM327 v1.4b"], "ATD": ["?"]}, strict=True)
-        assert session.open_for_poll(FAKE_PORT, lock) is None
+        with pytest.raises(AdapterError) as cm:
+            session.open_for_poll(FAKE_PORT, lock)
+        assert cm.value.error == "adapter_setup_failed" and "ATD" in cm.value.cause
         assert opened[-1].closed and "0100" not in opened[-1].written
         PortLock(lock).acquire().release()
 
@@ -373,3 +383,44 @@ class TestReviewRound1:
         with pytest.raises(StopSignal):
             go.run_command(["scan"], tmp_path)
         assert Child.sent == [signal.SIGTERM]
+
+
+# ----------------------------------------------------------------------------------------------- review round 2
+class TestReviewRound2:
+    def test_second_sighup_does_not_cut_the_restore_short(self):
+        fake = FakeCar(truck(), GM)
+        e = elm(fake)
+        sent = []
+
+        def write(data, _w=fake.write):
+            if data.startswith(b"ATAR"):  # the restore's first step: the terminal's second SIGHUP lands here
+                os.kill(os.getpid(), signal.SIGHUP)
+            sent.append(data)
+            return _w(data)
+
+        fake.write = write
+        with pytest.raises(KeyboardInterrupt), cli.stop_signals_as_ctrl_c(), ml.ModuleLink(e, GM) as link:
+            link.request("PCM", "22 1940 01")
+            os.kill(os.getpid(), signal.SIGHUP)
+            time.sleep(1)
+        assert link.restored and fake.written[-4:] == ["ATAR", "ATNL", "ATSH 68 6A F1", "ATH0"]
+
+    def test_sync_stops_a_busy_adapter_before_ati(self, quick):
+        fake = FakeSerial(late={"04": 5})  # a busy request that would answer much later
+        e = elm(fake)
+        e._settled = False  # as after 04 timed out
+        fake.write(b"04\r")
+        assert e.cmd("ATRV") == ["12.4V"]
+        assert fake.written == ["04", "ATI", "ATRV"]  # 04 never repeated: no bare CR reached the busy adapter
+
+    def test_wait_for_adapter_waits_out_a_failed_setup(self, monkeypatch, capsys):
+        calls = []
+
+        def opener():
+            calls.append(1)
+            if len(calls) == 1:
+                raise AdapterError("adapter_setup_failed", "ATZ: no banner", "replug")
+            return "adapter"
+
+        assert session.wait_for_adapter(FAKE_PORT, None, limit=5, poll=0, opener=opener) == "adapter"
+        assert "setup" in capsys.readouterr().out

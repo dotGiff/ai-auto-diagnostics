@@ -41,6 +41,11 @@ STOP_SIGNALS = tuple(getattr(signal, n) for n in ("SIGTERM", "SIGHUP") if hasatt
 
 
 def _stop(signum: int, frame: object) -> None:
+    """Raise once. Later SIGTERMs and SIGHUPs (a closed terminal sends SIGHUP more than once) are ignored, so they
+    can't cut the restore short; stop_signals_as_ctrl_c puts the old handlers back on the way out."""
+    for sig in STOP_SIGNALS:
+        if signal.getsignal(sig) is _stop:
+            signal.signal(sig, signal.SIG_IGN)
     raise StopSignal(signal.Signals(signum).name, signum)
 
 
