@@ -412,6 +412,7 @@ def analyze_log(path):
         "max_mph": round(max((mph(r) for r in rows if mph(r) is not None), default=0)),
         "max_rpm": round(max((r.get("rpm") or 0 for r in rows), default=0)),
         "loaded_rpm": loaded_rpm(rows, has("load_pct")),
+        "has_speed": has("speed_kph"),
         "trims": {"idle": trims(idle), "cruise": trims(cruise)},
         "idle_samples": len(idle),
         "cruise_samples": len(cruise),
@@ -424,6 +425,8 @@ def analyze_log(path):
         "run_minutes": running_minutes(rows),  # warm-up time counts the engine running, not key-on time (B-3)
         "moved": any(v > 0 for v in speeds) if speeds else None,
         "volts": [round(pct(volts, info.VOLT_LOW_Q), 1), round(pct(volts, 1 - info.VOLT_LOW_Q), 1)] if volts else None,
+        # charging.py's regulator rule: 3+ settled reads over 15.5 V fail even when the 95th percentile looks fine
+        "volts_spikes": sum(1 for x in volts if x > charging.THRESHOLDS["over_spike"]),
         "s2_crossings": (
             {
                 "b1": crossings("o2_b1s2_V") if has("o2_b1s2_V") else None,
@@ -923,7 +926,7 @@ def apply_scan(sc, scan, banks):
     vvt_ran = [r for r in vvt_all if ran(r)]  # NOT RUN rows are no reading (audit B-5, as B-1)
     vvt_rows = [r for r in vvt_ran if is_degrees(r)]  # the 3/6° buying limits read degrees only
     vvt_other = [r for r in vvt_ran if not is_degrees(r)]  # other units: the car's own PASS/FAIL
-    other_fail = [r for r in vvt_other if r["fail"]]
+    other_fail = [r for r in vvt_ran if r.get("fail")]  # the car's own FAIL counts on any row, degrees too
     vvt = [abs(r["val"]) for r in vvt_rows]
     if vvt:
         mx = max(vvt)
@@ -1134,8 +1137,9 @@ def apply_log(sc, drive, extra, banks):
         setc(
             C["under_load"],
             "pending",
-            f"{drive['max_rpm']:,} rpm max",
-            f"Rev past {info.UNDER_LOAD_RPM:,} rpm under load during the drive, on the move",
+            f"{drive['max_rpm']:,} rpm max" + (f", {pulled:,} under load" if pulled != drive["max_rpm"] else ""),
+            f"Rev past {info.UNDER_LOAD_RPM:,} rpm under load during the drive, on the move"
+            + ("" if drive.get("has_speed", True) else " (this log has no speed column)"),
         )
     info.attach(
         C["under_load"],
@@ -1179,17 +1183,20 @@ def apply_log(sc, drive, extra, banks):
     v = drive.get("volts")
     if v:
         lo, hi = v
+        spikes = drive.get("volts_spikes") or 0
         st = (
             "fail"
-            if lo < info.VOLT_FAIL_LO or hi > info.VOLT_FAIL_HI
+            if lo < info.VOLT_FAIL_LO or hi > info.VOLT_FAIL_HI or spikes >= info.VOLT_SPIKES
             else ("warn" if lo < info.VOLT_WARN_LO else "pass")
         )
         setc(
             C["charging"],
             st,
             f"{lo:.1f}–{hi:.1f} V",
-            {
-                "pass": "Steady for the whole drive",
+            f"{spikes} reads over {charging.THRESHOLDS['over_spike']:.1f} V: the voltage regulator overcharges"
+            if st == "fail" and not (lo < info.VOLT_FAIL_LO or hi > info.VOLT_FAIL_HI)
+            else {
+                "pass": "Steady with the engine running",
                 "warn": "A little low; some cars use smart charging",
                 "fail": "Outside 13.0–15.0 V with the engine running",
             }[st],
@@ -1198,8 +1205,16 @@ def apply_log(sc, drive, extra, banks):
             C["charging"],
             info.range_text("charging"),
             [
-                info.reading("Lowest", f"{lo:.1f} V", "outside the good range" if lo < info.VOLT_WARN_LO else None),
-                info.reading("Highest", f"{hi:.1f} V", "outside the good range" if hi > info.VOLT_FAIL_HI else None),
+                info.reading(
+                    "Low (most reads above)",
+                    f"{lo:.1f} V",
+                    "outside the good range" if lo < info.VOLT_WARN_LO else None,
+                ),
+                info.reading(
+                    "High (most reads below)",
+                    f"{hi:.1f} V",
+                    "outside the good range" if hi > info.VOLT_FAIL_HI else None,
+                ),
             ],
             gauge=info.gauge("charging", [("Low", lo), ("High", hi)]),
         )

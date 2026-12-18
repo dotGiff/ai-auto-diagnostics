@@ -118,7 +118,7 @@ import sys
 from pathlib import Path
 
 from autodiag.readers import is_cruise, is_warm_idle, load_log
-from autodiag.scan_data import MID_NAMES, load_scans, mode06_tests, not_read
+from autodiag.scan_data import MID_NAMES, UnreadableFile, load_scans, mode06_tests, not_read
 
 SCHEMA = 1
 M06_STEP = 0.10  # share of the Mode 06 min..max range that counts as a meaningful move
@@ -528,7 +528,7 @@ def window_stats(paths):
     for p in paths:
         try:
             cols, rows = load_log(p)  # slow PIDs forward-filled
-        except (OSError, csv.Error, UnicodeDecodeError):
+        except (OSError, csv.Error, UnicodeDecodeError, UnreadableFile):
             continue
         for r in rows:
             r = {k: (v if v is None or math.isfinite(v) else None) for k, v in r.items()}

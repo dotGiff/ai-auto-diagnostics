@@ -18,6 +18,7 @@ from typing import Any, NoReturn
 from autodiag import __version__, home, term
 from autodiag.contract import (
     Command,
+    DataError,
     ExitCode,
     Result,
     UsageError,
@@ -30,6 +31,7 @@ from autodiag.contract import (
     render_text,
 )
 from autodiag.registry import all_commands
+from autodiag.scan_data import UnreadableFile
 
 INTERRUPTED = 130  # 128 + SIGINT, what a shell reports for a Ctrl-C
 
@@ -181,6 +183,10 @@ def _main(args: list[str]) -> int:
         else:
             print(stopped, file=sys.stderr)
         return INTERRUPTED
+    except UnreadableFile as exc:  # a damaged data file outside run_old (scorecard set, inspection): name it
+        from autodiag.commands._analysis import UNREADABLE_FIX
+
+        return _emit_error(DataError("unreadable_file", str(exc), UNREADABLE_FIX), as_json)
     except Exception as exc:
         if os.environ.get("AUTODIAG_DEBUG"):
             raise

@@ -38,6 +38,7 @@ VOLT_FAIL_LO = 13.0  # charging, engine running: under this is bad
 VOLT_WARN_LO = 13.2  # under this is worth a look
 VOLT_FAIL_HI = 15.0  # over this is bad
 RUNNING_RPM = 500  # over this the engine is running (drive-log verdicts judge only running rows)
+VOLT_SPIKES = 3  # this many settled reads over 15.5 V (analysis/charging.py's over_spike) is overcharging
 VOLT_LOW_Q = 0.05  # charging judges the 5th to 95th percentile of settled running reads, not one stray read
 UNDER_LOAD_RPM = 3000  # the drive must rev at least this far to judge pulling under load
 UNDER_LOAD_MPH = 5  # ... while moving at least this fast
@@ -88,7 +89,9 @@ def range_text(cid, limit=None):
     if cid == "charging":
         return (
             f"Good: {VOLT_WARN_LO:.1f} to {VOLT_FAIL_HI:.1f} V. Worth a look: {VOLT_FAIL_LO:.1f} to "
-            f"{VOLT_WARN_LO:.1f} V. Bad: under {VOLT_FAIL_LO:.1f} or over {VOLT_FAIL_HI:.1f} V."
+            f"{VOLT_WARN_LO:.1f} V. Bad: under {VOLT_FAIL_LO:.1f} or over {VOLT_FAIL_HI:.1f} V, "
+            f"or {VOLT_SPIKES}+ reads over 15.5 V. Judged on reads 10 s after the engine starts, "
+            "leaving out the top and bottom 5%."
         )
     if cid == "under_load":
         return (

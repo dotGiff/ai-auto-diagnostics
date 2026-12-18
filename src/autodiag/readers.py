@@ -202,7 +202,9 @@ def log_stamp(path):
     p = Path(path)
     m = re.match(r"(\d{4}-\d{2}-\d{2})(?:_(\d{4})(?=_))?", p.name)
     if m:
-        return m.group(1) + ("_" + m.group(2) if m.group(2) else "")
+        hhmm = m.group(2)
+        is_time = hhmm and int(hhmm[:2]) < 24 and int(hhmm[2:]) < 60  # "2026-12-01_2500_hold": a test, not 25:00
+        return m.group(1) + ("_" + hhmm if is_time else "")
     return dt.datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d_%H%M")
 
 

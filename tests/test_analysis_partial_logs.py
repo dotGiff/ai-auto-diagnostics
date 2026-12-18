@@ -81,3 +81,23 @@ def test_fnum_reads_nan_and_inf_as_no_value():
     for cell in ("nan", "NaN", "inf", "-inf", "Infinity"):
         assert fnum(cell) is None
     assert fnum("13.5") == 13.5
+
+
+def test_a_test_named_with_four_digits_is_not_a_time(tmp_path):
+    """Review of B-14: "2026-12-01_2500_hold.csv" is a test named 2500, not 25:00."""
+    from autodiag.readers import log_stamp
+
+    assert log_stamp(tmp_path / "2026-12-01_2500_hold.csv") == "2026-12-01"
+    assert log_stamp(tmp_path / "2026-12-01_1530_test_drive.csv") == "2026-12-01_1530"
+
+
+def test_one_binary_log_is_skipped_by_catalyst_and_trend(tmp_path):
+    """Review of B-11: trend and catalyst skip a log they can't read, as before, rather than stopping."""
+    from autodiag.analysis import cat_check, trend
+
+    bad = tmp_path / "2026-12-30_junk.csv"
+    bad.write_bytes(b"t_s,rpm\n\xff\xfe\x00\x01")
+    assert cat_check.has_cruise_o2(bad) is False
+    good = tmp_path / "2026-12-30_idle.csv"
+    good.write_text("t_s,rpm\n0,750\n", encoding="utf-8")
+    assert trend.window_stats([bad, good]) is not None  # the bad log is skipped, the good one read

@@ -274,3 +274,27 @@ def test_pulling_hard_on_the_move_passes_and_says_what_was_checked(data_home, ca
     assert c["value"].startswith("3,400 rpm")
     assert "full load" not in c["detail"]
     assert "misfire" in c["detail"].lower()  # says the counters weren't read (no scan here)
+
+
+# ----------------------------------------------------------------------------- review round 1
+def test_overcharge_spikes_fail_even_inside_the_percentiles(data_home, capsys):
+    d = car(data_home, capsys)
+    rows = [f"{t},10:00:00,1500,90,60,{15.6 if t % 25 == 0 else 14.2}" for t in range(300)]  # 12 reads at 15.6 V
+    write_log(d, rows)
+    c = fill(capsys, d)["charging"]
+    assert c["status"] == "fail"
+    assert "regulator" in c["detail"]
+
+
+def test_a_degree_vvt_row_the_car_fails_is_a_fail(data_home, capsys):
+    d = car(data_home, capsys)
+    write_scan(d, [m6("VVT Monitor Bank 1", 2.0, 0.0, 1.0, "degree")])
+    assert fill(capsys, d)["cam_timing"]["status"] == "fail"
+
+
+def test_a_cut_scorecard_is_unreadable_for_set_too(data_home, capsys):
+    d = car(data_home, capsys)
+    (d / "scorecard.json").write_text('{"checks": [', encoding="utf-8")
+    code, out = run(capsys, "scorecard", "set", d.name, "evap", "pass")
+    assert out.get("error") == "unreadable_file", out
+    assert "scorecard.json" in out["cause"]

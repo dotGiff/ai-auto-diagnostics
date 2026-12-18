@@ -23,6 +23,7 @@ from pathlib import Path
 from autodiag.analysis.cold_check import COLD_MAX, SOAK_GAP
 from autodiag.home import resolve_dir
 from autodiag.readers import PARTIAL, read_scan
+from autodiag.readers import newest_log as readers_newest_log
 from autodiag.scan_data import (
     code_gaps,
     load_scan,
@@ -561,17 +562,15 @@ def load_rows(path):
 
 
 def newest_log(d):
-    best = None
+    hits = []
     for p in (d / "logs").glob("*.csv"):
         if "annotated" in p.name:
             continue
         with p.open(encoding="utf-8") as f:
             head = f.readline()
-        if "purge_cmd_pct" in head and (
-            best is None or (p.stat().st_mtime, p.name) > (best.stat().st_mtime, best.name)
-        ):
-            best = p
-    return best
+        if "purge_cmd_pct" in head:
+            hits.append(p)
+    return readers_newest_log(hits)  # by the date in the name (audit B-14)
 
 
 def stats(vals):
