@@ -40,6 +40,8 @@ VOLT_FAIL_HI = 15.0  # over this is bad
 RUNNING_RPM = 500  # over this the engine is running (drive-log verdicts judge only running rows)
 VOLT_LOW_Q = 0.05  # charging judges the 5th to 95th percentile of settled running reads, not one stray read
 UNDER_LOAD_RPM = 3000  # the drive must rev at least this far to judge pulling under load
+UNDER_LOAD_MPH = 5  # ... while moving at least this fast
+UNDER_LOAD_PCT = 50  # ... with calculated load at least this (when the log has load_pct)
 
 # Checks fill-obd grades from the test-drive log (the rest of the obd checks come from the key-on scan).
 DRIVE_CHECKS = ("idle_trims", "cruise_trims", "lambda_cruise", "under_load", "cooling", "charging")
@@ -89,7 +91,10 @@ def range_text(cid, limit=None):
             f"{VOLT_WARN_LO:.1f} V. Bad: under {VOLT_FAIL_LO:.1f} or over {VOLT_FAIL_HI:.1f} V."
         )
     if cid == "under_load":
-        return f"Good: {UNDER_LOAD_RPM:,} rpm or more with no misfires. Under that: not judged yet."
+        return (
+            f"Good: {UNDER_LOAD_RPM:,} rpm or more on the move with {UNDER_LOAD_PCT}%+ load and no misfires. "
+            "Under that: not judged yet."
+        )
     if cid == "codes_not_cleared":
         return (
             f"Good: {WARN_MI} mi and {WARN_WARMUPS} warm-ups or more since a clear. Worth a look: fewer. "

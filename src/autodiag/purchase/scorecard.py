@@ -313,6 +313,22 @@ def running_minutes(rows):
     return round(s / 60, 1)
 
 
+def loaded_rpm(rows, has_load):
+    """Highest rpm in a row where the car is moving and (when the log has load_pct) the engine is working
+    (load at least UNDER_LOAD_PCT): a rev in park or a coasting flare isn't a pull under load (audit B-6)."""
+    return round(
+        max(
+            (
+                r.get("rpm") or 0
+                for r in rows
+                if (mph(r) or 0) >= info.UNDER_LOAD_MPH
+                and (not has_load or (r.get("load_pct") or 0) >= info.UNDER_LOAD_PCT)
+            ),
+            default=0,
+        )
+    )
+
+
 def pct(vals, q):
     """The q-th fraction of vals by nearest rank (0 = lowest, 1 = highest)."""
     v = sorted(vals)
@@ -385,6 +401,7 @@ def analyze_log(path):
         "cruise_minutes": round(cruise_s / 60, 1),
         "max_mph": round(max((mph(r) for r in rows if mph(r) is not None), default=0)),
         "max_rpm": round(max((r.get("rpm") or 0 for r in rows), default=0)),
+        "loaded_rpm": loaded_rpm(rows, has("load_pct")),
         "trims": {"idle": trims(idle), "cruise": trims(cruise)},
         "idle_samples": len(idle),
         "cruise_samples": len(cruise),
@@ -1093,19 +1110,22 @@ def apply_log(sc, drive, extra, banks):
             info.lambda_readings(lam, banks),
             gauge=info.gauge("lambda_cruise", info.bank_pairs(lam, banks)),
         )
-    if drive["max_rpm"] >= info.UNDER_LOAD_RPM and C.get("misfires", {}).get("status") != "fail":
+    pulled = drive.get("loaded_rpm", drive["max_rpm"])  # older callers (and tests) give only max_rpm
+    mis = C.get("misfires", {}).get("status")
+    if pulled >= info.UNDER_LOAD_RPM and mis != "fail":
         setc(
             C["under_load"],
             "pass",
-            f"{drive['max_rpm']:,} rpm · {drive['max_mph']} mph",
-            "No stumble, misfire or lean running at full load",
+            f"{pulled:,} rpm · {drive['max_mph']} mph",
+            f"Reached {pulled:,} rpm under load on the move"
+            + ("; misfire counters clean" if mis == "pass" else "; misfire counters not read"),
         )
     else:
         setc(
             C["under_load"],
             "pending",
             f"{drive['max_rpm']:,} rpm max",
-            f"Rev past {info.UNDER_LOAD_RPM:,} rpm under load during the drive",
+            f"Rev past {info.UNDER_LOAD_RPM:,} rpm under load during the drive, on the move",
         )
     info.attach(
         C["under_load"],

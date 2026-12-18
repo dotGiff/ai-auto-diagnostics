@@ -238,3 +238,39 @@ def test_vvt_rows_that_never_ran_are_not_judged(data_home, capsys):
     c = fill(capsys, d)
     assert c["cam_timing"]["status"] == "pending"
     assert "not run" in c["cam_timing"]["detail"].lower()
+
+
+# ----------------------------------------------------------------------------- B-6 under load
+LOAD_COLS = "t_s,wall,rpm,coolant_C,speed_kph,module_V,load_pct"
+
+
+def test_a_rev_in_park_is_not_a_drive_under_load(data_home, capsys):
+    d = car(data_home, capsys)
+    rows = [
+        f"{t},10:00:00,{3200 if 100 <= t < 110 else 750},90,0,14.2,{25 if 100 <= t < 110 else 20}" for t in range(900)
+    ]
+    write_log(d, rows, cols=LOAD_COLS)
+    c = fill(capsys, d)
+    assert c["under_load"]["status"] == "pending", c["under_load"]
+
+
+def test_a_rev_on_the_move_with_no_load_is_not_under_load(data_home, capsys):
+    d = car(data_home, capsys)
+    rows = [
+        f"{t},10:00:00,{3200 if 100 <= t < 110 else 1500},90,60,14.2,{15 if 100 <= t < 110 else 30}" for t in range(900)
+    ]
+    write_log(d, rows, cols=LOAD_COLS)
+    assert fill(capsys, d)["under_load"]["status"] == "pending"
+
+
+def test_pulling_hard_on_the_move_passes_and_says_what_was_checked(data_home, capsys):
+    d = car(data_home, capsys)
+    rows = [
+        f"{t},10:00:00,{3400 if 100 <= t < 110 else 1500},90,80,14.2,{85 if 100 <= t < 110 else 30}" for t in range(900)
+    ]
+    write_log(d, rows, cols=LOAD_COLS)
+    c = fill(capsys, d)["under_load"]
+    assert c["status"] == "pass"
+    assert c["value"].startswith("3,400 rpm")
+    assert "full load" not in c["detail"]
+    assert "misfire" in c["detail"].lower()  # says the counters weren't read (no scan here)
