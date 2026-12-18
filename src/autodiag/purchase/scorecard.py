@@ -892,23 +892,47 @@ def apply_scan(sc, scan, banks):
             info.misfire_readings(mis),
             gauge=info.gauge("misfires", [(f"Cyl {k}", int(mis[k])) for k in sorted(mis)]),
         )
-    vvt_rows = [r for r in m6 if r["name"].startswith("VVT Monitor") and r["val"] is not None]
+    vvt_all = [r for r in m6 if r["name"].startswith("VVT Monitor") and r["val"] is not None]
+    vvt_ran = [r for r in vvt_all if ran(r)]  # NOT RUN rows are no reading (audit B-5, as B-1)
+    vvt_rows = [r for r in vvt_ran if is_degrees(r)]  # the 3/6° buying limits read degrees only
+    vvt_other = [r for r in vvt_ran if not is_degrees(r)]  # other units: the car's own PASS/FAIL
+    other_fail = [r for r in vvt_other if r["fail"]]
     vvt = [abs(r["val"]) for r in vvt_rows]
     if vvt:
         mx = max(vvt)
         st = "pass" if mx < info.CAM_OK else ("warn" if mx < info.CAM_WARN else "fail")
-        setc(
-            C["cam_timing"],
-            st,
-            f"{min(vvt):.1f}–{mx:.1f}° error",
-            "Cam phasers on target" if st == "pass" else "Cam timing error is high: chain stretch or phaser wear",
-        )
+        det = "Cam phasers on target" if st == "pass" else "Cam timing error is high: chain stretch or phaser wear"
+        if other_fail:
+            st = "fail"
+            det = "The car failed its own VVT test: " + ", ".join(sorted({r["name"] for r in other_fail}))
+        setc(C["cam_timing"], st, f"{min(vvt):.1f}–{mx:.1f}° error", det)
         info.attach(
             C["cam_timing"],
             info.range_text("cam_timing"),
             info.cam_readings(vvt_rows),
             gauge=info.gauge("cam_timing", info.cam_pairs(vvt_rows)),
         )
+    elif vvt_other:
+        setc(
+            C["cam_timing"],
+            "fail" if other_fail else "pass",
+            " / ".join(f"{r['val']:g} {r['unit']}".strip() for r in vvt_other),
+            "The car failed its own VVT test: chain stretch or phaser wear"
+            if other_fail
+            else "VVT tests inside the car's own limits",
+        )
+        info.attach(
+            C["cam_timing"],
+            "Judged by the car's own limits: these VVT tests are not in degrees.",
+            [
+                info.reading(
+                    r["name"], f"{r['val']:g} {r['unit']}".strip(), "the car failed this test" if r["fail"] else None
+                )
+                for r in vvt_other
+            ],
+        )
+    elif vvt_all:
+        setc(C["cam_timing"], "pending", "not run", "VVT tests have not run since the codes were last cleared")
     else:
         setc(C["cam_timing"], "na", None, "No VVT results in Mode 06")
     cat, cat_not_run = {}, set()
@@ -986,6 +1010,13 @@ def apply_scan(sc, scan, banks):
         setc(C["evap"], "pending", "not run", "Evap tests have not run since the codes were last cleared")
     if scan.get("record"):  # a make's known weak spots from engine and module codes (ticket 39: GMT800)
         make_patterns.apply(sc, scan["record"])
+
+
+def is_degrees(r):
+    """True for a Mode 06 row in degrees of angle (not °C). A row with no unit (older hand-made rows) counts as
+    degrees, as before."""
+    u = (r.get("unit") or "").strip().lower()
+    return u in ("", "°", "deg", "degree", "degrees")
 
 
 def ran(r):

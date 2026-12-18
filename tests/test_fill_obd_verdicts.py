@@ -205,3 +205,36 @@ def test_a_held_overheat_still_fails(data_home, capsys):
     c = fill(capsys, d)
     assert c["cooling"]["status"] == "fail"
     assert "Overheated" in c["cooling"]["detail"]
+
+
+# ----------------------------------------------------------------------------- B-5 cam timing
+def test_vvt_row_in_percent_is_judged_by_its_own_limits(data_home, capsys):
+    d = car(data_home, capsys)
+    write_scan(d, [m6("VVT Monitor Bank 1", 45.0, 0.0, 100.0, "percent")])
+    c = fill(capsys, d)
+    assert c["cam_timing"]["status"] == "pass", c["cam_timing"]
+    assert "°" not in (c["cam_timing"]["value"] or "")
+
+
+def test_vvt_row_in_percent_that_the_car_fails_is_a_fail(data_home, capsys):
+    d = car(data_home, capsys)
+    write_scan(d, [m6("VVT Monitor Bank 1", 120.0, 0.0, 100.0, "percent")])
+    assert fill(capsys, d)["cam_timing"]["status"] == "fail"
+
+
+def test_vvt_degrees_keep_the_buying_limits(data_home, capsys):
+    d = car(data_home, capsys)
+    write_scan(
+        d, [m6("VVT Monitor Bank 1", 0.4, 0.0, 17.32, "degree"), m6("VVT Monitor Bank 2", 7.0, 0.0, 17.32, "degree")]
+    )
+    c = fill(capsys, d)
+    assert c["cam_timing"]["status"] == "fail"
+    assert c["cam_timing"]["value"] == "0.4–7.0° error"
+
+
+def test_vvt_rows_that_never_ran_are_not_judged(data_home, capsys):
+    d = car(data_home, capsys)
+    write_scan(d, [m6("VVT Monitor Bank 1", 0.0, 0.0, 0.0, "degree")])
+    c = fill(capsys, d)
+    assert c["cam_timing"]["status"] == "pending"
+    assert "not run" in c["cam_timing"]["detail"].lower()
