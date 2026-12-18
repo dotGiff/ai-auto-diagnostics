@@ -61,10 +61,12 @@ def pdf_pages(html_text):
         src, pdf = Path(td) / "h.html", Path(td) / "h.pdf"
         src.write_text(html_text, encoding="utf-8")
         real_chrome.run("--no-pdf-header-footer", f"--print-to-pdf={pdf}", src.as_uri())
-        if not pdf.exists():
-            return None
+        if not pdf.exists():  # opted in and Chrome is there: a page it can't print is a failure, not a skip
+            raise real_chrome.Missing("Chrome ran but printed no PDF.")
         m = re.findall(rb"/Count (\d+)", pdf.read_bytes())
-        return max(int(x) for x in m) if m else None
+        if not m:
+            raise real_chrome.Missing("Chrome printed a PDF with no page count.")
+        return max(int(x) for x in m)
 
 
 class KestrelHandoff(unittest.TestCase):
