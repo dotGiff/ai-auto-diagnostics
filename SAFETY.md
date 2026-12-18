@@ -56,6 +56,25 @@ Everything else is refused, including:
 `autodiag raw` checks its whole batch before it opens the adapter: one refused command refuses the batch and
 nothing is sent.
 
+### Adapter state
+
+The session trusts only what the adapter confirmed:
+
+- Opening the adapter (`ATZ`, `ATE0`, `ATL0`, `ATS1`, `ATH0`, `ATSP0`) checks every reply: the banner for `ATZ`,
+  `OK` for the rest. A step that fails stops with `adapter_setup_failed`, naming the step.
+- A header moves only when the adapter answers `OK` to the `ATSH`, and a reset (`ATZ`, `ATWS`, `ATD`) counts only
+  when it answers with its banner or `OK`. Once the every-node header (`6C FE F1`) is written, the session treats
+  the header as every node until the adapter confirms a later `ATSH` or a reset, even if the `OK` was lost.
+- After a reply that never ended with the `>` prompt (a timeout), the next command first waits for the prompt;
+  failing that, it sends `ATI` and reads up to its banner, so a late reply is never read as the next command's
+  answer. A reply read from an adapter that never settled confirms nothing.
+- The key-on watcher's poll (`drive auto`, which never sends `ATZ`) first puts the adapter in a known state and
+  keeps its protocol: `ATDPN`, `ATD`, `ATE0`, `ATL0`, `ATS1`, `ATH0`, then `ATTP<n>` (or `ATTPA<n>`) back to the
+  protocol `ATDPN` named. If any step is not confirmed, it skips that poll.
+- SIGTERM (how systemd stops the Pi service) and SIGHUP (a closed terminal) take the Ctrl-C path, so a module link
+  puts the adapter back before the process ends. Only a kill that can't be caught (SIGKILL, power loss) skips it;
+  the watcher's next poll then resets the adapter as above.
+
 ### Make profiles
 
 A make profile (`src/autodiag/makes/`) can name modules, identifiers and read services. It can never widen the
@@ -68,11 +87,12 @@ core rules:
 - A module request goes only to a module in the profile's table, and a 22 read only for an identifier the profile
   names for that module.
 - The module link may set `ATSH` and `ATCRA` only to IDs in the profile, and always puts the adapter back
-  (`ATCRA`, `ATTP`, `ATSH 7DF`, headers) when it finishes, on error or on Ctrl-C.
+  (`ATCRA`, `ATTP`, `ATSH 7DF`, headers) when it finishes, on error, on Ctrl-C, SIGTERM or SIGHUP.
 - The enhanced logger addresses only the engine module on the default bus and never switches buses.
 - GM Class 2 (J1850 VPW, older GM trucks): a profile names one-byte module addresses (00 to EF, not 6A/6B) and only
   the reads in `guard.CLASS2_ENABLEABLE`: `19 <mask> FF 00` (codes), `22 <hi> <lo> 01` (one named parameter),
-  `3C <block>` (one named block) and `20` (return to normal). Clearing (04, 14), `28`, `A0` to `A5`, `23`, `2A`,
+  `3C <block>` (one named block, never the VIN blocks `3C 01` to `03`, which are refused even if a profile names
+  them) and `20` (return to normal). Clearing (04, 14), `28`, `A0` to `A5`, `23`, `2A`,
   `2C`, `10`, `27`, `3B`, `34` to `37`, `11` and `AE` (device control) are refused. The link sets `AT AL`,
   `AT SR F1` and `AT SH 6C <address> F1`, and on every exit puts back `AT AR`, `AT NL`, `AT SH 68 6A F1` and
   headers off. When the protocol check fails it set none of those, so it only turns headers off.
@@ -83,8 +103,9 @@ core rules:
   `22 <hi> <lo> 01` only to the profile's sweep module. Everything refused above stays refused there, every `4x`
   service included. The sweep is capped in code: 512 parameters, no read started that could end after 180 seconds, 10 a second, and it stops after 8
   refusals or errors in a row, or 24 silent answers in a row. Only the probe's call (`ModuleLink.probe`, used only by the probe) may set the every-node
-  header (`guard.probe_link_blocked`), and the session refuses any generic read while it is set. If restore can't move
-  the header off it, the adapter is warm-started (`ATWS`).
+  header (`guard.probe_link_blocked`), and the session refuses any generic read while it is (or may be) set. If
+  restore can't confirm the header is off it, the adapter is warm-started (`ATWS`); if the warm start isn't
+  confirmed either, generic reads stay refused and restore says to unplug and replug the adapter.
 
 Nothing in a make profile, `config.toml` or a command argument can widen these lists.
 

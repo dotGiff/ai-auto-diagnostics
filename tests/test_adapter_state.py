@@ -1,0 +1,299 @@
+"""Audit A (2026-12-17): the session only trusts adapter state the adapter confirmed.
+
+A-5 the strict fake adapter; A-3 the every-node header after a lost reply; A-7 open_adapter's setup replies;
+A-11 a late reply after a timeout; A-4 the poll opener's known state and SIGTERM / SIGHUP as Ctrl-C.
+Fakes only: no serial port is opened. The truck is the made-up GMT800.
+"""
+
+from __future__ import annotations
+
+import copy
+import os
+import signal
+import time
+
+import pytest
+
+from autodiag import cli, home
+from autodiag.adapter import guard, session
+from autodiag.adapter import link as ml
+from autodiag.adapter.lock import PortLock
+from autodiag.contract import AdapterError, GuardRefusal
+from autodiag.makes import gm
+from fake_adapter import FAKE_PORT, FakeSerial, install
+from fake_car import FakeCar
+from golden_cars import GMT800
+
+GM = gm.PROFILE
+FE = "ATSH 6C FE F1"
+
+
+def truck():
+    car = copy.deepcopy(GMT800)
+    car["all_nodes"] = {"3F": {"10": "7F", "40": "7F"}}
+    return car
+
+
+def elm(fake):
+    return session.Elm(fake, FAKE_PORT, 38400)
+
+
+def read_all(fake, wait=0.5):
+    buf, end = b"", time.time() + wait
+    while time.time() < end and not buf.endswith(b">"):
+        buf += fake.read(256)
+    return buf.decode()
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    monkeypatch.setattr(session, "DRAIN_WAIT", 0.05)
+    monkeypatch.setattr(session, "SYNC_WAIT", 1.0)
+
+
+# ----------------------------------------------------------------------------------------------- A-5 the fake
+class TestStrictFake:
+    def test_unknown_adapter_command_is_question_mark(self):
+        f = FakeSerial(strict=True)
+        f.write(b"ATXYZ\r")
+        assert "?" in read_all(f)
+        f.write(b"0902\r")
+        assert "NO DATA" in read_all(f)
+
+    def test_loose_fake_still_says_ok(self):
+        f = FakeSerial()
+        f.write(b"ATXYZ\r")
+        assert "OK" in read_all(f)
+
+    def test_keeps_the_header(self):
+        f = FakeSerial(strict=True)
+        f.write(b"ATSH 6C 10 F1\r")
+        assert f.header == "6C10F1"
+        f.write(b"ATWS\r")
+        assert f.header is None and "ELM327" in read_all(f)
+
+    def test_silent_takes_the_command_but_sends_nothing(self):
+        f = FakeSerial(strict=True, silent={FE})
+        f.write(f"{FE}\r".encode())
+        assert f.header == "6CFEF1" and read_all(f, 0.05) == ""
+
+    def test_late_reply_arrives_later_and_in_order(self):
+        f = FakeSerial(late={"0100": 0.2})
+        f.write(b"0100\r")
+        f.write(b"ATRV\r")
+        assert read_all(f, 0.02) == ""
+        time.sleep(0.25)
+        both = f.read(512).decode()
+        assert both.index("41 00") < both.index("12.4V")
+
+
+# ----------------------------------------------------------------------------------------------- A-3 header
+class TestEveryNodeHeader:
+    def test_lost_ok_on_every_node_header_refuses_generic_reads(self, quick):
+        fake = FakeSerial(strict=True, silent={FE})
+        e = elm(fake)
+        assert e.link_cmd(FE, GM, probe=True, wait=0.05) == []
+        assert e.header is None and e.maybe_every_node
+        with pytest.raises(guard.Refused, match="every Class 2 node"):
+            e.cmd("0100")
+        assert "0100" not in fake.written
+
+    def test_unconfirmed_warm_start_keeps_refusing(self, quick):
+        fake = FakeSerial(strict=True, silent={FE, "ATWS"})
+        e = elm(fake)
+        e.link_cmd(FE, GM, probe=True, wait=0.05)
+        e.cmd("ATWS", wait=0.05)
+        with pytest.raises(guard.Refused):
+            e.cmd("0100")
+        assert "0100" not in fake.written
+
+    def test_confirmed_warm_start_clears_it(self, quick):
+        e = elm(FakeSerial(strict=True, silent={FE}))
+        e.link_cmd(FE, GM, probe=True, wait=0.05)
+        assert e.cmd("ATWS") == ["ELM327 v1.4b"]
+        assert not e.maybe_every_node and e.header is None
+        assert e.cmd("0100") == ["41 00 BE 3F A8 13"]
+
+    def test_confirmed_module_header_clears_it(self, quick):
+        e = elm(FakeSerial(strict=True, silent={FE}))
+        e.link_cmd(FE, GM, probe=True, wait=0.05)
+        e.link_cmd(f"ATSH {guard.CLASS2_DEFAULT_HEADER}", GM)
+        assert e.header == "686AF1" and not e.maybe_every_node
+
+    def test_refused_reset_does_not_clear_it(self):
+        fake = FakeSerial(replies={"ATI": ["ELM327 v1.4b"], "ATD": ["?"]}, strict=True)
+        e = elm(fake)
+        e.link_cmd(FE, GM, probe=True)
+        e.cmd("ATD")
+        assert e.header == "6CFEF1"
+        with pytest.raises(guard.Refused):
+            e.cmd("0100")
+
+    def test_clear_refused_while_header_unknown(self, quick):
+        e = elm(FakeSerial(strict=True, silent={FE}))
+        e.link_cmd(FE, GM, probe=True, wait=0.05)
+        with pytest.raises(GuardRefusal) as cm:
+            e._clear_header_check()
+        assert cm.value.error == "clear_header_set"
+
+    def test_probe_with_lost_ok_and_failed_restore_warm_starts(self, quick):
+        class Car(FakeCar):
+            def answer(self, c):  # restore's default header refused, as in the 194aab6 QA test
+                if guard.normalize(c) == guard.normalize(f"ATSH {guard.CLASS2_DEFAULT_HEADER}"):
+                    return ["?"]
+                return super().answer(c)
+
+        fake = Car(dict(GMT800), GM)
+        fake.silent = {FE}
+        e = elm(fake)
+        link = ml.ModuleLink(e, GM, wait=0.05)
+        with pytest.raises(ml.LinkError), link:
+            link.probe("FE", "3F")
+        assert fake.written[-1] == "ATWS"
+        assert not link.restored and not e.maybe_every_node and e.header is None
+        assert any("warm-started" in p for p in link.restore_problems)
+
+    def test_silent_warm_start_in_restore_is_reported(self, quick):
+        fake = FakeCar(truck(), GM)
+        e = elm(fake)
+        with ml.ModuleLink(e, GM) as link:
+            assert link.probe("FE", "3F").status == "ok"
+            fake.silent = {"ATSH 68 6A F1", "ATWS"}
+        assert fake.written[-1] == "ATWS"
+        assert e.maybe_every_node and not link.restored
+        assert any("not confirmed" in p and "replug" in p for p in link.restore_problems)
+        with pytest.raises(guard.Refused):
+            e.cmd("0100")
+
+
+# ----------------------------------------------------------------------------------------------- A-11 late reply
+class TestLateReply:
+    def test_late_reply_is_drained_before_the_next_command(self, monkeypatch):
+        monkeypatch.setattr(session, "DRAIN_WAIT", 1.0)
+        e = elm(FakeSerial(late={"0100": 0.2}))
+        assert e.cmd("0100", wait=0.01) == []
+        assert e.cmd("ATRV") == ["12.4V"]
+        assert e.trusted
+
+    def test_reply_later_than_the_drain_is_skipped_with_ati(self, quick):
+        fake = FakeSerial(late={"0100": 0.3})
+        e = elm(fake)
+        e.cmd("0100", wait=0.01)
+        assert e.cmd("ATRV") == ["12.4V"]
+        assert fake.written == ["0100", "ATI", "ATRV"]
+
+    def test_late_ok_is_not_taken_as_a_reset(self, quick):
+        fake = FakeSerial(replies={"ATI": ["ELM327 v1.4b"], "ATD": ["?"]}, strict=True, late={FE: 0.3})
+        e = elm(fake)
+        e.link_cmd(FE, GM, probe=True, wait=0.01)  # its OK comes late
+        e.cmd("ATD")  # refused by the adapter: the late OK must not count for it
+        assert e.maybe_every_node
+        with pytest.raises(guard.Refused):
+            e.cmd("0100")
+
+    def test_adapter_that_never_settles_is_not_trusted(self, monkeypatch):
+        monkeypatch.setattr(session, "DRAIN_WAIT", 0.01)
+        monkeypatch.setattr(session, "SYNC_WAIT", 0.01)
+        fake = FakeSerial(strict=True, silent={FE, "ATI", "ATWS"})
+        e = elm(fake)
+        e.link_cmd(FE, GM, probe=True, wait=0.01)
+        e.cmd("ATWS", wait=0.01)
+        assert not e.trusted and e.maybe_every_node
+
+
+# ----------------------------------------------------------------------------------------------- A-7 setup
+class TestSetupChecked:
+    @pytest.mark.parametrize("step", ["ATE0", "ATH0", "ATSP0"])
+    def test_refused_step_is_an_error_naming_it(self, step, data_home, monkeypatch):
+        opened = install(monkeypatch, replies={"ATI": ["ELM327 v1.4b"], step: ["?"]}, strict=True)
+        lock = home.adapter_lock_path(data_home)
+        with pytest.raises(AdapterError) as cm:
+            session.open_adapter(FAKE_PORT, lock)
+        assert cm.value.error == "adapter_setup_failed" and step in cm.value.cause and cm.value.fix
+        assert opened[-1].closed
+        PortLock(lock).acquire().release()
+
+    def test_reset_without_banner_is_an_error(self, data_home, monkeypatch):
+        install(monkeypatch, replies={"ATI": ["ELM327 v1.4b"], "ATZ": ["OK"]}, strict=True)
+        with pytest.raises(AdapterError) as cm:
+            session.open_adapter(FAKE_PORT, home.adapter_lock_path(data_home))
+        assert "ATZ" in cm.value.cause and "banner" in cm.value.cause
+
+    def test_silent_step_is_an_error(self, data_home, monkeypatch, quick):
+        install(monkeypatch, strict=True, silent={"ATL0"})
+        monkeypatch.setattr(session.Elm, "cmd", _short_waits(session.Elm.cmd))
+        with pytest.raises(AdapterError) as cm:
+            session.open_adapter(FAKE_PORT, home.adapter_lock_path(data_home))
+        assert "ATL0" in cm.value.cause and "no reply" in cm.value.cause
+
+    def test_good_adapter_opens(self, data_home, monkeypatch):
+        opened = install(monkeypatch, strict=True)
+        with session.open_adapter(FAKE_PORT, home.adapter_lock_path(data_home)):
+            pass
+        assert opened[-1].written == ["ATI", *session.INIT_CMDS]
+
+
+def _short_waits(cmd):
+    def short(self, c, wait=5.0):
+        return cmd(self, c, wait=min(wait, 0.05))
+
+    return short
+
+
+# ----------------------------------------------------------------------------------------------- A-4 poll + signals
+class TestPollKnownState:
+    def test_poll_resets_and_keeps_the_protocol(self, data_home, monkeypatch):
+        replies = {"ATI": ["ELM327 v1.4b"], "ATDPN": ["A6"], "ATRV": ["12.4V"]}
+        opened = install(monkeypatch, replies=replies, strict=True)
+        e = session.open_for_poll(FAKE_PORT, home.adapter_lock_path(data_home))
+        assert e is not None
+        e.close()
+        assert opened[-1].written == ["ATI", "ATDPN", "ATD", "ATE0", "ATL0", "ATS1", "ATH0", "ATTPA6"]
+
+    def test_poll_after_a_killed_probe_clears_the_every_node_header(self, data_home, monkeypatch):
+        opened = install(monkeypatch, replies={"ATI": ["ELM327 v1.4b"], "ATDPN": ["2"]}, strict=True)
+        e = session.open_for_poll(FAKE_PORT, home.adapter_lock_path(data_home))
+        fake = opened[-1]
+        assert fake.written[-1] == "ATTP2" and fake.header is None
+        e.close()
+
+    def test_no_protocol_yet_sends_no_attp(self, data_home, monkeypatch):
+        opened = install(monkeypatch, replies={"ATI": ["ELM327 v1.4b"], "ATDPN": ["A0"]}, strict=True)
+        session.open_for_poll(FAKE_PORT, home.adapter_lock_path(data_home)).close()
+        assert not any(w.startswith("ATTP") for w in opened[-1].written)
+
+    def test_unconfirmed_reset_means_no_poll(self, data_home, monkeypatch):
+        lock = home.adapter_lock_path(data_home)
+        opened = install(monkeypatch, replies={"ATI": ["ELM327 v1.4b"], "ATD": ["?"]}, strict=True)
+        assert session.open_for_poll(FAKE_PORT, lock) is None
+        assert opened[-1].closed and "0100" not in opened[-1].written
+        PortLock(lock).acquire().release()
+
+
+class TestStopSignals:
+    @pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+    def test_signal_raises_like_ctrl_c_and_handler_comes_back(self, name):
+        sig = getattr(signal, name)
+        before = signal.getsignal(sig)
+        with pytest.raises(KeyboardInterrupt), cli.stop_signals_as_ctrl_c():
+            os.kill(os.getpid(), sig)
+            time.sleep(1)
+        assert signal.getsignal(sig) == before
+
+    def test_sigterm_mid_link_restores_the_adapter(self):
+        fake = FakeCar(truck(), GM)
+        e = elm(fake)
+        with pytest.raises(KeyboardInterrupt), cli.stop_signals_as_ctrl_c(), ml.ModuleLink(e, GM) as link:
+            link.request("PCM", "22 1940 01")
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(1)
+        assert link.restored and fake.written[-4:] == ["ATAR", "ATNL", "ATSH 68 6A F1", "ATH0"]
+
+    def test_main_reports_the_signal(self, monkeypatch, capsys):
+        def run(command, ns):
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(1)
+
+        monkeypatch.setattr(cli, "_run", run)
+        assert cli.main(["ports"]) == cli.INTERRUPTED
+        assert "Stopped (SIGTERM)" in capsys.readouterr().err
