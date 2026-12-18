@@ -330,8 +330,8 @@ def test_one_glitched_warm_read_is_not_a_warm_up(data_home, capsys):
     d = car(data_home, capsys)
     write_log(d, [f"{t},10:00:00,1500,{85 if t == 400 else 62},40,14.1" for t in range(900)])  # 15 min running
     c = fill(capsys, d)["cooling"]
-    assert c["status"] == "warn"  # not a pass; one read past 80 °C isn't proof of stuck open either (QA)
-    assert "briefly" in c["detail"]
+    assert c["status"] == "fail"  # one hot read over an engine that held 62 °C: still stuck open, not a warm-up
+    assert "stuck open" in c["detail"]
 
 
 def test_a_high_tail_after_the_start_is_a_look_not_a_fail(data_home, capsys):

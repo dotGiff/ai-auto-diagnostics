@@ -1174,7 +1174,8 @@ def apply_log(sc, drive, extra, banks):
             setc(C["cooling"], "pass", f"peak {cmax} °C", "Warmed up and held steady")
         elif drive.get("moved") is False:
             setc(C["cooling"], "pending", f"peak {cmax} °C", "The car never moved: drive it to judge warm-up")
-        elif cmax >= info.COOL_WARM and run_min >= info.COOL_MIN_MINUTES:  # passed 80 °C on under 3 reads: not
+        elif cmax >= info.COOL_WARM and held >= info.COOL_WARM - 5 and run_min >= info.COOL_MIN_MINUTES:  # held
+            # near 80 °C and passed it on under 3 reads (one hot read over a cold engine still reads as stuck open):
             # a warm-up, not stuck open either (a short run that ends as it passes 80 °C stays pending below)
             setc(
                 C["cooling"],
