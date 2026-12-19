@@ -138,11 +138,29 @@ def test_a_leak_test_that_ran_and_passed_with_no_code_still_passes(data_home, ca
     assert fill(capsys, d)["evap"]["status"] == "pass"
 
 
+def test_an_evap_listed_code_outside_the_leak_family_does_not_fail_evap(data_home, capsys):
+    d = car(data_home, capsys)
+    rows = [m6('EVAP Monitor (0.020")', -900.0, -1000.0, 0.0, "pascal")]
+    write_scan(d, rows, stored="P2196")  # an O2 sensor code evap_check also explains: not a leak code
+    assert fill(capsys, d)["evap"]["status"] == "pass"
+
+
+def test_a_bank_2_code_counts_bank_2_when_mode06_was_not_read(data_home, capsys):
+    d = car(data_home, capsys)
+    stopped = (
+        "  Mode 6 results: not read (the scan stopped before it was read)\nNot read in this scan: mode06, all_values.\n"
+    )
+    write_scan(d, [stopped], permanent="P0430")
+    c = fill(capsys, d)
+    assert c["catalyst_b2"]["status"] == "fail" and "P0430" in c["catalyst_b2"]["value"]
+
+
 # ----------------------------------------------------------------------------- 3. evap scan on a corrupt .md
 def test_evap_scan_on_a_corrupt_md_exits_4_naming_the_file(data_home, capsys):
     d = data_home / "vehicles" / "roadster" / "scans"
     d.mkdir(parents=True)
-    for i, raw in enumerate([b"\xff\xfe\x00\x01 not text", b"this is not a scan\nat all\n", b""]):
+    cut = b"# Scan 2026-12-10_1000\nBattery: 14.4V\nVIN: n/a\n"  # cut off before its code lines
+    for i, raw in enumerate([b"\xff\xfe\x00\x01 not text", b"this is not a scan\nat all\n", b"", cut]):
         f = d / f"scan_2026-12-1{i}_1000.md"
         f.write_bytes(raw)
         code, out = run(capsys, "evap", "scan", f.name, "--vehicle", "roadster")
@@ -297,3 +315,15 @@ def test_log_help_is_broken_into_paragraphs(monkeypatch):
     assert "\n      --wait [S]" in helptext
     assert helptext.count("\n\n") >= 5
     assert max(len(ln) for ln in helptext.splitlines()) <= 120
+
+
+def test_help_keeps_a_term_with_its_hanging_indent(monkeypatch):
+    monkeypatch.setenv("COLUMNS", "100")
+    text = "Intro line one\nand two.\n\nstart  Begins it, and keeps\n       going on this line.\nauto   The watcher.\n"
+    helptext = build_parser()._subparsers._group_actions[0].choices["log"]
+    helptext.description = text
+    out = helptext.format_help()
+    assert (
+        "\n\nIntro line one and two.\n\nstart  Begins it, and keeps\n       going on this line.\nauto   The watcher.\n"
+        in out
+    )

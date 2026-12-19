@@ -47,15 +47,17 @@ SCAN_LINE = re.compile(
 
 
 def check_scan_md(path):
-    """Raise UnreadableFile naming a scan .md that parse_scan can't read: not UTF-8 text, or no line a scan
-    writes (cut to nothing, or some other file). parse_scan alone reads such a file as a scan with no codes
-    (ticket 43)."""
+    """Raise UnreadableFile naming a scan .md that parse_scan can't read: not UTF-8 text, no line a scan writes
+    (cut to nothing, or some other file), or no stored-codes line (cut before it). parse_scan alone reads such a
+    file as a scan with no codes (ticket 43)."""
     try:
         text = Path(path).read_bytes().decode("utf-8")
     except UnicodeDecodeError as ex:
         raise UnreadableFile(path, f"not UTF-8 text (byte {ex.start})") from None
     if not any(SCAN_LINE.match(line) for line in text.splitlines()):
         raise UnreadableFile(path, "not a scan: no VIN, code, readiness or Mode 06 line")
+    if not re.search(r"^\s*Stored \(confirmed\)\s", text, re.M):  # every scan writes it, a stopped one as "not read"
+        raise UnreadableFile(path, "cut short: no stored-codes line")
 
 
 def parse_scan(path):

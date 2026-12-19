@@ -245,6 +245,9 @@ class Elm:
             if buf.rstrip().endswith(b">"):
                 self._settled = True
                 break
+        else:
+            if buf:  # late lines without their prompt: more may still come, so the next request syncs first
+                self._settled = False
         txt = buf.decode(errors="replace").replace("\r", "\n").replace(">", "")
         return [ln.strip() for ln in txt.split("\n") if ln.strip()]
 

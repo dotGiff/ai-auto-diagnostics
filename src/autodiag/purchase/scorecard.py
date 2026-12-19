@@ -29,7 +29,7 @@ from pathlib import Path
 
 from autodiag import home
 from autodiag.analysis import charging, clear_check  # codes_not_cleared verdict and its thresholds
-from autodiag.analysis.evap_check import EVAP_CODES  # the P0440-P0457 family
+from autodiag.analysis.evap_check import EVAP_CODES
 from autodiag.home import resolve_dir  # the vehicle lookup moved to autodiag.home (slice 2b)
 from autodiag.obd_values import NORTH_AMERICA, VIN_YEARS, light_vehicle, model_year  # VIN year (ticket 22)
 from autodiag.purchase import check_info as info  # limits, range text and plain words per check (ticket 25)
@@ -265,11 +265,18 @@ def new_check(row):
     }
 
 
+def bank2_code(scan):
+    """True when the scan lists a bank 2 catalyst code (P0430-P0434), stored, pending or permanent."""
+    return bool(scan and codes_from(scan, CATALYST_CODES[2]))
+
+
 def bank_count(sc, scan=None, log_cols=None):
     """vehicle.banks wins; then the data (any bank-2 line/column → 2, data without any → 1); then the engine text."""
     v = sc.get("vehicle", {})
     if v.get("banks") in (1, 2):
         return v["banks"]
+    if bank2_code(scan):  # the car's own bank 2 catalyst code: there is a bank 2 (ticket 43)
+        return 2
     if scan is not None or log_cols is not None:
         b2 = bool(
             scan
@@ -1069,6 +1076,7 @@ def apply_scan(sc, scan, banks):
         make_patterns.apply(sc, scan["record"])
 
 
+EVAP_FAIL_CODES = frozenset(c for c in EVAP_CODES if "P0440" <= c <= "P0457")  # the evap leak family (ticket 43)
 CATALYST_CODES = {  # catalyst efficiency codes per bank (SAE J2012: P0420-P0424 bank 1, P0430-P0434 bank 2)
     1: {f"P042{i}" for i in range(5)},
     2: {f"P043{i}" for i in range(5)},
@@ -1098,7 +1106,7 @@ def apply_code_fails(C, scan, banks):
     rows = [
         (f"catalyst_b{b}", CATALYST_CODES[b], f"the car flagged the bank {b} converter") for b in (1, 2) if b <= banks
     ]
-    rows.append(("evap", EVAP_CODES, "the car flagged its evap system"))
+    rows.append(("evap", EVAP_FAIL_CODES, "the car flagged its evap system"))
     for cid, family, what in rows:
         codes = codes_from(scan, family)
         if not codes:
@@ -1107,12 +1115,14 @@ def apply_code_fails(C, scan, banks):
         if ch.get("status") == "fail" and ch.get("scan_note"):  # a fail kept from an earlier scan already says so
             continue
         before = ch.get("value") if ch.get("status") in ("pass", "warn", "fail") else None
+        earlier = bool(ch.get("scan_note"))  # kept from an earlier scan: this scan didn't read its Mode 06
         kept = {k: ch[k] for k in ("range", "readings", "gauge") if k in ch}
         listed = ", ".join(f"{c} ({', '.join(k)})" for c, k in codes.items())
         if ch.get("status") == "fail":  # Mode 06 failed it too: keep its value, add the codes
             setc(ch, "fail", before, f"{listed}: {what}. {ch['detail']}")
         else:
-            setc(ch, "fail", ", ".join(codes), f"{listed}: {what}" + (f"; Mode 06 read {before}" if before else ""))
+            read = "an earlier scan's Mode 06 read" if earlier else "Mode 06 read"
+            setc(ch, "fail", ", ".join(codes), f"{listed}: {what}" + (f"; {read} {before}" if before else ""))
         ch.update(kept)
 
 
@@ -1353,7 +1363,7 @@ def cmd_fill_obd(a):
     m6_unread = bool(scan) and "mode06" in not_read(scan.get("record"))
     banks_known = sc.get("vehicle", {}).get("banks") in (1, 2) or extra is not None
     if m6_unread and not banks_known:  # no Mode 06 rows to count banks from: an empty list isn't "one bank"
-        banks = bank_count(sc)
+        banks = 2 if bank2_code(scan) else bank_count(sc)
     else:
         banks = bank_count(sc, scan, extra)
         sc.setdefault("vehicle", {})["banks"] = banks

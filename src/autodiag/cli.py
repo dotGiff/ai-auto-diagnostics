@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
+import re
 import signal
 import sys
 import textwrap
@@ -95,6 +96,9 @@ def _add_plain_flag(parser: argparse.ArgumentParser, default: Any) -> None:
     parser.add_argument("--plain", action="store_true", default=default, help=PLAIN_HELP)
 
 
+TERM_LINE = re.compile(r"\S+ {2,}\S")  # a definition term then two spaces: "auto   The key-on watcher ..."
+
+
 def help_blocks(lines: list[str]) -> list[tuple[bool, list[int]]]:
     """A command description's lines (plain text) as blocks for --help: [(kept, line indexes)], with ([], kept)
     between paragraphs. A blank line ends a paragraph; an indented line (an example, an option table) is kept as
@@ -106,7 +110,9 @@ def help_blocks(lines: list[str]) -> list[tuple[bool, list[int]]]:
             if blocks and blocks[-1][1]:
                 blocks.append((True, []))
             continue
-        kept = line[:1].isspace()
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        # a term with a hanging indent ("start  Checks ...", then indented lines) is kept with its lines
+        kept = line[:1].isspace() or (nxt[:1].isspace() and bool(nxt.strip())) or bool(TERM_LINE.match(line))
         if blocks and blocks[-1][1] and blocks[-1][0] == kept:
             blocks[-1][1].append(i)
         else:
