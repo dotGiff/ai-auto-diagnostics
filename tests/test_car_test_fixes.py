@@ -138,6 +138,30 @@ def test_a_leak_test_that_ran_and_passed_with_no_code_still_passes(data_home, ca
     assert fill(capsys, d)["evap"]["status"] == "pass"
 
 
+def test_purge_flow_alone_with_no_monitor_line_is_pending_not_a_pass(data_home, capsys):
+    d = car(data_home, capsys)
+    write_scan(d, [m6("Purge Flow Monitor", 12.0, 5.0, 100.0, "percent")], evap=None)
+    c = fill(capsys, d)["evap"]
+    assert c["status"] == "pending" and "purge" in c["detail"]
+
+
+def test_fill_obd_run_again_says_the_codes_once(data_home, capsys):
+    d = car(data_home, capsys)
+    write_scan(d, [m6("Catalyst Monitor Bank 1", 0.1, 0.0, 0.45)], permanent="P0455", evap=None)
+    for _ in range(3):
+        c = fill(capsys, d)["evap"]
+    assert c["status"] == "fail" and c["detail"].count("P0455") == 1
+
+
+def test_a_bank_2_code_beats_a_one_bank_count_saved_earlier(data_home, capsys):
+    d = car(data_home, capsys)
+    write_scan(d, [m6("Catalyst Monitor Bank 1", 0.1, 0.0, 0.45)])
+    assert fill(capsys, d)["catalyst_b2"]["status"] == "na"  # this scan shows one bank, and that is saved
+    write_scan(d, [m6("Catalyst Monitor Bank 1", 0.1, 0.0, 0.45)], permanent="P0430")
+    c = fill(capsys, d)["catalyst_b2"]
+    assert c["status"] == "fail" and "P0430" in c["value"]
+
+
 def test_an_evap_listed_code_outside_the_leak_family_does_not_fail_evap(data_home, capsys):
     d = car(data_home, capsys)
     rows = [m6('EVAP Monitor (0.020")', -900.0, -1000.0, 0.0, "pascal")]
@@ -315,6 +339,16 @@ def test_log_help_is_broken_into_paragraphs(monkeypatch):
     assert "\n      --wait [S]" in helptext
     assert helptext.count("\n\n") >= 5
     assert max(len(ln) for ln in helptext.splitlines()) <= 120
+
+
+def test_every_commands_description_fits_80_columns(monkeypatch):
+    monkeypatch.setenv("COLUMNS", "80")
+    for styled in (False, True):
+        for name, p in build_parser(styled=styled)._subparsers._group_actions[0].choices.items():
+            text = p.format_help().split("\n\n", 1)[-1]  # the description: argparse lays out usage and options
+            text = text.split("\npositional arguments:")[0].split("\noptions:")[0].split("\nPositional Arguments:")[0]
+            long = [ln for ln in text.split("\nOptions:")[0].splitlines() if len(ln) > 80]
+            assert all(" " not in ln.strip() for ln in long), (name, long)  # only a word too long to cut
 
 
 def test_help_keeps_a_term_with_its_hanging_indent(monkeypatch):

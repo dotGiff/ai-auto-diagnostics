@@ -23,6 +23,7 @@ import time
 
 from autodiag import class2_mode06, code_titles, home, j1979, obd_values, vin_check
 from autodiag import scan_data as sd
+from autodiag.adapter.link import PENDING_WAIT  # seconds to keep listening after 7F xx 78
 from autodiag.adapter.session import hexbytes
 from autodiag.capture import module_codes
 from autodiag.scan_data import decode_dtcs, dtc_undecoded, ecu_messages, ecu_name, header_kind
@@ -100,9 +101,6 @@ class Recorder:
             if not extra:
                 time.sleep(0.05)
         return lines
-
-
-PENDING_WAIT = 5.0  # seconds to keep listening after 7F xx 78, as the module link does (adapter.link.PENDING_WAIT)
 
 
 UNANSWERED_MODES = ("03", "07")  # no answer here = codes unknown (dtc_undecoded); 0A = not supported

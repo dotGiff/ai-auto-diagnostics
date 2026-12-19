@@ -271,12 +271,13 @@ def bank2_code(scan):
 
 
 def bank_count(sc, scan=None, log_cols=None):
-    """vehicle.banks wins; then the data (any bank-2 line/column → 2, data without any → 1); then the engine text."""
+    """A listed bank 2 catalyst code wins; then vehicle.banks; then the data
+    (any bank-2 line/column → 2, data without any → 1); then the engine text."""
     v = sc.get("vehicle", {})
+    if bank2_code(scan):  # the car's own bank 2 catalyst code: there is a bank 2, whatever was saved (ticket 43)
+        return 2
     if v.get("banks") in (1, 2):
         return v["banks"]
-    if bank2_code(scan):  # the car's own bank 2 catalyst code: there is a bank 2 (ticket 43)
-        return 2
     if scan is not None or log_cols is not None:
         b2 = bool(
             scan
@@ -1059,6 +1060,8 @@ def apply_scan(sc, scan, banks):
             "Evap leak tests have not run since the codes were last cleared"
             + (" (only purge flow has a result)" if ev else ""),
         )
+    elif ev and not leak_listed and evap_mon != "complete":  # purge flow ran, but nothing says a leak test did
+        setc(C["evap"], "pending", "not run", "No evap leak test result (only purge flow has a result)")
     elif ev or evap_mon == "complete":
         setc(
             C["evap"],
@@ -1077,6 +1080,7 @@ def apply_scan(sc, scan, banks):
 
 
 EVAP_FAIL_CODES = frozenset(c for c in EVAP_CODES if "P0440" <= c <= "P0457")  # the evap leak family (ticket 43)
+CODE_FAIL_HEAD = re.compile(r"P\w{4} \([a-z, ]+\)(?:, P\w{4} \([a-z, ]+\))*: the car flagged [^.;]*")  # its detail
 CATALYST_CODES = {  # catalyst efficiency codes per bank (SAE J2012: P0420-P0424 bank 1, P0430-P0434 bank 2)
     1: {f"P042{i}" for i in range(5)},
     2: {f"P043{i}" for i in range(5)},
@@ -1118,7 +1122,12 @@ def apply_code_fails(C, scan, banks):
         earlier = bool(ch.get("scan_note"))  # kept from an earlier scan: this scan didn't read its Mode 06
         kept = {k: ch[k] for k in ("range", "readings", "gauge") if k in ch}
         listed = ", ".join(f"{c} ({', '.join(k)})" for c, k in codes.items())
-        if ch.get("status") == "fail":  # Mode 06 failed it too: keep its value, add the codes
+        prior = CODE_FAIL_HEAD.match(ch.get("detail") or "") if ch.get("status") == "fail" else None
+        if prior:  # an earlier fill-obd's code fail: say this scan's codes in its place, never twice
+            rest = ch["detail"][prior.end() :]
+            value = ", ".join(codes) if rest.startswith(";") or not rest else ch.get("value")
+            setc(ch, "fail", value, f"{listed}: {what}{rest}")
+        elif ch.get("status") == "fail":  # Mode 06 failed it too: keep its value, add the codes
             setc(ch, "fail", before, f"{listed}: {what}. {ch['detail']}")
         else:
             read = "an earlier scan's Mode 06 read" if earlier else "Mode 06 read"

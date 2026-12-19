@@ -111,8 +111,9 @@ def help_blocks(lines: list[str]) -> list[tuple[bool, list[int]]]:
                 blocks.append((True, []))
             continue
         nxt = lines[i + 1] if i + 1 < len(lines) else ""
-        # a term with a hanging indent ("start  Checks ...", then indented lines) is kept with its lines
-        kept = line[:1].isspace() or (nxt[:1].isspace() and bool(nxt.strip())) or bool(TERM_LINE.match(line))
+        # a term ("start  Checks ...") or a lead-in ("Wait first:") keeps its indented lines below it
+        heads = line.rstrip().endswith(":") and nxt[:1].isspace() and bool(nxt.strip())
+        kept = line[:1].isspace() or heads or bool(TERM_LINE.match(line))
         if blocks and blocks[-1][1] and blocks[-1][0] == kept:
             blocks[-1][1].append(i)
         else:
@@ -120,6 +121,29 @@ def help_blocks(lines: list[str]) -> list[tuple[bool, list[int]]]:
     while blocks and not blocks[-1][1]:
         blocks.pop()
     return blocks
+
+
+HANG = re.compile(r"\s*(?:- )?\S.*? {2,}(?=\S)|\s*- ")  # where a kept line's text starts: after a term or a bullet
+
+
+def kept_spans(line: str, width: int) -> list[tuple[str, int, int]]:
+    """A kept help line cut to width: [(lead, start, end)], each piece printed as lead + line[start:end]. A piece
+    after the first hangs under the text (after a term or a bullet in the left half; else at the line's indent,
+    at least 4). A line that
+    fits, or a word too long to cut, stays whole."""
+    line = line.rstrip()
+    if len(line) <= width or not line.strip():
+        return [("", 0, len(line))]
+    head, indent = HANG.match(line), len(line) - len(line.lstrip())
+    col = head.end() if head and head.end() <= width // 2 else (indent if indent >= 4 else indent + 4)
+    lead, start, out = "", 0, []
+    words = [m.span() for m in re.finditer(r"\S+", line)]
+    for (_, we), nxt in zip(words, [*words[1:], None], strict=True):
+        if nxt and len(lead) + nxt[1] - start > width and we > col:
+            out.append((lead, start, we))
+            start, lead = nxt[0], " " * col
+    out.append((lead, start, len(line)))
+    return out
 
 
 class _ParagraphHelp(argparse.HelpFormatter):
@@ -131,7 +155,11 @@ class _ParagraphHelp(argparse.HelpFormatter):
             if not idx:
                 out.append("")
             elif kept:
-                out += [indent + lines[i].rstrip() for i in idx]
+                out += [
+                    indent + lead + lines[i][a:b]
+                    for i in idx
+                    for lead, a, b in kept_spans(lines[i], width - len(indent))
+                ]
             else:
                 para = " ".join(lines[i].strip() for i in idx)
                 out.append(textwrap.fill(para, width, initial_indent=indent, subsequent_indent=indent))
@@ -158,8 +186,8 @@ def build_parser(styled: bool = False) -> argparse.ArgumentParser:
                         out += "\n"
                     elif kept:
                         for i in idx:
-                            lines[i].rstrip()
-                            out += indent + lines[i] + "\n"
+                            for lead, a, b in kept_spans(lines[i].plain, width - len(indent)):
+                                out += indent + lead + lines[i][a:b] + "\n"
                     else:
                         for i in idx:  # a paragraph line never starts with a space (help_blocks)
                             lines[i].rstrip()
