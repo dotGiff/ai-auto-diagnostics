@@ -1107,7 +1107,10 @@ def apply_code_fails(C, scan, banks):
         before = ch.get("value") if ch.get("status") in ("pass", "warn", "fail") else None
         kept = {k: ch[k] for k in ("range", "readings", "gauge") if k in ch}
         listed = ", ".join(f"{c} ({', '.join(k)})" for c, k in codes.items())
-        setc(ch, "fail", ", ".join(codes), f"{listed}: {what}" + (f"; Mode 06 read {before}" if before else ""))
+        if ch.get("status") == "fail":  # Mode 06 failed it too: keep its value, add the codes
+            setc(ch, "fail", before, f"{listed}: {what}. {ch['detail']}")
+        else:
+            setc(ch, "fail", ", ".join(codes), f"{listed}: {what}" + (f"; Mode 06 read {before}" if before else ""))
         ch.update(kept)
 
 

@@ -40,6 +40,24 @@ PARTIAL = "(couldn't decode the rest: more may be missing)"  # a code list cut s
 
 
 # ----------------------------------------------------------------------------- scan parser
+# A line only a scan .md has: its VIN, MIL, code, readiness monitor or Mode 06 line (as parse_scan reads them).
+SCAN_LINE = re.compile(
+    r"\s*(VIN:|MIL\b|(Stored \(confirmed\)|Pending|Permanent)\s+\S|[A-Z_]+_MONITORING\s+\S|\S.*\bval=)"
+)
+
+
+def check_scan_md(path):
+    """Raise UnreadableFile naming a scan .md that parse_scan can't read: not UTF-8 text, or no line a scan
+    writes (cut to nothing, or some other file). parse_scan alone reads such a file as a scan with no codes
+    (ticket 43)."""
+    try:
+        text = Path(path).read_bytes().decode("utf-8")
+    except UnicodeDecodeError as ex:
+        raise UnreadableFile(path, f"not UTF-8 text (byte {ex.start})") from None
+    if not any(SCAN_LINE.match(line) for line in text.splitlines()):
+        raise UnreadableFile(path, "not a scan: no VIN, code, readiness or Mode 06 line")
+
+
 def parse_scan(path):
     """Parse a scan_*.md (autodiag scan, or the old repo's). Missing sections come back empty/None."""
     out = {

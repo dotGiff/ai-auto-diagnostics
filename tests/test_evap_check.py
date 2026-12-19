@@ -340,7 +340,7 @@ class RepairLogClearWording(unittest.TestCase):
 class ScorecardEvapCheck(unittest.TestCase):
     """scorecard fill-obd's evap check judges the same real tests (from the scan's structured record)."""
 
-    def evap(self, value):
+    def evap(self, value, codes=True):
         from autodiag.purchase import scorecard
         from autodiag.scan_data import load_scan
 
@@ -350,6 +350,8 @@ class ScorecardEvapCheck(unittest.TestCase):
                 r["value"] = value
         scan = scorecard.parse_scan(SCAN)
         scan["record"] = rec
+        if not codes:  # judge the Mode 06 pair alone: an evap code fails the row whatever Mode 06 says (ticket 43)
+            scan["dtcs"] = {k: [] for k in scan["dtcs"]}
         sc = {"vehicle": {}, "listing": {}, "checks": [scorecard.new_check(r) for r in scorecard.STANDARD_CHECKS]}
         scorecard.apply_scan(sc, scan, 2)
         return scorecard.check_map(sc)["evap"]
@@ -359,5 +361,10 @@ class ScorecardEvapCheck(unittest.TestCase):
         self.assertEqual((c["status"], c["value"]), ("fail", '0.090" fail'))
 
     def test_vacuum_reached_is_not_a_fail(self):
-        c = self.evap(-2400.0)  # pair passes; the evap monitor is still incomplete on this scan
+        c = self.evap(-2400.0, codes=False)  # pair passes; the evap monitor is still incomplete on this scan
         self.assertEqual((c["status"], c["value"]), ("pending", "incomplete"))
+
+    def test_the_scans_evap_codes_fail_the_row_even_when_the_pair_passes(self):
+        c = self.evap(-2400.0)
+        self.assertEqual(c["status"], "fail")
+        self.assertIn("P0455", c["detail"])

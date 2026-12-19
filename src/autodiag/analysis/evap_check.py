@@ -22,7 +22,7 @@ from pathlib import Path
 
 from autodiag.analysis.cold_check import COLD_MAX, SOAK_GAP
 from autodiag.home import resolve_dir
-from autodiag.readers import PARTIAL, log_text, read_scan
+from autodiag.readers import PARTIAL, check_scan_md, log_text, read_scan
 from autodiag.readers import newest_log as readers_newest_log
 from autodiag.scan_data import (
     code_gaps,
@@ -433,6 +433,8 @@ def scan_gaps(path):
 
 
 def scan_report(d, path):
+    if Path(path).with_suffix(".md").exists():  # read_scan reads the .md first: a damaged one is named, not "none"
+        check_scan_md(Path(path).with_suffix(".md"))
     s = read_scan(path)
     unread = scan_not_read(path)
     raw = evap_rows(path)
