@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.1 (2026-12-19)
+
+Fixes from a real car test.
+
+- **Catalyst row.** A catalyst code (P0420-P0424 bank 1, P0430-P0434 bank 2) fails its bank's row, whether stored,
+  pending or permanent, even when Mode 06 reads well.
+- **Evap row.** An evap leak code (P0440-P0457) fails the row. With no leak test run and no code, the row is pending,
+  not a pass. A pass on the evap monitor alone says Mode 06 lists no leak test.
+- **Damaged scan files.** `evap scan` and `scorecard fill-obd` report a scan file that is damaged or cut short as
+  `unreadable_file` (exit 4), naming the file, instead of reading it as having no codes.
+- **Response pending.** When an ECU answers `7F xx 78` (still working), the scan waits up to 5 s for the real reply
+  and never shows it as refused.
+- **Wording.** `trend` calls a Ctrl-C'd scan stopped; monitor run counts read one monitor per line; `--help` keeps
+  its paragraphs, lists and tables.
+
 ## 0.3.0 (2026-12-18)
 
 GM Class 2 modules, sturdier scorecard verdicts, and the car's VIN checked before anything talks to it.
