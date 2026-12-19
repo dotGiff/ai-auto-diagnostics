@@ -66,7 +66,8 @@ contradicted.
 --json (schema 1; add fields freely, bump SCHEMA on any change a reader must know about):
   {"schema": 1, "vehicle": dir name, "generated_at": "YYYY-MM-DDTHH:MM:SS",
    "sources": {"scans": [stem], "logs": [file name], "history": [file name],
-               "not_read": [scan file]},   scans that couldn't read Mode 06 (scan_data not_read): no points
+               "not_read": [scan file],    scans that couldn't read Mode 06 (scan_data not_read): no points
+               "stopped": {scan file: why}},  of those, the ones whose read was stopped ("Ctrl-C", or the error)
    "flags": [measure id],                       measures with "flag": true, in output order
    "measures": [{
      "id", "name", "kind": "mode06" | "log", "units",
@@ -118,7 +119,7 @@ import sys
 from pathlib import Path
 
 from autodiag.readers import is_cruise, is_warm_idle, load_log
-from autodiag.scan_data import MID_NAMES, UnreadableFile, load_scans, mode06_tests, not_read
+from autodiag.scan_data import STOPPED_CTRL_C, MID_NAMES, UnreadableFile, load_scans, mode06_tests, not_read
 
 SCHEMA = 1
 M06_STEP = 0.10  # share of the Mode 06 min..max range that counts as a meaningful move
@@ -476,6 +477,8 @@ def collect_scans(vdir, measures, sources):
             continue
         if "mode06" in not_read(rec):  # no readings, not "no change": named so the trend isn't read as current
             sources.setdefault("not_read", []).append(rec.get("file"))
+            if isinstance(rec.get("stopped"), str):
+                sources.setdefault("stopped", {})[rec.get("file")] = rec["stopped"]
             continue
         date = rec["taken_at"][:10]
         rows = {(r.get("mid"), r.get("index", 0)): r for r in rec.get("mode06") or []}
@@ -755,7 +758,7 @@ def order_key(m):
 
 def build(vdir, warn=lambda s: print(s, file=sys.stderr)):
     vdir = Path(vdir)
-    measures, sources = {}, {"scans": [], "logs": [], "history": [], "not_read": []}
+    measures, sources = {}, {"scans": [], "logs": [], "history": [], "not_read": [], "stopped": {}}
     if (vdir / "scans").is_dir():
         collect_scans(vdir, measures, sources)
     if (vdir / "logs").is_dir():
@@ -840,11 +843,17 @@ def render_text(res, show_all=False):
         f"{len(res['sources']['logs'])} logs"
         + (f", earlier readings from {', '.join(res['sources']['history'])}" if res["sources"]["history"] else "")
     ]
+    stopped = res["sources"].get("stopped") or {}
     for f in res["sources"].get("not_read") or []:
-        out.append(
-            f"Skipped {f}: it couldn't read Mode 06 (adapter/read failure), so its readings are missing, "
-            "not unchanged. Re-scan with the key on."
+        why = stopped.get(f)
+        cause = (
+            "it was stopped (Ctrl-C) before it read Mode 06"
+            if why == STOPPED_CTRL_C
+            else f"its read stopped ({why}) before Mode 06"
+            if why
+            else "it couldn't read Mode 06 (adapter/read failure)"
         )
+        out.append(f"Skipped {f}: {cause}, so its readings are missing, not unchanged. Re-scan with the key on.")
     hidden = 0
     for m in res["measures"]:
         if not show_all and not interesting(m):

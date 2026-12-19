@@ -69,6 +69,8 @@ Schema (SCHEMA = 1). Bump it on any change a reader must know about; add fields 
                 unknown, never "none" or "the car doesn't report it", and flags are not computed from them. A
                 battery_v or protocol the stop left unread is null. Scans from before all_values never list it;
                 scans from before slice 4d never list mode09 or codes.
+  stopped       str (optional; only on a scan whose read stopped part-way): why, "Ctrl-C" for a Ctrl-C (or
+                SIGTERM / SIGHUP), else the error that stopped it. Absent on scans from before it was saved.
   raw_replies   {request: [line]} (optional; absent on scans from before it was saved): every OBD request the scan
                 sent with headers on (modes 01, 02, 06 and 09, e.g. "010C", "020C00", "0601", "090A"), in the
                 order sent, and the reply lines as received. The trouble-code reads stay in raw_dtc. Everything below
@@ -1039,6 +1041,9 @@ def from_markdown(text, name=None):
                     rec["raw_dtc"][mm.group(1)] = list(ast.literal_eval(mm.group(2)))
                 except (ValueError, SyntaxError):
                     pass
+    why = md_stopped(text)
+    if why:
+        rec["stopped"] = why
     nr = md_not_read(text)
     if nr:  # a section the scan says it couldn't read carries nothing, as in a live scan's own record ...
         rec["not_read"] = nr
@@ -1062,6 +1067,15 @@ NOT_READ_LEGACY = (
     "couldn't read: the adapter wasn't confirmed restored",
     "couldn't read: python-obd stopped",
 )
+
+
+STOPPED_CTRL_C = "Ctrl-C"  # `stopped` of a scan stopped by Ctrl-C (or SIGTERM / SIGHUP, which take that path)
+
+
+def md_stopped(text):
+    """Why a scan .md says its read stopped: "Ctrl-C", the error it names, or None (not said)."""
+    m = re.search(r"^couldn't read: (?:stopped \((Ctrl-C)\)|the read stopped \((.*)\)) (?:while reading|at) ", text, re.M)
+    return (m.group(1) or m.group(2)) if m else None
 
 
 def md_not_read(text):

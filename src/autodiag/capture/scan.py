@@ -486,6 +486,7 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
     partly = at[0] in said  # a line of the section it stopped in was said before the stop
     if stop is not None:
         why = "stopped (Ctrl-C)" if isinstance(stop, KeyboardInterrupt) else f"the read stopped ({error_text(stop)})"
+        rec["stopped"] = sd.STOPPED_CTRL_C if isinstance(stop, KeyboardInterrupt) else error_text(stop)
         codes_read = all(m in shown for m, _ in DTC_READS)
         if step is None and at[0] is None:  # every section was read: nothing is missing
             say(f"couldn't read: {why} at {reading}. Everything was read and is saved.")
