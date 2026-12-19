@@ -19,6 +19,8 @@ every ECU on it answered with a code list. Values come from the engine ECU's ans
 
 from __future__ import annotations
 
+import time
+
 from autodiag import class2_mode06, code_titles, home, j1979, obd_values, vin_check
 from autodiag import scan_data as sd
 from autodiag.adapter.session import hexbytes
@@ -84,8 +86,23 @@ class Recorder:
 
     def cmd(self, c, wait=5):
         if c not in self.replies:
-            self.replies[c] = list(self.e.cmd(c, wait=wait))
+            self.replies[c] = self._settle(list(self.e.cmd(c, wait=wait)))
         return list(self.replies[c])
+
+    def _settle(self, lines):
+        """An ECU that said 7F <sid> 78 (response pending) is still working on its answer: keep reading its late
+        lines (Elm.more) for up to PENDING_WAIT, so the real reply is kept, never shown as a refusal (ticket 43)."""
+        more = getattr(self.e, "more", None)
+        end = time.monotonic() + PENDING_WAIT
+        while more and sd.awaiting_reply(lines) and time.monotonic() < end:
+            extra = more(min(1.0, max(end - time.monotonic(), 0.05)))
+            lines += extra
+            if not extra:
+                time.sleep(0.05)
+        return lines
+
+
+PENDING_WAIT = 5.0  # seconds to keep listening after 7F xx 78, as the module link does (adapter.link.PENDING_WAIT)
 
 
 UNANSWERED_MODES = ("03", "07")  # no answer here = codes unknown (dtc_undecoded); 0A = not supported

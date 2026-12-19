@@ -978,6 +978,8 @@ def _refusal(msg):
 def _text(row):
     if not row["decoded"] and row["raw"] and all(_refusal(m) for m in row["raw"]):
         codes = ", ".join(sorted({m.split()[2] for m in row["raw"]}))
+        if codes == "78":  # response pending, and the real answer never came: no answer, not a "no"
+            return f"no answer (the ECU said response pending, 7F 78, then sent nothing): {' | '.join(row['raw'])}"
         return f"refused (negative reply 7F, code {codes}): {' | '.join(row['raw'])}"
     if not row["decoded"]:
         return f"{NOT_DECODED_NOTE}: {' | '.join(row['raw'])}"

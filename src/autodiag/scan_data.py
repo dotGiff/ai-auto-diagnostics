@@ -402,6 +402,14 @@ def _nrc(hdr, msg):
     return msg[-1] if header_kind(hdr) == "noncan" else msg[2]
 
 
+RESPONSE_PENDING = 0x78  # NRC: "busy, the answer follows" (ISO 14229 / J1979)
+
+
+def awaiting_reply(lines):
+    """True when an ECU's last message so far is 7F <sid> 78 (response pending): its real answer is still coming."""
+    return any(ms and _nrc(h, ms[-1]) == RESPONSE_PENDING for h, ms in ecu_messages(lines).items())
+
+
 def dtc_undecoded(lines, per_ecu=None):
     """True when a mode 03/07/0A reply can't be trusted as a complete code list. Then the scan must say
     "couldn't decode", never "none": an unread reply must not look like a code-free car. That is:
