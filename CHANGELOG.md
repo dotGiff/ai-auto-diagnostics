@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **`pi update` right after a release.** It skips uv's cache (`uv tool upgrade --no-cache`), which could predate a
+  release made minutes before and say "Nothing to upgrade". The restart it prints now includes the key-on watcher
+  when it is installed, since the watcher keeps running the old version until it restarts.
+
 ## 0.3.1 (2026-12-19)
 
 Fixes from a real car test.

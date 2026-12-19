@@ -687,14 +687,14 @@ def test_update_setting_order(box, capsys, monkeypatch, env, file, want):
         set_config(box, f"[pi]\nupdate = {file}\n")
     d, log = boot_calls(box, capsys)
     assert d["update"] is want
-    assert any(c == "uv tool upgrade ai-auto-diagnostics" for c in log) is want
+    assert any(c == "uv tool upgrade --no-cache ai-auto-diagnostics" for c in log) is want
 
 
 def test_update_on_upgrades_before_the_agent_starts(box, capsys):
     set_config(box, "[pi]\nupdate = true\n")
     d, log = boot_calls(box, capsys)
     assert d["upgraded"] is True
-    uv = log.index("uv tool upgrade ai-auto-diagnostics")
+    uv = log.index("uv tool upgrade --no-cache ai-auto-diagnostics")
     tmux = next(i for i, c in enumerate(log) if c.startswith("tmux new-session"))
     assert uv < tmux
     assert "update done: Updated ai-auto-diagnostics" in pi.log_path().read_text()
@@ -787,6 +787,28 @@ def test_update_now(box, capsys, monkeypatch):
     rc = main(["pi", "update", "--json"])
     err = json.loads(capsys.readouterr().out)
     assert rc == 2 and err["error"] == "update_failed"
+
+
+def test_update_now_skips_uvs_cache(box, capsys):
+    """uv's cached package list can predate a release made minutes ago ("Nothing to upgrade"), so update never
+    reads it."""
+    run(capsys, "update")
+    assert "uv tool upgrade --no-cache ai-auto-diagnostics" in calls(box)
+
+
+def test_update_now_names_the_watcher_restart_only_when_it_is_installed(box, capsys):
+    main(["pi", "update"])
+    text = capsys.readouterr().out
+    assert f"systemctl --user restart {pi.AGENT_UNIT}" in text and pi.DRIVE_UNIT not in text
+    run(capsys, "install", "--vehicle", "demo-wagon")
+    main(["pi", "update"])
+    text = capsys.readouterr().out
+    assert f"systemctl --user restart {pi.AGENT_UNIT} {pi.DRIVE_UNIT}" in text
+    main(["pi", "install", "--no-drive"])
+    capsys.readouterr()
+    main(["pi", "update"])
+    text = capsys.readouterr().out
+    assert f"systemctl --user restart {pi.AGENT_UNIT}" in text and pi.DRIVE_UNIT not in text
 
 
 # --- power -------------------------------------------------------------------------------------------------------

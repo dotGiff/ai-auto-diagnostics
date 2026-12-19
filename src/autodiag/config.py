@@ -66,7 +66,7 @@ SETTINGS: dict[str, Setting] = {
             bool,
             False,
             _parse_bool,
-            "at each Pi boot, upgrade autodiag first (`uv tool upgrade ai-auto-diagnostics`)",
+            "at each Pi boot, upgrade autodiag first (`uv tool upgrade --no-cache ai-auto-diagnostics`)",
         ),
         Setting(
             "agent.pi_command",

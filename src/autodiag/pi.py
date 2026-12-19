@@ -3,7 +3,7 @@
 `autodiag pi install` writes two systemd user units from the templates in `autodiag/templates/pi/`:
 
 - `autodiag-agent.service` runs `autodiag pi boot` once at boot: wait up to 3 minutes for internet, upgrade autodiag
-  with `uv tool upgrade ai-auto-diagnostics` when `[pi] update` is on, start the agent command (`[agent]
+  with `uv tool upgrade --no-cache ai-auto-diagnostics` when `[pi] update` is on, start the agent command (`[agent]
   pi_command`) in the tmux session `autodiag`, and say it is ready.
 - `autodiag-drive.service` runs the key-on watcher for one vehicle, restarting it if it stops.
 
@@ -501,12 +501,17 @@ def wait_online() -> bool:
         time.sleep(ONLINE_PAUSE)
 
 
+UPGRADE_ARGS = ("tool", "upgrade", "--no-cache", PACKAGE)
+
+
 def upgrade() -> tuple[bool, str]:
-    """`uv tool upgrade ai-auto-diagnostics`: (worked, what happened in one line)."""
+    """`uv tool upgrade --no-cache ai-auto-diagnostics`: (worked, what happened in one line). --no-cache because
+    uv's cached package list can predate a release made minutes ago, and then it says "Nothing to upgrade"
+    (seen on a Pi, 2026-12-19). uv 0.13 refuses --refresh on `tool upgrade`, so --no-cache it is."""
     exe = which("uv")
     if exe is None:
         return False, "uv was not found (install it: https://docs.astral.sh/uv/)"
-    r = _run([exe, "tool", "upgrade", PACKAGE], timeout=UPGRADE_TIMEOUT)
+    r = _run([exe, *UPGRADE_ARGS], timeout=UPGRADE_TIMEOUT)
     said = _first_line(r.stderr) or _first_line(r.stdout)
     if r.returncode == 0:
         return True, said or "upgraded"
@@ -611,8 +616,15 @@ def update_now() -> Report:
         )
     return Report(
         data={"upgraded": True, "said": said},
-        lines=[line, f"Restart the agent to use it: systemctl --user restart {AGENT_UNIT}"],
+        lines=[line, f"Restart to use it: {restart_command()}"],
     )
+
+
+def restart_command() -> str:
+    """The restart that puts a new version to use: the agent, and the key-on watcher when its unit is installed
+    (it keeps running the old code until it restarts)."""
+    units = [AGENT_UNIT] + ([DRIVE_UNIT] if (unit_dir() / DRIVE_UNIT).exists() else [])
+    return "systemctl --user restart " + " ".join(units)
 
 
 # --- power ---------------------------------------------------------------------------------------------------------

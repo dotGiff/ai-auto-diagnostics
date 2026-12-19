@@ -6,7 +6,7 @@
     uninstall    disable and remove both units, the boot log and folders install made that are now empty
     status       units, vehicle, boot updates, agent session, linger, power rule, last boot log line
     boot         what the agent unit runs at boot: wait for internet, upgrade if [pi] update is on, start the agent
-    update       upgrade now: uv tool upgrade ai-auto-diagnostics
+    update       upgrade now: uv tool upgrade --no-cache ai-auto-diagnostics
     off, reboot  power off or reboot (say it first), without a password once power-setup has run
     power-setup  once, with sudo: let this user power off and reboot without a password (a polkit rule)
     power-remove undo power-setup

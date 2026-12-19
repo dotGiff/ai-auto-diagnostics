@@ -70,7 +70,7 @@ Reboot. About a minute later the agent session shows up in your phone's agent ap
 | --- | --- |
 | Is everything running? | `autodiag pi status` |
 | See the agent's terminal | `tmux attach -t autodiag` (leave it running: Ctrl-b, then d) |
-| Upgrade autodiag now | `autodiag pi update`, then `systemctl --user restart autodiag-agent.service` |
+| Upgrade autodiag now | `autodiag pi update`, then the restart it prints (`systemctl --user restart autodiag-agent.service autodiag-drive.service`; the watcher runs the old version until it restarts) |
 | Power off | `autodiag pi off` (unplug when the green light stops blinking) |
 | Reboot | `autodiag pi reboot` |
 | Change the car | `autodiag pi install --vehicle other-car` |
@@ -89,7 +89,7 @@ In `config.toml` in the data home, or the env var (env wins):
 
 ```toml
 [pi]
-update = false   # true: at each boot, `uv tool upgrade ai-auto-diagnostics` before the agent starts; env AUTODIAG_PI_UPDATE
+update = false   # true: at each boot, `uv tool upgrade --no-cache ai-auto-diagnostics` before the agent starts; env AUTODIAG_PI_UPDATE
 
 [agent]
 pi_command = "claude --remote-control autodiag"   # the agent session started at boot; env AUTODIAG_PI_AGENT
