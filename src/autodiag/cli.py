@@ -146,6 +146,23 @@ def kept_spans(line: str, width: int) -> list[tuple[str, int, int]]:
     return out
 
 
+def hanging_runs(lines: list[str], idx: list[int]) -> list[list[tuple[int, int]]]:
+    """A kept block's lines as runs to cut as one: [[(line index, start)]]. A line indented to where the line
+    above's text starts (after its term or bullet) carries that text on, so it joins it from its first word."""
+    runs: list[list[tuple[int, int]]] = []
+    col = None
+    for i in idx:
+        line = lines[i]
+        indent = len(line) - len(line.lstrip())
+        if runs and col is not None and indent == col and not HANG.match(line):
+            runs[-1].append((i, indent))
+            continue
+        runs.append([(i, 0)])
+        head = HANG.match(line)
+        col = head.end() if head else None
+    return runs
+
+
 class _ParagraphHelp(argparse.HelpFormatter):
     """Plain --help that keeps a description's paragraphs and indented lines (help_blocks)."""
 
@@ -155,11 +172,9 @@ class _ParagraphHelp(argparse.HelpFormatter):
             if not idx:
                 out.append("")
             elif kept:
-                out += [
-                    indent + lead + lines[i][a:b]
-                    for i in idx
-                    for lead, a, b in kept_spans(lines[i], width - len(indent))
-                ]
+                for run in hanging_runs(lines, idx):
+                    line = " ".join(lines[i][a:].rstrip() for i, a in run)
+                    out += [indent + lead + line[a:b] for lead, a, b in kept_spans(line, width - len(indent))]
             else:
                 para = " ".join(lines[i].strip() for i in idx)
                 out.append(textwrap.fill(para, width, initial_indent=indent, subsequent_indent=indent))
@@ -185,9 +200,13 @@ def build_parser(styled: bool = False) -> argparse.ArgumentParser:
                     if not idx:
                         out += "\n"
                     elif kept:
-                        for i in idx:
-                            for lead, a, b in kept_spans(lines[i].plain, width - len(indent)):
-                                out += indent + lead + lines[i][a:b] + "\n"
+                        for run in hanging_runs([ln.plain for ln in lines], idx):
+                            parts = [lines[i][a:] for i, a in run]
+                            for part in parts:
+                                part.rstrip()
+                            line = Text(" ").join(parts)
+                            for lead, a, b in kept_spans(line.plain, width - len(indent)):
+                                out += indent + lead + line[a:b] + "\n"
                     else:
                         for i in idx:  # a paragraph line never starts with a space (help_blocks)
                             lines[i].rstrip()

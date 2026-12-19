@@ -253,8 +253,8 @@ def test_a_response_pending_reply_that_never_comes_is_not_called_refused():
 
 # ----------------------------------------------------------------------------- 5. log stopped with SIGINT
 def test_log_stopped_with_sigint_exits_130_before_logging_and_0_once_saved(data_home, tmp_path):
-    """Checked, not a bug: a plain SIGINT before the first row is an interrupted command (130); once rows are being
-    saved, Ctrl-C is how a log is ended, so it saves the file and exits 0. Neither is 1."""
+    """Exit 1 not reproduced: a plain SIGINT before the first row is an interrupted command (130); once rows are
+    being saved, Ctrl-C is how a log is ended, so it saves the file and exits 0. Neither is 1 (an internal error)."""
     env = dict(
         os.environ,
         AUTODIAG_HOME=str(data_home),
@@ -358,6 +358,5 @@ def test_help_keeps_a_term_with_its_hanging_indent(monkeypatch):
     helptext.description = text
     out = helptext.format_help()
     assert (
-        "\n\nIntro line one and two.\n\nstart  Begins it, and keeps\n       going on this line.\nauto   The watcher.\n"
-        in out
+        "\n\nIntro line one and two.\n\nstart  Begins it, and keeps going on this line.\nauto   The watcher.\n" in out
     )

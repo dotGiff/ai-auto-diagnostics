@@ -100,6 +100,8 @@ class Recorder:
             lines += extra
             if not extra:
                 time.sleep(0.05)
+        if sd.awaiting_reply(lines) and hasattr(self.e, "_settled"):
+            self.e._settled = False  # its reply may still come: the next request syncs past it first
         return lines
 
 

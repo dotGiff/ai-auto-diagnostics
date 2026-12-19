@@ -2,7 +2,7 @@
 id: 43
 title: Fixes from the 2026-12-18 real-car test (scorecard, evap scan, Mode 09 pending)
 release: 0.3
-status: todo
+status: done
 depends_on: none
 ---
 ## Why

@@ -34,22 +34,29 @@ logs/<log stem>_capture_<HHMMSS>_<trigger>.json with the rows 60 s before and af
 
 Enhanced columns (--enhanced, issue #82). The logger stays make-neutral: the identifiers come from the car's make
 profile (`log_dids` in autodiag/makes/<make>.py; Ford: misf_c1..misf_c6, misf_events, tft_C, cht_C, knock1, knock2,
-purge22_pct), and only the ones `autodiag module probe` marked supported in module_support.json are asked.
-Each slow row (every 4th, after the Mode 01 and code reads) asks the next PER_ROW (3) of them in turn, in the
-profile's order, and every column is forward-filled from its last good read. Mode 22 needs the module's own
-address, so each slow row switches the adapter to it (ATSH <request ID>, ATCRA <response ID>; ATH1 once on the
-first), reads one identifier per request, then puts back the logger's state (ATCRA, ATTP 6, ATSH 7DF, ATH1):
-every Mode 01/03/07 request still goes to the functional address and every ECU's codes are still heard. A read
-that fails (no answer, "not supported", cut short) blanks that column until its next good read, never 0; the
-others keep their last good value. Any failure other than "not supported" also ends the batch (the adapter may
-have reset onto 7DF): the rest are asked first on the next slow row, and a value not read again within
-STALE_ROTATIONS (3) full rotations is blanked. The run carries on. If the logger's state can't be confirmed after a
-batch, enhanced reads stop for the rest of the run, new-code captures pause, and no row is written (so a watcher sees
-the data stop) until ATCRA, ATTP 6, ATSH 7DF and ATH1 all answer OK again, retried every LOST_RETRY_S (1 s)
-(said once, with "unplug and replug"). Then the codes are read again: a code that set meanwhile is captured with a note
-that its time is unknown, and if that read fails captures stay off (<log>_codewatch_off.json). The run ends
-with the adapter restored as `module` leaves it (ATCRA, ATTP 6, ATSH 7DF, ATH0). No make profile, never probed,
-nothing supported, or not CAN 11-bit: the switch says why and the log is exactly as without it.
+purge22_pct), and only the ones `autodiag module probe` marked supported in module_support.json are asked. Each slow
+row (every 4th, after the Mode 01 and code reads) asks the next PER_ROW (3) of them in turn, in the profile's order,
+and every column is forward-filled from its last good read.
+
+Mode 22 needs the module's own address, so each slow row switches the adapter to it (ATSH <request ID>, ATCRA
+<response ID>; ATH1 once on the first), reads one identifier per request, then puts back the logger's state (ATCRA,
+ATTP 6, ATSH 7DF, ATH1): every Mode 01/03/07 request still goes to the functional address and every ECU's codes are
+still heard.
+
+A read that fails (no answer, "not supported", cut short) blanks that column until its next good read, never 0; the
+others keep their last good value. Any failure other than "not supported" also ends the batch (the adapter may have
+reset onto 7DF): the rest are asked first on the next slow row, and a value not read again within STALE_ROTATIONS
+(3) full rotations is blanked. The run carries on.
+
+If the logger's state can't be confirmed after a batch, enhanced reads stop for the rest of the run, new-code
+captures pause, and no row is written (so a watcher sees the data stop) until ATCRA, ATTP 6, ATSH 7DF and ATH1 all
+answer OK again, retried every LOST_RETRY_S (1 s) (said once, with "unplug and replug"). Then the codes are read
+again: a code that set meanwhile is captured with a note that its time is unknown, and if that read fails captures
+stay off (<log>_codewatch_off.json). The run ends with the adapter restored as `module` leaves it (ATCRA, ATTP 6,
+ATSH 7DF, ATH0).
+
+No make profile, never probed, nothing supported, or not CAN 11-bit: the switch says why and the log is exactly as
+without it.
 """
 
 import csv
