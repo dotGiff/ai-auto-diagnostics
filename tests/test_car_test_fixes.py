@@ -93,8 +93,8 @@ def test_a_permanent_bank_2_catalyst_code_fails_the_row_despite_good_ratios(data
 
 
 def test_a_stored_or_pending_bank_1_catalyst_code_fails_bank_1(data_home, capsys):
+    d = car(data_home, capsys)
     for kind in ("stored", "pending"):
-        d = car(data_home, capsys) if kind == "stored" else d
         write_scan(d, GOOD_CATS, **{kind: "P0420"})
         c = fill(capsys, d)
         assert c["catalyst_b1"]["status"] == "fail", kind

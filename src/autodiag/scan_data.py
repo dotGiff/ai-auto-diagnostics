@@ -1074,7 +1074,9 @@ STOPPED_CTRL_C = "Ctrl-C"  # `stopped` of a scan stopped by Ctrl-C (or SIGTERM /
 
 def md_stopped(text):
     """Why a scan .md says its read stopped: "Ctrl-C", the error it names, or None (not said)."""
-    m = re.search(r"^couldn't read: (?:stopped \((Ctrl-C)\)|the read stopped \((.*)\)) (?:while reading|at) ", text, re.M)
+    m = re.search(
+        r"^couldn't read: (?:stopped \((Ctrl-C)\)|the read stopped \((.*)\)) (?:while reading|at) ", text, re.M
+    )
     return (m.group(1) or m.group(2)) if m else None
 
 

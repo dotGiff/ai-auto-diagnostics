@@ -120,7 +120,7 @@ import sys
 from pathlib import Path
 
 from autodiag.readers import is_cruise, is_warm_idle, load_log
-from autodiag.scan_data import STOPPED_CTRL_C, MID_NAMES, UnreadableFile, load_scans, mode06_tests, not_read
+from autodiag.scan_data import MID_NAMES, STOPPED_CTRL_C, UnreadableFile, load_scans, mode06_tests, not_read
 
 SCHEMA = 1
 M06_STEP = 0.10  # share of the Mode 06 min..max range that counts as a meaningful move

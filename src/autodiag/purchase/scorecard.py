@@ -1095,7 +1095,9 @@ def apply_code_fails(C, scan, banks):
     an evap code (P0440-P0457) fails the evap row, whether stored, pending or permanent. What the row read before
     (a ratio, a test) stays in its detail and readings. A fail kept from an earlier scan (keep_unread) stays as it
     was."""
-    rows = [(f"catalyst_b{b}", CATALYST_CODES[b], f"the car flagged the bank {b} converter") for b in (1, 2) if b <= banks]
+    rows = [
+        (f"catalyst_b{b}", CATALYST_CODES[b], f"the car flagged the bank {b} converter") for b in (1, 2) if b <= banks
+    ]
     rows.append(("evap", EVAP_CODES, "the car flagged its evap system"))
     for cid, family, what in rows:
         codes = codes_from(scan, family)
