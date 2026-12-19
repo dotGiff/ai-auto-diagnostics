@@ -975,6 +975,50 @@ def _refusal(msg):
     return len(b) >= 3 and b[0] == "7F"
 
 
+IUPR_WORDS = {"egr": "EGR", "vvt": "VVT", "nmhc": "NMHC", "nox": "NOx", "pm": "PM"}  # the rest: plain lowercase
+
+
+def is_iupr_row(row):
+    return row.get("mode") == "09" and row.get("id") in ("08", "0B") and bool(row.get("parts"))
+
+
+def _iupr_label(name):
+    """catalyst_bank_1 -> Catalyst bank 1, egr_vvt -> EGR/VVT, nox_catalyst -> NOx catalyst."""
+    words = " ".join(IUPR_WORDS.get(w, w) for w in name.split("_")).replace("EGR VVT", "EGR/VVT")
+    return words[:1].upper() + words[1:]
+
+
+def _iupr_head(row):
+    """A monitor run counts row's own counters: ignition cycles and OBD monitoring conditions met."""
+    p = row["parts"]
+    bits = [
+        f"{_fmt(p[k]['value'], None)} {what}"
+        for k, what in (("ignition_cycles", "ignition cycles"), ("obd_conditions", "times OBD conditions met"))
+        if k in p
+    ]
+    return ", ".join(bits) or "no counters"
+
+
+def iupr_lines(row, indent):
+    """One line per monitor of a monitor run counts row (09 08 / 09 0B), in readable words: how often it completed
+    and how often its conditions were met. Counters past the named ones are listed as Counter <n>."""
+    p, out, seen = row["parts"], [], set()
+    for k in p:
+        m = re.fullmatch(r"(.+)_(completions|conditions)", k)
+        if not m or k == "obd_conditions" or m.group(1) in seen:
+            continue
+        seen.add(m.group(1))
+        done, met = p.get(f"{m.group(1)}_completions"), p.get(f"{m.group(1)}_conditions")
+        bits = [f"completed {_fmt(done['value'], None)}" if done else None]
+        bits.append(f"conditions met {_fmt(met['value'], None)}" if met else None)
+        out.append(f"{indent}{_iupr_label(m.group(1))}: {', '.join(b for b in bits if b)}")
+    for k in p:
+        m = re.fullmatch(r"counter_(\d+)", k)
+        if m:
+            out.append(f"{indent}Counter {m.group(1)}: {_fmt(p[k]['value'], None)}")
+    return out
+
+
 def _text(row):
     if not row["decoded"] and row["raw"] and all(_refusal(m) for m in row["raw"]):
         codes = ", ".join(sorted({m.split()[2] for m in row["raw"]}))
@@ -983,6 +1027,8 @@ def _text(row):
         return f"refused (negative reply 7F, code {codes}): {' | '.join(row['raw'])}"
     if not row["decoded"]:
         return f"{NOT_DECODED_NOTE}: {' | '.join(row['raw'])}"
+    if is_iupr_row(row):  # the monitors follow on their own lines (iupr_lines)
+        return _iupr_head(row)
     if row.get("parts"):
         return "; ".join(f"{k}: {_fmt(v['value'], v['units'])}" for k, v in row["parts"].items())
     if is_vin_row(row):  # shown with the last 6 only; the .json keeps the whole VIN (audit B-4)
@@ -1021,11 +1067,21 @@ def markdown(rec):
         if rows:
             out.append(f"Mode {mode}:")
             rows.sort(key=lambda r: (r["id"], r["ecu"]))
-            out += [f"  {r['ecu']:6s} {r['mode']} {r['id']}  {r['name']}: {_text(r)}" for r in rows]
+            for r in rows:
+                out.append(f"  {r['ecu']:6s} {r['mode']} {r['id']}  {r['name']}: {_text(r)}")
+                if is_iupr_row(r):
+                    out += iupr_lines(r, " " * 6)
     out += ["", "## Car shopping"]
     for label, mode, ids in SHOPPING:
         rows = [r for i in ids for r in rows_for(rec, mode, i)]
         where = " / ".join(f"{mode} {i}" for i in ids)
+        if any(is_iupr_row(r) for r in rows):  # a long block: the counters on one line, a line per monitor
+            out.append(f"  {label} ({where}):" + (f" {rows[0]['ecu']}: {_text(rows[0])}" if len(rows) == 1 else ""))
+            for r in rows:
+                if len(rows) > 1:
+                    out.append(f"    {r['ecu']}: {_text(r)}")
+                out += iupr_lines(r, " " * (4 if len(rows) == 1 else 6)) if is_iupr_row(r) else []
+            continue
         if rows:
             txt = "; ".join(f"{r['ecu']}: {_text(r)}" for r in rows)
         elif stopped:

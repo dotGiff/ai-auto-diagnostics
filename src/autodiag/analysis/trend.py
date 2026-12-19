@@ -67,7 +67,8 @@ contradicted.
   {"schema": 1, "vehicle": dir name, "generated_at": "YYYY-MM-DDTHH:MM:SS",
    "sources": {"scans": [stem], "logs": [file name], "history": [file name],
                "not_read": [scan file],    scans that couldn't read Mode 06 (scan_data not_read): no points
-               "stopped": {scan file: why}},  of those, the ones whose read was stopped ("Ctrl-C", or the error)
+               "stopped": {scan file: why}},  (only when there are any) of those, the ones whose read was stopped:
+                                            "Ctrl-C", or the error that stopped it
    "flags": [measure id],                       measures with "flag": true, in output order
    "measures": [{
      "id", "name", "kind": "mode06" | "log", "units",
@@ -758,7 +759,7 @@ def order_key(m):
 
 def build(vdir, warn=lambda s: print(s, file=sys.stderr)):
     vdir = Path(vdir)
-    measures, sources = {}, {"scans": [], "logs": [], "history": [], "not_read": [], "stopped": {}}
+    measures, sources = {}, {"scans": [], "logs": [], "history": [], "not_read": []}
     if (vdir / "scans").is_dir():
         collect_scans(vdir, measures, sources)
     if (vdir / "logs").is_dir():

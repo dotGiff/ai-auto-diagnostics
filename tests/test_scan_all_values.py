@@ -157,7 +157,8 @@ def test_markdown_shows_each_new_item_and_round_trips(shop):
         "  CVN (09 06): PCM: 1A2B3C4D",
     ):
         assert line in md and line in out
-    assert "Monitor run counts (09 08 / 09 0B): PCM: obd_conditions: 40 count; ignition_cycles: 50 count" in md
+    assert "Monitor run counts (09 08 / 09 0B): PCM: 50 ignition cycles, 40 times OBD conditions met" in md
+    assert "\n    Catalyst bank 1: completed 7, conditions met 9\n" in md  # a line per monitor (ticket 43)
     assert ov.RAW_HEADING in md and ov.RAW_HEADING not in out  # raw replies saved, not printed
     conv = sd.from_markdown(md)
     for k in ("raw_replies", "supported", "values", "flags"):
