@@ -29,6 +29,7 @@ from pathlib import Path
 
 from autodiag import home
 from autodiag.analysis import charging, clear_check  # codes_not_cleared verdict and its thresholds
+from autodiag.analysis.evap_check import EVAP_CODES  # the P0440-P0457 family
 from autodiag.home import resolve_dir  # the vehicle lookup moved to autodiag.home (slice 2b)
 from autodiag.obd_values import NORTH_AMERICA, VIN_YEARS, light_vehicle, model_year  # VIN year (ticket 22)
 from autodiag.purchase import check_info as info  # limits, range text and plain words per check (ticket 25)
@@ -901,6 +902,7 @@ def apply_scan(sc, scan, banks):
         setc(C["calibration_stock"], "pending", val, det)
     # Mode 06 (not read in this scan: every check it feeds keeps its result, see keep_unread)
     if "mode06" in nr:
+        apply_code_fails(C, scan, banks)
         return
     m6 = scan["mode06"]
     mis = {}
@@ -1025,6 +1027,10 @@ def apply_scan(sc, scan, banks):
         ]
     ev_not_run = bool(ev) and not any(ran(r) for r in ev)
     ev_skipped = sorted({r["name"] for r in ev if not ran(r)})
+    # A leak test (0.150", 0.090", 0.040", 0.020"; not purge flow) listed but none ran: the car hasn't checked for a
+    # leak, whatever purge flow or the monitor flag say (ticket 43). A car that lists no leak test keeps its monitor.
+    leak_listed = [r for r in ev if not is_purge(r)]
+    leak_not_run = bool(leak_listed) and not any(ran(r) for r in leak_listed)
     ev = [r for r in ev if ran(r)]  # a NOT RUN test is not a pass (audit B-1; evap_check reads it the same way)
     evap_mon = next((s for k, s in scan["monitors"].items() if k.startswith("EVAPORATIVE")), None)
     if any(r["fail"] for r in ev):
@@ -1038,6 +1044,14 @@ def apply_scan(sc, scan, banks):
         )
     elif evap_mon == "incomplete":
         setc(C["evap"], "pending", "incomplete", "monitor not complete")
+    elif leak_not_run:
+        setc(
+            C["evap"],
+            "pending",
+            "not run",
+            "Evap leak tests have not run since the codes were last cleared"
+            + (" (only purge flow has a result)" if ev else ""),
+        )
     elif ev or evap_mon == "complete":
         setc(
             C["evap"],
@@ -1050,8 +1064,51 @@ def apply_scan(sc, scan, banks):
         )
     elif ev_not_run:
         setc(C["evap"], "pending", "not run", "Evap tests have not run since the codes were last cleared")
+    apply_code_fails(C, scan, banks)
     if scan.get("record"):  # a make's known weak spots from engine and module codes (ticket 39: GMT800)
         make_patterns.apply(sc, scan["record"])
+
+
+CATALYST_CODES = {  # catalyst efficiency codes per bank (SAE J2012: P0420-P0424 bank 1, P0430-P0434 bank 2)
+    1: {f"P042{i}" for i in range(5)},
+    2: {f"P043{i}" for i in range(5)},
+}
+
+
+def is_purge(r):
+    """True for the evap purge-flow result (MID 0x3D), which is not a leak test."""
+    return r["name"].lower().startswith("purge") or r["name"] == "MID 0x3D"
+
+
+def codes_from(scan, family):
+    """{code: [kinds]} for codes of `family` the scan lists as stored, pending or permanent, first seen first."""
+    seen = {}
+    for kind in ("stored", "pending", "permanent"):
+        for c in (scan.get("dtcs") or {}).get(kind) or []:
+            if c in family:
+                seen.setdefault(c, []).append(kind)
+    return seen
+
+
+def apply_code_fails(C, scan, banks):
+    """The car's own code beats a Mode 06 number (ticket 43): a catalyst code for a bank fails that bank's row, and
+    an evap code (P0440-P0457) fails the evap row, whether stored, pending or permanent. What the row read before
+    (a ratio, a test) stays in its detail and readings. A fail kept from an earlier scan (keep_unread) stays as it
+    was."""
+    rows = [(f"catalyst_b{b}", CATALYST_CODES[b], f"the car flagged the bank {b} converter") for b in (1, 2) if b <= banks]
+    rows.append(("evap", EVAP_CODES, "the car flagged its evap system"))
+    for cid, family, what in rows:
+        codes = codes_from(scan, family)
+        if not codes:
+            continue
+        ch = C[cid]
+        if ch.get("status") == "fail" and ch.get("scan_note"):  # a fail kept from an earlier scan already says so
+            continue
+        before = ch.get("value") if ch.get("status") in ("pass", "warn", "fail") else None
+        kept = {k: ch[k] for k in ("range", "readings", "gauge") if k in ch}
+        listed = ", ".join(f"{c} ({', '.join(k)})" for c, k in codes.items())
+        setc(ch, "fail", ", ".join(codes), f"{listed}: {what}" + (f"; Mode 06 read {before}" if before else ""))
+        ch.update(kept)
 
 
 def is_degrees(r):
