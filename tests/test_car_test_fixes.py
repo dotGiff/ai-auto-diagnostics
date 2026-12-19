@@ -180,11 +180,64 @@ def test_a_bank_2_code_counts_bank_2_when_mode06_was_not_read(data_home, capsys)
 
 
 # ----------------------------------------------------------------------------- 3. evap scan on a corrupt .md
+def cut_after(marker, extra=""):
+    """A made-up scan .md cut right after its line starting with `marker` (plus `extra`, a half-written line)."""
+    text = SCAN_HEAD.format(stored="none", pending="none", permanent="P0455", evap_line="") + "".join(GOOD_CATS)
+    head = text[: text.index(marker)]
+    return (head + text[len(head) :].split("\n", 1)[0] + "\n" + extra).encode()
+
+
+CORRUPT_SCANS = [
+    b"\xff\xfe\x00\x01 not text",
+    b"this is not a scan\nat all\n",
+    b"hello",
+    b"",
+    b"# Scan 2026-12-10_1000\nBattery: 14.4V\nVIN: n/a\n",  # cut off before its code lines
+    cut_after("Stored"),  # cut after the stored line: pending and permanent would read as none
+    cut_after("Pending"),  # the permanent P0455 lost
+    cut_after("  Catalyst Monitor Bank 1", "  Catalyst Monitor Bank 2   Unknown   val=0.12 ratio mi"),
+    cut_after("Pending", "Permanent            PCM: P04"),  # a code line cut part-way
+]
+
+
+def test_a_whole_scan_and_a_stopped_scan_pass_the_reader_check(tmp_path):
+    from autodiag.readers import check_scan_md
+
+    whole = tmp_path / "scan_2026-12-10_1000.md"
+    whole.write_text(SCAN_HEAD.format(stored="none", pending="none", permanent="none", evap_line="") + GOOD_CATS[0])
+    check_scan_md(whole)
+    stopped = tmp_path / "scan_2026-12-11_1000.md"
+    lines = ["# Scan 2026-12-11_1000", "Battery: 12.4V", "VIN: not read (the scan stopped before it was read)"]
+    lines += [
+        f"{n:20s} not read (the scan stopped before it was read)"
+        for n in ("Stored (confirmed)", "Pending", "Permanent")
+    ]
+    stopped.write_text("\n".join(lines) + "\n")
+    check_scan_md(stopped)
+
+
+def test_fill_obd_on_a_corrupt_md_exits_4_naming_the_file(data_home, capsys):
+    d = car(data_home, capsys)
+    for raw in CORRUPT_SCANS:
+        f = d / "scans" / "scan_2026-12-10_1000.md"
+        f.write_bytes(raw)
+        code, out = run(capsys, "scorecard", "fill-obd", d.name)
+        assert code == 4, (raw[:60], out)
+        assert out["error"] == "unreadable_file" and f.name in out["cause"]
+
+
+def test_purge_flow_alone_with_the_monitor_complete_passes_without_claiming_leak_tests(data_home, capsys):
+    d = car(data_home, capsys)
+    write_scan(d, [m6("Purge Flow Monitor", 12.0, 5.0, 100.0, "percent")])
+    c = fill(capsys, d)["evap"]
+    assert c["status"] == "pass"
+    assert c["detail"] == "Evap monitor complete; Mode 06 lists no leak test (only purge flow has a result)"
+
+
 def test_evap_scan_on_a_corrupt_md_exits_4_naming_the_file(data_home, capsys):
     d = data_home / "vehicles" / "roadster" / "scans"
     d.mkdir(parents=True)
-    cut = b"# Scan 2026-12-10_1000\nBattery: 14.4V\nVIN: n/a\n"  # cut off before its code lines
-    for i, raw in enumerate([b"\xff\xfe\x00\x01 not text", b"this is not a scan\nat all\n", b"", cut]):
+    for i, raw in enumerate(CORRUPT_SCANS):
         f = d / f"scan_2026-12-1{i}_1000.md"
         f.write_bytes(raw)
         code, out = run(capsys, "evap", "scan", f.name, "--vehicle", "roadster")

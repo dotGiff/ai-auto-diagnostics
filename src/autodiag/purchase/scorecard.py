@@ -37,6 +37,7 @@ from autodiag.purchase import make_patterns
 from autodiag.readers import (  # noqa: F401  (moved here from this module in slice 2b; callers still use S.<name>)
     KM_TO_MI,
     PARTIAL,
+    check_scan_md,
     fnum,
     is_cruise,
     is_warm_idle,
@@ -1062,6 +1063,13 @@ def apply_scan(sc, scan, banks):
         )
     elif ev and not leak_listed and evap_mon != "complete":  # purge flow ran, but nothing says a leak test did
         setc(C["evap"], "pending", "not run", "No evap leak test result (only purge flow has a result)")
+    elif evap_mon == "complete" and not leak_listed:  # the monitor is trusted, but no leak test result to cite
+        setc(
+            C["evap"],
+            "pass",
+            "pass",
+            "Evap monitor complete; Mode 06 lists no leak test" + (" (only purge flow has a result)" if ev else ""),
+        )
     elif ev or evap_mon == "complete":
         setc(
             C["evap"],
@@ -1359,6 +1367,8 @@ def cmd_fill_obd(a):
         scan_p = d / scan_p
     if log_p and not log_p.is_absolute() and not log_p.exists():
         log_p = d / log_p
+    if scan_p and scan_p.with_suffix(".md").exists():  # read_scan reads the .md first: a damaged one is named
+        check_scan_md(scan_p.with_suffix(".md"))
     scan = read_scan(scan_p) if scan_p else None  # the .md, else the .json twin: a .json is never read as an empty .md
     if scan:
         try:  # structured record for the cleared-codes verdict (the .json twin, else converted from the .md)

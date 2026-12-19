@@ -41,23 +41,36 @@ PARTIAL = "(couldn't decode the rest: more may be missing)"  # a code list cut s
 
 # ----------------------------------------------------------------------------- scan parser
 # A line only a scan .md has: its VIN, MIL, code, readiness monitor or Mode 06 line (as parse_scan reads them).
+DTC_HEAD = re.compile(
+    r"\s*(Stored \(confirmed\)|Pending|Permanent)(?:\s{2,}|\s+\S+:)"
+)  # a code line, as parse_scan reads it
 SCAN_LINE = re.compile(
     r"\s*(VIN:|MIL\b|(Stored \(confirmed\)|Pending|Permanent)\s+\S|[A-Z_]+_MONITORING\s+\S|\S.*\bval=)"
 )
 
 
 def check_scan_md(path):
-    """Raise UnreadableFile naming a scan .md that parse_scan can't read: not UTF-8 text, no line a scan writes
-    (cut to nothing, or some other file), or no stored-codes line (cut before it). parse_scan alone reads such a
-    file as a scan with no codes (ticket 43)."""
+    """Raise UnreadableFile naming a scan .md that parse_scan can't read whole: not UTF-8 text, no line a scan
+    writes (cut to nothing, or some other file), a missing stored, pending or permanent line (every scan writes all
+    three, a stopped one as "not read": the file was cut short), or a last line cut part-way (a Mode 06 row without
+    its max=, a code line without its line end). parse_scan alone reads such a file as a scan with fewer or no
+    codes (ticket 43)."""
     try:
         text = Path(path).read_bytes().decode("utf-8")
     except UnicodeDecodeError as ex:
         raise UnreadableFile(path, f"not UTF-8 text (byte {ex.start})") from None
-    if not any(SCAN_LINE.match(line) for line in text.splitlines()):
+    lines = text.splitlines()
+    if not any(SCAN_LINE.match(line) for line in lines):
         raise UnreadableFile(path, "not a scan: no VIN, code, readiness or Mode 06 line")
-    if not re.search(r"^\s*Stored \(confirmed\)\s", text, re.M):  # every scan writes it, a stopped one as "not read"
-        raise UnreadableFile(path, "cut short: no stored-codes line")
+    labels = {m.group(1) for line in lines if (m := DTC_HEAD.match(line))}
+    gone = [label for label in ("Stored (confirmed)", "Pending", "Permanent") if label not in labels]
+    if gone:
+        raise UnreadableFile(path, f"cut short: no {', '.join(gone)} code line")
+    last = next((line for line in reversed(lines) if line.strip()), "")
+    if "val=" in last and not re.search(r"\bmax=-?[\d.]", last):
+        raise UnreadableFile(path, f"cut short: its last Mode 06 row is incomplete: {last.strip()!r}")
+    if DTC_HEAD.match(last) and not text.endswith("\n"):
+        raise UnreadableFile(path, f"cut short: its last code line is incomplete: {last.strip()!r}")
 
 
 def parse_scan(path):
