@@ -14,6 +14,7 @@ import contextlib
 import os
 import signal
 import sys
+import textwrap
 from collections.abc import Sequence
 from typing import Any, NoReturn
 
@@ -94,16 +95,72 @@ def _add_plain_flag(parser: argparse.ArgumentParser, default: Any) -> None:
     parser.add_argument("--plain", action="store_true", default=default, help=PLAIN_HELP)
 
 
+def help_blocks(lines: list[str]) -> list[tuple[bool, list[int]]]:
+    """A command description's lines (plain text) as blocks for --help: [(kept, line indexes)], with ([], kept)
+    between paragraphs. A blank line ends a paragraph; an indented line (an example, an option table) is kept as
+    written (kept=True); a run of other lines is one paragraph to rewrap (ticket 43: `log --help` was one
+    unbroken paragraph)."""
+    blocks: list[tuple[bool, list[int]]] = []
+    for i, line in enumerate(lines):
+        if not line.strip():
+            if blocks and blocks[-1][1]:
+                blocks.append((True, []))
+            continue
+        kept = line[:1].isspace()
+        if blocks and blocks[-1][1] and blocks[-1][0] == kept:
+            blocks[-1][1].append(i)
+        else:
+            blocks.append((kept, [i]))
+    while blocks and not blocks[-1][1]:
+        blocks.pop()
+    return blocks
+
+
+class _ParagraphHelp(argparse.HelpFormatter):
+    """Plain --help that keeps a description's paragraphs and indented lines (help_blocks)."""
+
+    def _fill_text(self, text: str, width: int, indent: str) -> str:
+        lines, out = text.splitlines(), []
+        for kept, idx in help_blocks(lines):
+            if not idx:
+                out.append("")
+            elif kept:
+                out += [indent + lines[i].rstrip() for i in idx]
+            else:
+                para = " ".join(lines[i].strip() for i in idx)
+                out.append(textwrap.fill(para, width, initial_indent=indent, subsequent_indent=indent))
+        return "\n".join(out)
+
+
 def build_parser(styled: bool = False) -> argparse.ArgumentParser:
     """The parser. `styled`: coloured `--help` (rich-argparse); only on a terminal, so Rich loads only there."""
-    kwargs: dict[str, Any] = {}
+    kwargs: dict[str, Any] = {"formatter_class": _ParagraphHelp}
     if styled:
+        from rich.text import Text
         from rich_argparse import RichHelpFormatter
 
         class _Help(RichHelpFormatter):
             # Help text holds literal brackets ([defaults], [seconds]): never read it as Rich markup.
             help_markup = False
             text_markup = False
+
+            def _rich_fill_text(self, text: Text, width: int, indent: Text) -> Text:
+                lines = text.split("\n", allow_blank=True)  # keeps each line's highlights
+                out = Text()
+                for kept, idx in help_blocks([ln.plain for ln in lines]):
+                    if not idx:
+                        out += "\n"
+                    elif kept:
+                        for i in idx:
+                            lines[i].rstrip()
+                            out += indent + lines[i] + "\n"
+                    else:
+                        for i in idx:  # a paragraph line never starts with a space (help_blocks)
+                            lines[i].rstrip()
+                        filled = super()._rich_fill_text(Text(" ").join(lines[i] for i in idx), width, indent)
+                        filled.rstrip()
+                        out += filled + "\n"
+                return out + "\n"
 
         kwargs["formatter_class"] = _Help
     parser = _Parser(prog="autodiag", description="Read-only OBD-II car diagnostics.", **kwargs)
