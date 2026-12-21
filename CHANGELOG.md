@@ -5,6 +5,8 @@
 - **`pi update` right after a release.** It skips uv's cache (`uv tool upgrade --no-cache`), which could predate a
   release made minutes before and say "Nothing to upgrade". The restart it prints now includes the key-on watcher
   when it is installed, since the watcher keeps running the old version until it restarts.
+- **Pi boot waits for the clock.** Once online, boot waits up to 90 s for the clock to sync before it starts the
+  agent, so its login isn't rejected for a stale clock. `pi boot --json` reports `clock_synced`.
 
 ## 0.3.1 (2026-12-19)
 

@@ -157,6 +157,8 @@ def box(tmp_path, data_home, monkeypatch):
     monkeypatch.setattr(pi, "POLKIT_RULE", root / "etc/polkit-1/rules.d/50-autodiag-power.rules")
     monkeypatch.setattr(pi, "online", lambda *a, **k: True)
     monkeypatch.setattr(pi, "SETTLE", 0)
+    monkeypatch.setattr(pi, "CLOCK_WAIT", 0)
+    monkeypatch.setattr(pi, "CLOCK_PAUSE", 0)
     monkeypatch.setattr(pi, "WATCH_SETTLE", 0)
     monkeypatch.setattr(pi, "which", REAL_WHICH)  # safe here: PATH holds only the fakes
     (data_home / "vehicles" / "demo-wagon").mkdir(parents=True)
@@ -778,6 +780,70 @@ def test_log_marks_an_unsynced_clock(box, capsys, monkeypatch):
     monkeypatch.setenv("FAKE_NTP", "no")
     boot_calls(box, capsys)
     assert "(clock not synced) online" in pi.log_path().read_text()
+
+
+def test_boot_waits_for_the_clock_before_the_agent_starts(box, capsys, monkeypatch):
+    """A stale clock can get the agent's login rejected, so boot starts it only once NTP has synced."""
+    answers = iter(["no", "no", "yes"])
+    asked = []
+    real = pi.clock_synced
+
+    def synced():
+        asked.append(1)
+        monkeypatch.setenv("FAKE_NTP", next(answers, "yes"))
+        return real()
+
+    monkeypatch.setattr(pi, "clock_synced", synced)
+    monkeypatch.setattr(pi, "CLOCK_WAIT", 60)
+    monkeypatch.setattr(pi, "time", _NoSleepTime())
+    d, log = boot_calls(box, capsys)
+    assert d["clock_synced"] is True
+    text = pi.log_path().read_text()
+    assert text.index("clock synced") < text.index("started tmux session")
+
+
+def test_boot_starts_anyway_when_the_clock_never_syncs(box, capsys, monkeypatch):
+    monkeypatch.setenv("FAKE_NTP", "no")
+    d, log = boot_calls(box, capsys)
+    assert d["started"] is True and d["clock_synced"] is False
+    text = pi.log_path().read_text()
+    assert "clock not synced after 0 s; starting anyway" in text
+    assert f"systemctl --user restart {pi.AGENT_UNIT}" in text
+    assert any(c.startswith("tmux new-session") for c in log)
+
+
+def test_boot_offline_does_not_wait_for_the_clock(box, capsys, monkeypatch):
+    monkeypatch.setattr(pi, "online", lambda *a, **k: False)
+    monkeypatch.setattr(pi, "ONLINE_WAIT", 0)
+    monkeypatch.setattr(pi, "say", lambda *_: None)
+    monkeypatch.setattr(pi, "wait_clock", lambda: pytest.fail("waited for the clock while offline"))
+    d, _ = boot_calls(box, capsys)
+    assert d["started"] is True and d["clock_synced"] is None
+
+
+def test_boot_without_timedatectl_does_not_wait(box, capsys):
+    (box.tmp / "bin" / "timedatectl").unlink()
+    d, _ = boot_calls(box, capsys)
+    assert d["started"] is True and d["clock_synced"] is None
+
+
+class _NoSleepTime:
+    """time for pi, with sleep a no-op and monotonic moving 1 s per call, so a wait loop runs without waiting."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        self.now += 1
+        return self.now
+
+    def sleep(self, _):
+        pass
+
+    def strftime(self, fmt):
+        import time as real
+
+        return real.strftime(fmt)
 
 
 def test_update_now(box, capsys, monkeypatch):

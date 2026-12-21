@@ -78,6 +78,10 @@ Reboot. About a minute later the agent session shows up in your phone's agent ap
 | Watcher log | `journalctl --user -u autodiag-drive.service` |
 
 The Pi has no battery clock. Until it syncs time over the internet, boot log lines are marked `(clock not synced)`.
+Once online, boot waits up to 90 seconds for the clock to sync before it starts the agent: on a stale clock the
+agent's login can be rejected (remote control says "Claude.ai login was rejected"). If it never syncs, the agent
+starts anyway; once the clock is right, `systemctl --user restart autodiag-agent.service` brings remote control up.
+An iPhone hotspot shows the Pi only with Maximize Compatibility on (2.4 GHz).
 
 Each key-on poll sets the adapter up with `ATD`, `ATS1` and `ATTP`. Some cheap ELM327 clones answer `?` to these.
 On one of those every poll fails with `adapter_setup_failed` and drives never start by themselves; use a genuine

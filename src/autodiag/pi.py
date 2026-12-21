@@ -48,6 +48,9 @@ ONLINE_HOST = "pypi.org"  # any lookup that works means internet; `uv tool upgra
 ONLINE_WAIT = 180.0  # seconds boot waits for internet (no battery clock, maybe no hotspot yet)
 ONLINE_TRY = 5.0  # one lookup's limit, so a hanging DNS can't stretch the wait
 ONLINE_PAUSE = 2.0
+CLOCK_WAIT = 90.0  # seconds boot waits, once online, for the clock to sync: an agent started on a stale clock can
+# have its login rejected (Claude Code's remote control said "Claude.ai login was rejected", 2026-12-20)
+CLOCK_PAUSE = 2.0
 WATCH_SETTLE = 2.0  # seconds install waits before checking the watcher it started is still running
 SETTLE = 5.0  # seconds after the session starts before saying "ready" (remote control connects)
 UPGRADE_TIMEOUT = 600
@@ -459,13 +462,34 @@ def status(home: Path) -> Report:
 
 
 # --- boot ----------------------------------------------------------------------------------------------------------
+def clock_synced() -> bool | None:
+    """True once NTP has set the clock, False before, None when timedatectl isn't there to ask."""
+    exe = which("timedatectl")
+    if exe is None:
+        return None
+    said = _first_line(_run([exe, "show", "-p", "NTPSynchronized", "--value"], timeout=5).stdout)
+    return {"yes": True, "no": False}.get(said)
+
+
 def _stamp() -> str:
     """Now, marked when NTP hasn't synced yet: with no battery clock the Pi starts at the last saved time."""
     s = time.strftime("%Y-%m-%d %H:%M:%S")
-    exe = which("timedatectl")
-    if exe and _first_line(_run([exe, "show", "-p", "NTPSynchronized", "--value"], timeout=5).stdout) == "no":
+    if clock_synced() is False:
         s += " (clock not synced)"
     return s
+
+
+def wait_clock() -> bool | None:
+    """Wait up to CLOCK_WAIT for the clock to sync. True synced, False not in time, None can't tell (no timedatectl,
+    or an answer that is neither yes nor no): never waits then."""
+    end = time.monotonic() + CLOCK_WAIT
+    while True:
+        synced = clock_synced()
+        if synced is not False:
+            return synced
+        if time.monotonic() + CLOCK_PAUSE >= end:
+            return False
+        time.sleep(CLOCK_PAUSE)
 
 
 def log(line: str) -> str:
@@ -561,11 +585,30 @@ def _boot(home: Path) -> Report:
     rep = Report()
     tmux = _need("tmux", "Install it: sudo apt install tmux")
     if session_running():
-        rep.data = {"started": False, "online": None, "update": None, "upgraded": None, "session": SESSION}
+        rep.data = {
+            "started": False,
+            "online": None,
+            "clock_synced": None,
+            "update": None,
+            "upgraded": None,
+            "session": SESSION,
+        }
         rep.lines.append(f"tmux session '{SESSION}' already running")
         return rep
     is_online = wait_online()
     rep.lines.append(log("online" if is_online else f"no internet after {ONLINE_WAIT:g} s; starting anyway"))
+    clock: bool | None = None
+    if is_online:  # offline, the clock can't sync: no point waiting
+        clock = wait_clock()
+        if clock is True:
+            rep.lines.append(log("clock synced"))
+        elif clock is False:
+            rep.lines.append(
+                log(
+                    f"clock not synced after {CLOCK_WAIT:g} s; starting anyway. If remote control says its login"
+                    f" was rejected, once the clock syncs: systemctl --user restart {AGENT_UNIT}"
+                )
+            )
     update, bad = update_setting(home)
     upgraded: bool | None = None
     if bad:
@@ -599,7 +642,14 @@ def _boot(home: Path) -> Report:
     say("autodiag ready." if is_online else "autodiag ready, but no internet. Turn on the hotspot.")
     if upgraded is False:
         say("Update failed. Using the old version.")
-    rep.data = {"started": True, "online": is_online, "update": update, "upgraded": upgraded, "session": SESSION}
+    rep.data = {
+        "started": True,
+        "online": is_online,
+        "clock_synced": clock,
+        "update": update,
+        "upgraded": upgraded,
+        "session": SESSION,
+    }
     return rep
 
 
