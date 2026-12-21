@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.2 (2026-12-20)
+
+Pi fixes.
 
 - **`pi update` right after a release.** It skips uv's cache (`uv tool upgrade --no-cache`), which could predate a
   release made minutes before and say "Nothing to upgrade". The restart it prints now includes the key-on watcher
