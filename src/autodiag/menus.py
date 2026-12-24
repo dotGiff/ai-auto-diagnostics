@@ -22,6 +22,7 @@ import signal
 import sys
 import threading
 import time
+import unicodedata
 from collections.abc import Iterator, Sequence
 from typing import Any
 
@@ -130,7 +131,7 @@ class _Keys:
                 return None if function_key else {"A": "up", "B": "down"}.get(ch)
         if ch in self.CONTROL:
             return self.CONTROL[ch]
-        return ch if ch.isprintable() else None
+        return None if unicodedata.category(ch) == "Cc" else ch  # Cc: control characters
 
 
 # ---- the terminal ----
@@ -158,7 +159,8 @@ def _set(fd: int, mode: list[Any]) -> None:
 @contextlib.contextmanager
 def _keys_at_once(fd: int, resumed: list[bool]) -> Iterator[None]:
     """Keys come as they are pressed and aren't echoed. Ctrl-C and Ctrl-Z stay signals. After Ctrl-Z and `fg` the
-    mode is set again and `resumed` gets an entry. The old settings come back on the way out."""
+    mode is set again and `resumed` gets an entry. The old settings come back on the way out, and before Ctrl-\\
+    (which ends Python on the spot) takes effect."""
     old = termios.tcgetattr(fd)
     mode = termios.tcgetattr(fd)
     mode[3] &= ~(termios.ICANON | termios.ECHO)
@@ -168,15 +170,25 @@ def _keys_at_once(fd: int, resumed: list[bool]) -> Iterator[None]:
         _set(fd, mode)
         resumed.append(True)
 
+    def end(signum: int, frame: Any) -> None:
+        _set(fd, old)
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+
     main = threading.current_thread() is threading.main_thread()
     before = signal.getsignal(signal.SIGCONT) if main else None
+    ends = main and signal.getsignal(signal.SIGQUIT) == signal.SIG_DFL
     try:
         if main:
             signal.signal(signal.SIGCONT, back)
+        if ends:
+            signal.signal(signal.SIGQUIT, end)
         _set(fd, mode)
         yield
     finally:
         try:
+            if ends:
+                signal.signal(signal.SIGQUIT, signal.SIG_DFL)
             if main:
                 signal.signal(signal.SIGCONT, before if before is not None else signal.SIG_DFL)
         finally:
@@ -337,7 +349,7 @@ def pick(
                 menu.typed = ""
             elif key == "word":
                 menu.typed = "".join(menu.typed.rstrip().rpartition(" ")[:2])
-            elif key is not None:
+            elif key is not None and (menu.typed or not key.isspace()):  # a space first is nothing typed yet
                 menu.typed += key
             if key is not None and not _ready(fd):  # a paste is drawn once, at its end
                 menu.draw()

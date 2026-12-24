@@ -246,6 +246,9 @@ def menu(terminal):
         ([b"9", b"\x15", DOWN, ENTER], "2"),  # Ctrl-U clears
         ([b"two words", b"\x17", ENTER], "two "),
         ([b"3", DOWN, ENTER], "q"),  # an arrow goes on from the typed option
+        ([DOWN, b" ", ENTER], "2"),  # a space or Tab alone is nothing typed: the highlighted option stands
+        ([DOWN, b"\t", b" ", DOWN, ENTER], "3"),
+        (["dark\u00a0red\u3000x".encode(), ENTER], "dark\u00a0red\u3000x"),
         ([ESC, ENTER], "1"),  # the Esc key alone does nothing
         ([ESC, b"2", ENTER], "2"),
         ([b"\x1b[[A", b"\x1b[[B", ENTER], "1"),  # F1 and F2 on a Linux text console
@@ -396,6 +399,18 @@ def test_settings_come_back_and_the_menu_returns_after_ctrl_z(menu):
     assert "TERMINAL AS BEFORE" in t.out
 
 
+def test_settings_come_back_after_ctrl_backslash(menu):
+    # The menu's process ends by the signal, as at a typed prompt; its parent (a script, say) keeps the terminal.
+    body = PICK + "\nif os.fork():\n    signal.signal(signal.SIGQUIT, signal.SIG_IGN)\n    status = os.wait()[1]\n"
+    body += "    print('ENDED BY', os.WTERMSIG(status), flush=True)\nelse:\n    menus.pick(OPTIONS)\n"
+    t = menu(body=body)
+    assert t.mode() != t.before
+    t.send(b"\x1c")
+    t.until(f"ENDED BY {int(signal.SIGQUIT)}")
+    t.end()
+    assert "TERMINAL AS BEFORE" in t.out
+
+
 # ---- when it can't be used ----
 
 
@@ -509,6 +524,15 @@ def test_go_answers_by_typing_in_the_menu(go, demo):
     t.until("EXIT 0")
 
 
+def test_no_then_space_then_enter_is_no(go, demo):
+    _plan(demo, "run: cold --vehicle {vehicle}")
+    t = go("go", "continue", "--vehicle", "demo-car")
+    _choose(t, "DO THIS", ENTER)
+    _choose(t, "Run it now?", DOWN, b" ", ENTER)
+    t.until("Arrows and Enter")  # the next question: the plan would have run by now
+    assert not any(c[0] == "cold" for c in t.ran())
+
+
 CONFIRM = _book(
     '[[steps]]\nkind = "run"\ntext = "Save."\ncommand = "fix-check status --vehicle {vehicle} --apply"\n'
     'confirm = "Save it?"'
@@ -532,6 +556,7 @@ def test_a_save_confirm_still_defaults_to_no(go, keys, runs):
         ('default = "blue"', [ENTER], "blue"),
         ('default = "blue"', [b"dark red", ENTER], "dark red"),
         ('default = "blue"\noptional = true', [DOWN, ENTER], "unknown (left blank)"),
+        ('default = "blue"\noptional = true', [b" ", DOWN, b" ", ENTER], "unknown (left blank)"),
         ("optional = true", [ENTER], "unknown (left blank)"),
         ("optional = true", [b"green", ENTER], "green"),
         ("optional = true", [b"a long reply", DOWN, UP, DOWN, ENTER], "a long reply"),  # an arrow never drops it
