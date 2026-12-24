@@ -30,7 +30,7 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--cue", metavar="TEXT", help="say TEXT once the first row is saved")
     parser.add_argument("--out", metavar="PATH", help="write exactly this CSV (refuses to overwrite)")
-    parser.add_argument("--enhanced", action="store_true", help="also log the make profile's own columns")
+    parser.add_argument("--enhanced", action="store_true", help="also log the make profile's Mode 22 columns")
     add_vehicle_argument(parser)
     add_port_argument(parser)
 
