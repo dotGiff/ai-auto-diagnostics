@@ -2,7 +2,7 @@
 id: 37
 title: Arrow-key menus for questions with options
 release: after 0.2
-status: todo (owner, 2026-12-16: document it, start later)
+status: in progress (built 2026-12-24; the owner still has to try it in `go`)
 depends_on: 30
 ---
 ## Why
@@ -29,3 +29,8 @@ typed answers.
 - The typed fallback is tested when not a terminal.
 - A test shows a safety confirm still needs typed "yes".
 - The owner tries it in `go` and likes it.
+
+## Notes
+- 2026-12-24: built in `src/autodiag/menus.py` on termios, no new dependency. The pickers in analysis and capture choose
+  in code and never ask, so they needed no change. After a failed step, Retry is highlighted, so Enter retries; a step
+  that writes to the car keeps the typed r, s or q. Tested on macOS only, not on Linux or the Pi.

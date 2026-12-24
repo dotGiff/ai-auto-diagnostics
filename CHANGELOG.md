@@ -7,6 +7,9 @@
 - **More makes possible.** Make profiles can read service 21 (the older one-byte form of Mode 22) and address modules
   on 29-bit CAN (protocols 7 and 9). Read-only, and only the modules and identifiers the profile names. Tested on the
   simulated car only.
+- **Arrow-key menus in `autodiag go`.** Questions with fixed options are menus: arrow keys and Enter, or type the
+  number or letter as before. Anything that writes to the car still needs a typed yes. `--plain`, `NO_COLOR` and
+  `TERM=dumb` keep the typed prompts.
 
 ## 0.3.2 (2026-12-20)
 
