@@ -174,7 +174,7 @@ schema 1. Top-level keys (the full description, nested keys included, is the doc
 | `supported` | with `raw_replies`: the Mode 01 PIDs, Mode 06 MIDs and Mode 09 info types each ECU lists as supported |
 | `values` | with `raw_replies`: one row per ECU per Mode 01 / 06 / 09 request it answered, raw bytes plus the decoded value (`decoded: false` and the raw kept when there is no decoder yet), plus an "Other reply (not decoded)" row for a refusal (7F) or any unexpected message |
 | `flags` | with `raw_replies`: plain hints for a buyer, such as `iupr_low` (monitor run counts low for the car's age); never a verdict |
-| `module_codes` | optional, `scan --modules` only: other modules' codes by UDS 19 02 (CAN), or by Class 2 `19` on GM J1850 VPW trucks, where it also holds the profile's named module reads (`reads`, raw values) |
+| `module_codes` | optional, `scan --modules` only: other modules' codes by UDS 19 02 (CAN), or by Class 2 `19` on GM J1850 VPW trucks, where it also holds the profile's named module reads (`reads`, raw values). A module with result `incomplete` (listed in `incomplete`) gave codes but no end to its list: there may be more |
 | `mode06_class2` | optional, GM J1850 VPW trucks only: Mode 06 records per GM test ID, raw hex test value and limit, plus the scaled value, limit and `status` (PASS, FAIL, NOT RUN) for the tests GM's own document settles; `status` null means no verdict, with the reason in `note`; the reply lines are also in `raw_replies`, but a .json rebuilt from the .md does not have this key yet |
 | `taken_by` | optional: `"clear"` on the scan `autodiag clear` saves before it clears; absent for `autodiag scan` |
 

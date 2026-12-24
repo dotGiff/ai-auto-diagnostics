@@ -102,20 +102,26 @@ Schema (SCHEMA = 1). Bump it on any change a reader must know about; add fields 
                     (ATDPN), interrupted bool, error str|null,
                   adapter_restored bool (false = unplug and replug; the scan then skips the decoded sections),
                   restore_problems [str], unread [module name]: every module whose codes are unknown (any result
-                  but codes / no_codes), status_bits_source, dtc_source,
+                  but codes / no_codes / incomplete), incomplete [module name]: every module with result "incomplete"
+                  (absent on scans saved before 2026-12-24), status_bits_source, dtc_source,
                   modules {module name: {request_id, response_id, bus, note, result, result_text, nrc "xx"|null,
                     availability_mask "xx"|null, codes [{code (profile form, e.g. "B1A89:13"), dtc "B1A89",
                     failure_type "13", status "0A", stored, pending, failing_now, failed_this_cycle, lamp bool,
                     description}], stored / pending / failing_now [code] | null, raw [line]}}
                   result: "codes" | "no_codes" (only a complete 59 02 from the module's own ID) | "unsupported"
                     (7F 19 11/12/31) | "refused" (other 7F) | "no_answer" | "unreadable" | "adapter_error" |
-                    "not_asked". stored / pending / failing_now are null when the codes are unknown, never [].
+                    "not_asked" | "incomplete" (GM Class 2 only: codes were read, but the reply had no end marker or two
+                    answers differ, so codes may be missing: never a full list, and never clean; a null list = none of
+                    that kind seen, so unknown). stored / pending / failing_now are null when the codes are unknown,
+                    never [].
                   A module may also have request ("13 B0": the older code read it was asked instead of the block's
                     request; its codes have status and failure_type null and pending / failing_now null = unknown)
                     and code_note str (how sure that module's code read is); the block may have codes_note str.
                   GM Class 2 (J1850 VPW, ticket 39): class2 true, request "19 D2 FF 00", codes carry the Class 2
                     status flags (lamp, failed_this_key_on, history, failed_since_clear, not_run_since_clear,
-                    failing_now; stored = history), failure_type null; reads [{did, name, module, service "22" |
+                    failing_now; stored = history), failure_type null; status is the raw byte, the only place bits 20
+                    and 01 (no known meaning) show; a module asked twice has both replies in raw, and a code whose
+                    status changed between them is in codes once per status; reads [{did, name, module, service "22" |
                     "3C", status, value (raw hex or text, never a made-up number), unit, raw, nrc, confidence,
                     source}]: the profile's named reads, after the codes, through the same link.
   mode06_class2 (optional; GM Class 2 / J1850 VPW cars only; autodiag.class2_mode06): Mode 06 per GM test ID:

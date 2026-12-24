@@ -1,0 +1,236 @@
+"""Ticket 38 (reopened): the ends a GM Class 2 code list can have, from the module's reply to the saved scan, the
+car report and the scorecard. Made-up codes on the made-up truck (golden_cars.GMT800); the fake car computes every
+J1850 checksum. No real truck's data."""
+
+import contextlib
+import copy
+import io
+import json
+
+import pytest
+
+from autodiag import report, views
+from autodiag.adapter import guard
+from autodiag.adapter.session import Elm
+from autodiag.capture import module_codes as mc
+from autodiag.capture import scan as scan_mod
+from autodiag.makes import gm
+from autodiag.purchase import make_patterns
+from fake_car import FakeCar
+from golden_cars import GMT800
+
+GM = gm.PROFILE
+READ = "19D2FF00"
+ABS = "28"  # EBCM's address
+END = "59 00 00 20"
+
+
+class Truck(FakeCar):
+    """FakeCar whose modules can answer the code read differently each time: `replies` = {address: [answer, ...]},
+    an answer being a list of payloads, None (silence) or an exception. The last one repeats."""
+
+    def __init__(self, replies):
+        super().__init__(copy.deepcopy(GMT800), GM)
+        self.script = {a: list(r) for a, r in replies.items()}
+        self.asked = []
+
+    def answer(self, c):
+        if guard.normalize(c) == READ and self.target:
+            self.asked.append(self.target)
+            todo = self.script.get(self.target)
+            if todo:
+                now = todo.pop(0) if len(todo) > 1 else todo[0]
+                if isinstance(now, BaseException):
+                    raise now
+                self.car["modules"].setdefault(self.target, {})[READ] = now
+        return super().answer(c)
+
+
+def read(tmp_path, *answers, addr=ABS):
+    fake = Truck({addr: answers})
+    res = mc.read_all(Elm(fake, fake.port, 38400), GM, tmp_path)
+    return fake, res
+
+
+def ebcm(tmp_path, *answers):
+    fake, res = read(tmp_path, *answers)
+    return fake.asked.count(ABS), res["modules"]["EBCM"]
+
+
+def codes(r):
+    return [(c["code"], c["status"]) for c in r["codes"]]
+
+
+ONE, TWO = "59 42 65 91", "59 40 35 10"  # C0265 lamp + history + the unnamed bit 0; C0035 history
+
+
+class TestReads:
+    @pytest.mark.parametrize("status", ["FF", "20", "01"])
+    def test_any_ending_status(self, tmp_path, status):
+        end = f"59 00 00 {status}"
+        n, r = ebcm(tmp_path, [ONE, end])
+        assert (n, r["result"], r["result_text"], codes(r)) == (1, "codes", "1 code", [("C0265", "91")])
+        n, r = ebcm(tmp_path, [end])
+        assert (n, r["result"], r["result_text"], r["stored"]) == (1, "no_codes", "no codes", [])
+
+    @pytest.mark.parametrize("bad", [["59 42 65", END], [ONE, END, TWO, END], [END, ONE]])
+    def test_malformed_is_still_unreadable(self, tmp_path, bad):
+        n, r = ebcm(tmp_path, bad)
+        assert (n, r["result"], r["codes"], r["stored"]) == (1, "unreadable", [], None)
+
+    def test_no_end_frame_asks_once_more_then_says_incomplete(self, tmp_path):
+        n, r = ebcm(tmp_path, [ONE])
+        assert (n, r["result"], codes(r)) == (2, "incomplete", [("C0265", "91")])
+        assert "1 code" in r["result_text"] and "may be incomplete" in r["result_text"]
+        assert r["stored"] == ["C0265"] and r["pending"] is None  # none seen, so unknown: never "none"
+        assert not mc.readable(r) and mc.heard_from(r)
+        assert len(r["raw"]) == 2  # both replies kept
+
+    def test_second_read_complete_settles_it(self, tmp_path):
+        n, r = ebcm(tmp_path, [ONE], [ONE, TWO, END])
+        assert (n, r["result"], r["result_text"]) == (2, "codes", "2 codes")
+        assert codes(r) == [("C0265", "91"), ("C0035", "10")] and r["pending"] == []
+
+    @pytest.mark.parametrize("second", [[TWO, END], [TWO], [END]])
+    def test_reads_that_differ_keep_every_code_and_stay_incomplete(self, tmp_path, second):
+        _, r = ebcm(tmp_path, [ONE], second)
+        want = [("C0265", "91")] + ([("C0035", "10")] if TWO in second else [])
+        assert r["result"] == "incomplete" and codes(r) == want
+        assert "two answers differ" in r["result_text"]
+
+    @pytest.mark.parametrize("second", [None, ["7F 19 D2 FF 00 22"], ["59 42 65"], [END, ONE]])
+    def test_second_read_without_a_list_keeps_the_first(self, tmp_path, second):
+        _, r = ebcm(tmp_path, [ONE], second)
+        assert r["result"] == "incomplete" and codes(r) == [("C0265", "91")] and r["nrc"] is None
+
+    def test_same_code_with_two_statuses_shows_both_and_counts_once(self, tmp_path):
+        _, r = ebcm(tmp_path, ["59 42 65 02"], ["59 42 65 10", END])
+        assert codes(r) == [("C0265", "02"), ("C0265", "10")]
+        assert r["result"] == "codes" and r["result_text"] == "1 code"
+        assert r["stored"] == ["C0265"] and r["failing_now"] == ["C0265"]
+
+    @pytest.mark.parametrize("stop", [KeyboardInterrupt(), OSError("adapter unplugged")])
+    def test_stop_during_the_second_read_keeps_the_first(self, tmp_path, stop):
+        _, res = read(tmp_path, [ONE], stop)
+        r = res["modules"]["EBCM"]
+        assert r["result"] == "incomplete" and codes(r) == [("C0265", "91")]
+        assert res["interrupted"] or res["error"]
+
+    def test_named_reads_still_go_to_a_module_with_an_incomplete_list(self, tmp_path):
+        _, res = read(tmp_path, ["59 18 70 90"], addr="10")
+        assert res["modules"]["PCM"]["result"] == "incomplete"
+        assert {x["did"]: x["status"] for x in res["reads"]}["1940"] == "ok"
+
+    def test_status_bit_0_is_raw_only(self, tmp_path):
+        _, a = ebcm(tmp_path, ["59 42 65 11", END])
+        _, b = ebcm(tmp_path, ["59 42 65 10", END])
+        a, b = a["codes"][0], b["codes"][0]
+        assert (a.pop("status"), b.pop("status")) == ("11", "10") and a == b
+
+
+def scan(tmp_path, *answers):
+    (tmp_path / "profile.md").write_text("- Make: Chevrolet\n", encoding="utf-8")
+    fake, out = Truck({ABS: answers}), io.StringIO()
+    with contextlib.redirect_stdout(out):
+        md, js = scan_mod.scan(Elm(fake, fake.port, 38400), tmp_path, modules=True)
+    return out.getvalue(), md.read_text(encoding="utf-8"), json.loads(js.read_text(encoding="utf-8"))
+
+
+def shown(view):
+    from rich.console import Console
+
+    con = Console(width=200, file=io.StringIO())
+    con.print(view)
+    return con.file.getvalue()
+
+
+class TestConsumers:
+    def test_saved_scan_text_and_view(self, tmp_path):
+        text, md, rec = scan(tmp_path, [ONE])
+        m = rec["module_codes"]
+        assert m["incomplete"] == ["EBCM"] and "EBCM" not in m["unread"]
+        assert m["modules"]["EBCM"]["result"] == "incomplete"
+        for t in (text, shown(views.scan(rec, text))):
+            line = next(ln for ln in t.splitlines() if "EBCM " in ln)
+            assert "1 code" in line and "may be incomplete" in line
+        assert "| CLASS2 | EBCM | C0265 | 91 |" in md  # the raw status byte
+        row = next(ln for ln in md.splitlines() if ln.startswith("| CLASS2 | EBCM | 28"))
+        assert "C0265, maybe more" in row and "unknown" in row and "—" not in row
+        assert "1 module's code list may be incomplete" in md
+
+    def test_complete_scan_has_an_empty_list(self, tmp_path):
+        _, md, rec = scan(tmp_path, [ONE, END])
+        assert rec["module_codes"]["incomplete"] == [] and "may be incomplete" not in md
+
+    def test_car_report(self, tmp_path):
+        _, _, rec = scan(tmp_path, [ONE])
+        (line,) = report._module_codes(rec)
+        assert "EBCM" in line.split("not read (unknown)")[0] and "may be incomplete: EBCM" in line
+        del rec["module_codes"]["incomplete"]  # a scan saved before this field
+        assert "incomplete" not in report._module_codes(rec)[0]
+
+
+def abs_row(rec):
+    return next(r for r in make_patterns.rows(rec, "GM") if r["id"] == "gm_abs_wheel_speed")
+
+
+OTHER = "59 52 34 10"  # C1234: not one of the wheel speed codes
+
+
+class TestScorecard:
+    def test_incomplete_list_never_passes(self, tmp_path):
+        _, _, rec = scan(tmp_path, [OTHER])
+        assert abs_row(rec)["status"] == "pending" and "may be incomplete" in abs_row(rec)["detail"]
+        # the other ABS address gave a full, empty list: still not a pass
+        rec["module_codes"]["modules"]["EBCM-29"].update(result="no_codes", codes=[])
+        assert abs_row(rec)["status"] == "pending"
+
+    def test_complete_list_passes(self, tmp_path):
+        _, _, rec = scan(tmp_path, [OTHER, END])
+        assert abs_row(rec)["status"] == "pass"
+
+    def test_code_in_an_incomplete_list_counts_and_says_so(self, tmp_path):
+        _, _, rec = scan(tmp_path, [ONE])
+        r = abs_row(rec)
+        assert r["status"] == "fail" and r["value"] == "C0265" and "EBCM's code list may be incomplete" in r["detail"]
+
+    def card(self, tmp_path, *scans):
+        sc = {"vehicle": {"make": "Chevrolet", "vin": "1GC"}, "checks": []}
+        for i, answer in enumerate(scans):
+            d = tmp_path / str(i)
+            d.mkdir()
+            make_patterns.apply(sc, scan(d, answer)[2])
+        return next(c for c in sc["checks"] if c["id"] == "gm_abs_wheel_speed")
+
+    def test_incomplete_scan_does_not_replace_a_worse_result(self, tmp_path):
+        pending = "59 40 35 08"  # C0035 pending only: a warn; the stored C0265 may be in the missing part
+        c = self.card(tmp_path, [ONE, END], [pending])
+        assert c["status"] == "fail" and c["value"] == "C0265"
+        assert "may be incomplete" in c["scan_note"] and "C0035" in c["scan_note"]
+
+    def test_a_code_missing_from_an_incomplete_list_stays_on_the_row(self, tmp_path):
+        other = "59 40 35 10"  # C0035 stored: also a fail
+        c = self.card(tmp_path, [ONE, END], [other], [other])
+        assert c["status"] == "fail" and c["value"] == "C0035, C0265" and c["incomplete"] is True
+        assert "scan_note" not in c  # this scan's own result, not one kept from an earlier scan
+        assert "C0265: seen in an earlier scan" in c["detail"]
+
+    def test_complete_scan_after_an_incomplete_one_clears_the_mark(self, tmp_path):
+        c = self.card(tmp_path, [ONE], [END])
+        assert c["status"] == "pass" and "incomplete" not in c
+
+    def test_p_codes_are_settled_by_the_engine_codes_but_say_so(self, tmp_path):
+        _, _, rec = scan(tmp_path, [END])
+        rec["codes"] = {"stored": [], "pending": [], "permanent": []}
+        rec["module_codes"]["modules"]["PCM"].update(result="incomplete")
+        rec["module_codes"]["modules"]["PCM"]["codes"] = []
+        r = next(r for r in make_patterns.rows(rec, "GM") if r["id"] == "gm_knock")
+        assert r["status"] == "pass" and "PCM's code list may be incomplete" in r["detail"] and r["incomplete"]
+
+    def test_incomplete_scan_over_a_pass_keeps_it_with_a_note(self, tmp_path):
+        c = self.card(tmp_path, [END], [OTHER])
+        assert c["status"] == "pass" and "may be incomplete" in c["scan_note"]
+
+    def test_complete_scan_replaces_it(self, tmp_path):
+        c = self.card(tmp_path, [ONE, END], [END])
+        assert c["status"] == "pass" and "scan_note" not in c

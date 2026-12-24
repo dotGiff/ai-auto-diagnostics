@@ -17,10 +17,11 @@ then per module AT SH DA <target> F1 and AT CRA 18 DA F1 <target>. ISO-TP and th
 restore() sends ATCRA, ATTP 7 (or 9), AT CP 18, AT SH DB 33 F1 and ATH0.
 
 GM Class 2 (SAE J1850 VPW, ticket 38): per module ATH1, AT AL and AT SR F1 once (only frames sent to the scan tool;
-ELM327 datasheet ELM327DSJ p. 24: SR filters on the target byte, so the module's own frames are picked by their
-sender byte here, from the 6C F1 <address> header), then AT SH 6C <address> F1. No ISO-TP: one frame per line, a
-code list is several frames and ends on code 00 00 status FF. A negative reply is 7F <sid> <request bytes> <code>,
-the code last. restore() sends AT AR (automatic receive address back, p. 12), AT NL, AT SH 68 6A F1 and ATH0.
+ELM327 datasheet ELM327DSJ p. 24: SR filters on the target byte, so the module's own frames are picked by their sender
+byte here, from the 6C F1 <address> header), then AT SH 6C <address> F1. No ISO-TP: one frame per line, a code list is
+several frames and ends on code 00 00, whatever its status byte; some modules leave that end frame out, and then the
+list is "incomplete". A negative reply is 7F <sid> <request bytes> <code>, the code last. restore() sends AT AR
+(automatic receive address back, p. 12), AT NL, AT SH 68 6A F1 and ATH0.
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ from autodiag import scan_data as sd
 from autodiag.adapter import guard
 from autodiag.adapter.guard import BUS_CMDS, DEFAULT_HEADER, Module, Refused, module_blocked, norm
 
-CLASS2_END = [0x00, 0x00, 0xFF]  # last frame of a Class 2 code list: code 00 00, status FF (research: confirmed)
+CLASS2_END = [0x00, 0x00]  # the code in the last frame of a Class 2 code list; its status byte varies by module
 
 PENDING_WAIT = 5.0  # seconds to keep listening after 7F xx 78 (UDS P2* extended timing)
 SUPPORT_FILE = "module_support.json"  # per vehicle: which identifiers answered, with the date checked
@@ -49,6 +50,7 @@ STATUS_TEXT = {
     "refused": "refused by the module (negative reply)",
     "no_answer": "no answer",
     "unreadable": "reply unreadable (cut short or not what was asked)",
+    "incomplete": "code list without its end frame (may be incomplete)",
 }
 
 
@@ -68,7 +70,8 @@ class BusError(LinkError):
 # ----------------------------------------------------------------------------------------------- replies
 @dataclass
 class Reply:
-    status: str  # ok | not_supported | service_not_supported | refused | no_answer | unreadable
+    # ok | not_supported | service_not_supported | refused | no_answer | unreadable | incomplete (Class 2 codes only)
+    status: str
     data: list = field(
         default_factory=list
     )  # positive reply bytes after the service byte (21/22: after the identifier)
@@ -99,8 +102,9 @@ def _pending(msg, class2=False):
 
 def classify_class2(lines, module, request):
     """Class 2 reply lines (ATH1) for one request -> Reply. Only frames from 6C F1 <the module's address> count.
-    19: every frame must be 59 <code hi> <code lo> <status> and the last 00 00 FF, else unreadable (a list cut
-    short is never "no codes"). Other reads: exactly one positive frame that echoes the parameter or block."""
+    19: every frame must be 59 <code hi> <code lo> <status>; code 00 00 (any status) must come once, as the last
+    frame, else unreadable. Codes with no 00 00 at all are "incomplete", with their frames: never ok. Other reads:
+    exactly one positive frame that echoes the parameter or block."""
     c = norm(request)
     sid = int(c[:2], 16)
     msgs = sd.ecu_messages(lines).get(module.response_id, [])
@@ -115,8 +119,11 @@ def classify_class2(lines, module, request):
         return Reply("unreadable", lines=list(lines))
     if sid == 0x19:
         frames = [list(m[1:]) for m in finals]
-        if any(len(f) != 3 for f in frames) or frames[-1] != CLASS2_END or CLASS2_END in frames[:-1]:
+        ends = [f[:2] == CLASS2_END for f in frames]
+        if any(len(f) != 3 for f in frames) or any(ends[:-1]):
             return Reply("unreadable", lines=list(lines))
+        if not ends[-1]:
+            return Reply("incomplete", frames=frames, lines=list(lines))
         return Reply("ok", frames=frames[:-1], lines=list(lines))
     if len(finals) != 1:
         return Reply("unreadable", lines=list(lines))

@@ -15,12 +15,12 @@ every exit): one request, 19 02 <mask> (DTCs by status mask; no length byte in f
 `03 19 02 8F` is refused with 7F 03 11). Modules discovery (#79) found silent on 2+ dates (module_states() ==
 no_answer) are skipped; `--all` asks them too; unknown modules are asked.
 
-Only a complete, fully decoded positive reply from the module's own response ID, 59 02 <availability mask> then
-4-byte records (3 DTC bytes + 1 status byte), counts as a code list; with no records it is "no codes". Anything
-else is "couldn't read", never "no codes" and never a partial list: silence / NO DATA, a reply from another ID, a
-cut-short multi-frame (ISO-TP) reply, a length that isn't whole records, a negative reply (7F 19 xx), and adapter
-errors (CAN ERROR, BUS ERROR, BUFFER FULL, ?, an empty reply). 7F 19 11 / 12 / 31 = "this module doesn't support
-the UDS code read": recorded, and no other service is tried.
+Only a complete, fully decoded positive reply from the module's own response ID, 59 02 <availability mask> then 4-byte
+records (3 DTC bytes + 1 status byte), counts as a code list; with no records it is "no codes". Anything else is
+"couldn't read", never "no codes" and never a partial list (GM Class 2 below has one exception): silence / NO DATA, a
+reply from another ID, a cut-short multi-frame (ISO-TP) reply, a length that isn't whole records, a negative reply (7F
+19 xx), and adapter errors (CAN ERROR, BUS ERROR, BUFFER FULL, ?, an empty reply). 7F 19 11 / 12 / 31 = "this module
+doesn't support the UDS code read": recorded, and no other service is tried.
 
 DTC bytes: the first two are the usual letter + 4 digits (bits 7-6 of byte 1: 00 P, 01 C, 10 B, 11 U), the third
 is the failure type (Ford prints `B1A89:13`). Status byte (ISO 14229-1 DTCStatusMask, explained at
@@ -34,9 +34,12 @@ Older modules (service 13, KWP2000): a module whose profile entry names a code_r
 unknown. A count that doesn't match the bytes is "couldn't read".
 
 GM Class 2 (J1850 VPW, ticket 39): the request is 19 <mask> FF 00 (the profile's dtc_mask, all groups). Each code
-comes as its own frame, 59 <code hi> <code lo> <status>, and the list ends with code 00 00 status FF: only a list
-that reaches that end is a code list (link.classify_class2). Status bits (research notes 2026-12-16): 80 lamp,
-40 failed this key-on, 10 history, 08 failed since clear, 04 not run since clear, 02 failing now. Stored = history;
+comes as its own frame, 59 <code hi> <code lo> <status>, and the list ends with code 00 00, any status: only a list
+that reaches that end is a full code list (link.classify_class2). Codes with no end frame are asked for once more; if
+that doesn't settle it the result is "incomplete": the codes are shown and the list may be missing some. A code seen
+in either answer is always kept (read_class2). Status bits (research notes 2026-12-16): 80 lamp,
+40 failed this key-on, 10 history, 08 failed since clear, 04 not run since clear, 02 failing now; 20 and 01 have no
+known meaning, so only the raw byte shows them. Stored = history;
 pending = failed this key-on or since clear but not yet in history (our reading of those bits, to be checked on a
 real truck); failing now = 02. After the codes the same link reads the profile's named reads (22 / 3C), each
 labelled with its source until a real truck confirms it.
@@ -54,7 +57,7 @@ STATUS_BITS_SOURCE = "https://dbcutility.com/blog/uds-dtc-0x19-status-byte/"
 NOT_LOOKED_UP = "description not looked up"
 STATUS_BITS = ((0, "failing_now"), (1, "failed_this_cycle"), (2, "pending"), (3, "stored"), (7, "lamp"))
 UNSUPPORTED = {0x11, 0x12, 0x31}  # service / sub-function not supported, request out of range
-READABLE = ("codes", "no_codes")
+READABLE = ("codes", "no_codes")  # a full list; "incomplete" is not one
 TEXT = {
     "no_answer": "couldn't read: no answer",
     "unreadable": "couldn't read: reply cut short or malformed",
@@ -192,10 +195,51 @@ def _blank(m, result, text=None):
     }
 
 
-def read_module(link, module, profile):
+def _class2_result(frames, form, short=None):
+    """Result fields for a Class 2 code list. short: why the list may be incomplete, None for a full one. In a short
+    list a kind with no code seen is None (unknown), never []. A code read with two statuses is one code."""
+    recs = decode_class2(frames, form)
+    n = len({c["code"] for c in recs})
+    text = f"{n} code{'s' if n != 1 else ''}" if recs else "no codes"
+    kinds = {k: list(dict.fromkeys(c["code"] for c in recs if c[k])) for k in ("stored", "pending", "failing_now")}
+    if short:
+        kinds = {k: v or None for k, v in kinds.items()}
+        return {
+            "result": "incomplete",
+            "result_text": f"{text}, list may be incomplete ({short})",
+            "codes": recs,
+            **kinds,
+        }
+    return {"result": "codes" if recs else "no_codes", "result_text": text, "codes": recs, **kinds}
+
+
+def read_class2(link, module, request, first, r, form, keep=None):
+    """Fill r from a Class 2 list. With no end frame, r becomes "incomplete" (and goes to `keep`, so a stop loses
+    nothing), then the module is asked once more. The codes are both answers together. The list counts as full only
+    when the second answer has its end frame and every code of the first."""
+    if first.status == "ok":
+        r.update(_class2_result(first.frames, form))
+        return
+    r.update(_class2_result(first.frames, form, "the reply had no end marker"))
+    if keep:
+        keep(r)
+    again = link.request(module, request)
+    r["raw"] += again.lines
+    if again.status not in ("ok", "incomplete") or mdisc.adapter_error(again.lines):
+        return
+    seen, seen2 = ({tuple(f[:2]) for f in rep.frames} for rep in (first, again))
+    frames = first.frames + [f for f in again.frames if f not in first.frames]
+    if again.status == "ok" and seen <= seen2:
+        r.update(_class2_result(frames, form))
+    else:
+        short = "no end marker, asked twice" if seen == seen2 else "two answers differ"
+        r.update(_class2_result(frames, form, short))
+
+
+def read_module(link, module, profile, keep=None):
     """One 19 02 <mask> (or the module's own 13 request) through the link -> result dict. result: codes | no_codes |
-    unsupported | refused | no_answer | unreadable | adapter_error. stored/pending/failing_now are lists only when
-    readable, else None."""
+    incomplete (Class 2) | unsupported | refused | no_answer | unreadable | adapter_error. stored/pending/failing_now
+    are None when unknown. keep(result) gets an incomplete list before the module is asked again."""
     request = request_for(profile, module)
     rep = link.request(module, request)
     sid = request[:2]
@@ -208,17 +252,8 @@ def read_module(link, module, profile):
         return r
     msgs = sd.ecu_messages(rep.lines).get(module.response_id, [])
     finals = [x for x in msgs if not (x[:1] == [0x7F] and x[2:3] == [0x78])]  # busy (7F xx 78) isn't an answer
-    if rep.status == "ok" and profile.class2:  # one frame per code, the end marker checked by the link
-        recs = decode_class2(rep.frames, profile.dtc_form)
-        n = len(recs)
-        r.update(
-            result="codes" if recs else "no_codes",
-            codes=recs,
-            result_text=f"{n} code{'s' if n != 1 else ''}" if recs else "no codes",
-            stored=[c["code"] for c in recs if c["stored"]],
-            pending=[c["code"] for c in recs if c["pending"]],
-            failing_now=[c["code"] for c in recs if c["failing_now"]],
-        )
+    if rep.status in ("ok", "incomplete") and profile.class2:  # one frame per code, the end checked by the link
+        read_class2(link, module, request, rep, r, profile.dtc_form, keep)
         return r
     if rep.status == "ok" and len(finals) != 1:  # two answers to one question: neither can be trusted as complete
         r.update(result="unreadable", result_text=f"couldn't read: {len(finals)} replies to one request")
@@ -304,9 +339,9 @@ SILENT_BUS = "no module answered (the bus may not be wired or reachable here)"
 
 
 def heard_from(r):
-    """True when the module transmitted from its own response ID this run (codes, no codes, a refusal or an
+    """True when the module transmitted from its own response ID this run (a code list, a refusal or an
     unreadable reply from that ID). no_answer and adapter errors are not hearing from it."""
-    if r["result"] in ("codes", "no_codes", "unsupported", "refused"):
+    if r["result"] in (*READABLE, "incomplete", "unsupported", "refused"):
         return True
     return r["result"] == "unreadable" and bool(sd.ecu_messages(r.get("raw") or []).get(r["response_id"]))
 
@@ -383,7 +418,7 @@ def read_all(elm, profile, vehicle_dir, all_=False, report=None, chosen_by=""):
                     ask.append(m)
 
                 def one(link_, m):
-                    r = read_module(link_, m, profile)
+                    r = read_module(link_, m, profile, keep=lambda part: res["modules"].update({m.name: part}))
                     res["modules"][m.name] = r
                     return r
 
@@ -443,8 +478,12 @@ def read_all(elm, profile, vehicle_dir, all_=False, report=None, chosen_by=""):
 
 
 # ----------------------------------------------------------------------------------------------- output
+def _incomplete(res):
+    return [n for n, r in res.get("modules", {}).items() if r["result"] == "incomplete"]
+
+
 def _unread(res):
-    return [n for n, r in res.get("modules", {}).items() if not readable(r)]
+    return [n for n, r in res.get("modules", {}).items() if not readable(r) and r["result"] != "incomplete"]
 
 
 def record(res):
@@ -470,6 +509,7 @@ def record(res):
         "adapter_restored": res["restored"],
         "restore_problems": res["restore_problems"],
         "unread": _unread(res),
+        "incomplete": _incomplete(res),
         "status_bits_source": STATUS_BITS_SOURCE,
         "dtc_source": res.get("dtc_source"),
         **({"codes_note": res["codes_note"]} if res.get("codes_note") else {}),
@@ -479,8 +519,10 @@ def record(res):
 
 
 def _cell(r, key):
-    if not readable(r) or r[key] is None:
+    if r[key] is None:
         return "unknown"
+    if r["result"] == "incomplete":
+        return ", ".join(r[key]) + ", maybe more"
     return ", ".join(r[key]) or "—"
 
 
@@ -530,11 +572,18 @@ def markdown(res):
     if noted:
         lines += ["How sure each module's code read is:", ""]
         for r in noted:
-            said = "" if readable(r) else "not read. "
+            said = "" if readable(r) or r["result"] == "incomplete" else "not read. "
             lines.append(f"- {r['module']} ({r.get('request') or res['request']}): {said}{r['code_note']}")
         lines.append("")
     if res.get("codes_note"):
         lines += [f"**{res['codes_note']}**", ""]
+    short = _incomplete(res)
+    if short:
+        whose = "1 module's code list" if len(short) == 1 else f"{len(short)} modules' code lists"
+        lines.append(
+            f"**{whose} may be incomplete** "
+            f"({', '.join(short)}): the codes shown were read, but there may be more. Not a clean result."
+        )
     unread = _unread(res)
     if unread:
         lines.append(

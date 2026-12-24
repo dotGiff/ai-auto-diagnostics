@@ -7,6 +7,8 @@ record. Codes are looked for in the engine codes (Mode 03 / 07 / 0A) and in ever
 - warn: a matching code is pending only (or any other status)
 - pass: no matching code, the engine codes were read and at least one of the pattern's modules gave a code list
 - pending: no matching code, but the codes that would show it couldn't be read (unknown, never "none")
+A module list that may be incomplete (module_codes result "incomplete") counts for the codes it has, never for a pass:
+the row says so, and it never replaces a worse earlier result.
 
 Two more rows carry what a Class 2 read found: the named module reads (raw values, labelled with their source, never
 graded) and GM's Class 2 Mode 06, graded only where class2_mode06 gives a verdict. Text reads (VIN pieces) are not
@@ -16,6 +18,7 @@ copied into the scorecard.
 from __future__ import annotations
 
 import importlib
+import re
 
 from autodiag import class2_mode06
 
@@ -33,7 +36,8 @@ def _make_module(make):
 
 
 def _codes(rec):
-    """{code: set of how it was seen} from the engine and module code lists; (engine read, {module: readable})."""
+    """{code: set of how it was seen} from the engine and module code lists; engine read; {module: a full list was
+    read}; the modules whose list may be incomplete."""
     seen = {}
     codes = rec.get("codes") or {}
     undec = set(rec.get("dtc_undecoded") or [])
@@ -41,24 +45,32 @@ def _codes(rec):
         for c in codes.get(kind) or []:
             seen.setdefault(c, set()).add(kind)
     engine_read = "codes" in rec and not ({"03", "07"} & undec) and "codes" not in (rec.get("not_read") or [])
-    mods = {}
+    mods, short = {}, []
     mc = rec.get("module_codes") or {}
     for name, m in (mc.get("modules") or {}).items():
         mods[name] = m.get("result") in ("codes", "no_codes")
+        if m.get("result") == "incomplete":
+            short.append(name)
         for c in m.get("codes") or []:
             how = seen.setdefault(c.get("dtc") or c.get("code"), set())
             how.add(f"{name} " + ("stored" if c.get("stored") else "pending" if c.get("pending") else "seen"))
             if c.get("failing_now"):
                 how.add(f"{name} failing now")
-    return seen, engine_read, mods
+    return seen, engine_read, mods, short
+
+
+def _maybe(names):
+    """'<module>'s code list may be incomplete. ' for each module named, '' for none."""
+    return "".join(f"{n}'s code list may be incomplete. " for n in names)
 
 
 def rows(rec, make, year=None):
-    """[check dict] for this make's patterns and info rows, from one scan record; [] when the make has none."""
+    """[check dict] for this make's patterns and info rows, from one scan record; [] when the make has none. A row
+    whose modules' code lists may be incomplete has "incomplete" true, and its detail names them."""
     mod = _make_module(make)
     if mod is None or not getattr(mod, "PATTERNS", ()):
         return []
-    seen, engine_read, mods = _codes(rec)
+    seen, engine_read, mods, short = _codes(rec)
     modules = getattr(mod, "PATTERN_MODULES", {})
     recalls = getattr(mod, "RECALLS", ())
     out = []
@@ -69,20 +81,27 @@ def rows(rec, make, year=None):
         recall = "".join(
             f" {text}" for rid, lo, hi, text in recalls if rid == pid and year is not None and lo <= year <= hi
         )
-        read = any(mods.get(m) for m in modules.get(pid, ())) or all(c.startswith("P") for c in codes)
+        hows = {h for v in hit.values() for h in v}
+        part = [m for m in short if m in modules.get(pid, ()) or any(h.startswith(f"{m} ") for h in hows)]
+        maybe = _maybe(part)
+        all_p = all(c.startswith("P") for c in codes)
+        read = any(mods.get(m) for m in modules.get(pid, ())) and not part or all_p
         if hit:
-            hows = " ".join(sorted({h for v in hit.values() for h in v}))
-            hard = any(w in hows for w in ("stored", "permanent", "failing now"))
+            hard = any(w in " ".join(hows) for w in ("stored", "permanent", "failing now"))
             status = "fail" if hard else "warn"
             value = ", ".join(hit)
-            detail = "; ".join(f"{c}: {', '.join(v)}" for c, v in hit.items()) + f". {note}.{recall} Source: {source}"
+            detail = (
+                "; ".join(f"{c}: {', '.join(v)}" for c, v in hit.items()) + f". {maybe}{note}.{recall} Source: {source}"
+            )
         elif engine_read and read:
-            status, value, detail = "pass", "no codes", f"None of {', '.join(codes)} seen.{recall}"
+            status, value, detail = "pass", "no codes", f"None of {', '.join(codes)} seen. {maybe}".rstrip() + recall
         else:
             status, value = "pending", None
-            if not engine_read or all(c.startswith("P") for c in codes):
+            if part and engine_read:
+                detail = f"{maybe}None of {', '.join(codes)} seen, but one could be missing. Re-scan with --modules"
+            elif not engine_read or all_p:
                 detail = f"Not read: the codes that would show {', '.join(codes)} couldn't be read. Re-scan"
-                detail += "" if all(c.startswith("P") for c in codes) else " with --modules"
+                detail += "" if all_p else " with --modules"
             elif not modules.get(pid):
                 detail = (
                     f"Not read yet: the module that would show {', '.join(codes)} has no known address "
@@ -92,7 +111,8 @@ def rows(rec, make, year=None):
                 detail = (
                     f"Not read: the codes that would show {', '.join(codes)} couldn't be read. Re-scan with --modules"
                 )
-        out.append({**ch, "status": status, "value": value, "detail": detail})
+        row = {**ch, "status": status, "value": value, "detail": detail}
+        out.append({**row, "incomplete": True} if part else row)
     out += info_rows(rec)
     return out
 
@@ -160,6 +180,17 @@ def _unread_fails(old, rec):
     return [t for t in old.get("fails") or [] if t not in read]
 
 
+def _keep_codes(old, row):
+    """A row with codes from a list that may be incomplete, plus the earlier row's codes it doesn't show: that list
+    can't prove they are gone."""
+    now = row["value"].split(", ")
+    gone = [c for c in re.findall(r"\b[PCBU][0-9A-F]{4}\b", str(old.get("value") or "")) if c not in now]
+    if not gone:
+        return row
+    said = f"{', '.join(gone)}: seen in an earlier scan, not in this one. {row['detail']}"
+    return {**row, "value": ", ".join(now + gone), "detail": said}
+
+
 def apply(sc, rec):
     """Put this scan's pattern and info rows into the scorecard's checks (replacing earlier ones by id). The make
     comes from the module read, else the scorecard's make or the scan's VIN. Patterns are tied to one bus: a
@@ -188,10 +219,21 @@ def apply(sc, rec):
         year = None
     new = rows(rec, make, year)
     checks = sc.setdefault("checks", [])
+    worse = {"pass": 0, "warn": 1, "fail": 2}
     for row in new:
         old = next((c for c in checks if c.get("id") == row["id"]), None)
+        short = row.get("incomplete")
         if old is None:
             checks.append(row)
+        elif short and worse.get(row["status"], -1) < worse.get(old.get("status"), -1):
+            saw = f" (it showed {row['value']})" if row["status"] == "warn" else ""
+            old["scan_note"] = (
+                f"{rec.get('file') or 'this scan'} has a module code list that may be incomplete{saw}; "
+                "kept previous result"
+            )
+        elif short and row["status"] in ("warn", "fail") and old.get("status") in ("warn", "fail"):
+            old.update(_keep_codes(old, row))
+            old.pop("scan_note", None)
         elif row["status"] == "pending" and old.get("status") not in (None, "pending"):
             old["scan_note"] = f"{rec.get('file') or 'this scan'} couldn't read these codes; kept previous result"
         elif row["id"] == "mode06_class2" and old.get("status") in ("pass", "fail") and not class2_mode06.results(rec):
@@ -204,6 +246,7 @@ def apply(sc, rec):
             else:
                 old["scan_note"] = f"{tests}; kept previous result"
         else:
+            old.pop("incomplete", None)
             old.update(row)
             old.pop("scan_note", None)
     return new
