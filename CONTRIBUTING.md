@@ -130,6 +130,7 @@ ActiveTest(
   too). Add an `ActiveBytes` with that ID, the bytes a source gives for it, and `confirmed=False`.
 - **To confirm it,** the owner runs it on their own truck with `--try-unconfirmed`, sees the part do what `what` says,
   and sees it return to normal at the end. Then set `confirmed=True` for that OS ID only.
+- `seconds` is the hard end of the test, 1 or more (the wait for one reply).
 - Safety steps live in `adapter/guard.py` and `capture/active_test.py`, never in the profile.
 
 An actuator command on any other bus or service needs its own ticket and its own path through the guard.

@@ -176,7 +176,8 @@ The steps, all in code, in this order:
    (`active_os_not_listed`).
 6. **The person types yes,** each time, after the screen shows what will move, the readings and the disclaimer. No
    option, pipe or setting stands for it. Park is not read from the car; the screen says so and the person confirms it.
-7. **The OS ID and the state again,** right before the first send.
+7. **The OS ID and the state again,** right before the first send. An OS ID that changed refuses
+   (`active_os_changed`).
 8. **While it runs,** the bytes are sent again at least every 2 seconds and the state is read again between sends. The
    test ends at its time limit, or early if the module refuses, a reply is lost, a reading changes or is missing, or
    the person presses Ctrl-C.
@@ -184,9 +185,10 @@ The steps, all in code, in this order:
    a refusal, a lost reply, an error, Ctrl-C, SIGTERM or SIGHUP. If the module never confirms, the command fails
    (`active_not_handed_back`) and says loudly to **turn the key off**.
 
-What code can't cover: if the process is killed outright (SIGKILL), the computer loses power or the adapter is pulled,
-20 can't be sent. Modules are reported to drop the test by themselves about 2 seconds after the last send; no real
-truck has shown this yet. Turn the key off.
+What code can't cover: if the process is killed outright (SIGKILL), the computer loses power, or the adapter is pulled
+or stops answering, 20 can't be sent. An adapter that is slow or loses a reply can delay it by a few seconds. Modules
+are reported to drop the test by themselves about 2 seconds after the last send; no real truck has shown this yet. Turn
+the key off.
 
 A saved next step (`autodiag next`) and a runbook can't hold an active test. Agents may run `active-test list`, never
 `run`. Reflashing, calibration and security access stay out for good.

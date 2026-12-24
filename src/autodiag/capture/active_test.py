@@ -26,7 +26,7 @@ from autodiag.adapter.link import LinkError, ModuleLink
 from autodiag.contract import AdapterError, StopSignal
 
 RESEND_EVERY = 1.5  # seconds from one $AE to the next
-REPLY_WAIT = 1.0  # longest wait for one reply while the test runs
+REPLY_WAIT = guard.ACTIVE_MIN_S  # wait for one reply while the test runs; no send starts with less time left
 CHECK_NEEDS = 1.0  # seconds left that a state check needs: none starts later than this before the end
 SLICE = 0.1  # how often a stop signal is looked for while waiting
 HAND_BACK_TRIES = 3
@@ -70,7 +70,7 @@ class _Stops:
         return StopSignal(signal.Signals(self.first).name, self.first)
 
 
-def _stopped(error, cause, fix="The module was told to return to normal. Fix the cause, then run the test again."):
+def _stopped(error, cause, fix="The module confirmed it is back to normal. Fix the cause, then run the test again."):
     return AdapterError(error, cause, fix)
 
 
@@ -125,12 +125,18 @@ def run(elm, profile, test, *, ask, say, try_unconfirmed=False, now=None, sleep=
             say(_notice(test, mod, variant, state))
             typed = ask(f"In Park, parking brake set, and you accept that? Type yes to run {test.name}: ")
             os_id = _read_os_id(link, mod)
+            if os_id != guard.norm(variant.os_id):
+                raise AdapterError(
+                    "active_os_changed",
+                    f"{mod.name} gave OS ID {guard.norm(variant.os_id)} before the yes and {os_id} after it. Nothing "
+                    "was commanded.",
+                    "Check the adapter's connection, then run the test again.",
+                )
             state = link.car_state(REPLY_WAIT * 3)
             permit = guard.active_permit(profile, test, os_id, typed, state, try_unconfirmed)
             sent, seconds = _drive(link, permit, say, now, sleep)
     except LinkError as ex:
         raise AdapterError("active_link", f"The adapter could not be set up: {ex}.", "Replug it and retry.") from None
-    say(f"{test.name} finished: {mod.name} confirmed it is back to normal.")
     return {
         "test": test.name,
         "module": mod.name,
@@ -171,6 +177,15 @@ def _drive(link, permit, say, now, sleep):
             f"{permit.test.module} did not confirm return to normal after {permit.test.name} ({why}).{reason}",
             KEY_OFF_FIX,
         ) from stop
+    if run_.sent:
+        with contextlib.suppress(OSError, ValueError):  # a screen that went away doesn't undo the hand-back
+            say(
+                f"{permit.test.name} {'stopped' if stop else 'finished'}: {permit.test.module} confirmed it is back "
+                "to normal."
+            )
+    if isinstance(stop, LinkError) and run_.sent:
+        why = str(stop).replace("; nothing was asked", "")
+        raise _stopped("active_adapter", f"The test was stopped: {why}.") from stop
     if stop:
         raise stop
     return run_.sent, seconds
@@ -181,18 +196,19 @@ def _words(ex):
 
 
 def _hand_back(link, permit, after_error):
-    """$20 until the module confirms it. -> (confirmed, why not, an exception that arrived meanwhile)."""
+    """$20 until the module confirms it. -> (confirmed, why not, a stop that arrived meanwhile). An ordinary error on
+    the way to a confirmed hand-back is dropped: the next try got through."""
     why, late = "", None
     for n in range(HAND_BACK_TRIES):
         try:
-            if n or after_error:
-                link.forget_aim()
-            r = link.active(permit, guard.RETURN_TO_NORMAL, wait=REPLY_WAIT)
+            r = link.return_to_normal(permit, n > 0 or after_error, REPLY_WAIT)
             if r.status == "ok":
-                return True, "", late
+                return True, "", None if isinstance(late, Exception) else late
             why = f"20: {r.status}"
         except BaseException as ex:  # noqa: BLE001 - try again whatever it was
-            why, late = f"20: {_words(ex)}", late or ex
+            why = f"20: {_words(ex)}"
+            if late is None or isinstance(late, Exception):  # a stop is kept over an ordinary error
+                late = ex
     return False, why, late
 
 
@@ -208,12 +224,15 @@ class _Run:
         end = self.start + self.permit.test.seconds
         while self.stops.first is None:
             last = self.now()
-            self._send(end)
+            self._send()
             if self.stops.first is None and end - self.now() >= CHECK_NEEDS:
                 due = min(last + guard.ACTIVE_RESEND_S, end)
                 self._check_state(lambda due=due: due - self.now())
-            self._wait_until(min(last + RESEND_EVERY, end))
-            if self.stops.first is not None or self.now() >= end:
+            if end - last <= guard.ACTIVE_RESEND_S:  # this send covers the rest of the test
+                self._wait_until(end)
+                return
+            self._wait_until(min(last + RESEND_EVERY, end - REPLY_WAIT))
+            if self.stops.first is not None:
                 return
             if self.now() - last > guard.ACTIVE_RESEND_S:
                 raise _stopped(
@@ -221,14 +240,16 @@ class _Run:
                     f"The adapter took {self.now() - last:.1f} s between two sends; the module needs one at least "
                     f"every {guard.ACTIVE_RESEND_S:g} s, so the test was stopped.",
                 )
+            if end - self.now() < REPLY_WAIT - SLICE:  # a slow check left no time for another answer: end here
+                return
 
     def _wait_until(self, t):
         while self.stops.first is None and (left := t - self.now()) > 0:
             self.sleep(min(SLICE, left))
 
-    def _send(self, end):
+    def _send(self):
         self.sent += 1
-        r = self.link.active(self.permit, self.permit.request, wait=min(REPLY_WAIT, max(SLICE, end - self.now())))
+        r = self.link.active(self.permit, self.permit.request, wait=REPLY_WAIT)
         if r.status != "ok":
             raise _stopped(
                 "active_refused",
@@ -238,11 +259,11 @@ class _Run:
 
     def _check_state(self, left):
         """Read the state again and point the link back at the module. `left()`: seconds until that must be done."""
-        why = guard.active_state_blocked(self.permit.test, self.link.car_state(REPLY_WAIT, left))
-        if why:
-            raise _stopped("active_state_changed", f"{self.permit.test.name} was stopped: {why}.")
-        self.link.wait = min(REPLY_WAIT, max(SLICE, left()))
+        self.link.left = left
         try:
+            why = guard.active_state_blocked(self.permit.test, self.link.car_state(REPLY_WAIT))
+            if why:
+                raise _stopped("active_state_changed", f"{self.permit.test.name} was stopped: {why}.")
             self.link.aim_active(self.permit)
         finally:
-            self.link.wait = REPLY_WAIT
+            self.link.left = None

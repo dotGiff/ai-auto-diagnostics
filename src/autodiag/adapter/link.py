@@ -25,6 +25,7 @@ the code last. restore() sends AT AR (automatic receive address back, p. 12), AT
 
 from __future__ import annotations
 
+import contextlib
 import json
 import time
 from dataclasses import dataclass, field
@@ -185,6 +186,7 @@ class ModuleLink:
         self._ready = False  # Class 2 and 29-bit CAN: the once-per-link setup went through (AT SR F1 / AT CP 18)
         self._auto_receive = False  # Class 2: car_state put AT AR on, so the next aim sends AT SR F1 again
         self._on = False  # the ATDPN check passed: that setup may have started, so restore undoes it
+        self.left = None  # an active test's state check: a function giving the seconds left for the next commands
         self.default = profile.default_bus()
         self._bus, self._target, self._h1 = self.default, None, False
         self.restored = None
@@ -203,7 +205,8 @@ class ModuleLink:
         (control characters, the LINK_CMDS allow-list, module IDs from this profile) before anything is written."""
         if self.class2 and cmd == f"ATSH {guard.class2_header(guard.CLASS2_ALL_NODES)}":  # the probe's only
             return self.elm.link_cmd(cmd, self.profile, wait=self.wait, probe=True)
-        return self.elm.link_cmd(cmd, self.profile, wait=self.wait)
+        wait = self.wait if self.left is None else min(self.wait, max(0.1, self.left()))
+        return self.elm.link_cmd(cmd, self.profile, wait=wait)
 
     @staticmethod
     def _core(cmd):
@@ -415,11 +418,24 @@ class ModuleLink:
         )
         return classify(lines, mod, c) if self.elm.trusted else Reply("no_answer", lines=list(lines))
 
-    def forget_aim(self):
-        """After a lost reply or an error: send the header and filter again before the next request."""
-        self._target, self._auto_receive = None, True
+    def return_to_normal(self, permit, again, wait):
+        """Send 20 to an active test's module -> Reply. again: something went wrong before, so headers on, the header
+        and the filter are sent first. One that fails doesn't stop the 20: the session sends it whenever the header
+        the adapter last confirmed is the module's."""
+        mod = self.profile.module_at(self.default.name, permit.target)
+        if again or self._target != mod:
+            self._target, self._auto_receive = None, True
+            for cmd in (
+                f"ATSH {guard.class2_header(permit.target)}",
+                "ATH1",
+                f"ATSR {guard.CLASS2_TESTER}",
+            ):
+                with contextlib.suppress(Exception):
+                    self._step(cmd, "OK")
+        lines = self.elm.active_request(self.profile, permit, guard.RETURN_TO_NORMAL, wait=wait)
+        return classify(lines, mod, guard.RETURN_TO_NORMAL) if self.elm.trusted else Reply("no_answer", lines=lines)
 
-    def car_state(self, wait, left=None):
+    def car_state(self, wait):
         """The car's speed, RPM and voltage (Elm.car_state), read with the default OBD header. Class 2: the filter
         that keeps only replies to the tester would hide them, so it comes off until the next aim."""
         self._target = None
@@ -428,7 +444,7 @@ class ModuleLink:
             self._auto_receive = True
             steps = [("ATAR", "OK"), (f"ATSH {guard.CLASS2_DEFAULT_HEADER}", "OK")]
         self._setup(steps, "car's state")
-        return self.elm.car_state(wait, left)
+        return self.elm.car_state(wait, self.left)
 
     def restore(self, headers_on=False, before_step=None):
         """Put the adapter back the way the other tools expect. Every step is sent even if an earlier one

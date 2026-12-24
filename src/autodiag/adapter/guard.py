@@ -588,8 +588,8 @@ def _validate_active(p: MakeProfile, bad) -> None:
             bad(f"active test {t.name}: say what it does (what)")
         if t.engine not in ACTIVE_ENGINE:
             bad(f"active test {t.name}: engine must be one of {', '.join(ACTIVE_ENGINE)}")
-        if type(t.seconds) not in (int, float) or not math.isfinite(t.seconds) or t.seconds <= 0:
-            bad(f"active test {t.name}: seconds must be a number above 0")
+        if type(t.seconds) not in (int, float) or not math.isfinite(t.seconds) or t.seconds < ACTIVE_MIN_S:
+            bad(f"active test {t.name}: seconds must be a number, {ACTIVE_MIN_S:g} or more (one reply can take that)")
         if not t.variants:
             bad(f"active test {t.name}: needs at least one ActiveBytes in variants (bytes for one OS ID)")
         ids = set()
@@ -1027,6 +1027,7 @@ ACTIVE_SERVICE = "AE"
 RETURN_TO_NORMAL = "20"
 ACTIVE_MAX_BYTES = 8  # a J1850 frame holds 12 bytes: 3 of header, 1 of checksum
 ACTIVE_RESEND_S = 2.0  # a module drops the test by itself when it isn't sent again within about this long
+ACTIVE_MIN_S = 1.0  # the shortest test: the runner waits this long for one reply
 ACTIVE_ENGINE = ("off", "running")
 
 

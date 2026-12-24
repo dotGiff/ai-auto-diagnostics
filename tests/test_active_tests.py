@@ -17,6 +17,7 @@ import pytest
 
 from autodiag import makes
 from autodiag.adapter import guard
+from autodiag.adapter import link as link_mod
 from autodiag.adapter.link import ModuleLink
 from autodiag.adapter.session import Elm
 from autodiag.capture import active_test as at
@@ -92,11 +93,15 @@ class TimedCar(FakeCar):
     def __init__(self, car=CAR, cost=0.05):
         super().__init__(copy.deepcopy(car), PROFILE)
         self.clock, self.cost, self.log, self.hooks = Clock(), cost, [], {}
+        self.costs, self.refuse = {}, set()  # {command: seconds it takes}; adapter commands answered with "?"
+
+    def answer(self, c):
+        return ["?"] if c in self.refuse else super().answer(c)
 
     def write(self, data):
         c = data.decode().strip()
         self.log.append((self.clock.t, c))
-        self.clock.t += self.cost
+        self.clock.t += self.costs.get(c, self.cost)
         n = super().write(data)
         if c in self.hooks:
             self.hooks[c](self)
@@ -256,6 +261,7 @@ class TestGuard:
             (make_test(what=""),),
             (make_test(engine="any"),),
             (make_test(seconds=0),),
+            (make_test(seconds=0.5),),  # shorter than the wait for one reply
             (make_test(seconds=-1),),
             (make_test(seconds=float("inf")),),
             (make_test(seconds=float("nan")),),
@@ -312,6 +318,41 @@ class TestRun:
             assert back[0] - sent[-1] <= guard.ACTIVE_RESEND_S + 0.1
             assert back[0] - sent[0] <= SWEEP.seconds + 0.2, cost
             assert back[0] - sent[0] >= SWEEP.seconds - 0.5
+
+    @pytest.mark.parametrize("seconds", [1.0, 2.0, 2.1, 3.0, 3.1, 4.55, 4.6, 5.0, 6.2])
+    def test_every_send_has_time_to_be_answered(self, seconds, monkeypatch):
+        """Whatever the test's length, no reply wait is cut short, no gap passes 2 s and the end is kept."""
+        waits, real = [], Elm.active_request
+
+        def spy(self, profile, permit, request, wait=1.0):
+            waits.append(wait)
+            return real(self, profile, permit, request, wait)
+
+        monkeypatch.setattr(Elm, "active_request", spy)
+        test = make_test(seconds=seconds)
+        monkeypatch.setattr(sys.modules[__name__], "PROFILE", dataclasses.replace(PROFILE, active_tests=(test,)))
+        car = TimedCar()
+        drive(car, test)
+        assert min(waits) >= at.REPLY_WAIT
+        sent, back = car.times(SWEEP_REQ), car.times("20")[0]
+        points = [*sent, back]
+        assert max(b - a for a, b in zip(points, points[1:], strict=False)) <= guard.ACTIVE_RESEND_S + 0.01
+        assert seconds - 0.01 <= back - sent[0] <= seconds + 0.2
+
+    @pytest.mark.parametrize("other", ["55 66 77 88", "99 AA BB CC"])
+    def test_os_id_changed_after_the_yes(self, other, monkeypatch):
+        """Another listed OS ID has other bytes: the yes was not for those."""
+        test = make_test(variants=(variant(), variant(os_id="55667788", request="AE0C", source="other")))
+        monkeypatch.setattr(sys.modules[__name__], "PROFILE", dataclasses.replace(PROFILE, active_tests=(test,)))
+        car = TimedCar()
+
+        def typed(c):
+            c.car["modules"]["60"]["3C0A"] = "7C 0A " + other
+            return "yes"
+
+        with pytest.raises(AdapterError) as ex:
+            drive(car, test, typed=typed)
+        assert ex.value.error == "active_os_changed" and OS_HEX in ex.value.cause and ae(car) == []
 
     def test_too_slow_to_resend_stops(self):
         car = TimedCar(cost=0.4)
@@ -564,6 +605,84 @@ class TestHandBack:
         out = drive(car)
         assert out["handed_back"] is True and car.written.count("20") == 2
 
+    @pytest.mark.parametrize("bad", ["ATSR F1", "ATH1"])
+    def test_20_goes_out_when_a_setup_step_keeps_failing(self, bad):
+        """The header still points at the module: a filter or headers command the adapter refuses can't stop 20."""
+        car = TimedCar()
+        car.hooks[SWEEP_REQ] = lambda c: c.refuse.add(bad)
+        car.car["modules"]["60"]["AE01020304050607"] = "7F AE 01 02 03 04 22"
+        with pytest.raises(AdapterError) as ex:
+            drive(car)
+        assert ex.value.error == "active_refused"
+        assert_handed_back(car)
+
+    @pytest.mark.parametrize("bad", ["ATAR", "ATSR F1"])
+    def test_adapter_failure_mid_run_says_the_test_ran(self, bad):
+        car = TimedCar()
+        car.hooks[SWEEP_REQ] = lambda c: c.refuse.add(bad)
+        with pytest.raises(AdapterError) as ex:
+            drive(car)
+        assert ex.value.error == "active_adapter" and bad in ex.value.cause
+        assert "nothing was asked" not in ex.value.cause and "back to normal" in ex.value.fix
+        assert "20" in car.written and any("back to normal" in s for s in car.said)
+
+    def test_adapter_that_lost_its_headers_setting_still_confirms(self):
+        car = TimedCar()
+
+        def reset(c):
+            c.headers = False
+
+        car.hooks[SWEEP_REQ] = reset
+        with pytest.raises(AdapterError) as ex:
+            drive(car)
+        assert ex.value.error != "active_not_handed_back"
+        assert_handed_back(car)
+
+    def test_state_check_waits_stop_at_the_resend_limit(self, monkeypatch):
+        """Every adapter command of the check waits only as long as the 2 s allow, not a full wait each."""
+        waits, real = [], Elm.link_cmd
+
+        def spy(self, c, profile, wait=2.0, probe=False):
+            waits.append((car.clock.t, c, wait))
+            return real(self, c, profile, wait, probe)
+
+        monkeypatch.setattr(Elm, "link_cmd", spy)
+        handing, real_back = [], link_mod.ModuleLink.return_to_normal
+
+        def back_spy(self, *args):
+            handing.append(car.clock.t)
+            return real_back(self, *args)
+
+        monkeypatch.setattr(link_mod.ModuleLink, "return_to_normal", back_spy)
+        car = TimedCar()
+        car.costs = {"010D": 0.8, "010C": 0.8}
+        with contextlib.suppress(AdapterError):
+            drive(car)
+        sends = car.times(SWEEP_REQ)
+        in_check = [  # (seconds since the send before it, wait), without the hand-back's own setup commands
+            (t - max(x for x in sends if x < t), w) for t, _, w in waits if sends[0] < t < handing[0]
+        ]
+        assert len(sends) > 1 and in_check and all(at_ + w <= guard.ACTIVE_RESEND_S + 0.11 for at_, w in in_check)
+
+    def test_a_glitch_in_a_confirmed_hand_back_is_not_a_failure(self):
+        car = TimedCar()
+        seen = []
+
+        def once(c):
+            if not seen:
+                seen.append(1)
+                raise OSError("glitch")
+
+        car.hooks["20"] = once
+        assert drive(car)["handed_back"] is True and car.written.count("20") >= 1
+
+    def test_stopped_says_it_is_back_to_normal(self):
+        car = TimedCar()
+        car.hooks[SWEEP_REQ] = lambda c: os.kill(os.getpid(), signal.SIGINT)
+        with pytest.raises(KeyboardInterrupt):
+            drive(car)
+        assert "IPC confirmed it is back to normal" in car.said[-1]
+
     def test_a_screen_that_went_away_does_not_stop_the_hand_back(self):
         car = TimedCar()
 
@@ -573,8 +692,7 @@ class TestHandBack:
                     raise BrokenPipeError
                 super().append(text)
 
-        with contextlib.suppress(OSError):
-            drive(car, said=Said())
+        assert drive(car, said=Said())["handed_back"] is True
         assert_handed_back(car)
 
 
@@ -672,12 +790,17 @@ class TestCommand:
         assert flags <= {"-h", "--help", "--vehicle", "--port", "--try-unconfirmed"}
 
     def test_real_process_with_a_pipe_is_refused(self, tmp_path):
-        """`echo yes | autodiag active-test run ...` as a real process: refused, whatever the test."""
+        """`echo yes | autodiag active-test run ...` as a real process: refused before the port is opened."""
         code = (
-            "import sys; from autodiag.commands import active_test as c\n"
-            "from autodiag.contract import GuardRefusal\n"
-            "try: c.need_terminal()\n"
-            "except GuardRefusal as e: print(e.error)"
+            "import sys, types; from test_active_tests import PROFILE, cmd, ns\n"
+            "def opened(*a): print('PORT OPENED')\n"
+            "cmd.vehicle_dir = lambda n, write=False: None\n"
+            "cmd.makes.for_vehicle = lambda v: (PROFILE, 'made up')\n"
+            "cmd.port_setting = lambda n: ('fake', None)\n"
+            "cmd.open_adapter = opened\n"
+            "try: cmd.COMMAND.run(ns())\n"
+            "except cmd.GuardRefusal as e: print(e.error)"
         )
-        r = subprocess.run([sys.executable, "-c", code], input="yes\n", capture_output=True, text=True, check=True)
-        assert r.stdout.strip() == "active_needs_terminal"
+        env = os.environ | {"PYTHONPATH": os.pathsep.join([os.path.dirname(__file__), *sys.path])}
+        r = subprocess.run([sys.executable, "-c", code], input="yes\n", capture_output=True, text=True, env=env)
+        assert r.stdout.strip() == "active_needs_terminal", r.stderr
