@@ -50,6 +50,10 @@ it was (pacing included); after a reboot only the record of missed drives is kep
 Smart alternators (running at 12.4-13.0 V much of the time) can hide a whole drive from the voltage rules when
 the key-on drop is small and no poll lands on the crank: `autodiag drive auto status` says so when the last drive's
 running volts were low, and `probe_every_s` 300 catches those drives (up to about 22 key-off 0100s an hour).
+When the adapter's own protocol search finds nothing, one check is up to two 0100s: the second on protocol 2, which
+the search can miss on GM Class 2 trucks. Both count under the hourly caps. Checks on a timer (probe_every_s,
+charger_check_s) and a check with one 0100 left in the hour send one: the search, taking turns with protocol 2 when
+that is what the car last answered on. A car seen answering on CAN is asked once, as before.
 Read-only: the only OBD request is 0100 (Mode 01), through an allow-list wrapper (Guarded) that refuses anything
 else, on top of the adapter session's read-only guard (autodiag.adapter.guard).
 """
@@ -59,6 +63,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import shlex
 import shutil
 import statistics
@@ -200,15 +205,18 @@ class Refused(Exception):
     """A command the watcher may not send."""
 
 
+CAN_PROTOCOL = re.compile(r"A?[6-9A-C]")  # an ATDPN reply that names a CAN protocol
 ADAPTER_ONLY = {"ATI", "STI", "ATRV"}  # answered by the adapter itself; nothing goes on the car's bus
 
 
 class Guarded:
     """The only way the watcher talks to the adapter. Allow-list: ATI/STI/ATRV, and 0100 only via key_on()
-    (called after the voltage says the car woke or the engine runs). Everything else raises Refused."""
+    (called after the voltage says the car woke or the engine runs). Everything else raises Refused.
+    vehicle_dir: the car's folder, for the protocol it was last found on (session.connect)"""
 
-    def __init__(self, e):
-        self.e = e
+    def __init__(self, e, vehicle_dir=None):
+        self.e, self.vehicle_dir = e, vehicle_dir
+        self.asked = 0  # 0100s sent by the last key_on()
 
     def cmd(self, c, wait=5.0):
         n = "".join(str(c).split()).upper()  # as sent: no embedded CR can smuggle a second command
@@ -224,9 +232,20 @@ class Guarded:
                 continue
         return None
 
-    def key_on(self):
-        """Ask the PCM 0100 once. True if it answers (key on)."""
-        return bool(ECU_OK.search(" ".join(self.e.cmd("0100", wait=10))))
+    def key_on(self, tries=2, class2_first=None):
+        """Ask the PCM 0100: once, or twice when the adapter's search finds nothing and protocol 2 is tried too
+        (session.connect; tries=1: once at most; class2_first: on which one).
+        True if it answers (key on). `asked`: how many were sent."""
+        self.asked = 0
+
+        def send(request, wait):
+            self.asked += 1
+            return self.e.cmd(request, wait=wait)
+
+        r = session.connect(
+            self.e, wait=10, vehicle_dir=self.vehicle_dir, send=send, tries=tries, class2_first=class2_first
+        )
+        return bool(ECU_OK.search(" ".join(r)))
 
 
 # ---------------------------------------------------------------------------------------- watcher
@@ -237,7 +256,8 @@ class Watcher:
     """State machine: parked (polls volts) -> driving (reads the drive CSV, never the port) -> parked.
     "manual" = a drive someone else started: hands off until it's stopped.
     Dependencies are injected so tests drive it with a fake adapter, drive and clock.
-    saved: status() from an earlier watcher in this same boot (a service restart), to carry on from."""
+    saved: status() from an earlier watcher in this same boot (a service restart), to carry on from.
+    vehicle_dir: the car's folder, for the protocol it was last found on."""
 
     def __init__(
         self,
@@ -250,7 +270,12 @@ class Watcher:
         log=print,
         port_busy=lambda: False,
         saved=None,
+        vehicle_dir=None,
     ):
+        self.vehicle_dir = vehicle_dir
+        self.can = False  # this car answers on CAN, so protocol 2 is never worth a second 0100 with the key off
+        self.skip_class2 = False  # the next single try goes to the search, not the remembered protocol 2
+        self.heard = False  # the car answered since the last poll: this poll's ATDPN names its protocol
         self.s, self.open_adapter, self.drive = s, open_adapter, drive
         self.now, self.wall, self.sleep, self.log, self.port_busy = now, wall, sleep, log, port_busy
         self.state = "parked"
@@ -321,6 +346,7 @@ class Watcher:
             "capped": self.capped,
             "restarts": self.restarts,
             "stalled": self.stalled,
+            "can": self.can,
             "check_stall": self.check_stall,
             "below": self.below,
             "probes": [w(t) for t in self.probes],
@@ -353,6 +379,7 @@ class Watcher:
             "probes": [age(t) for t in self.probes],
             "confirms": [age(t) for t in self.confirms],
             "paced": [age(t) for t in self.paced],
+            "can": self.can,
             "last_probe": None if self.last_probe == NEVER else age(self.last_probe),
             "missed_at": {k: age(t) for k, t in self.missed_at.items() if now - t < 3600},
         }
@@ -371,6 +398,7 @@ class Watcher:
             return [now - a for a in xs if ok(a)]
 
         self.probes, self.confirms, self.paced = times("probes"), times("confirms"), times("paced")
+        self.can = ages.get("can") is True
         if ok(ages.get("last_probe")):
             self.last_probe = now - ages["last_probe"]
         m = ages.get("missed_at") if isinstance(ages.get("missed_at"), dict) else {}
@@ -403,6 +431,7 @@ class Watcher:
             self.armed = st["armed"] if isinstance(st.get("armed"), bool) else "armed" not in st  # junk = disarmed
             self.capped = flag("capped", False)
             self.stalled = flag("stalled", False)
+            self.can = flag("can", False)
             self.check_stall = flag("check_stall", False)
             self.restarts = min(count("restarts"), self.s["max_restarts"])
             self.below = count("below")
@@ -526,7 +555,10 @@ class Watcher:
             return self._once("none", "No answering adapter (unplugged, or its OBD plug isn't in the car).")
         trigger = None
         try:
-            g = Guarded(e)
+            g = Guarded(e, self.vehicle_dir)
+            if self.heard:
+                self.can = bool(CAN_PROTOCOL.fullmatch(getattr(e, "found", "")))
+                self.heard = False
             v = g.volts()
             if v is None:
                 return self._once("novolts", "The adapter didn't answer ATRV; retrying.")
@@ -550,16 +582,36 @@ class Watcher:
         if trigger:
             self._start(*trigger)
 
-    def _confirm(self, g, v, mark=True):
-        """One 0100 asking the PCM whether the car is on. A silent one (key off) counts toward confirm_cap_per_h;
+    def _key_on(self, g, room):
+        """Ask the PCM whether the car is on, with at most `room` 0100s left to spend: one on a car known to be CAN,
+        else a second one when the search finds nothing (protocol 2). With room for one, a remembered protocol 2 and the
+        search take turns, so a remembered value that is wrong can't keep hiding a key on."""
+        remembered = session.remembered_protocol(self.vehicle_dir) is not None
+        if room >= 2 and (remembered or not self.can):
+            on = g.key_on()
+        else:
+            on = g.key_on(tries=1, class2_first=remembered and not self.skip_class2)
+            self.skip_class2 = remembered and not on and not self.skip_class2
+        self.heard = self.heard or on
+        return on
+
+    def _confirm(self, g, v, mark=True, room=None):
+        """Ask the PCM whether the car is on. A silent answer (key off) counts toward confirm_cap_per_h, once per 0100
+        sent (`room`: fewer may be spent than the hour has left);
         silent at or above start_v also marks that level as a charger / surface charge (unless not `mark`: the
         paced check under a known charger, which must not keep an unplugged charger's levels alive)."""
-        if g.key_on():  # an awake PCM: no key-off exposure, so not counted (answered checks are paced elsewhere)
+        left = self.s["confirm_cap_per_h"] - len(self.confirms)
+        try:
+            on = self._key_on(g, left if room is None else min(left, room))
+        except OSError:  # unplugged during the second 0100: the first one was silent
+            self.confirms += [self.now()] * (g.asked - 1)
+            raise
+        if on:  # an awake PCM: no key-off exposure, so not counted (answered checks are paced elsewhere)
             self.blocked_v = None
             return True
         now = self.now()
         self.asked_silent = True
-        self.confirms = [t for t in self.confirms if now - t < 3600] + [now]
+        self.confirms = [t for t in self.confirms if now - t < 3600] + [now] * g.asked
         if v >= self.s["start_v"] and mark:
             self.blocked_v = v if self.blocked_v is None else max(self.blocked_v, v)
             self.silent.append((now, v))
@@ -640,7 +692,8 @@ class Watcher:
         """Silent checks this hour that count against the charger budget: the paced ones come first (their own
         3 an hour), so they don't use up what a charger's new levels may spend."""
         now = self.now()
-        return len(self.confirms) - len([t for t in self.paced if now - t < 3600 and t in self.confirms])
+        paced = {t for t in self.paced if now - t < 3600}
+        return len([t for t in self.confirms if t not in paced])
 
     def _wall_at(self, t):
         return (self.wall() + timedelta(seconds=t - self.now())).strftime("%H:%M") if t != NEVER else "?"
@@ -689,10 +742,17 @@ class Watcher:
             self.log("Key off confirmed (PCM silent): voltage-drop probes allowed again.")
 
     def _ask(self, g, count):
-        """One 0100. count: it's a voltage-drop probe (goes toward the hourly cap)."""
-        if count:
-            self.probes.append(self.now())
-        return g.key_on()
+        """One probe. count: it's on a voltage drop (each 0100 sent goes toward the hourly cap). A timed one
+        (probe_every_s) is under no cap, so it never sends a second 0100."""
+        if not count:
+            return self._key_on(g, 1)
+        room = self.s["probe_cap_per_h"] - len(self.probes)
+        now = self.now()
+        self.probes.append(now)
+        try:
+            return self._key_on(g, room)
+        finally:
+            self.probes += [now] * (g.asked - 1)
 
     def _decide(self, g, v):
         s, now = self.s, self.now()
@@ -910,7 +970,7 @@ class Watcher:
             self.next_charger_check = now + s["charger_check_s"]
             self.chg_dip = None
             self.paced = [t for t in self.paced if now - t < 3600] + [now]  # (only counted if silent)
-            if self._confirm(g, v, mark=False):
+            if self._confirm(g, v, mark=False, room=1):  # one 0100, so the reserve for a start isn't used up
                 return "car_on", (
                     f"started on the paced PCM check at {v:.1f} V (0100 answered: key on or running; "
                     f"a charger's or surface-charge level over {s['start_v']:.1f} V hid the key on)"
@@ -938,7 +998,8 @@ class Watcher:
                     "can't ask whether the engine runs",
                     v,
                 )
-            if self._confirm(g, v):
+            room = max(1, s["confirm_cap_per_h"] - START_RESERVE) - self._charger_checks()
+            if self._confirm(g, v, room=room if self.silent and (ramp or reentry is not None) else None):
                 if reentry is not None:  # back at a charger's level: the key-on drop and the engine look alike
                     return "car_on", (
                         f"started with a charger connected ({v:.1f} V after {reentry:.0f} s under "
@@ -1001,7 +1062,7 @@ class Watcher:
                     f"hour are used ({START_RESERVE} kept for >= {s['start_v']:.1f} V): "
                     "not asked",
                 )
-            if self._confirm(g, v):
+            if self._confirm(g, v, room=s["confirm_cap_per_h"] - START_RESERVE - len(self.confirms)):
                 return "key_on", f"started at the crank ({v:.1f} V, PCM answered 0100)"
             self._once("flat", f"{v:.1f} V with the PCM silent: a flat battery, not a crank.")
             return None
@@ -1446,6 +1507,7 @@ def cmd_run(vdir, h, port=None, out=print):
         log=log,
         port_busy=lambda: port_busy(setting=setting),
         saved=saved_state(vdir, boot),
+        vehicle_dir=vdir,
     )
     try:
         w.run(state_path=vdir / STATE, boot=boot)

@@ -126,7 +126,7 @@ def _run(ns: argparse.Namespace) -> Result:
         old_exits("active_test_failed", ADAPTER_FIX),
         open_adapter(setting, lock_path) as e,
     ):
-        e.start_session()
+        e.start_session(vdir)
         _say(check_car(e, vdir))
         out = active_test.run(e, profile, test, ask=_ask, say=_say, try_unconfirmed=ns.try_unconfirmed)
     text = (

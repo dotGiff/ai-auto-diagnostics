@@ -145,7 +145,7 @@ def test_wait_for_car_gives_up_and_closes():
     clock = FakeClock()
     car = FakeElm({"0100": ["NO DATA"]})
     with mock.patch.object(obd_log, "time", clock), contextlib.redirect_stdout(io.StringIO()):
-        with pytest.raises(SystemExit, match="key on"):
+        with pytest.raises(SystemExit, match="Turn the key fully to ON"):
             obd_log.wait_for_car(30, lambda left: car)
     assert car.closed
 

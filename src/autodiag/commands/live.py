@@ -9,8 +9,8 @@ import argparse
 from autodiag.adapter import add_port_argument, port_setting
 from autodiag.adapter.session import open_adapter
 from autodiag.capture import log as log_mod
-from autodiag.commands._common import ADAPTER_FIX, add_vehicle_argument, live_output, old_exits, text_of
-from autodiag.contract import Command, ExitCode, Result, UsageError
+from autodiag.commands._common import ADAPTER_FIX, add_vehicle_argument, live_output, old_exits, text_of, vehicle_dir
+from autodiag.contract import Command, ExitCode, Result, UsageError, UserError
 
 
 def _add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -22,9 +22,13 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
 def _run(ns: argparse.Namespace) -> Result:
     if ns.seconds is not None and ns.seconds <= 0:
         raise UsageError("bad_seconds", f"Seconds must be above 0, got {ns.seconds:g}.", "Pass e.g. 30.")
+    try:
+        vdir = vehicle_dir(ns, listings=True)
+    except UserError:  # only a hint about the car's protocol: live needs no vehicle
+        vdir = None
     setting, lock_path = port_setting(ns)
     with live_output() as tee, old_exits("live_failed", ADAPTER_FIX), open_adapter(setting, lock_path) as e:
-        n, last = log_mod.watch(e, ns.seconds)
+        n, last = log_mod.watch(e, ns.seconds, vdir)
     return Result(data={"readings": n, "last": last}, text=text_of(tee))
 
 

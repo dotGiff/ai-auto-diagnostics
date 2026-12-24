@@ -10,7 +10,7 @@ from functools import partial
 
 from autodiag import views, vin_check
 from autodiag.adapter import add_port_argument, port_setting
-from autodiag.adapter.session import open_adapter
+from autodiag.adapter.session import no_ecu_text, open_adapter
 from autodiag.capture import scan as scan_mod
 from autodiag.commands._common import ADAPTER_FIX, add_vehicle_argument, live_output, text_of, vehicle_dir
 from autodiag.contract import AdapterError, Command, ExitCode, Result, UserError
@@ -61,11 +61,8 @@ def _run(ns: argparse.Namespace) -> Result:
             ADAPTER_FIX,
         )
     if saved is None:
-        raise AdapterError(
-            "no_ecu",
-            "The engine computer did not answer 0100; nothing was saved.",
-            "Turn the ignition to ON (engine off is fine), then retry.",
-        )
+        cause, fix = no_ecu_text(e)
+        raise AdapterError("no_ecu", f"{cause} Nothing was saved.", fix)
     md, js = saved
     rec = vin_check.masked_scan(json.loads(js.read_text(encoding="utf-8")))  # the saved .json keeps the whole VIN
     return Result(

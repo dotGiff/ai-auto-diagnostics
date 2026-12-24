@@ -24,7 +24,7 @@ import time
 from autodiag import class2_mode06, code_titles, home, j1979, obd_values, vin_check
 from autodiag import scan_data as sd
 from autodiag.adapter.link import PENDING_WAIT  # seconds to keep listening after 7F xx 78
-from autodiag.adapter.session import hexbytes
+from autodiag.adapter.session import connect, hexbytes, no_ecu_text
 from autodiag.capture import module_codes
 from autodiag.scan_data import decode_dtcs, dtc_undecoded, ecu_messages, ecu_name, header_kind
 
@@ -402,9 +402,9 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
         sd.set_battery(rec, batt)
         say(f"Battery: {batt}")
         shown.add("battery")
-        r = e.cmd("0100", wait=10)
+        r = connect(e, vehicle_dir=vehicle_dir)
         if not hexbytes(r):
-            say(f"ECU did not answer 0100: {r}. Ignition ON? Key fully turned to RUN?")
+            say(f"{' '.join(no_ecu_text(e))} Last reply: {r}.")
             return None
         rec["protocol"] = " ".join(e.cmd("ATDP"))
         say(f"Protocol: {rec['protocol']}")

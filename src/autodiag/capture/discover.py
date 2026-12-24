@@ -41,6 +41,7 @@ from autodiag import home
 from autodiag import scan_data as sd
 from autodiag.adapter import guard
 from autodiag.adapter import link as ml
+from autodiag.adapter.session import connect, no_ecu_text
 from autodiag.home import open_new
 
 INVENTORY_FILE = "module_inventory.json"
@@ -415,9 +416,9 @@ def run(elm, profile, vehicle_dir, today=None, stamp=None, chosen_by=""):
     try:
         try:
             elm.cmd("ATH1")
-            r = elm.cmd("0100", wait=10)
+            r = connect(elm, vehicle_dir=vehicle_dir)
             if not modcmd._answered_0100(r):
-                stop = f"The engine computer did not answer 0100: {r}. Ignition ON? Key fully turned to RUN?"
+                stop = f"{' '.join(no_ecu_text(elm))} Last reply: {r}."
             else:
                 dpn = " ".join(elm.cmd("ATDPN")).strip().upper()
                 if dpn.lstrip("A") != bus.protocol:

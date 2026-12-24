@@ -35,6 +35,7 @@ from pathlib import Path
 from autodiag import makes
 from autodiag.adapter import guard
 from autodiag.adapter import link as ml
+from autodiag.adapter.session import connect, no_ecu_text
 from autodiag.capture import discover as disc
 from autodiag.capture.module_read import _answered_0100
 from autodiag.contract import AdapterError, UsageError
@@ -237,18 +238,18 @@ def _sweep_loop(link, rec, pids, vin, now, sleep, max_seconds, report):
             break
 
 
-def _start(elm, profile):
+def _start(elm, profile, vehicle_dir=None):
     """0100 (key on) and ATDPN 2, headers on. Raises ProbeError (headers put back off) when either fails."""
     try:
         elm.cmd("ATH1")
-        r = elm.cmd("0100", wait=10)
+        r = connect(elm, vehicle_dir=vehicle_dir)
         dpn = " ".join(elm.cmd("ATDPN")).strip().upper() if _answered_0100(r) else ""
     except BaseException:  # Ctrl-C or the adapter gone: headers back off, then stop as asked
         disc._headers_off(elm)
         raise
     why = None
     if not _answered_0100(r):
-        why = ("probe_no_ecu", "The engine computer did not answer 0100.", "Turn the key to ON (engine off), retry.")
+        why = ("probe_no_ecu", *no_ecu_text(elm))
     else:
         if dpn.lstrip("A") != guard.CLASS2_PROTOCOL:
             why = (
@@ -290,7 +291,7 @@ def run(
     max_seconds = min(float(max_seconds), MAX_SECONDS)
     vin = _vin_bits(vehicle_dir)
     link = ml.ModuleLink(elm, profile)  # validates the profile before any byte is sent
-    dpn = _start(elm, profile)
+    dpn = _start(elm, profile, vehicle_dir)
     heard, other, unlisted, results, sweep_rec = [], [], [], [], None
     interrupted, error = False, None
     addresses = {m.request_id for m in profile.modules}
