@@ -1,7 +1,7 @@
 id: 13
 title: Every make: maker-specific data
 release: after 0.1
-status: todo
+status: in progress
 depends_on: 4c
 
 ## Scope (owner, 2026-12-08)
@@ -13,3 +13,7 @@ depends_on: 4c
 
 ## Done when
 The survey lists each make with its sources and planned data, and the first make beyond Ford is built.
+
+## Notes
+- 2026-12-24: survey done. Core support merged: service 21 reads and 29-bit CAN modules, tested on the fake car only
+  (29-bit flow control on a real adapter is unproven). First make: Toyota/Lexus.

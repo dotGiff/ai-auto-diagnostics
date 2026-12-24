@@ -4,6 +4,9 @@
 
 - **GM Class 2 Mode 06.** On GM Class 2 trucks, Mode 06 results show real units and a pass or fail for the tests GM's
   own document settles. The rest stay raw, marked not decoded. Not yet checked against a real truck.
+- **More makes possible.** Make profiles can read service 21 (the older one-byte form of Mode 22) and address modules
+  on 29-bit CAN (protocols 7 and 9). Read-only, and only the modules and identifiers the profile names. Tested on the
+  simulated car only.
 
 ## 0.3.2 (2026-12-20)
 
