@@ -269,9 +269,29 @@ class AllModules(unittest.TestCase):
     def test_wrong_protocol_nothing_asked(self):
         car = Car({}, protocol="7")
         res = read(car)
-        self.assertEqual([c for c in car.sent if c.startswith(("ATSH", "19"))], ["ATSH 7DF"])
+        # Nothing was set up, so only the header switch is undone: ATTP 6 / ATSH 7DF would leave this car on the
+        # wrong protocol and header for the generic reads that follow.
+        self.assertEqual(car.sent, ["ATDPN", "ATH0"])
         self.assertIn("protocol", res["error"])
         self.assertTrue(all(m["result"] == "not_asked" for m in res["modules"].values()))
+
+    def test_ctrl_c_at_the_protocol_check_sends_no_header(self):
+        class Stop(Car):
+            def cmd(self, c, wait=5.0):
+                if c == "ATDPN":
+                    self.sent.append(c)
+                    raise KeyboardInterrupt
+                return super().cmd(c, wait)
+
+        car = Stop({}, protocol="7")
+        self.assertTrue(read(car)["interrupted"])
+        self.assertEqual(car.sent, ["ATDPN", "ATH0"])
+
+    def test_eleven_bit_car_gets_the_whole_restore(self):
+        car = Car({})
+        read(car)
+        # The read ends on the extra bus, so STP 33 / STPR go back to HS-CAN instead of ATTP 6.
+        self.assertEqual(car.sent[-5:], ["ATCRA", "ATSH 7DF", "ATH0", "STP 33", "STPR"])
 
     def test_restore_failure_reported(self):
         class Stuck(Car):
