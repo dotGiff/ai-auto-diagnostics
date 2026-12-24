@@ -506,3 +506,14 @@ def test_no_flag_for_a_car_this_year_or_newer(vin):
 def test_a_one_year_old_car_says_one_year():
     text = ov.flags(iupr_rec("1TESTVIN0" + "SX123456", 50))[0]["text"]  # 2025 model year in 2026
     assert "a 2025 model year car (about 1 year old)" in text
+
+
+def test_mode06_names_follow_the_cars_bus():
+    class2 = {
+        "0602": ["48 6B 10 46 02 10 90 00 A0 00 11"],
+        "0640": ["48 6B 10 46 40 10 90 00 A0 00 11"],
+        "0655": ["48 6B 10 46 55 10 90 00 A0 00 11"],
+    }
+    assert [r["name"] for r in ov.values(class2)] == ["EVAP monitor 1 (.040 in leak)", "TID 40", "TID 55"]
+    can = {"0602": ["7E8 10 0A 46 02 01 0A 0B B0", "7E8 21 00 00 FF FF"], "0640": ["7E8 06 46 40 C0 00 00 01"]}
+    assert [r["name"] for r in ov.values(can)] == [ov.MID_NAMES[0x02], "MIDs supported 41-60"]

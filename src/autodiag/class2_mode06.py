@@ -91,6 +91,8 @@ GRADED = {
     (0x02, 0x20): Row("weak vacuum", "max", *INDEX, 1, signed=True),
     (0x02, 0x21): Row("purge leak, time", "max", *TENTHS, 1),
     (0x02, 0x26): Row("too much vacuum", "max", *VACUUM, 1, signed=True),
+    # 31, 52, 60, 66 and 71 print 0000 - FFFF with no footnote 1: an offset. 31 may be a slip for a signed row
+    # (71 repeats its name, as 52 repeats 12), but the document doesn't say so.
     (0x02, 0x31): Row("purge leak, vacuum", "max", *VACUUM, 1),
     (0x02, 0x36): Row("too much vacuum, time", "max", *TENTHS, 1),
     (0x02, 0x52): Row("small leak decay rate", "max", *DECAY, 1),

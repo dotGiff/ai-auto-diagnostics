@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import re
 
+from autodiag import class2_mode06
 from autodiag.j1979 import (
     FUEL_STATUS,
     PIDS,
@@ -785,7 +786,10 @@ def values(raw):
             pending = [0x7F, int(mode, 16), 0x78]  # "response pending": the real answer follows
             other = [p for p in msgs if p and p not in mine and not (mine and p[:3] == pending)]
             if mine:
-                name = name_of(mode, pid, ecu_name(hdr) in layout_1d)
+                if mode == "06" and header_kind(hdr) == "noncan":  # only a GM Class 2 car is asked this off CAN
+                    name = class2_mode06.TIDS.get(pid, f"TID {pid:02X}")
+                else:
+                    name = name_of(mode, pid, ecu_name(hdr) in layout_1d)
                 try:
                     if mode == "01":
                         dec = _decode01(pid, mine[-1][2:], compression.get(hdr))

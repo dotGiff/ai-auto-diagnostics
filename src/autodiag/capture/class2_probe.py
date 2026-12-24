@@ -105,6 +105,12 @@ def scrub(data, vin, unknown_text=True):
     return " ".join(f"{x:02X}" for x in b), ""
 
 
+def filler(data):
+    """True when an ID block holds no ID, only filler: every byte FF, or FFs with a last byte FE."""
+    b = bytes(data or [])
+    return b[:1] == b"\xff" and not b[:-1].strip(b"\xff") and b[-1] in (0xFE, 0xFF)
+
+
 def other_headers(lines):
     """Header bytes (first 3) of reply frames to 3F that are not 6C F1 <sender>, e.g. a module answering with
     priority 8C. Headers only, never the payload: whether modules answer 3F this way is an open question."""
@@ -133,6 +139,8 @@ def _module(link, mod, heard, vin):
         rep = link.probe(mod.request_id, "3C" + blk)
         replies.append(rep.lines)
         raw, note = scrub(rep.data, vin, unknown_text=False) if rep.status == "ok" else (None, "")
+        if rep.status == "ok" and filler(rep.data):
+            raw, note = None, "no ID (only filler bytes)"
         blocks[blk] = {"name": BLOCK_NAMES[blk], "status": _status_text(rep), "raw": raw, "note": note}
         if rep.nrc is not None and refusal is None:
             refusal = rep.nrc

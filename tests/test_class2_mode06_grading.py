@@ -53,6 +53,16 @@ class TestScaling:
         assert not set(c2.GRADED) & set(c2.UNGRADED)
         assert all(tid in c2.TIDS for tid, _ in c2.UNGRADED)
 
+    def test_evap_rows_use_the_scale_the_document_prints(self):
+        """Page 1 (0A/48: page 8): 8000 - 7FFF with footnote 1 is signed, 0000 - FFFF without it is an offset."""
+        signed = {(0x02, c) for c in (0x12, 0x20, 0x26)}
+        offset = {(0x02, c) for c in (0x31, 0x52, 0x60, 0x66, 0x71)} | {(0x0A, 0x48)}
+        assert {k for k in signed | offset if c2.GRADED[k].signed} == signed
+        for tid, cid in signed | offset:  # the verdict and the numbers shown are on the same scale
+            for value, limit in ((0x7FFF, 0x8001), (0x8001, 0x7FFF)):
+                got = c2.judge(tid, cid, value, limit)
+                assert got["status"] == ("PASS" if got["value"] <= got["limit"] else "FAIL")
+
 
 class TestStatus:
     @pytest.mark.parametrize(
@@ -83,6 +93,9 @@ class TestStatus:
         "tid, cid, value, limit",
         [
             (0x02, 0x99, 1, 2),  # not in the document
+            *((0x02, cid, 1, 2) for cid in (0x84, 0x90, 0x91, 0xB0, 0xC0, 0xC6)),  # nor these
+            (0x07, 0x0C, 1, 2),  # listed both as a maximum and a minimum
+            (0x07, 0x0D, 1, 2),
             (0x02, 0x04, 0x50, 0x100),  # a status, not a measurement
             (0x02, 0x11, 0x20, 0x10),  # minimum, but its ID reads as a maximum
             (0x05, 0x05, 1, 2),  # listed both as a maximum and a minimum
