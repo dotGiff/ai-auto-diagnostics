@@ -12,6 +12,7 @@ import re
 # 1 / 913.5 V per count) are 11% apart, so the wrong one is caught; 5% leaves room for the load changing between reads.
 SUM_TOLERANCE = 0.05
 
+KNOWN_RUN = 6  # a masked VIN on file still has its last 6
 GM_VIN_BLOCKS = ("01", "02", "03")  # service 3C
 # Exactly 17 VIN characters, the last 4 digits. A longer run is a row of numbers, such as 14 blocks near 16 V.
 WHOLE_VIN = re.compile(rb"(?<![A-HJ-NPR-Z0-9])[A-HJ-NPR-Z0-9]{13}[0-9]{4}(?![A-HJ-NPR-Z0-9])")
@@ -20,18 +21,21 @@ WHOLE_VIN = re.compile(rb"(?<![A-HJ-NPR-Z0-9])[A-HJ-NPR-Z0-9]{13}[0-9]{4}(?![A-H
 def hide_vin(result, did, vehicle_dir):
     """Drop a raw block that reads as VIN text from a read result, in place, before anything prints or saves it.
     A block of numbers (parts, or Did.numbers) and a GM ID block other than the VIN ones can look like text, so there
-    only this car's own VIN or a whole VIN counts, not any few letters."""
+    only this car's own VIN or a whole VIN counts, not any few letters. In numbers it takes KNOWN_RUN characters of
+    this car's VIN: a VIN ending 2222 must not hide a row of equal readings."""
     if did.nbytes or result["value"] is None:
         return
     from autodiag.capture.class2_probe import _vin_bits, scrub  # here: that module imports module_read
 
     data = bytes.fromhex(result["raw"])
-    any_text = not (did.parts or did.numbers or (did.service == "3C" and did.did not in GM_VIN_BLOCKS))
-    kept, note = scrub(data, _vin_bits(vehicle_dir), unknown_text=any_text)
-    if kept is not None and WHOLE_VIN.search(data.upper()):
-        kept, note = None, "redacted: the reply reads as VIN text"
-    if kept is None:
-        result.update(value=None, raw=None, note=note)
+    vin, text = _vin_bits(vehicle_dir), data.decode("latin-1").upper()
+    if did.parts or did.numbers:
+        hide = any(vin[i : i + KNOWN_RUN] in text for i in range(len(vin) - KNOWN_RUN + 1))
+    else:
+        any_text = did.service != "3C" or did.did in GM_VIN_BLOCKS
+        hide = scrub(data, vin, unknown_text=any_text)[0] is None
+    if hide or WHOLE_VIN.search(data.upper()):
+        result.update(value=None, raw=None, note="redacted: the reply reads as VIN text")
 
 
 def decode(profile, results):
@@ -42,22 +46,19 @@ def decode(profile, results):
     for module, ident in data:
         did = profile.did(ident, module)
         if did.parts:
-            out[module, ident] = [_part(profile, module, ident, x, data[module, ident], data) for x in did.parts]
+            out[module, ident] = [_part(profile, module, did, x, data[module, ident], data) for x in did.parts]
     return out
 
 
-def _single(did, name, raw):
-    """The one value of the named part of this block, or None when the reply is too short."""
-    values = next(x for x in did.parts if x.name == name).decode(raw)
-    return values and values[0]
-
-
-def _part(profile, module, ident, part, raw, data):
+def _part(profile, module, did, part, raw, data):
     values, why = part.decode(raw), ""
-    if values is None:
+    if did.length and len(raw) != did.length:
+        values, why = (
+            None,
+            f"this layout is for a {did.length}-byte reply and this one has {len(raw)}, see the raw bytes",
+        )
+    elif values is None:
         why = "the reply is too short for this layout"
-    elif part.needs and _single(profile.did(ident, module), part.needs[0], raw) != part.needs[1]:
-        values, why = None, f"this layout is for {part.needs[0]} = {part.needs[1]}, see the raw bytes"
     elif part.sum_to is not None:
         why = _sum_problem(profile, module, part, values, data)
         values = None if why else values

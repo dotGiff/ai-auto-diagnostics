@@ -129,8 +129,9 @@ def run(elm, profile, vehicle_dir, kind, dids=None, today=None, stamp=None, chos
         print(f"\nStopped: {error}")
 
     for (module, did), found in mp.decode(profile, results).items():
+        print(f"  {module} {did}, decoded. Layout {profile.did(did, module).source}:")
         for x in found:
-            print(f"  {module} {did} {x['name']}: {mp.show(x)}")
+            print(f"    {module} {did} {x['name']}: {mp.show(x)}")
 
     if results:
         ml.record_support(vehicle_dir, profile, results, today)

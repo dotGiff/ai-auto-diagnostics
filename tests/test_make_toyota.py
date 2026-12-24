@@ -136,6 +136,34 @@ def test_older_hybrid_blocks_stay_raw(tmp_path):
     assert "scale and meaning differ by model" in md
 
 
+@pytest.mark.parametrize("extra", [0, 3, 8])
+def test_2009_temperatures_never_come_from_a_bigger_battery(tmp_path, extra, capsys):
+    """Past 17 blocks the reply starts with block voltages, which would read as believable temperatures."""
+    cf = [32768 + 1610] * extra + [0x8080, 0x8080, 0x0000, 0x1400, 0] + [32768 + 3150] * 3
+    md, parts, rec = read(tmp_path, {"7E3": {"21CF": f"61 CF {u16(*cf)}"}}, ["CF"])
+    if extra:
+        assert parts["Temperatures, 1 to 3"]["values"] is None
+        assert parts["Charge swing"]["values"] is None
+        assert "this layout is for a 16-byte reply" in md
+    else:
+        assert parts["Temperatures, 1 to 3"]["values"] == pytest.approx([31.5] * 3)
+        assert parts["Charge swing"]["values"] == [10.0]
+    assert rec["modules"]["HV-BATTERY"]["dids"]["CF"]["raw"]
+    assert "2009 Prius" in capsys.readouterr().out
+
+
+def test_block_with_no_known_layout_hides_any_vin_piece(tmp_path):
+    _, _, rec = read(tmp_path, {"7E2": {"2101": "61 01 31 5A 5A 31 32 33 34"}}, ["01"])
+    assert rec["modules"]["HYBRID"]["dids"]["01"]["raw"] is None
+
+
+def test_equal_readings_kept_when_the_vin_ends_in_the_same_digit(tmp_path):
+    (tmp_path / "profile.md").write_text("# car\n- VIN: ***********432222\n", encoding="utf-8")
+    d0 = "61 D0 0E" + " 00" * 14 + " 32" * 14
+    _, parts, _ = read(tmp_path, {"7E3": {"21D0": d0}}, ["D0"])
+    assert parts["Block resistance, 1 to 14"]["values"] == [50] * 14
+
+
 @pytest.mark.parametrize("raw", [0x3335, 0x3131, 0x3941])
 def test_block_voltages_that_look_like_letters_are_kept(tmp_path, raw):
     """16.0 V on one published scale is 0x3335, the text "35": a row of them isn't a VIN."""
@@ -145,11 +173,10 @@ def test_block_voltages_that_look_like_letters_are_kept(tmp_path, raw):
 
 @pytest.mark.parametrize("blocks,shown", [(14, True), (20, False)])
 def test_2009_resistance_only_for_a_14_block_battery(tmp_path, blocks, shown):
-    d0 = "61 D0 " + " ".join(f"{b:02X}" for b in [blocks] + [0] * 14 + [21] * 20)
+    d0 = "61 D0 " + " ".join(f"{b:02X}" for b in [blocks] + [0] * 14 + [21] * blocks)
     md, parts, _ = read(tmp_path, {"7E3": {"21D0": d0}}, ["D0"])
-    assert parts["Blocks"]["values"] == [blocks]
     assert (parts["Block resistance, 1 to 14"]["values"] is not None) is shown
-    assert ("this layout is for Blocks = 14" in md) is not shown
+    assert ("this layout is for a 29-byte reply" in md) is not shown
 
 
 @pytest.mark.parametrize("pack_volts,shown", [(355, True), (300, False)])

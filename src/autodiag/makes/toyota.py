@@ -112,7 +112,7 @@ PRIUS_2009 = f"seen on a 2009 Prius ({BETSY}); reported on other hybrids"
 DIFFERS = "raw: scale and meaning differ by model, not known for this car; reported"
 
 
-def _block(did, module, name, source, confidence, parts=()):
+def _block(did, module, name, source, confidence, parts=(), length=0, numbers=True):
     return Did(
         did=did,
         name=name,
@@ -123,7 +123,8 @@ def _block(did, module, name, source, confidence, parts=()):
         source=source,
         service="21" if len(did) == 2 else "22",
         parts=parts,
-        numbers=True,
+        length=length,
+        numbers=numbers,
     )
 
 
@@ -131,6 +132,7 @@ def _etnga_part(p):
     return Part(**{k: tuple(v) if k == "sum_to" else v for k, v in p.items()})
 
 
+# Lengths are the 14-block battery's: other packs move the bytes.
 # Bytes from 0 after the service and identifier. A two-byte value here is (raw - 32768) / 100.
 BATTERY_2009 = (
     _block(
@@ -155,6 +157,7 @@ BATTERY_2009 = (
             Part("Charge swing", 6, 1, "%", div=2),
             Part("Temperatures, 1 to 3", 10, 2, "°C", div=100, add=-327.68, count=3),
         ),
+        length=16,  # with more than 17 blocks, block voltages come first in this reply
     ),
     _block(
         "D0",
@@ -162,7 +165,8 @@ BATTERY_2009 = (
         "Battery block resistance",
         PRIUS_2009,
         "seen",
-        (Part("Blocks", 0, 1, ""), Part("Block resistance, 1 to 14", 15, 1, "mOhm", count=14, needs=("Blocks", 14))),
+        (Part("Blocks", 0, 1, ""), Part("Block resistance, 1 to 14", 15, 1, "mOhm", count=14)),
+        length=29,
     ),
 )
 HYBRID_RAW = (
@@ -170,7 +174,14 @@ HYBRID_RAW = (
     _block("95", "HYBRID", "Block resistance or temperature", f"{DIFFERS} ({PRIUS_DASH}; {HVBAT})", "reported"),
     _block("87", "HYBRID", "Battery temperatures", f"{DIFFERS} ({PRIUS_DASH})", "reported"),
     _block("98", "HYBRID", "Battery current", f"{DIFFERS} ({PRIUS_DASH})", "reported"),
-    _block("01", "HYBRID", "Battery charge and other values", f"{DIFFERS} ({PRIUS_DASH}; {HVBAT})", "reported"),
+    _block(
+        "01",
+        "HYBRID",
+        "Battery charge and other values",
+        f"{DIFFERS} ({PRIUS_DASH}; {HVBAT})",
+        "reported",
+        numbers=False,
+    ),
 )
 ETNGA_READS = tuple(
     _block(

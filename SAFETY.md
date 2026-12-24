@@ -91,8 +91,9 @@ core rules:
   (one 1-byte identifier per request), 13 (older trouble codes, one group per request), 19 01 and 19 02 (codes by
   status mask) and 3E 00 (tester present). Each must have its exact length. 21 is KWP2000
   readDataByLocalIdentifier (ISO 14230-3), used by makes that predate 22: the request holds only the identifier, no
-  value to write. Writing by local identifier is another service (3B, and 30 for outputs), and both stay blocked. 13 is KWP2000 readDiagnosticTroubleCodes: a profile names the one exact request
-  a module may get (such as `13 B0`), and clearing is service 14, which stays blocked.
+  value to write. Writing by local identifier is another service (3B, and 30 for outputs), and both stay blocked.
+  13 is KWP2000 readDiagnosticTroubleCodes: a profile names the one exact request a module may get (such as
+  `13 B0`), and clearing is service 14, which stays blocked.
 - A profile that names a blocked service, a module ID outside the CAN diagnostic range (700 to 7F7 for requests),
   or a bus-switch command other than `STP 33`, `STP 53` and `STPR` is refused when it loads, never half-loaded.
 - A module request goes only to a module in the profile's table, and a 22 or 21 read only for an identifier the

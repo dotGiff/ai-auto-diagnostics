@@ -281,8 +281,7 @@ class Part:
     """One value, or a row of `count` equal ones, inside a long read (Did.parts). at: first byte, counted from 0 after
     the echoed identifier; step: bytes from one to the next (0 = nbytes); each is raw * mul / div + add.
     sum_to: for block or cell voltages, whose scale differs by model. (did, part name) = the pack voltage their sum
-    must agree with before they are shown; () = no pack voltage is known here, so they are never shown as volts.
-    needs: (part name, value) another part of the same block must have for this layout to hold, such as 14 blocks."""
+    must agree with before they are shown; () = no pack voltage is known here, so they are never shown as volts."""
 
     name: str
     at: int
@@ -295,7 +294,6 @@ class Part:
     count: int = 1
     step: int = 0
     sum_to: tuple | None = None
-    needs: tuple = ()
 
     def decode(self, data):
         """The values, or None when the reply is too short to hold them all."""
@@ -329,6 +327,7 @@ class Did:
     service: str = "22"
     text: bool = False  # the bytes are ASCII text (a part number), not a number
     parts: tuple = ()  # CAN: what is known inside a long block (nbytes 0); the value stays the raw bytes
+    length: int = 0  # the parts hold only for a reply of exactly this many bytes (0 = any that is long enough)
     numbers: bool = False  # nbytes 0: the source says the block holds numbers, so bytes that look like text aren't
 
     def decode(self, data):
@@ -784,13 +783,13 @@ def validate(p: MakeProfile) -> MakeProfile:
 def _validate_parts(p: MakeProfile, d: Did, bad) -> None:
     if d.parts and d.nbytes:
         bad(f"DID {d.did}: parts need nbytes 0 (the whole reply is kept as hex)")
+    if d.length and any(x.at + (x.step or x.nbytes) * (x.count - 1) + x.nbytes > d.length for x in d.parts):
+        bad(f"DID {d.did}: a part ends past the block's length")
     if len({x.name for x in d.parts}) != len(d.parts):
         bad(f"DID {d.did}: part names must differ")
     for x in d.parts:
         if x.at < 0 or not 1 <= x.nbytes <= 8 or x.count < 1 or not x.div or (x.step and x.step < x.nbytes):
             bad(f"DID {d.did}: part {x.name}: bad position, size, count or divisor")
-        if x.needs and not any(y.name == x.needs[0] and y.count == 1 and not y.needs for y in d.parts):
-            bad(f"DID {d.did}: part {x.name}: needs names no single value in this block")
         if x.unit == "V" and x.count > 1 and x.sum_to is None:
             bad(f"DID {d.did}: part {x.name}: a row of voltages needs sum_to (the pack voltage to check it against)")
         if x.sum_to:
