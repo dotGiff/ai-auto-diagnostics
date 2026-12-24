@@ -514,6 +514,8 @@ def test_mode06_names_follow_the_cars_bus():
         "0640": ["48 6B 10 46 40 10 90 00 A0 00 11"],
         "0655": ["48 6B 10 46 55 10 90 00 A0 00 11"],
     }
-    assert [r["name"] for r in ov.values(class2)] == ["EVAP monitor 1 (.040 in leak)", "TID 40", "TID 55"]
+    rows = ov.values(class2)
+    assert [r["name"] for r in rows] == ["EVAP monitor 1 (.040 in leak)", "TID 40", "TID 55"]
+    assert not any(r["decoded"] for r in rows)  # never by the CAN layout
     can = {"0602": ["7E8 10 0A 46 02 01 0A 0B B0", "7E8 21 00 00 FF FF"], "0640": ["7E8 06 46 40 C0 00 00 01"]}
     assert [r["name"] for r in ov.values(can)] == [ov.MID_NAMES[0x02], "MIDs supported 41-60"]

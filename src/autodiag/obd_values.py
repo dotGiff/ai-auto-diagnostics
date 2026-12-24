@@ -786,7 +786,8 @@ def values(raw):
             pending = [0x7F, int(mode, 16), 0x78]  # "response pending": the real answer follows
             other = [p for p in msgs if p and p not in mine and not (mine and p[:3] == pending)]
             if mine:
-                if mode == "06" and header_kind(hdr) == "noncan":  # only a GM Class 2 car is asked this off CAN
+                class2 = mode == "06" and header_kind(hdr) == "noncan"
+                if class2:  # only a GM Class 2 car is asked this off CAN
                     name = class2_mode06.TIDS.get(pid, f"TID {pid:02X}")
                 else:
                     name = name_of(mode, pid, ecu_name(hdr) in layout_1d)
@@ -795,8 +796,8 @@ def values(raw):
                         dec = _decode01(pid, mine[-1][2:], compression.get(hdr))
                     elif mode == "09":
                         dec = _decode09(pid, hdr, mine)
-                    else:
-                        dec = _decode06(pid, mine[-1])
+                    else:  # Class 2 records are decoded in class2_mode06, not by the CAN layout
+                        dec = None if class2 else _decode06(pid, mine[-1])
                 except (IndexError, ValueError, TypeError):  # a malformed reply or unknown layout: keep it raw
                     dec = None
                 out.append(_row(request, mode, pid, hdr, name, mine, dec))

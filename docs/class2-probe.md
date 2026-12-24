@@ -1,9 +1,9 @@
 # Class 2 probe: what a GM truck answers, in two minutes (about five with `--sweep`)
 
 For 2000-2005 GM full-size trucks and SUVs (GMT800: Silverado, Sierra, Tahoe, Yukon, Suburban, Avalanche,
-Escalade). These talk GM Class 2 (SAE J1850 VPW). Most of what autodiag knows about their modules comes from forum
-reports; one probe on a real truck settles which modules are there and which parameters the engine computer
-answers. Everything it sends is a read. It never clears codes, never starts a test, never writes anything.
+Escalade). These talk GM Class 2 (SAE J1850 VPW). Some of the modules autodiag knows are confirmed on one real truck;
+the rest, and most parameters, come from forum reports. A probe shows which modules this truck has and which
+parameters its engine computer answers. Everything it sends is a read. It never clears codes, never starts a test, never writes anything.
 
 ## At the seller's truck
 

@@ -292,7 +292,7 @@ def save_inventory(vehicle_dir, profile, results, checked, obd=(), when=None):
                 "last_answered": last,
                 "no_answer_at": silent,
                 "answered_by": r["answered_by"] if now else prev.get("answered_by"),
-                "part_number": r["part_number"] or prev.get("part_number"),
+                "part_number": r["part_number"] or (None if r.get("no_id") else prev.get("part_number")),
                 "source": m.source,
                 "detail": r["detail"],
             },

@@ -118,7 +118,7 @@ def info_rows(rec):
                 "detail": "; ".join(
                     f"{r['name']}: {r['value'] if r.get('status') == 'ok' else r['status']}" for r in reads
                 )
-                + ". Raw values, labelled reported until a real truck confirms them",
+                + ". Raw values: what the numbers mean is not confirmed",
             }
         )
     m6 = rec.get("mode06_class2")

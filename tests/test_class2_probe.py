@@ -387,6 +387,17 @@ class TestFindings:
         inv = json.loads((tmp_path / "module_inventory.json").read_text(encoding="utf-8"))
         assert not inv["modules"]["BCM"].get("part_number")
 
+    def test_a_filler_number_saved_earlier_is_dropped(self, tmp_path):
+        run_fake(tmp_path, FakeCar(truck(), GM))
+        p = tmp_path / "module_inventory.json"
+        inv = json.loads(p.read_text(encoding="utf-8"))
+        inv["modules"]["BCM"]["part_number"] = "hex FF FF FF FE"
+        p.write_text(json.dumps(inv), encoding="utf-8")
+        car = truck()
+        car["modules"]["40"]["3C04"] = "7C 04 FF FF FF FE"
+        run_fake(tmp_path, FakeCar(car, GM))
+        assert json.loads(p.read_text(encoding="utf-8"))["modules"]["BCM"]["part_number"] is None
+
     @pytest.mark.parametrize("data", ["FF FF 12 FE", "FE FF FF FF", "00 00 00 00", "FF FF FE FE", "FE"])
     def test_other_bytes_stay_an_id(self, tmp_path, data):
         car = truck()
