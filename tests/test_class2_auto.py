@@ -129,6 +129,15 @@ def test_a_can_car_is_asked_once_after_it_answered_and_that_outlives_a_restart()
     assert again.w.can is True
 
 
+@pytest.mark.parametrize("found", ["", "0", "A0"])
+def test_an_adapter_that_names_no_protocol_does_not_undo_a_known_can_car(found):
+    r = TruckRig([seg(10**6, OFF)])
+    r.w.can = r.w.heard = True
+    r.found = found
+    r.run_until(60)
+    assert r.w.can is True and r.w.heard is False
+
+
 def test_unplugged_during_the_second_0100_still_counts_the_first():
     r = TruckRig([seg(10**6, OFF)])
     e = r.open_adapter()

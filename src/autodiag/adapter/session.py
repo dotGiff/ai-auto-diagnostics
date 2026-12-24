@@ -352,10 +352,15 @@ class Elm:
         return connect(self, vehicle_dir=vehicle_dir)
 
     def _close_port(self) -> None:
-        """Close the port, first putting automatic search back if this session selected protocol 2."""
+        """Close the port, first putting automatic search back if this session selected protocol 2. A Ctrl-C while that
+        runs gets one more try, then goes on once the port is closed."""
         try:
             if self.class2:
-                _auto_search(self)
+                try:
+                    _auto_search(self)
+                except KeyboardInterrupt:
+                    _auto_search(self)
+                    raise
         except Exception:  # noqa: BLE001  (the device is already gone; the next session sends ATSP0 itself)
             pass
         finally:

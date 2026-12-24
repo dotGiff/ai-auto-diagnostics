@@ -308,6 +308,23 @@ def test_an_interrupted_session_puts_the_search_back(ex, hw, tmp_path):
     assert hw.saved == "0" and hw.ports[-1].closed
 
 
+def test_a_second_ctrl_c_while_closing_still_puts_the_search_back(hw, tmp_path):
+    lock = tmp_path / "adapter.lock"
+    e = session.open_adapter(FAKE_PORT, lock)
+    session.connect(e)
+    assert hw.saved == "2"
+
+    def again(n):
+        hw.hook = None
+        raise KeyboardInterrupt
+
+    hw.hook = again
+    with pytest.raises(KeyboardInterrupt):
+        e.close()
+    assert hw.saved == "0" and hw.ports[-1].closed
+    session.open_adapter(FAKE_PORT, lock).close()  # the lock is free
+
+
 def test_an_unplugged_adapter_still_frees_the_lock(hw, tmp_path):
     lock = tmp_path / "adapter.lock"
     e = session.open_adapter(FAKE_PORT, lock)

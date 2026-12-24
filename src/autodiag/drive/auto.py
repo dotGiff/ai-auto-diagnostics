@@ -557,7 +557,9 @@ class Watcher:
         try:
             g = Guarded(e, self.vehicle_dir)
             if self.heard:
-                self.can = bool(CAN_PROTOCOL.fullmatch(getattr(e, "found", "")))
+                found = getattr(e, "found", "")
+                if found.lstrip("A") not in ("", "0"):  # an adapter that lost power since names none: keep what we knew
+                    self.can = bool(CAN_PROTOCOL.fullmatch(found))
                 self.heard = False
             v = g.volts()
             if v is None:
