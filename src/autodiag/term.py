@@ -40,6 +40,7 @@ STYLES = {
     "autodiag.fix": "green",
     "autodiag.prompt": "bold cyan",
     "autodiag.tag": "bold magenta",
+    "autodiag.choice": "bold cyan reverse",  # a menu's highlighted option (autodiag.menus)
 }
 
 # What the highlighter colours in plain result text. Order matters: a later match restyles an earlier one.
