@@ -184,6 +184,7 @@ class ModuleLink:
         self.class2, self.can29 = profile.class2, profile.can29
         self._ready = False  # Class 2 and 29-bit CAN: the once-per-link setup went through (AT SR F1 / AT CP 18)
         self._on = False  # the ATDPN check passed: that setup may have started, so restore undoes it
+        self.unchecked = False  # 11-bit CAN: the caller's ATDPN check hasn't passed, so there is no setup to undo
         self.default = profile.default_bus()
         self._bus, self._target, self._h1 = self.default, None, False
         self.restored = None
@@ -292,6 +293,7 @@ class ModuleLink:
         why = module_blocked(self.profile, mod.bus, mod.request_id, request)
         if why:
             raise Refused(f"Refused {request!r}: {why}. Nothing was sent.")
+        self.unchecked = False  # from here the adapter may be set up, so restore undoes it
         self._switch(self.profile.bus(mod.bus))
         if self._target != mod:  # keyed on the resolved entry, not just its name
             self._target = None  # until every setup step answered OK
@@ -412,6 +414,8 @@ class ModuleLink:
                 steps += [(f"ATCP {guard.CAN29_PRIORITY}", "OK"), (f"ATSH {guard.CAN29_DEFAULT_HEADER}", "OK")]
             steps.append(("ATH1" if headers_on else "ATH0", "OK"))
             return self._run_restore(steps, headers_on, before_step)
+        if self.unchecked and not headers_on:  # same rule: the car may be on another protocol
+            return self._run_restore([("ATH0", "OK")], headers_on, before_step)
         steps = [("ATCRA", "OK")]
         if self._bus.default:  # re-arm the hardware filter (REARM_PROTOCOLS); `leave` (STP 33) does it otherwise
             steps.append((f"ATTP {self.default.protocol}", "OK"))

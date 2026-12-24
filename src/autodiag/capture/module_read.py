@@ -26,6 +26,7 @@ from autodiag.adapter import guard
 from autodiag.adapter import link as ml
 from autodiag.capture import discover as module_discover
 from autodiag.capture import module_codes
+from autodiag.capture import parts as mp
 from autodiag.home import open_new
 
 STAMP = "%Y-%m-%d_%H%M"
@@ -116,15 +117,21 @@ def run(elm, profile, vehicle_dir, kind, dids=None, today=None, stamp=None, chos
         with link:
             for d in todo:
                 res = ml.read_did(link, d)
+                mp.hide_vin(res, d, vehicle_dir)
                 results.append(res)
                 val = "" if res["value"] is None else show(res["value"], d.unit)
-                print(f"  {d.module} {d.did} {d.name:40s} {val or ml.STATUS_TEXT[res['status']]}")
+                print(f"  {d.module} {d.did} {d.name:40s} {val or status_text(res)}")
     except KeyboardInterrupt:
         interrupted = True
         print("\nStopped (Ctrl-C).")
     except (guard.Refused, ml.LinkError, OSError) as ex:
         error = str(ex)
         print(f"\nStopped: {error}")
+
+    for (module, did), found in mp.decode(profile, results).items():
+        print(f"  {module} {did}, decoded. Layout {profile.did(did, module).source}:")
+        for x in found:
+            print(f"    {module} {did} {x['name']}: {mp.show(x)}")
 
     if results:
         ml.record_support(vehicle_dir, profile, results, today)
@@ -148,7 +155,13 @@ def run(elm, profile, vehicle_dir, kind, dids=None, today=None, stamp=None, chos
     return md, js
 
 
+def status_text(res):
+    return res.get("note") or ml.STATUS_TEXT[res["status"]]
+
+
 def _source(res, did, before):
+    if did.parts or (not did.nbytes and did.service == "21"):  # an answer doesn't prove what the bytes mean
+        return ("answered on this car; meaning " if res["status"] == "ok" else "") + did.source
     if res["status"] == "ok":
         return "checked on this car"
     prev = before.get("modules", {}).get(did.module, {}).get("dids", {}).get(did.did, {})
@@ -185,7 +198,8 @@ def write_report(vehicle_dir, profile, kind, stamp, results, before, link, inter
         "modules": {},
     }
     how, not_supported = _services(profile)
-    rows = []
+    rows, decoded = [], []
+    parts = mp.decode(profile, results)
     for res in results:
         d = profile.did(res["did"], res["module"])
         m = profile.module(res["module"])
@@ -196,15 +210,18 @@ def write_report(vehicle_dir, profile, kind, stamp, results, before, link, inter
         mod["dids"][d.did] = {
             "name": d.name,
             "status": res["status"],
-            "status_text": ml.STATUS_TEXT[res["status"]],
+            "status_text": status_text(res),
             "value": res["value"],
             "unit": d.unit,
             "raw": res["raw"],
             "nrc": res["nrc"],
             "source": src,
         }
+        if (m.name, d.did) in parts:
+            mod["dids"][d.did]["parts"] = parts[m.name, d.did]
+            decoded += [f"| {m.name} | {d.did} | {x['name']} | {mp.show(x)} |" for x in parts[m.name, d.did]]
         shown = "—" if res["value"] is None else show(res["value"], d.unit)
-        rows.append(f"| {m.name} | {d.did} | {d.name} | {shown} | {ml.STATUS_TEXT[res['status']]} | {src} |")
+        rows.append(f"| {m.name} | {d.did} | {d.name} | {shown} | {status_text(res)} | {src} |")
     f, md = open_new(out / f"enhanced_{stamp}.md")
     rec["file"] = md.stem
     lines = [
@@ -217,6 +234,16 @@ def write_report(vehicle_dir, profile, kind, stamp, results, before, link, inter
         *rows,
         "",
     ]
+    if decoded:
+        lines += [
+            "## Decoded from the raw bytes",
+            "By the layout in the Source column above, which can differ by model.",
+            "",
+            "| Module | DID | Name | Value |",
+            "|---|---|---|---|",
+            *decoded,
+            "",
+        ]
     if not results:
         lines.append("Nothing was read.")
     if interrupted:
@@ -234,7 +261,7 @@ def write_report(vehicle_dir, profile, kind, stamp, results, before, link, inter
     )
     lines += [
         "",
-        f"Decode tables: {profile.attribution}. Values marked “checked on this car” answered here; "
+        f"Decode tables: {profile.attribution.rstrip('.')}. Values marked “checked on this car” answered here; "
         f"others are only known from that source. “not supported on this car” = {not_supported}; "
         "“no answer” = silence. Neither is a zero.",
     ]

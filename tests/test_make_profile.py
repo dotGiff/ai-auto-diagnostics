@@ -98,13 +98,13 @@ class Registry(unittest.TestCase):
         self.assertIs(makes.select(vin="1FTFW1EF2EF******"), FORD)  # masked VIN still shows the WMI
 
     def test_unknown_make_or_nothing_is_generic_only(self):
-        self.assertIsNone(makes.select(make="Toyota"))
-        self.assertIsNone(makes.select(vin="JTDKB20U793123456"))
+        self.assertIsNone(makes.select(make="Honda"))
+        self.assertIsNone(makes.select(vin="1HGFAKE0X3A004352"))
         self.assertIsNone(makes.select())
         self.assertIsNone(makes.select(vin="***FW1EF2EF123456"))
 
     def test_make_written_beats_the_wmi(self):
-        self.assertIsNone(makes.select(make="Toyota", vin="1FTFW1EF2EF123456"))
+        self.assertIsNone(makes.select(make="Honda", vin="1FTFW1EF2EF123456"))
 
     def test_from_vehicle_dir(self):
         with tempfile.TemporaryDirectory() as d:
@@ -112,7 +112,7 @@ class Registry(unittest.TestCase):
             self.assertIsNone(makes.for_vehicle(d)[0])
             (d / "profile.md").write_text("# x\n## Identity\n- **VIN `1FTFW1EF2EF******`** (verified)\n")
             self.assertIs(makes.for_vehicle(d)[0], FORD)
-            (d / "profile.md").write_text("# x\n- **Make:** Toyota\n- VIN `1FTFW1EF2EF******`\n")
+            (d / "profile.md").write_text("# x\n- **Make:** Honda\n- VIN `1FTFW1EF2EF******`\n")
             self.assertIsNone(makes.for_vehicle(d)[0])
             (d / "profile.md").write_text("# x\n- Make: Ford\n")
             self.assertIs(makes.for_vehicle(d)[0], FORD)
@@ -899,7 +899,7 @@ def test_no_profile_never_opens_the_port(data_home, capsys, monkeypatch):
 
     car = data_home / "vehicles" / "demo-car"
     car.mkdir()
-    (car / "profile.md").write_text("# car\n- Make: Toyota\n")
+    (car / "profile.md").write_text("# car\n- Make: Honda\n")
     monkeypatch.setattr(module_command, "open_adapter", _no_port)
     assert main(["module", "probe", "--vehicle", "demo-car"]) == 4
     assert "generic OBD-II" in capsys.readouterr().err

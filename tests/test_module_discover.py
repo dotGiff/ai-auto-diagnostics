@@ -713,7 +713,7 @@ def test_no_make_profile_never_opens_the_port(data_home, capsys, monkeypatch):
 
     car = data_home / "vehicles" / "demo-car"
     car.mkdir()
-    (car / "profile.md").write_text("# x\n- Make: Toyota\n")
+    (car / "profile.md").write_text("# x\n- Make: Honda\n")
     opened = []
     monkeypatch.setattr(module_command, "open_adapter", lambda *a, **k: opened.append(a))
     assert main(["module", "discover", "--vehicle", "demo-car"]) == 4

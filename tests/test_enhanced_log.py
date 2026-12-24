@@ -312,7 +312,7 @@ class SwitchOffIsToday(unittest.TestCase):
 
     def test_switch_on_with_nothing_to_ask_is_today_and_says_why(self):
         cases = [
-            ("no make profile", lambda d: ford_dir(d, make="Toyota"), "no make profile"),
+            ("no make profile", lambda d: ford_dir(d, make="Honda"), "no make profile"),
             ("never probed", lambda d: ford_dir(d), "never probed"),
             ("nothing supported", lambda d: ford_dir(d, supported=()), "none of the Ford log identifiers"),
         ]
