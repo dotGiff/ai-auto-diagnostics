@@ -244,6 +244,8 @@ class TestScorecardRows:
         assert c["gm_trans_4l60e"]["status"] == "fail" and c["gm_trans_4l60e"]["severity"] == "high"
         assert "05V-379" in c["gm_abs_wheel_speed"]["detail"]
         assert c["mode06_class2"]["status"] == "na"
+        for cid in ("catalyst_b1", "evap"):  # they read CAN Mode 06 only: never "no result" with no pointer
+            assert c[cid]["detail"].count("GM Class 2 Mode 06 has its own row") == 1
         g = scorecard.compute_grade(json.loads((tmp_path / "scorecard.json").read_text(encoding="utf-8")))
         assert g is not None
 

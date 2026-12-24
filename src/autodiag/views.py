@@ -108,8 +108,8 @@ def scan(rec: Mapping[str, Any], text: str) -> Any:
             table.add_row(Text(str(name)), value, Text(limits))
         parts.append(table)
     class2 = class2_mode06.results(dict(rec))
-    if class2:
-        parts.append(Text(f"GM Class 2 Mode 06: {class2_mode06.counts(class2)}."))
+    if class2 or class2_mode06.lost(dict(rec)):
+        parts.append(Text(f"GM Class 2 Mode 06: {class2_mode06.summary(dict(rec))}."))
     failed = [r for r in class2 if r["status"] == "FAIL"]
     if failed:
         table = _table("Test", "Value", "Limit", title="GM Class 2 Mode 6 tests outside their limits")

@@ -99,7 +99,8 @@ def rows(rec, make, year=None):
 
 def info_rows(rec):
     """Named module reads (never graded) and Class 2 Mode 06, when the scan has them. Mode 06 fails on any failed
-    test, passes only when every record passed, and is na otherwise: a raw or not-run record is never a pass."""
+    test, passes only when every record passed and no reply was lost, and is na otherwise: a raw or not-run record
+    is never a pass."""
     out = []
     reads = [r for r in ((rec.get("module_codes") or {}).get("reads") or []) if r.get("unit") != "text"]
     if reads:
@@ -124,7 +125,8 @@ def info_rows(rec):
     if m6:
         recs = class2_mode06.results(rec)
         fails = [r for r in recs if r["status"] == "FAIL"]
-        status = "fail" if fails else "pass" if recs and all(r["status"] == "PASS" for r in recs) else "na"
+        clean = recs and not class2_mode06.lost(rec) and all(r["status"] == "PASS" for r in recs)
+        status = "fail" if fails else "pass" if clean else "na"
         shown = sorted(recs, key=lambda r: (r["status"] != "FAIL", r["status"] is None))[: max(8, len(fails))]
         out.append(
             {
@@ -135,7 +137,7 @@ def info_rows(rec):
                 "severity": "medium" if fails else "low",
                 "dealbreaker": False,
                 "status": status,
-                "value": class2_mode06.counts(recs) if recs else "no records",
+                "value": class2_mode06.summary(rec) if recs else "no records",
                 "detail": "Pass or fail only where GM's own document settles it: "
                 + (
                     "; ".join(
@@ -185,6 +187,8 @@ def apply(sc, rec):
             checks.append(row)
         elif row["status"] == "pending" and old.get("status") not in (None, "pending"):
             old["scan_note"] = f"{rec.get('file') or 'this scan'} couldn't read these codes; kept previous result"
+        elif row["id"] == "mode06_class2" and row["value"] == "no records" and old.get("status") in ("pass", "fail"):
+            old["scan_note"] = f"{rec.get('file') or 'this scan'} got no Mode 06 answer; kept previous result"
         else:
             old.update(row)
             old.pop("scan_note", None)

@@ -225,7 +225,7 @@ UNGRADED = {
 
 
 def _scaled(row, raw):
-    """(steps above the lowest count, number in the row's unit) for one raw 16-bit count."""
+    """(steps above the lowest number, number in the row's unit) for one raw 16-bit count."""
     n = (raw + 0x8000) & 0xFFFF if row.signed else raw
     return n, round(row.low + n * (row.high - row.low) / row.top, 4) + 0.0  # + 0.0: never "-0"
 
@@ -241,7 +241,8 @@ def judge(tid, cid, value_raw, limit_raw):
         return {**out, "name": row.name, "note": "not decoded: outside the range the GM document lists"}
     (v, value), (lim, limit) = _scaled(row, value_raw), _scaled(row, limit_raw)
     out.update(name=row.name, value=value, limit=limit, limit_type=row.limit, unit=row.unit)
-    if value_raw == limit_raw == 0 or value == limit == 0:
+    zero = round(-row.low * row.top / (row.high - row.low))  # steps from the lowest number up to 0
+    if value_raw == limit_raw == 0 or v == lim == zero:
         out["status"] = "NOT RUN"
     elif v == lim and row.limit == "min":
         out["note"] = "no verdict: equal to the minimum, and GM doesn't say if that passes"
@@ -272,6 +273,25 @@ def results(rec):
         monitor = TIDS.get(nums[0]) or r.get("monitor") or "?"
         out.append({**r, "monitor": monitor, **judge(*nums)})
     return out
+
+
+def lost(rec):
+    """How many Class 2 Mode 06 reply lines arrived damaged or cut short: such a line may have held a failed test, so
+    a scan with any is never a clean pass. Counted again from the raw replies (older scans counted fewer kinds)."""
+    block = rec.get("mode06_class2")
+    if not isinstance(block, dict):
+        return 0
+    saved = block.get("skipped") if isinstance(block.get("skipped"), int) else 0
+    try:
+        return max(saved, sum(records(int(req[2:], 16), lines)[1] for req, lines in block["raw"].items()))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return saved
+
+
+def summary(rec):
+    """counts() for a scan, plus the replies that were lost when there are any."""
+    n = lost(rec)
+    return counts(results(rec)) + (f", {n} {'reply' if n == 1 else 'replies'} lost" if n else "")
 
 
 def counts(rows):
@@ -310,11 +330,12 @@ def applies(vehicle_dir, vin=None):
 
 def records(tid, lines):
     """Reply lines (headers on) to `06 <tid>` -> [record dicts], every ECU's frames in arrival order. A frame that
-    isn't 46 <tid> plus exactly 5 bytes is skipped (counted in `skipped`)."""
-    out, skipped = [], 0
+    isn't 46 <tid> plus exactly 5 bytes, or a line that can't be read as a frame, is skipped (counted in `skipped`).
+    A plain NO DATA is not."""
+    out, skipped = [], sum(1 for ln in lines if sd.parse_frame(ln) is None and not sd._quiet_line(ln))
     for hdr, msgs in sd.ecu_messages(lines).items():
         for m in msgs:
-            if m[:2] != [0x46, tid]:
+            if m[:2] not in ([0x46, tid], [0x46], []):
                 continue
             if len(m) != RECORD_LEN:
                 skipped += 1
@@ -351,12 +372,13 @@ def read(cmd):
 
 def markdown(res):
     """Lines for the scan's Mode 06 section. No "val=" here: the scorecard's Mode 06 parser reads only CAN rows."""
-    rows = results({"mode06_class2": res})
-    out = [f"  GM Class 2 Mode 06 ({len(rows)} records): {counts(rows)}. {SOURCE}."]
+    rec = {"mode06_class2": res}
+    rows = results(rec)
+    out = [f"  GM Class 2 Mode 06 ({len(rows)} records): {summary(rec)}. {SOURCE}."]
     flags = {"FAIL": "   <-- FAIL", "NOT RUN": "   (not run)"}
     out += [f"  {label(r)}: {reading(r)}{flags.get(r['status'], '')}" for r in rows]
     if not rows:
         out.append("  No ECU answered a Class 2 Mode 06 test ID.")
     if res.get("skipped"):
-        out.append(f"  {res['skipped']} reply frames were not 7 bytes and were skipped (see raw replies).")
+        out.append("  Lost replies arrived damaged or cut short and were left out (see raw replies).")
     return out

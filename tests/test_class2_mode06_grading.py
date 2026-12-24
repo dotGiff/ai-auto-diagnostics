@@ -217,3 +217,135 @@ def test_damaged_record_stays_raw_everywhere(bad):
     assert scored["status"] == "na"
     assert "1 without a verdict" in report.class2_mode06_lines(rec, "made-up.json")[0]
     views.scan(rec, "")
+
+
+# Each graded row's scale, written out again from GM's document rather than read from GRADED: IDs, the number raw
+# 0000 stands for, the number the highest raw count stands for, and the unit.
+SCALES = [
+    ("0221 0236 0A03 0A84", 0, 6553.5, "s"),
+    ("0231 0266 0271 0A48", -3276.8, 3276.7, "inH2O"),
+    ("0252", -32.768, 32.767, "inH2O/s"),
+    ("0260", -3276.8, 3276.7, "index-seconds"),
+    ("0262 0272", -12800, 12799.6, "% slope error"),
+    ("0301 0302", 0, 65535, "counts"),
+    ("0305 0315 0383 0384 0393 0394 0396", -32.768, 32.767, "kPa"),
+    ("0460 0470", -555, 554.983, "mV"),
+    ("050C 051C 054C 058B 059B 05CB", 0, 2048, "mV"),
+    ("0515 0516 0517 0555 0556 0557", 0, 2048, "ms"),
+    ("051A 054A 055A 0E11 0E13 0E21 0E22 0E23", 0, 65535, "samples"),
+    ("0585 0586 05C5 05C6", 0, 1024, "ms"),
+    ("0587 0588 05C7 05C8", 0, 65535, "switches"),
+    ("0589 05C9", 0, 8, "ratio"),
+    ("05CD", -32768, 32767, "ms"),
+    ("0635 0641 0647 0655 0661 0667", 0, 65535, "s"),
+    ("0702 0709 070A", 0, 32767.5, "kPa"),
+    ("0703 0704 0705 0706 0707 0708", 0, 255.996, "g/cyl"),
+    ("074C 074D 074F", -45, 44.9986, "kPa"),
+    ("0A05 0A06", 0, 6.5535, "in"),
+    ("0A09", 0, 4, "ratio"),
+    ("0A13 0AC2", 0, 65.535, "L"),
+    ("0C60 0C70", -32.768, 32.767, "s"),
+    ("0CE1 0CF1", 0, 1.999, "ratio"),
+    ("0EB5 0EC1 0EC7 0ED5 0EE1 0EE7", 0, 5, "A"),
+    ("1691 1692 1693 16A1 16A2 16A3", -32.768, 32.767, "ohm"),
+]
+# Signed rows (two's complement): 0 at raw 0000, one step below zero at FFFF, the lowest number at 8000.
+SIGNED = {  # one step, lowest number, unit
+    "0212": (0.001, -32.768, "inH2O/s"),
+    "0220": (0.1, -3276.8, "index-seconds"),
+    "0226": (0.1, -3276.8, "inH2O"),
+    "0420": (0.0169, -555, "mV"),
+    "0430": (0.0169, -555, "mV"),
+    "0C20": (0.001, -32.768, "s"),
+    "0C30": (0.001, -32.768, "s"),
+}
+
+
+def test_scale_and_sign_of_every_graded_row():
+    want = {i: ({0: 0, 0xFFFF: -step, 0x8000: low}, unit) for i, (step, low, unit) in SIGNED.items()}
+    for ids, low, high, unit in SCALES:
+        want |= {i: ({0: low, 0xFF if unit == "A" else 0xFFFF: high}, unit) for i in ids.split()}
+    assert sorted(want) == sorted(f"{t:02X}{c:02X}" for t, c in c2.GRADED)
+    for i, (points, unit) in want.items():
+        for raw, value in points.items():
+            got = c2.judge(int(i[:2], 16), int(i[2:], 16), raw, 1)
+            assert got["value"] == pytest.approx(value, abs=0.05 if unit == "% slope error" else 0.0006), (i, raw)
+            assert got["unit"] == unit, i
+
+
+@pytest.mark.parametrize("value, limit, status", [(0, 1, "FAIL"), (1, 0, "PASS"), (0, 0, "NOT RUN")])
+def test_a_tiny_number_is_not_zero(value, limit, status):
+    assert one(0x0C, 0xE1, value, limit)["status"] == status
+
+
+GOOD = "48 6B 10 46 05 87 00 30 00 20 00"
+
+
+class TestLostReplies:
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "48 6B 10 46 02 21 00 21 00 <DATA ERROR",
+            "48 6B 10 46 02",
+            "48 6B 10 46",
+            "BUS ERROR",
+            "48 6B 10 4G 02 21 00",
+        ],
+    )
+    def test_a_damaged_line_is_counted(self, line):
+        assert c2.records(0x02, [line]) == ([], 1)
+
+    @pytest.mark.parametrize("line", ["NO DATA", "SEARCHING...", "BUS INIT: OK", "", "48 6B 10 7F 06 02 00 12 00"])
+    def test_a_plain_no_answer_is_not(self, line):
+        assert c2.records(0x02, [line]) == ([], 0)
+
+    def rec(self, lost="48 6B 10 46 02 21 00 21 00 <DATA ERROR"):
+        replies = {"0602": [lost], "0605": [GOOD]}
+        return {"mode06_class2": c2.read(lambda r: replies.get(r, ["NO DATA"]))}
+
+    def test_a_lost_reply_is_never_a_pass_and_shows_everywhere(self):
+        from rich.console import Console
+
+        rec = self.rec()
+        (row,) = make_patterns.info_rows(rec)
+        assert row["status"] == "na" and "1 reply lost" in row["value"]
+        assert "1 reply lost" in report.class2_mode06_lines(rec, "made-up.json")[0]
+        assert "1 reply lost" in c2.markdown(rec["mode06_class2"])[0]
+        con = Console(record=True, width=140, file=io.StringIO())
+        con.print(views.scan(rec, ""))
+        assert "1 reply lost" in con.export_text()
+
+    def test_old_scan_counts_what_its_raw_replies_lost(self):
+        rec = self.rec()
+        rec["mode06_class2"]["skipped"] = 0  # saved before damaged lines were counted
+        assert c2.lost(rec) == 1
+
+    @pytest.mark.parametrize("raw", ["x", {"0602": 3}, {"06zz": ["BUS ERROR"]}, {"0602": [None, 4]}, None])
+    def test_damaged_raw_replies_do_not_crash(self, raw):
+        assert c2.lost({"mode06_class2": {"raw": raw, "skipped": 2}}) == 2
+
+    def test_a_fail_still_fails(self):
+        rec = self.rec()
+        rec["mode06_class2"]["records"].append(one(0x02, 0x36, 0x21, 0x20))
+        assert make_patterns.info_rows(rec)[0]["status"] == "fail"
+
+
+def _truck_card(tmp_path, *rows):
+    _, _, rec = truck_scan(tmp_path)
+    rec["mode06_class2"] = {"records": [one(*r) for r in rows]}
+    sc = {"vehicle": {"make": "Chevrolet", "vin": "1GC"}, "checks": []}
+    make_patterns.apply(sc, rec)
+    return sc, rec
+
+
+def _check(sc):
+    return next(c for c in sc["checks"] if c["id"] == "mode06_class2")
+
+
+def test_a_scan_with_no_answers_keeps_the_earlier_fail(tmp_path):
+    sc, rec = _truck_card(tmp_path, (0x02, 0x21, 0x21, 0x20))
+    assert _check(sc)["status"] == "fail"
+    make_patterns.apply(sc, {**rec, "mode06_class2": {"records": []}})
+    assert _check(sc)["status"] == "fail" and "kept previous result" in _check(sc)["scan_note"]
+    make_patterns.apply(sc, {**rec, "mode06_class2": {"records": [one(0x02, 0x21, 0x10, 0x20)]}})
+    assert _check(sc)["status"] == "pass" and "scan_note" not in _check(sc)

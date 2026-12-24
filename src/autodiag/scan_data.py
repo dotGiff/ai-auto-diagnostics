@@ -118,9 +118,10 @@ Schema (SCHEMA = 1). Bump it on any change a reader must know about; add fields 
   mode06_class2 (optional; GM Class 2 / J1850 VPW cars only; autodiag.class2_mode06): Mode 06 per GM test ID:
                 source, decoded (true when any record was scaled), records [{ecu, tid, cid, monitor, value_raw,
                 limit_raw (hex, always kept), name, value, limit, limit_type "max" | "min", unit, status "PASS" |
-                "FAIL" | "NOT RUN" | null, note (why there is no verdict)}], answered [tid], skipped (frames not
-                7 bytes), raw {request: [line]}. Null status = no verdict, never a pass. Older scans have only
-                the raw half; class2_mode06.results grades those too. Never copied into `mode06` (CAN rows).
+                "FAIL" | "NOT RUN" | null, note (why there is no verdict)}], answered [tid], skipped (reply
+                lines damaged or not 7 bytes), raw {request: [line]}. Null status = no verdict,
+                never a pass. Older scans have only the raw half; class2_mode06.results grades those too. Never
+                copied into `mode06` (CAN rows).
 """
 
 import ast

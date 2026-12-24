@@ -258,9 +258,9 @@ def _module_codes(rec: dict[str, Any]) -> list[str]:
 def class2_mode06_lines(rec: dict[str, Any], name: str | None) -> list[str]:
     """GM Class 2 Mode 06 for the car report: the counts, then each failed test. [] when the scan has none."""
     rows = class2_mode06.results(rec)
-    if not rows:
+    if not rows and not class2_mode06.lost(rec):
         return []
-    out = [f"{name}: GM Class 2, {len(rows)} test{'s' if len(rows) != 1 else ''}: {class2_mode06.counts(rows)}."]
+    out = [f"{name}: GM Class 2, {len(rows)} test{'s' if len(rows) != 1 else ''}: {class2_mode06.summary(rec)}."]
     fails = [f"- FAIL {class2_mode06.label(r)}: {class2_mode06.reading(r)}" for r in rows if r["status"] == "FAIL"]
     return out + ([""] + fails if fails else [])
 
