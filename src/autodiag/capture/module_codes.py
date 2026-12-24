@@ -315,6 +315,7 @@ def read_all(elm, profile, vehicle_dir, all_=False, report=None, chosen_by=""):
     )
     for m in todo:
         res["modules"][m.name] = _blank(m, "not_asked")
+    link.unchecked = True  # until ATDPN is OK: a car on another protocol must not get this bus's restore
     ask = None  # the modules this run means to ask (todo minus those discovery found silent), once ATDPN is OK
     try:
         try:
@@ -332,6 +333,7 @@ def read_all(elm, profile, vehicle_dir, all_=False, report=None, chosen_by=""):
                     )
                 )
             else:
+                link.unchecked = False
                 ask = []
                 for m in todo:
                     if not all_ and states.get(m.name) == "no_answer":
