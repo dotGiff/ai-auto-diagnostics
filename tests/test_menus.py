@@ -238,6 +238,7 @@ def menu(terminal):
         ([b"\x1bOB", b"\x1bOB", b"\x1bOA", ENTER], "2"),  # the other arrow encoding
         ([UP, ENTER], "q"),  # wraps
         ([b"\x1b[1;5B", ENTER], "2"),  # Ctrl-Down
+        ([b"\x1bO5B", ENTER], "2"),  # the same, as some older terminals send it
         ([b"\x1b[C", b"\x1b[3~", b"\x1b[H", ENTER], "1"),  # other keys do nothing and print nothing
         ([b"3", ENTER], "3"),
         ([b"Q", ENTER], "Q"),  # returned as typed; the caller lowers it, as it always has
@@ -267,6 +268,24 @@ def test_an_escape_sequence_arriving_in_pieces_is_one_arrow(menu):
     t = menu()
     t.send(b"\x1b", b"[", b"B", ENTER, gap=0.3)
     t.until("GOT '2'")
+
+
+@pytest.mark.parametrize(
+    "burst, shown",
+    [
+        (UP + b"\x1b[C", "q. Quit"),
+        (DOWN + ESC, "2. Item 2"),
+        (b"3\x0c", "3. Item 3"),
+        (b"\x1b[200~3\x1b[201~", "3. Item 3"),  # pasted
+    ],
+)
+def test_the_highlight_is_always_what_enter_gives(menu, burst, shown):
+    """Keys that arrive together, the last of them one that does nothing."""
+    t = menu()
+    t.press(burst)
+    assert t.highlighted() == shown
+    t.send(ENTER)
+    t.until(f"GOT {shown[0]!r}")
 
 
 def test_a_multi_digit_number_is_typed_whole(menu):
@@ -382,6 +401,13 @@ def test_settings_come_back_after_an_error(menu):
     t.until("RAISED RuntimeError")
     t.until("DONE")
     assert t.mode() == t.before
+
+
+def test_a_terminal_that_goes_away_is_the_end_of_input(menu):
+    gone = "\nreal = os.read\ndef read(fd, n):\n    real(fd, n)\n    raise OSError(5, 'gone')\nmenus.os.read = read\n"
+    t = menu(body=PICK + gone + ENDINGS)
+    t.send(DOWN)
+    t.until("RAISED EOFError")
 
 
 def test_settings_come_back_and_the_menu_returns_after_ctrl_z(menu):

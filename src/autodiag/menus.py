@@ -123,7 +123,7 @@ class _Keys:
             elif self.seq == "\x1b[" and ch == "[":  # a Linux text console's F1 to F5: ESC [ [ A
                 self.seq += ch
                 return None
-            elif self.seq[1] == "[" and not "@" <= ch <= "~":  # parameters, as in ESC [ 1 ; 5 A
+            elif not "@" <= ch <= "~":  # parameters, as in ESC [ 1 ; 5 A
                 self.seq += ch
                 return None
             else:
@@ -321,6 +321,7 @@ def pick(
     with _keys_at_once(fd, resumed):
         early = _ready(fd)  # until what was typed before the menu came up has been read
         menu.draw()
+        due = False  # a key has been read that isn't on screen yet
         while True:
             while not _ready(fd, POLL_S):
                 early = False
@@ -330,7 +331,10 @@ def pick(
                     menu.draw()
                 elif _size() not in (None, menu.size):
                     menu.draw()
-            byte, was_early = os.read(fd, 1), early
+            try:
+                byte, was_early = os.read(fd, 1), early
+            except OSError:  # Linux: the terminal is gone
+                raise EOFError from None
             early = early and _ready(fd)
             if not byte:
                 raise EOFError
@@ -351,5 +355,9 @@ def pick(
                 menu.typed = "".join(menu.typed.rstrip().rpartition(" ")[:2])
             elif key is not None and (menu.typed or not key.isspace()):  # a space first is nothing typed yet
                 menu.typed += key
-            if key is not None and not _ready(fd):  # a paste is drawn once, at its end
+            # A paste is drawn once, at its end, even if that end is a key that does nothing: what is highlighted
+            # must always be what Enter gives.
+            due = due or key is not None
+            if due and not _ready(fd):
                 menu.draw()
+                due = False
