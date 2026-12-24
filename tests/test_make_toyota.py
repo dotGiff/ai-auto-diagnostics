@@ -118,7 +118,34 @@ def test_airbag_answer_never_speaks_for_past_deployment(tmp_path):
     assert any("can't show whether an airbag ever went off" in x for x in mc.markdown(res))
 
 
+def test_scan_prints_the_airbag_note(tmp_path, capsys):
+    (tmp_path / "profile.md").write_text("# car\n- Make: Toyota\n", encoding="utf-8")
+    elm, _ = elm_for(car({"780": {"19020D": "59 02 0D"}}), P)
+    res = mc.for_scan(elm, tmp_path)
+    assert res["modules"]["AIRBAG"]["result"] == "no_codes"
+    assert "can't show whether an airbag ever went off" in capsys.readouterr().out
+
+
 # ------------------------------------------------------------------------------------------------ hybrid battery
+@pytest.mark.parametrize("before,after", [("1", ""), ("", "A"), ("A", "B"), ("", "")])
+def test_whole_vin_hidden_from_a_block_of_numbers(tmp_path, before, after):
+    """No VIN on file. Built from two pieces: the personal-data check rightly stops a whole one."""
+    vin = "JTDFAKE0X" + "3A004352"
+    text = " ".join(f"{b:02X}" for b in (before + vin + after).encode())
+    md, _, rec = read(tmp_path, {"7E2": {"2181": f"61 81 {text}"}}, ["81"])
+    assert rec["modules"]["HYBRID"]["dids"]["81"]["raw"] is None
+    assert text not in md + json.dumps(rec)
+
+
+@pytest.mark.parametrize("blocks", [6, 20])
+def test_2009_charge_only_at_the_measured_length(tmp_path, blocks):
+    ce = f"61 CE 78 {u16(32768, *[32768 + 1600] * blocks)}"
+    md, parts, rec = read(tmp_path, {"7E3": {"21CE": ce}}, ["CE"])
+    assert all(p["values"] is None for p in parts.values())
+    assert "this layout is for a 31-byte reply" in md
+    assert rec["modules"]["HV-BATTERY"]["dids"]["CE"]["raw"].startswith("78 80 00")
+
+
 def test_2009_layout_blocks_never_volts(tmp_path):
     ce = f"61 CE 78 {u16(32768 + 1250)} {u16(*[32768 + 1600] * 14)}"
     md, parts, _ = read(tmp_path, {"7E3": {"21CE": ce}}, ["CE"])

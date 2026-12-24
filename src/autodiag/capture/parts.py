@@ -8,14 +8,25 @@ reason says the scale isn't known.
 
 import re
 
+from autodiag import makes
+
 # How far the sum of the blocks may be from the pack voltage. The two published block scales (79.99 / 65535 V and
 # 1 / 913.5 V per count) are 11% apart, so the wrong one is caught; 5% leaves room for the load changing between reads.
 SUM_TOLERANCE = 0.05
 
 KNOWN_RUN = 6  # a masked VIN on file still has its last 6
 GM_VIN_BLOCKS = ("01", "02", "03")  # service 3C
-# Exactly 17 VIN characters, the last 4 digits. A longer run is a row of numbers, such as 14 blocks near 16 V.
-WHOLE_VIN = re.compile(rb"(?<![A-HJ-NPR-Z0-9])[A-HJ-NPR-Z0-9]{13}[0-9]{4}(?![A-HJ-NPR-Z0-9])")
+VIN_CHARS = "[A-HJ-NPR-Z0-9]"
+
+
+def whole_vin(text):
+    """True when the text holds 17 VIN characters ending in 4 digits that stand alone or start with a maker code we
+    know. A longer run without one is a row of numbers: 14 blocks near 16 V read as 28 digits."""
+    vin = f"{VIN_CHARS}{{13}}[0-9]{{4}}"
+    if re.search(f"(?<!{VIN_CHARS}){vin}(?!{VIN_CHARS})", text):
+        return True
+    wmis = {w for p in makes.profiles() for w in p.wmis}
+    return any(m[1] in wmis for m in re.finditer(f"(?=({VIN_CHARS}{{3}}){VIN_CHARS}{{10}}[0-9]{{4}})", text))
 
 
 def hide_vin(result, did, vehicle_dir):
@@ -34,7 +45,7 @@ def hide_vin(result, did, vehicle_dir):
     else:
         any_text = did.service != "3C" or did.did in GM_VIN_BLOCKS
         hide = scrub(data, vin, unknown_text=any_text)[0] is None
-    if hide or WHOLE_VIN.search(data.upper()):
+    if hide or whole_vin(text):
         result.update(value=None, raw=None, note="redacted: the reply reads as VIN text")
 
 

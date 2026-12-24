@@ -146,6 +146,7 @@ BATTERY_2009 = (
             Part("Current", 1, 2, "A", div=100, add=-327.68),
             Part("Block voltages, 1 to 14", 3, 2, "V", div=100, add=-327.68, count=14, sum_to=()),
         ),
+        length=31,
     ),
     _block(
         "CF",

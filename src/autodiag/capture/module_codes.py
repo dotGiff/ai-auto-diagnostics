@@ -615,6 +615,8 @@ def for_scan(elm, vehicle_dir, vin=None, all_=False):
         print(f"  {why}: those modules were not read.")
     for b in res.get("silent_buses", []):
         print(f"  No module answered on {b}: the bus may not be wired or reachable here; its codes are unknown.")
+    if res.get("codes_note"):
+        print(f"  {res['codes_note']}")
     if not res["restored"]:
         print(
             f"WARNING: couldn't confirm the adapter was restored ({'; '.join(res['restore_problems'])}). "
