@@ -1026,7 +1026,7 @@ def clear_precheck(confirmed: bool) -> None:
 ACTIVE_SERVICE = "AE"
 RETURN_TO_NORMAL = "20"
 ACTIVE_MAX_BYTES = 8  # a J1850 frame holds 12 bytes: 3 of header, 1 of checksum
-ACTIVE_RESEND_S = 2.0  # a module drops the test by itself when it isn't sent again within about this long
+ACTIVE_RESEND_S = 2.0  # reported, not proven: a module drops a test not sent again in about this long
 ACTIVE_MIN_S = 1.0  # the shortest test: the runner waits this long for one reply
 ACTIVE_ENGINE = ("off", "running")
 

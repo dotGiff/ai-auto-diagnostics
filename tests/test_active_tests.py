@@ -221,6 +221,15 @@ class TestGuard:
                 elm.active_request(PROFILE, good, req)
         assert car.written == ["ATSH 6C 60 F1"]
 
+    @pytest.mark.parametrize("every_node", [False, True])
+    def test_car_state_needs_the_default_header(self, every_node):
+        car = TimedCar()
+        elm = Elm(car, car.port, 38400)
+        elm.header, elm.maybe_every_node = (None, True) if every_node else ("6C60F1", False)
+        with pytest.raises(guard.Refused, match="module header is still set"):
+            elm.car_state()
+        assert car.written == []
+
     def test_a_header_whose_ok_was_lost(self):
         """$AE needs the module's header confirmed. 20 may also go when the last header written was the module's."""
         car = TimedCar()
@@ -444,6 +453,14 @@ class TestRun:
             drive(car)
         assert ex.value.error == "active_state" and car.asked == [] and ae(car) == []
 
+    @pytest.mark.parametrize("speeds", [("00", "05"), ("05", "00")])
+    def test_one_ecu_reporting_movement_is_enough_to_refuse(self, speeds):
+        car = TimedCar()
+        car.car["replies"]["010D"] = {"10": f"41 0D {speeds[0]}", "18": f"41 0D {speeds[1]}"}
+        with pytest.raises(GuardRefusal) as ex:
+            drive(car)
+        assert ex.value.error == "active_state" and "moving" in ex.value.cause and ae(car) == []
+
     def test_state_changed_while_the_person_was_reading(self):
         car = TimedCar()
 
@@ -591,7 +608,7 @@ class TestHandBack:
         assert_handed_back(car)
         assert "KEY OFF" in car.said[-2] and "confirmed it is back to normal" in car.said[-1]
 
-    @pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+    @pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT, signal.SIGTSTP])
     @pytest.mark.parametrize("where", [SWEEP_REQ, "010D"])
     def test_real_signals(self, sig, where):
         car = TimedCar()
@@ -695,6 +712,20 @@ class TestHandBack:
         drive(car)
         loud = [i for i, t in enumerate(car.said) if "TURN THE KEY OFF" in t]
         assert len(loud) == 1 and "confirmed it is back to normal" in car.said[-1] and loud[0] < len(car.said) - 1
+
+    def test_a_60_without_the_adapters_prompt_is_not_a_hand_back(self):
+        car = TimedCar()
+        real = FakeCar.read
+
+        def read(n=1):
+            out = real(car, n)
+            return out.replace(b">", b"") if car.written[-1] == "20" else out
+
+        car.read = read
+        with pytest.raises(AdapterError) as ex:
+            drive(car)
+        assert ex.value.error == "active_not_handed_back" and car.written.count("20") == 3
+        assert any("TURN THE KEY OFF" in t for t in car.said)
 
     def test_an_answer_without_the_adapters_prompt_is_not_trusted(self):
         """The whole answer arrives but not the prompt: something may still be on its way, so the test stops."""

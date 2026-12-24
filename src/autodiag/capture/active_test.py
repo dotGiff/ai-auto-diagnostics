@@ -13,8 +13,8 @@ Every step is here, in code, in this order:
 
 From the first $AE until the adapter is put back, stop signals (Ctrl-C, SIGTERM, SIGHUP, Ctrl-Z, Ctrl-\\) are only
 recorded, so none can land between the test and its $20 or hide the key-off message; they take effect right after. A
-killed process (SIGKILL) or a computer that loses power can't send $20: then the module drops the test by itself about
-2 s after the last $AE."""
+killed process (SIGKILL) or a computer that loses power can't send $20: then the module is reported to drop the test
+by itself about 2 s after the last $AE."""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ SIGNALS = ("SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT", "SIGTSTP")
 
 PARK_NOT_READ = "confirmed by the person, not read from the car"
 KEY_OFF_FIX = (
-    "Turn the key OFF now and wait 30 seconds: that ends the test. Before driving, check that the part works normally."
+    "Turn the key OFF now: that is reported to end the test. Before driving, check that the part works normally."
 )
 
 

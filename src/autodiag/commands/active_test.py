@@ -5,11 +5,11 @@ on a real truck. It does not open the adapter.
 
 `run NAME` runs one test, with a person at the terminal. It reads speed, RPM, battery voltage and the module's OS ID
 (the software version its bytes depend on) from the car, and refuses if any is wrong for the test. It shows what will
-happen and asks for the word yes, every time. No option, pipe or config setting stands for that yes, so an agent can't
-give it. Park is not read from the car: you confirm it. While the test runs, the bytes are sent again at least every 2
-seconds and the readings are checked again; the test ends at its time limit, or at once if a reading changes, a reply
-is lost or you press Ctrl-C. On every way out the module is told to return to normal; if it doesn't confirm that,
-the command says to turn the key off.
+happen and asks for the word yes, every time. No option, pipe or config setting stands for that yes, and an agent must
+not type it. Park is not read from the car: you confirm it. While the test runs, the bytes are sent again at least
+every 2 seconds and the readings are checked again; the test ends at its time limit, or at once if a reading changes,
+a reply is lost or you press Ctrl-C. On every way out the module is told to return to normal; if it doesn't confirm
+that, the command says to turn the key off.
 
 A test nobody has confirmed on a real truck is refused unless you add `--try-unconfirmed`. That skips no step above.
 
