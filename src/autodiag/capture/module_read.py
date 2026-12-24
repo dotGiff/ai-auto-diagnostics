@@ -24,6 +24,7 @@ from pathlib import Path
 
 from autodiag.adapter import guard
 from autodiag.adapter import link as ml
+from autodiag.adapter.session import connect, no_ecu_text
 from autodiag.capture import discover as module_discover
 from autodiag.capture import module_codes
 from autodiag.capture import parts as mp
@@ -97,9 +98,9 @@ def run(elm, profile, vehicle_dir, kind, dids=None, today=None, stamp=None, chos
     todo, note = pick_dids(profile, vehicle_dir, kind, dids, all_=all_)
     bus = profile.default_bus()
 
-    r = elm.cmd("0100", wait=10)
+    r = connect(elm, vehicle_dir=vehicle_dir)
     if not _answered_0100(r):
-        sys.exit(f"The engine computer did not answer 0100: {r}. Ignition ON? Key fully turned to RUN?")
+        sys.exit(f"{' '.join(no_ecu_text(elm))} Last reply: {r}.")
     dpn = " ".join(elm.cmd("ATDPN")).strip().upper()
     if dpn.lstrip("A") != bus.protocol:
         sys.exit(

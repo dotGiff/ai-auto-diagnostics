@@ -10,7 +10,7 @@ import time
 
 from autodiag import makes, vin_check
 from autodiag.adapter import add_port_argument, port_setting
-from autodiag.adapter.session import open_adapter
+from autodiag.adapter.session import connect, open_adapter
 from autodiag.capture import class2_probe, discover, module_read
 from autodiag.capture.scan import vin_text as scan_vin_text
 from autodiag.commands._common import ADAPTER_FIX, add_vehicle_argument, live_output, old_exits, text_of, vehicle_dir
@@ -76,7 +76,7 @@ def check_car(e, vdir) -> str:
     or VinMismatch before any module is addressed."""
     e.cmd("ATH1")
     try:
-        vin = scan_vin_text(e.cmd("0902", wait=5))
+        vin = scan_vin_text(connect(e, "0902", vehicle_dir=vdir))
     finally:
         e.cmd("ATH0")
     return vin_check.check(vdir, vin)

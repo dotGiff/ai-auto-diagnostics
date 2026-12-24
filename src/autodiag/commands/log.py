@@ -48,7 +48,7 @@ def _run(ns: argparse.Namespace) -> Result:
     setting, lock_path = port_setting(ns)
     with live_output() as tee, old_exits("log_failed", ADAPTER_FIX):
         if ns.wait:
-            e = log_mod.wait_for_car(ns.wait, lambda left: wait_for_adapter(setting, lock_path, left))
+            e = log_mod.wait_for_car(ns.wait, lambda left: wait_for_adapter(setting, lock_path, left), vdir)
         else:
             e = open_adapter(setting, lock_path)
         with e:

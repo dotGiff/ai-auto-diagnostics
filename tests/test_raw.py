@@ -88,7 +88,8 @@ def test_key_off_one_message_rest_skipped_at_still_run(run_raw):
     assert out.count("No ECU answered 010C") == 1
     assert out.count("UNABLE TO CONNECT") == 1  # only inside the one key-off line
     assert "Turn the key on" in out
-    assert e.sent == ["ATRV", "010C", "ATI"]  # 0105/010D never sent; AT commands still run
+    # 0105/010D never sent; protocol 2 tried once and automatic search put back; AT commands still run
+    assert e.sent == ["ATRV", "010C", "ATSP2", "0100", "ATSP0", "ATI"]
     assert "ATRV: ['12.4V']" in out
     assert "ATI: ['ELM327 v1.4b']" in out
     assert "Not sent: 0105 010D." in out
@@ -151,7 +152,7 @@ def test_searching_only_reads_the_late_reply(run_raw):
     CONNECT isn't lost and 0105 never goes to a busy adapter."""
     stopped, out, e, _ = run_raw(["010C", "0105"], {"010C": [["SEARCHING..."]]}, late=[["UNABLE TO CONNECT"]])
     assert stopped == raw.KEY_OFF_ERROR
-    assert e.sent == ["010C", "<more>"]
+    assert e.sent == ["010C", "<more>", "ATSP2", "0100", "ATSP0"]
     assert out.count("No ECU answered 010C (adapter") == 1
     assert "Not sent: 0105." in out
 

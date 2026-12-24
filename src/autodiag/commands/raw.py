@@ -9,7 +9,8 @@ first re-asks that request every KEY_OFF_POLL_S seconds until S seconds (wall cl
 on. A reply with nothing in it (SEARCHING... only, STOPPED, empty) is read on and asked once more (session.ask);
 still nothing = AdapterError `no_reply` (exit 3, not key off) whose fix says to check the adapter. Key-off detection
 relies on ATSP0 (auto protocol search, the session default): after an explicit ATSP6 in the batch the adapter answers
-a key-off car with CAN ERROR / NO DATA, shown as replies.
+a key-off car with CAN ERROR / NO DATA, shown as replies. A request the search finds no car for is tried on protocol
+2 (GM Class 2) too (session.connect), unless the batch itself picked a protocol.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ import sys
 import time
 
 from autodiag.adapter import add_port_argument, guard, port_setting
-from autodiag.adapter.session import ask, key_off_reply, no_reply, open_adapter
+from autodiag.adapter.session import AUTO_SEARCH, ask, connect, key_off_reply, no_reply, open_adapter, tried_text
 from autodiag.contract import AdapterError, Command, ExitCode, GuardRefusal, Result, UsageError
 
 KEY_OFF = "key off"
@@ -55,8 +56,13 @@ def send(e, cmds: list[str], wait: float) -> tuple[list[dict], list[str], str | 
     out: list[str] = []
     stop, skipped = None, []
 
+    picked = False  # the batch named its own protocol (ATSP6...): ask on that one only
+
     def empty(x):
         return key_off_reply(x) or no_reply(x)
+
+    def request(n):
+        return ask(e, n) if picked else connect(e, n, ADAPTER_WAIT_S, send=lambda c, w: ask(e, c, w))
 
     for c in cmds:
         n = guard.normalize(c)
@@ -64,7 +70,11 @@ def send(e, cmds: list[str], wait: float) -> tuple[list[dict], list[str], str | 
         if obd and stop:
             skipped.append(c)
             continue
-        r = ask(e, n) if obd else e.cmd(n, wait=ADAPTER_WAIT_S)
+        r = request(n) if obd else e.cmd(n, wait=ADAPTER_WAIT_S)
+        if n.startswith(("ATSP", "ATTP")):
+            picked = n != AUTO_SEARCH
+            if n.startswith("ATSP") and "OK" in r:  # saved as the adapter's default, as asked: closing leaves it alone
+                e.class2 = False
         if obd and empty(r) and wait > 0:
             out.append(f"No ECU answered {c} (key off?): waited up to {wait:.0f} s for the key to come on.")
             deadline = time.monotonic() + wait  # a real deadline: each re-ask can itself take 10-30 s
@@ -72,12 +82,14 @@ def send(e, cmds: list[str], wait: float) -> tuple[list[dict], list[str], str | 
                 time.sleep(max(0.0, min(KEY_OFF_POLL_S, deadline - time.monotonic())))
                 if time.monotonic() >= deadline:
                     break
-                r = ask(e, n)
+                r = request(n)
         if obd and key_off_reply(r):
             stop = KEY_OFF
+            tried = "the protocol this batch set" if picked else tried_text(e)
             out.append(
-                f"{KEY_OFF_MARK} no ECU answered {c} (adapter: {' / '.join(r)}). Turn the key on (engine off is "
-                "fine), then retry. If the key is on, no engine computer is answering on this port."
+                f"{KEY_OFF_MARK} no ECU answered {c} (adapter: {' / '.join(r)}; tried {tried}). Turn the key on "
+                "(engine off is fine), then retry. If the key is on, check the adapter is seated, or unplug and "
+                "replug it: its search may have missed the car."
             )
             continue
         if obd and no_reply(r):
@@ -105,7 +117,8 @@ def _stopped(stop: str, out: list[str], skipped: list[str]) -> AdapterError:
     if stop == KEY_OFF:
         fix = (
             "Turn the key on (engine off is fine), then retry, or pass --wait S to keep asking. If the key is on, "
-            "check the adapter is seated in the car's OBD port."
+            "check the adapter is seated in the car's OBD port, or unplug and replug it: its search may have "
+            "missed the car."
         )
         return AdapterError(KEY_OFF_ERROR, cause, fix)
     fix = "Check the adapter is seated in the car's OBD port and powered, or unplug and replug it, then retry."

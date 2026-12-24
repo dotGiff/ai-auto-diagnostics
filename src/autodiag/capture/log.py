@@ -71,6 +71,7 @@ from serial import SerialException
 from autodiag import home, makes
 from autodiag.adapter import guard
 from autodiag.adapter import link as ml
+from autodiag.adapter.session import connect, no_ecu_text
 from autodiag.capture import triggers as capture
 from autodiag.j1979 import PIDS, supported_bits  # the Mode 01 table: shared with `autodiag scan`
 from autodiag.scan_data import ecu_messages, header_kind, pcm_payload
@@ -276,7 +277,7 @@ class EnhancedLog:
         return "\n".join(lines)
 
 
-def wait_for_car(limit, open_once):
+def wait_for_car(limit, open_once, vehicle_dir=None):
     """Block until an adapter port exists, the adapter answers (it has car power), and the ECU answers 0100
     (key on). Returns the open adapter. Never gives up before `limit` seconds. open_once(limit_s): the session's
     wait_for_adapter for the remaining time."""
@@ -287,7 +288,7 @@ def wait_for_car(limit, open_once):
         try:
             e.cmd("ATH1")
             while True:
-                r = e.cmd("0100", wait=10)
+                r = connect(e, vehicle_dir=vehicle_dir)
                 if ECU_OK.search(" ".join(r)):
                     print("Car answered (key on).", flush=True)
                     return e
@@ -295,7 +296,7 @@ def wait_for_car(limit, open_once):
                     print(f"Adapter ready; waiting for key ON ({' '.join(r)[:40] or 'no reply'})...", flush=True)
                     said = True
                 if time.time() > end:
-                    sys.exit(f"The car never answered within {limit:.0f}s: is the key on?")  # closed below
+                    sys.exit(f"The car never answered within {limit:.0f}s. {' '.join(no_ecu_text(e))}")  # closed below
                 time.sleep(2)
         except (OSError, SerialException):  # unplugged while waiting: start over
             try:
@@ -393,11 +394,11 @@ def pids_per_request(lines):
     return 1 if hdrs and all(header_kind(h) == "noncan" for h in hdrs) else 6
 
 
-def watch(e, seconds=None):
+def watch(e, seconds=None, vehicle_dir=None):
     """`autodiag live`: print coolant, RPM and total fuel trims once a second, for `seconds` or until Ctrl-C.
     Nothing is saved. Returns (readings, the last reading: {column: value})."""
     e.cmd("ATH1")
-    e.cmd("0100", wait=10)  # first request triggers protocol search; absorb it here
+    connect(e, vehicle_dir=vehicle_dir)  # first request triggers protocol search; absorb it here
     per = pids_per_request(e.cmd("0100", wait=2))
     t0, n, r = time.monotonic(), 0, {}
     try:
@@ -424,12 +425,12 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
     primed: ATH1 and the first 0100 were already sent (wait_for_car). Returns (csv path, rows, seconds)."""
     if not primed:
         e.cmd("ATH1")
-        e.cmd("0100", wait=10)  # first request triggers protocol search; absorb it here
+        connect(e, vehicle_dir=vehicle_dir)  # first request triggers protocol search; absorb it here
     sup = supported(e)
     if not sup:
         sys.exit(
             "The car answered no supported PIDs (key off, or the engine computer isn't answering): "
-            "nothing to log. Turn the key on and retry."
+            f"nothing to log. {' '.join(no_ecu_text(e))}"
         )
     per = pids_per_request(e.cmd("0100", wait=2))
     fast = [0x0D, 0x11] if "drive" in test else []  # speed, throttle every row on drives

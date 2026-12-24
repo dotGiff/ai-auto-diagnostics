@@ -12,7 +12,7 @@ import datetime as dt
 import time
 from pathlib import Path
 
-from autodiag.adapter.session import parse_volts
+from autodiag.adapter.session import connect, parse_volts
 from autodiag.home import open_new
 
 
@@ -53,7 +53,7 @@ def run(e, vehicle_dir, secs=600):
                     answered = None
                     if not online:
                         # protocol search; key off = "UNABLE TO CONNECT", try again in 5 s
-                        answered = mode01_answered(e.cmd("0100", wait=8))
+                        answered = mode01_answered(connect(e, wait=8, vehicle_dir=vehicle_dir))
                     got = ecu() if online or answered else {}  # key off: no extra requests (each can search)
                     if answered and not got and not warned:
                         print(

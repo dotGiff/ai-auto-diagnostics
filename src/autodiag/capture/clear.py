@@ -60,7 +60,7 @@ def run(e, confirmed, vehicle_dir):
             guard.clear_codes_known(rec.get("dtc_undecoded"), unanswered, str(saved[0]))
         return saved
 
-    permit, (md, _js), lines = e.clear_codes(confirmed, save)
+    permit, (md, _js), lines = e.clear_codes(confirmed, save, vehicle_dir=vehicle_dir)
     print(f"\nKey-on check: RPM {permit.rpm:g}, battery {permit.volts:g} V; scan saved before clearing: {md}")
     res = parse_clear_reply(lines)
     if res and all(v == "pending" for v in res.values()):  # ECU said "busy, wait" (7F 04 78)

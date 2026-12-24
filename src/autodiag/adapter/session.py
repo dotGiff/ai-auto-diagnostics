@@ -7,10 +7,14 @@ Ported from the old repo's `obd_tool.py` (Elm, open_adapter, the reply checks). 
 `clear_codes` sends mode 04 only after it reads key on, engine off itself,
 `guard.clear_permit` passes and a new scan of the car is saved. The session holds the port lock (`adapter/lock.py`)
 from open to close.
+
+Every command sends its first car request through `connect`: the adapter's automatic protocol search, then protocol 2
+(GM Class 2) when the search finds nothing.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from collections.abc import Callable
@@ -22,6 +26,7 @@ from autodiag.adapter import guard
 from autodiag.adapter.lock import PortLock
 from autodiag.adapter.ports import find_ports, no_port_help, open_error_help
 from autodiag.contract import AdapterError, GuardRefusal
+from autodiag.home import replace_text
 from autodiag.scan_data import ecu_messages
 
 BAUDS = (115200, 38400, 9600, 230400, 500000, 57600)
@@ -31,6 +36,16 @@ WAKE_S = 0.2  # after the wake-up CRs, before ATI
 # protocol. A session that needs the ECU sends 0100 with this long wait first.
 SESSION_START_WAIT = 10.0
 SESSION_START_REQUEST = "0100"
+# The adapter's automatic search can miss a GM Class 2 (J1850 VPW) truck that answers fine once protocol 2 is set, so
+# a search that ends in UNABLE TO CONNECT is followed by one try on protocol 2 (`connect`). ATSP saves the protocol as
+# the adapter's own default, so automatic search is put back when that try fails and when the port closes.
+AUTO_SEARCH, CLASS2_SELECT = "ATSP0", f"ATSP{guard.CLASS2_PROTOCOL}"
+SELECT_WAIT = 2.0  # for the OK
+CLASS2_WAIT = 3.0  # for 0100 on protocol 2: no search, so an answer or NO DATA comes in well under a second
+LATE_WAIT = 5.0  # a search that outlasts its wait gets this long to say how it ended (nothing is sent)
+PROTOCOL_FILE = "protocol.json"  # in the vehicle folder: the protocol that worked when the search didn't
+SEARCH_NAME = "the adapter's automatic search"
+CLASS2_NAME = "protocol 2 (GM Class 2, J1850 VPW)"
 RESETS = ("ATZ", "ATWS", "ATD")  # put the adapter's header back to its default
 EVERY_NODE = guard.norm(guard.class2_header(guard.CLASS2_ALL_NODES))  # 6CFEF1: the Class 2 probe's every-node header
 # After a reply that never ended with the `>` prompt (a timeout), the adapter may still be answering: before the next
@@ -66,6 +81,11 @@ class Elm:
         self.sent = True  # the last command was written; False: the adapter wouldn't settle, so it was sent nothing
         self._settled = True  # the last reply ended with the prompt: nothing more is on its way
         self.trusted = True  # the last reply was read from a settled adapter, so it answers the command just sent
+        # True from the moment `connect` selects protocol 2 until automatic search is confirmed back: closing the port
+        # puts it back.
+        self.class2 = False
+        self.found = ""  # open_for_poll: the protocol the adapter was on (ATDPN)
+        self.tried: tuple[str, ...] = ()  # the protocols the last failed `connect` tried, for the error text
 
     def _read(self, wait: float) -> tuple[bytes, bool]:
         """Read until the prompt or `wait` runs out -> (bytes, prompt seen)."""
@@ -261,18 +281,22 @@ class Elm:
         )
 
     def clear_codes(
-        self, confirmed: bool, save_scan: Callable[[Elm], object], wait: float = 15.0
+        self,
+        confirmed: bool,
+        save_scan: Callable[[Elm], object],
+        wait: float = 15.0,
+        vehicle_dir: Path | None = None,
     ) -> tuple[guard.ClearPermit, object, list[str]]:
         """Clear codes (mode 04). In order: the owner's yes; no module header set; 0100, battery voltage and RPM
         read in this session and checked with guard.clear_permit; `save_scan(self)` saves a new scan of the car
         (what it returns, e.g. its paths, must be truthy); the readings again, right before 04 (the scan takes
         time); then 04, headers on. A scan that raises or returns nothing
         is refused (`clear_scan_not_saved`; a GuardRefusal from save_scan stands as raised) and 04 is never sent;
-        Ctrl-C is not caught. Returns the permit (with
+        Ctrl-C is not caught. `vehicle_dir`: see connect. Returns the permit (with
         the readings), what save_scan returned and the 04 reply."""
         guard.clear_precheck(confirmed)  # the yes, before any read
         self._clear_header_check()
-        self._engine_off(confirmed)  # refuse before a scan is saved
+        self._engine_off(confirmed, vehicle_dir)  # refuse before a scan is saved
         try:
             saved = save_scan(self)
         except GuardRefusal:  # the save step's own refusal (e.g. codes unknown) stands as it is; no 04
@@ -282,7 +306,7 @@ class Elm:
         if not saved:
             raise guard.clear_scan_not_saved("the ECU stopped answering during the scan")
         self._clear_header_check()
-        permit = self._engine_off(confirmed)
+        permit = self._engine_off(confirmed, vehicle_dir)
         self.cmd("ATH1")  # the 04 reply per ECU, as the old clear read it; headers stay on for the caller's check
         return permit, saved, self._write(guard.CLEAR_REQUEST, wait)
 
@@ -295,14 +319,19 @@ class Elm:
                 "Run clear in a fresh session (`autodiag clear` opens its own).",
             )
 
-    def _engine_off(self, confirmed: bool) -> guard.ClearPermit:
+    def _engine_off(self, confirmed: bool, vehicle_dir: Path | None = None) -> guard.ClearPermit:
         """Read key on, battery voltage and RPM now and check them (guard.clear_permit)."""
         self.cmd("ATH0")  # readings parse without headers
-        ecu = bool(hexbytes(self.cmd(SESSION_START_REQUEST, wait=SESSION_START_WAIT)))
+        ecu = bool(hexbytes(connect(self, vehicle_dir=vehicle_dir)))
         volts = parse_volts(self.cmd("ATRV"))
         rpm_b = hexbytes(self.cmd("010C", wait=3))
         rpm = (256 * rpm_b[2] + rpm_b[3]) / 4 if len(rpm_b) >= 4 and rpm_b[:2] == [0x41, 0x0C] else None
-        return guard.clear_permit(confirmed, ecu, rpm, volts)
+        try:
+            return guard.clear_permit(confirmed, ecu, rpm, volts)
+        except GuardRefusal as ex:
+            if ex.error == "clear_no_ecu":  # the guard's refusal, saying what was tried
+                raise GuardRefusal(ex.error, *no_ecu_text(self)) from None
+            raise
 
     def more(self, wait: float = 1.0) -> list[str]:
         """Reply lines still arriving after cmd() returned (a module's late answer after 7F xx 78); [] if none."""
@@ -318,26 +347,166 @@ class Elm:
         txt = buf.decode(errors="replace").replace("\r", "\n").replace(">", "")
         return [ln.strip() for ln in txt.split("\n") if ln.strip()]
 
-    def start_session(self) -> list[str]:
+    def start_session(self, vehicle_dir: Path | None = None) -> list[str]:
         """Ask 0100 with a long wait, so the adapter's protocol search finishes before the first real request."""
-        return self.cmd(SESSION_START_REQUEST, wait=SESSION_START_WAIT)
+        return connect(self, vehicle_dir=vehicle_dir)
 
     def _close_port(self) -> None:
+        """Close the port, first putting automatic search back if this session selected protocol 2. A Ctrl-C while that
+        runs gets one more try, then goes on once the port is closed."""
         try:
-            self.s.close()
-        except Exception:  # noqa: BLE001  (the device is already gone)
+            if self.class2:
+                try:
+                    _auto_search(self)
+                except KeyboardInterrupt:
+                    _auto_search(self)
+                    raise
+        except Exception:  # noqa: BLE001  (the device is already gone; the next session sends ATSP0 itself)
             pass
+        finally:
+            try:
+                self.s.close()
+            except Exception:  # noqa: BLE001  (the device is already gone)
+                pass
 
     def close(self) -> None:
-        self._close_port()
-        if self.lock is not None:
-            self.lock.release()
+        try:
+            self._close_port()
+        finally:
+            if self.lock is not None:
+                self.lock.release()
 
     def __enter__(self) -> Elm:
         return self
 
     def __exit__(self, *exc: object) -> None:
         self.close()
+
+
+def connect(
+    e: Elm,
+    request: str = SESSION_START_REQUEST,
+    wait: float = SESSION_START_WAIT,
+    vehicle_dir: Path | None = None,
+    send: Callable[[str, float], list[str]] | None = None,
+    tries: int = 2,
+    class2_first: bool | None = None,
+) -> list[str]:
+    """Send a session's first car request and return its reply: the one place that deals with the adapter not finding
+    the car's protocol.
+
+    The request goes out on automatic search, as it always did; when that answers, nothing else is sent. Only when the
+    search ends in UNABLE TO CONNECT is protocol 2 selected and 0100 asked once more. If that answers, the session
+    stays on protocol 2, and `vehicle_dir` (the car's folder, when there is one) remembers it. If not, automatic search
+    is put back and the search's own reply is returned, so the caller sees key off as before.
+
+    A remembered protocol 2 is tried first; when it doesn't answer, the search runs as usual, and a search that finds
+    the car forgets the remembered value. `send(request, wait)`: how to ask the car (default e.cmd).
+    `tries=1`: ask once at most, on protocol 2 when it is remembered or set and on the search otherwise.
+    `class2_first`: which to start with, instead of what is remembered."""
+    read_late = send is None and hasattr(e, "more")  # a caller's own `send` does its own late reading
+    send = send or (lambda n, w: e.cmd(n, wait=w))
+    on_class2 = getattr(e, "class2", False)
+    if on_class2 and request != SESSION_START_REQUEST:
+        return send(request, wait)
+    e.tried = (SEARCH_NAME,)
+    if class2_first is None:
+        class2_first = remembered_protocol(vehicle_dir) == guard.CLASS2_PROTOCOL
+    first = on_class2 or class2_first
+    if first:
+        r = _try_class2(e, send, selected=on_class2)
+        if r is not None:
+            e.tried = (CLASS2_NAME,)
+            remember_protocol(vehicle_dir)
+            return r if request == SESSION_START_REQUEST else send(request, wait)
+        if tries < 2:
+            e.tried = (CLASS2_NAME,)
+            return []
+        e.tried = (CLASS2_NAME, SEARCH_NAME)
+    r = send(request, wait)
+    if read_late and searching_only(r):  # the search is still running: hear how it ends
+        r = r + e.more(wait=LATE_WAIT)
+    if first or tries < 2 or not any("UNABLE TO CONNECT" in ln.upper() for ln in r):
+        if (first or remembered_protocol(vehicle_dir)) and hexbytes(r):
+            forget_protocol(vehicle_dir)
+        return r
+    e.tried = (SEARCH_NAME, CLASS2_NAME)
+    answer = _try_class2(e, send)
+    if answer is None:
+        return r
+    remember_protocol(vehicle_dir)
+    return answer if request == SESSION_START_REQUEST else send(request, wait)
+
+
+def _try_class2(e: Elm, send: Callable[[str, float], list[str]], selected: bool = False) -> list[str] | None:
+    """Ask 0100 on protocol 2 -> the reply when a computer answered it. Else None, with automatic search put back."""
+    e.class2 = True  # before the write: a lost OK may still have set it
+    if selected or _ok(e.cmd(CLASS2_SELECT, wait=SELECT_WAIT)):
+        r = send(SESSION_START_REQUEST, CLASS2_WAIT)
+        if re.search(r"41\s?00", " ".join(r)):
+            return r
+    _auto_search(e)
+    return None
+
+
+def _auto_search(e: Elm) -> None:
+    """Put the adapter back on automatic search. Unless it says OK, `class2` stays set, so closing tries again."""
+    if _ok(e.cmd(AUTO_SEARCH, wait=SELECT_WAIT)):
+        e.class2 = False
+
+
+def _ok(reply: list[str]) -> bool:
+    return any(ln.strip().upper() == "OK" for ln in reply)
+
+
+def tried_text(e: Elm) -> str:
+    """The protocols the last `connect` tried, in order."""
+    return ", then ".join(getattr(e, "tried", ()) or (SEARCH_NAME,))
+
+
+def no_ecu_text(e: Elm) -> tuple[str, str]:
+    """(cause, fix) for a first request nothing answered: what `connect` tried, and what can cause it."""
+    return (
+        f"The engine computer did not answer 0100. Tried: {tried_text(e)}.",
+        "Turn the key fully to ON (engine off is fine) and push the adapter all the way into the OBD port, then retry. "
+        "If the key is on, the adapter's search may have missed the car: unplug the adapter, plug it back in and "
+        "retry.",
+    )
+
+
+# ----------------------------------------------------------------------------- the car's remembered protocol
+# Only a hint about which protocol to try first. A missing, damaged or wrong file means the search runs as usual, and a
+# folder that can't be written to never stops a session.
+def remembered_protocol(vehicle_dir: Path | None) -> str | None:
+    """The protocol that worked in this car when the search didn't. Only protocol 2 is ever remembered."""
+    if vehicle_dir is None:
+        return None
+    try:
+        saved = json.loads((Path(vehicle_dir) / PROTOCOL_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    protocol = saved.get("protocol") if isinstance(saved, dict) else None
+    return protocol if protocol == guard.CLASS2_PROTOCOL else None
+
+
+def remember_protocol(vehicle_dir: Path | None) -> None:
+    """Save protocol 2 for this car, after it answered on it."""
+    if vehicle_dir is None or remembered_protocol(vehicle_dir):
+        return
+    try:
+        replace_text(Path(vehicle_dir) / PROTOCOL_FILE, json.dumps({"protocol": guard.CLASS2_PROTOCOL}) + "\n")
+    except OSError:
+        pass
+
+
+def forget_protocol(vehicle_dir: Path | None) -> None:
+    """Drop a remembered protocol the car no longer answers on."""
+    if vehicle_dir is None:
+        return
+    try:
+        (Path(vehicle_dir) / PROTOCOL_FILE).unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def open_adapter(setting: str, lock_path: Path, start_ecu: bool = False) -> Elm:
@@ -418,8 +587,11 @@ def _known_state(e: Elm) -> None:
     """Put the adapter in the state the readers assume, keeping its protocol (audit A-4): ATDPN (the protocol it is
     on), ATD (defaults: header, receive filters, headers off, bus), ATE0, ATL0, ATS1, ATH0, then ATTP<n> or
     ATTPA<n> back to protocol n (1-9) when ATDPN named one (no ATTP when it named none). A step that isn't confirmed
-    raises AdapterError adapter_setup_failed."""
+    raises AdapterError adapter_setup_failed. An adapter found on fixed protocol 2 was left there by a session that
+    never got to close: `class2` is set, so closing puts automatic search back. `found`: what ATDPN named."""
     dpn = " ".join(e.cmd("ATDPN", wait=1.5)).strip().upper()
+    e.found = dpn if e.trusted else ""
+    e.class2 = e.found == guard.CLASS2_PROTOCOL
     steps = ["ATD", *POLL_DEFAULTS]
     if e.trusted and re.fullmatch(r"A?[1-9]", dpn):
         steps.append(f"ATTP{dpn}")

@@ -14,6 +14,7 @@ from collections import deque
 from pathlib import Path
 
 from autodiag import home
+from autodiag.adapter.session import connect, hexbytes, no_ecu_text
 from autodiag.capture.log import chunks, flatten, pids_per_request, query, supported
 from autodiag.voice import say_cue
 
@@ -29,9 +30,11 @@ def say(msg):
 def run(e, vehicle_dir, minutes=30.0):
     """Hunt for `minutes` on an open adapter; the caller closes it. Returns (log path, rows written, hits)."""
     e.cmd("ATH1")
-    e.cmd("0100", wait=10)
+    first = connect(e, vehicle_dir=vehicle_dir)
     need = [0x0C, 0x10, 0x06, 0x08, 0x34, 0x38]  # rpm, MAF, STFT B1/B2, wideband λ B1/B2
     missing = [f"{p:02X}" for p in need if p not in supported(e)]
+    if missing and not hexbytes(first):
+        sys.exit(f"{' '.join(no_ecu_text(e))} Last reply: {first}.")
     if missing:  # without these it could never call a hit: say so instead of logging nothing (#39)
         sys.exit(
             f"leak hunt needs PIDs {' '.join(f'{p:02X}' for p in need)}; this car doesn't report "

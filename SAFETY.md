@@ -77,6 +77,11 @@ The session trusts only what the adapter confirmed:
   keeps its protocol: `ATDPN`, `ATD`, `ATE0`, `ATL0`, `ATS1`, `ATH0`, then `ATTP<n>` (or `ATTPA<n>`) back to the
   protocol `ATDPN` named (none when it names no protocol). If any other step is not confirmed, that poll stops
   with `adapter_setup_failed` and nothing is asked of the car.
+- When the adapter's automatic protocol search ends in `UNABLE TO CONNECT`, the session tries protocol 2 (GM Class 2)
+  once: `ATSP2`, then `0100`. The adapter saves that choice, so `ATSP0` (automatic search) goes back when the try
+  fails and when the session closes, including on an error or Ctrl-C. After an unplug, a
+  kill that can't be caught, repeated Ctrl-C while the session closes, or an adapter that stops answering, it may still
+  be set to protocol 2; the next autodiag session puts automatic search back.
 - SIGTERM (how systemd stops the Pi service) and SIGHUP (a closed terminal; not under `nohup`) take the Ctrl-C
   path, so a module link puts the adapter back before the process ends. Repeats of either signal are ignored while
   that happens. Only a kill that can't be caught (SIGKILL, power loss) skips it; the watcher's next poll then
