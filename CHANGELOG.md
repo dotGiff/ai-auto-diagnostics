@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-24)
+
+More makes, arrow-key menus, and the groundwork for active tests. The new car reads have run on the simulated car
+only.
 
 - **GM Class 2 Mode 06.** On GM Class 2 trucks, Mode 06 results show real units and a pass or fail for the tests GM's
   own document settles. The rest stay raw, marked not decoded. Not yet checked against a real truck.
