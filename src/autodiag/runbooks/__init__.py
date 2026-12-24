@@ -141,7 +141,8 @@ DATA_HOME_WRITES: dict[tuple[str, str], str] = {
 }
 
 # Commands that write to the car. Never in a runbook; a saved plan may hold one, and only `autodiag go` runs it,
-# after the person types "yes" at the terminal. Active tests join here after 0.1, one entry each.
+# after the person types "yes" at the terminal. `active-test` is in no table here, so neither a runbook nor a saved
+# plan may hold it: the person runs it by hand.
 CAR_WRITES: dict[str, str] = {
     "clear": "clears the car's stored and pending codes, freeze frame and readiness monitors (a buyer will see "
     "monitors incomplete); it saves a scan first and clears only with the engine off",

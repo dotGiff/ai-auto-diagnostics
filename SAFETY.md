@@ -1,26 +1,26 @@
 # Safety
 
-autodiag reads from a car. It does not write to it, with one exception: `autodiag clear --yes`, which clears
-trouble codes and only after the checks below pass. This file says what the tool sends, what it refuses, and the
+autodiag reads from a car. It does not write to it, with two exceptions, each behind the checks below:
+`autodiag clear --yes`, which clears trouble codes, and `autodiag active-test run`, which moves a part for a few
+seconds on a GM Class 2 truck. This file says what the tool sends, what it refuses, and the
 rules for the people and agents who use it.
 
-In 0.1 autodiag is read-only. Clearing codes is the owner's call, never the tool's or an agent's. Active tests
-(commanding a part to move or switch, such as closing the EVAP vent for a smoke test) are not in 0.1; see
-[Active tests](#active-tests-not-in-01).
+Both are the owner's call, never the tool's or an agent's. No active test ships yet: the checks are built, and a test
+joins once its bytes have a source; see [Active tests](#active-tests).
 
 ## Ground rules
 
 1. **Read-only by default.** OBD-II Modes 01, 02, 03, 05, 06, 07, 09 and 0A and informational `AT`/`ST` adapter
    commands only. The one addition is a make profile's named enhanced reads (`autodiag module`, `autodiag scan
    --modules`, the enhanced columns of `autodiag log`): read-only services, to the modules in the profile's table,
-   one identifier per request. Writes, actuator tests, session changes, security access and programming are never
-   sent. Clearing codes is its own command, run only when the owner asks for it in so many words, and never on a
+   one identifier per request. Writes, session changes, security access and programming are never sent, and an
+   actuator command goes only through [Active tests](#active-tests). Clearing codes is its own command, run only when the owner asks for it in so many words, and never on a
    car they don't own. A clear resets the readiness monitors and erases the car's code history: clear once, after
    a repair, with the owner's approval.
 2. **Nobody operates the laptop while driving.** Start a log before driving and stop it after parking, or let a
    passenger run it. Run the engine only outdoors or with ventilation. When spraying carb cleaner on a hot engine
    (`autodiag leak-hunt`), use short bursts, away from exhaust manifolds and belts.
-3. **The VIN is checked in code.** `scan`, `module` and `clear` read the car's VIN and stop, saving and sending
+3. **The VIN is checked in code.** `scan`, `module`, `clear` and `active-test` read the car's VIN and stop, saving and sending
    nothing, when it doesn't match the VIN ending in the vehicle's `profile.md`; a car with no ending on file is
    not checked, so add one. Take the odometer from the owner or the dash when the car doesn't report it, and
    never guess it.
@@ -125,8 +125,7 @@ Nothing in a make profile, `config.toml` or a command argument can widen these l
 
 ## Clearing codes
 
-`autodiag clear` is the only command that writes to the car. It sends Mode 04 once, and only when every check
-passes, in this order:
+`autodiag clear` sends Mode 04 once, and only when every check passes, in this order:
 
 1. **The owner's yes.** Without `--yes` it refuses (`clear_not_confirmed`) before the port is opened. `--yes`
    stands for the owner's yes in this session, and is never used on a car they don't own. A car's saved next step
@@ -153,13 +152,44 @@ the check-engine light. Permanent codes stay until the monitor that set them pas
 A clear erases stored and pending codes, freeze frame and readiness monitors. A buyer or inspector will see
 "monitors incomplete" until the car has been driven through its monitors.
 
-## Active tests (not in 0.1)
+## Active tests
 
-0.1 sends no active test. Mode 08 and the UDS services that command a part (2F, 30, 31) are refused by the guard,
-and no make profile can enable them. Active tests are planned for after 0.1. When they come, each will be a named
-test for one make, with the car's state checked in code before it starts, a time limit, control handed back to the
-car on exit, and a person confirming at the terminal. Reflashing, calibration and security access stay out for
-good.
+An active test makes a module move or switch a part, such as sweeping the gauges. `autodiag active-test run NAME` is
+the only command that sends one, and only on GM Class 2 (J1850 VPW) trucks, with service AE (device control). **Any harm
+to the car or to people is the user's responsibility.** The command says so before each run.
+
+What may be sent (`guard.active_blocked`): the exact bytes a named test in the make profile lists for that module and
+that module's operating system ID (OS ID), and 20 (return to normal) to the same module. Nothing else. Every other path
+(generic reads, `raw`, `module`, the Class 2 probe, `scan`) still refuses AE, and so does every other make. Mode 08 and
+the UDS services that command a part (2F, 30, 31) stay refused everywhere.
+
+The steps, all in code, in this order:
+
+1. **Confirmed, or asked for.** A test marked not confirmed on a real truck is refused (`active_unconfirmed`) unless
+   the person adds `--try-unconfirmed`. That skips no step below. The mark belongs to one OS ID, never to all of them.
+2. **A person at a terminal.** The keyboard and the screen must both be a terminal, or it refuses
+   (`active_needs_terminal`) before the port is opened.
+3. **The VIN** is checked against `profile.md`, as in every car session.
+4. **The car's state, read from the car:** speed 0, and the engine as the test needs it. Off means RPM 0 and 9.0 V to
+   under 13.0 V; running means RPM above 0. A reading that is missing refuses (`active_state`).
+5. **The module's OS ID, read from the car** (3C 0A). An OS ID the test has no bytes for refuses and is named
+   (`active_os_not_listed`).
+6. **The person types yes,** each time, after the screen shows what will move, the readings and the disclaimer. No
+   option, pipe or setting stands for it. Park is not read from the car; the screen says so and the person confirms it.
+7. **The OS ID and the state again,** right before the first send.
+8. **While it runs,** the bytes are sent again at least every 2 seconds and the state is read again between sends. The
+   test ends at its time limit, or early if the module refuses, a reply is lost, a reading changes or is missing, or
+   the person presses Ctrl-C.
+9. **Control goes back on every way out.** 20 is sent, up to 3 times, until the module confirms it: after a normal end,
+   a refusal, a lost reply, an error, Ctrl-C, SIGTERM or SIGHUP. If the module never confirms, the command fails
+   (`active_not_handed_back`) and says loudly to **turn the key off**.
+
+What code can't cover: if the process is killed outright (SIGKILL), the computer loses power or the adapter is pulled,
+20 can't be sent. Modules are reported to drop the test by themselves about 2 seconds after the last send; no real
+truck has shown this yet. Turn the key off.
+
+A saved next step (`autodiag next`) and a runbook can't hold an active test. Agents may run `active-test list`, never
+`run`. Reflashing, calibration and security access stay out for good.
 
 ## The port lock
 

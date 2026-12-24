@@ -1,6 +1,6 @@
 """Clear diagnostic codes (mode 04), then read back what is left. Ported from the old repo's `obd_tool clear`.
 
-The only write this tool ever sends to a car. `Elm.clear_codes` refuses without the owner's yes (before it sends
+Mode 04 goes out here and nowhere else. `Elm.clear_codes` refuses without the owner's yes (before it sends
 anything), reads key on, RPM 0 and battery voltage itself, has this module save a new scan of the car (codes and
 freeze frame, `capture.scan` with taken_by "clear", never replacing a file), reads the engine-off checks again and
 sends 04 only when `guard.clear_permit` passes and the scan was saved with its stored, pending and permanent codes

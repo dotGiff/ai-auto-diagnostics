@@ -18,6 +18,7 @@ command prints `{error, cause, fix}` (stdout with `--json`, stderr otherwise) an
 
 ## Commands
 
+- `autodiag active-test <action> [<name>] [--try-unconfirmed] [--vehicle <NAME>] [--port <port>]`: List or run a make's active tests (GM Class 2): a person types yes, every exit sends the hand-back. Result keys: command, format, files, action, make, tests, result.
 - `autodiag brief <TEST>...`: What to bring for a hands-on test: tools, time, a helper and the safety steps. Result keys: command, format, files, details.
 - `autodiag car <action> [<name>] --year <year> --make <make> --model <model> [--trim <trim>] [--vin-ending <XXXXXX>] [--set-default]`: Create a car you own: its folder in the vehicles folder and its profile.md. Never overwrites one. Result keys: command, format, files, car, name, profile, year, make, model, trim, vin_ending, default_set.
 - `autodiag cat-temp [--rounds <rounds>] [--verdict <FILE>] [--vehicle <NAME>] [--port <port>]`: Check whether the two catalyst temps are one shared PCM value (read-only capture). Result keys: command, format, files, capture, verdict, rounds, paired, singles, reason.

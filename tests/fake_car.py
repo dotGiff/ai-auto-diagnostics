@@ -206,6 +206,9 @@ class FakeCar:
                 why = guard.module_blocked(self.profile, bus, self.target, c)
                 if why and self.profile.class2 and guard.class2_probe_blocked(self.profile, self.target, c) is None:
                     return None  # the Class 2 probe's own read (ticket 40)
+                if why and self.profile.active_tests:  # an active test's own bytes (ticket 41), for this OS ID
+                    os_id = self.car["modules"].get(self.target, {}).get("3C0A", "")
+                    return guard.active_blocked(self.profile, self.target, hx(_bytes(os_id)[2:]), c)
                 return why
         return guard.blocked(c)
 

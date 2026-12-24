@@ -35,11 +35,19 @@ every node (FE), 3C with an ID block (CLASS2_ID_BLOCKS: never the VIN blocks) on
 probe's link may set it (`probe_link_blocked`); nothing but that 3F goes to it, and the session refuses any generic
 read while it is set.
 
+Active tests (ticket 41, `autodiag active-test`): `active_blocked(profile, target, os_id, request)` is the one path
+for $AE. It allows only the exact bytes a named test in the profile lists for that module and that operating system ID
+(OS ID, read from the car with 3C 0A), and 20 (return to normal) to the same module. The session sends them only with
+an `active_permit(...)`: the test is in the profile, the OS ID is listed, the test is confirmed on a real truck or the
+person asked to try it, the car's speed, RPM and voltage are what the test needs, and the person typed yes. Every
+other path above still refuses $AE.
+
 Nothing in a make profile, a config file or an argument can widen these lists.
 """
 
 from __future__ import annotations
 
+import math
 import re
 import string
 from dataclasses import dataclass
@@ -311,6 +319,28 @@ class Did:
 
 
 @dataclass(frozen=True)
+class ActiveBytes:
+    """The bytes of one active test for one operating system: $AE bytes differ by OS, so each OS ID has its own."""
+
+    os_id: str  # the module's 3C 0A reply, hex ("11223344")
+    request: str  # the whole request after the header, hex, starting AE
+    confirmed: bool  # seen to work on a real truck with this OS ID; False: only with --try-unconfirmed
+    source: str  # where the bytes and the OS ID come from
+
+
+@dataclass(frozen=True)
+class ActiveTest:
+    """One named active test (GM Class 2 $AE device control) of one module."""
+
+    name: str  # what the person types: lower-case letters, digits and hyphens
+    module: str  # a module name in the profile
+    what: str  # what the person will see or hear, e.g. "sweeps every gauge needle"
+    engine: str  # "off" or "running": what the test needs
+    seconds: float  # the hard end: control is handed back at this time
+    variants: tuple = ()  # ActiveBytes, one per OS ID
+
+
+@dataclass(frozen=True)
 class MakeProfile:
     make: str
     names: tuple  # make names as written in profile.md (case-insensitive)
@@ -332,6 +362,8 @@ class MakeProfile:
     sweep_module: str = ""
     sweep_pids: tuple = ()
     sweep_range: tuple = ()
+    # Class 2 active tests (ActiveTest), sent only through active_permit and active_blocked
+    active_tests: tuple = ()
 
     def bus(self, name):
         return next((b for b in self.buses if b.name == name), None)
@@ -538,6 +570,45 @@ def _validate_class2(p: MakeProfile, bad) -> None:
         len(p.sweep_range) != 2 or not all(_hex(x, 4) for x in p.sweep_range) or p.sweep_range[0] > p.sweep_range[1]
     ):
         bad("sweep_range must be (first, last), 4 upper-case hex digits each, first <= last")
+    _validate_active(p, bad)
+
+
+def _validate_active(p: MakeProfile, bad) -> None:
+    """The active tests of a Class 2 profile: whole bytes and a source for every one, never a guess."""
+    names = set()
+    for t in p.active_tests:
+        if not isinstance(t, ActiveTest):
+            bad(f"active test {t!r}: must be an ActiveTest")
+        if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", str(t.name)) or t.name in names:
+            bad(f"active test {t.name!r}: the name must be unique, lower-case letters, digits and hyphens")
+        names.add(t.name)
+        if not p.module(t.module):
+            bad(f"active test {t.name}: unknown module {t.module}")
+        if not t.what:
+            bad(f"active test {t.name}: say what it does (what)")
+        if t.engine not in ACTIVE_ENGINE:
+            bad(f"active test {t.name}: engine must be one of {', '.join(ACTIVE_ENGINE)}")
+        if type(t.seconds) not in (int, float) or not math.isfinite(t.seconds) or t.seconds <= 0:
+            bad(f"active test {t.name}: seconds must be a number above 0")
+        if not t.variants:
+            bad(f"active test {t.name}: needs at least one ActiveBytes in variants (bytes for one OS ID)")
+        ids = set()
+        for v in t.variants:
+            if not isinstance(v, ActiveBytes):
+                bad(f"active test {t.name}: {v!r} must be an ActiveBytes")
+            os_id, req = norm(v.os_id), norm(v.request)
+            if not _whole_bytes(os_id) or os_id in ids:
+                bad(f"active test {t.name}: OS ID {v.os_id!r} must be whole hex bytes, listed once")
+            ids.add(os_id)
+            if not _whole_bytes(req) or req[:2] != ACTIVE_SERVICE or not 2 <= len(req) // 2 <= ACTIVE_MAX_BYTES:
+                bad(
+                    f"active test {t.name}: request {v.request!r} must be the whole {ACTIVE_SERVICE} request in hex, "
+                    f"2 to {ACTIVE_MAX_BYTES} bytes"
+                )
+            if type(v.confirmed) is not bool:
+                bad(f"active test {t.name}: confirmed must be True or False")
+            if not v.source:
+                bad(f"active test {t.name}: OS ID {v.os_id} needs a source for its bytes")
 
 
 def _validate_can11_module(p: MakeProfile, m: Module, responses: set, bad) -> None:
@@ -598,6 +669,8 @@ def validate(p: MakeProfile) -> MakeProfile:
         return p
     if p.sweep_module or p.sweep_pids or p.sweep_range:
         bad("the parameter sweep is Class 2 only (sweep_module, sweep_pids, sweep_range)")
+    if p.active_tests:
+        bad("active tests are Class 2 only (active_tests)")
     for s in p.services:
         s = norm(s)
         if s[:2] in CORE_BLOCKED:
@@ -947,6 +1020,141 @@ def clear_precheck(confirmed: bool) -> None:
             "will see 'monitors incomplete').",
             "Only with the owner's explicit approval, key on, engine off: rerun with --yes.",
         )
+
+
+# --------------------------------------------------------------------------------------------- active tests
+ACTIVE_SERVICE = "AE"
+RETURN_TO_NORMAL = "20"
+ACTIVE_MAX_BYTES = 8  # a J1850 frame holds 12 bytes: 3 of header, 1 of checksum
+ACTIVE_RESEND_S = 2.0  # a module drops the test by itself when it isn't sent again within about this long
+ACTIVE_ENGINE = ("off", "running")
+
+
+def _whole_bytes(s: str) -> bool:
+    return bool(s) and len(s) % 2 == 0 and _hex(s)
+
+
+@dataclass(frozen=True)
+class CarState:
+    """Readings that say whether a test may run. None: the car did not give that reading."""
+
+    speed: float | None  # km/h
+    rpm: float | None
+    volts: float | None
+
+
+@dataclass(frozen=True)
+class ActivePermit:
+    """Every active-test check passed. `target`: the module's address; `request`: the one $AE request it covers."""
+
+    test: ActiveTest
+    target: str
+    os_id: str
+    request: str
+    confirmed: bool
+    state: CarState
+
+
+def active_state_blocked(test: ActiveTest, s: CarState) -> str | None:
+    """Why the car's state rules the test out, else None. A reading the car didn't give, or NaN, rules it out."""
+    if s.speed is None:
+        return "the car did not report its speed"
+    if s.speed != 0:
+        return f"the car is moving ({s.speed:g} km/h)"
+    if s.rpm is None or s.volts is None:
+        return "the car did not report RPM or the adapter did not report voltage"
+    if test.engine == "running":
+        return None if s.rpm > 0 else "the engine is not running, and this test needs it running"
+    if not VOLTS_RANGE[0] <= s.volts <= VOLTS_RANGE[1]:
+        return f"the adapter read {s.volts:g} V, so engine off can't be confirmed"
+    if s.rpm != 0 or not s.volts < RUNNING_V:
+        return f"the engine appears to be running (RPM {s.rpm:g}, {s.volts:g} V), and this test needs it off"
+    return None
+
+
+def active_variant(test: ActiveTest, os_id: str) -> ActiveBytes:
+    """The test's bytes for this OS ID, or a GuardRefusal that names the ID and how to add it."""
+    want = norm(os_id)
+    for v in test.variants:
+        if norm(v.os_id) == want:
+            return v
+    raise GuardRefusal(
+        "active_os_not_listed",
+        f"{test.module} reports OS ID {want or '(none)'}, which the test {test.name} has no bytes for. "
+        "The bytes differ by OS ID, so nothing was sent.",
+        f"If a source gives the {test.name} bytes for this OS ID, add an ActiveBytes with that ID, confirmed=False, to "
+        "the test's variants in the make profile (CONTRIBUTING.md, Active tests).",
+    )
+
+
+def active_precheck(test: ActiveTest, try_unconfirmed: bool, variant: ActiveBytes | None = None) -> None:
+    """A test (or, once the OS ID is known, its `variant`) that nobody has confirmed on a real truck needs
+    --try-unconfirmed. Raises a GuardRefusal without it."""
+    confirmed = variant.confirmed if variant else any(v.confirmed for v in test.variants)
+    if not confirmed and try_unconfirmed is not True:
+        raise GuardRefusal(
+            "active_unconfirmed",
+            f"The test {test.name} is not confirmed on a real truck"
+            + (f" with OS ID {norm(variant.os_id)}." if variant else "."),
+            "To be the first to try it on your own truck, add --try-unconfirmed. Every safety step still runs.",
+        )
+
+
+def active_check_state(test: ActiveTest, state: CarState) -> None:
+    why = active_state_blocked(test, state)
+    if why:
+        raise GuardRefusal(
+            "active_state",
+            f"Not running {test.name}: {why}.",
+            f"Park, set the parking brake, key on, engine {test.engine}, then retry.",
+        )
+
+
+def active_permit(
+    profile: MakeProfile, test: ActiveTest, os_id: str, typed: str | None, state: CarState, try_unconfirmed: bool
+) -> ActivePermit:
+    """An ActivePermit, or a GuardRefusal naming the check that failed. Checks, in order: the test is in the profile,
+    its bytes are listed for this OS ID, it is confirmed (or the person asked to try it), the person typed yes, and
+    the car's state, read right before."""
+    if test not in profile.active_tests:
+        raise GuardRefusal(
+            "active_not_in_profile",
+            f"The {profile.make} profile has no such active test.",
+            "Run `autodiag active-test list`.",
+        )
+    v = active_variant(test, os_id)
+    active_precheck(test, try_unconfirmed, v)
+    if not isinstance(typed, str) or typed.strip().lower() != "yes":
+        raise GuardRefusal(
+            "active_not_confirmed",
+            f"{test.name} was not run: only the word yes, typed by the person at the terminal, starts it.",
+            "Run it again and type yes when the car is ready.",
+        )
+    active_check_state(test, state)
+    return ActivePermit(test, profile.module(test.module).request_id, norm(os_id), norm(v.request), v.confirmed, state)
+
+
+def active_blocked(profile: MakeProfile | None, target: str, os_id: str, request: str) -> str | None:
+    """Why this active-test request may not go to the module at `target` running `os_id`, else None. Allowed: the
+    exact $AE bytes a test of that module lists for that OS ID, and 20 to a module that has such a test."""
+    if _CONTROL.search(str(request)):
+        return "control characters in the request"
+    if profile is None or not profile.class2:
+        return "active tests need a GM Class 2 make profile"
+    t, o, r = norm(target), norm(os_id), norm(request)
+    mod = profile.module_at(profile.default_bus().name, t)
+    listed = {
+        norm(v.request)
+        for x in profile.active_tests
+        if mod is not None and x.module == mod.name
+        for v in x.variants
+        if norm(v.os_id) == o
+    }
+    if not listed:
+        return f"no active test is listed for module {t or '(none)'} with OS ID {o or '(none)'}"
+    if r != RETURN_TO_NORMAL and r not in listed:
+        return "not the exact bytes of an active test listed for this module and OS ID"
+    return None
 
 
 CODE_MODES = MappingProxyType({"03": "stored", "07": "pending", "0A": "permanent"})

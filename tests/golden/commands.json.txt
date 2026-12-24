@@ -4,6 +4,85 @@ exit 0
   "format": 1,
   "commands": [
     {
+      "name": "active-test",
+      "summary": "List or run a make's active tests (GM Class 2): a person types yes, every exit sends the hand-back.",
+      "usage": "autodiag active-test <action> [<name>] [--try-unconfirmed] [--vehicle <NAME>] [--port <port>]",
+      "arguments": [
+        {
+          "name": "action",
+          "positional": true,
+          "required": true,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "action",
+          "help": "list this car's tests, or run one",
+          "default": null,
+          "choices": [
+            "list",
+            "run"
+          ]
+        },
+        {
+          "name": "name",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "name",
+          "help": "the test to run (from `active-test list`)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--try-unconfirmed",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "try_unconfirmed",
+          "help": "run a test nobody has confirmed on a real truck yet; every safety step still runs",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--vehicle",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "NAME",
+          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--port",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "port",
+          "help": "serial port to use (default: adapter.port in config.toml, else search)",
+          "default": null,
+          "choices": null
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "action",
+        "make",
+        "tests",
+        "result"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
       "name": "brief",
       "summary": "What to bring for a hands-on test: tools, time, a helper and the safety steps.",
       "usage": "autodiag brief <TEST>...",

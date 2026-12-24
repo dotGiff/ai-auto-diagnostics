@@ -22,6 +22,7 @@ from autodiag.adapter import guard
 from autodiag.adapter.lock import PortLock
 from autodiag.adapter.ports import find_ports, no_port_help, open_error_help
 from autodiag.contract import AdapterError, GuardRefusal
+from autodiag.scan_data import ecu_messages
 
 BAUDS = (115200, 38400, 9600, 230400, 500000, 57600)
 INIT_CMDS = ("ATZ", "ATE0", "ATL0", "ATS1", "ATH0", "ATSP0")
@@ -192,6 +193,56 @@ class Elm:
         if why:
             raise guard.Refused(f"Refused {request!r}: {why}. Nothing was sent.")
         return self._write(request, wait)
+
+    def active_request(
+        self, profile: guard.MakeProfile | None, permit: guard.ActivePermit, request: str, wait: float = 1.0
+    ) -> list[str]:
+        """Send an active test's $AE bytes, or 20 (return to normal), to the permit's module (guard.active_permit,
+        guard.active_blocked). The header must already point there (link_cmd ATSH 6C <target> F1)."""
+        if not isinstance(permit, guard.ActivePermit):
+            raise guard.Refused(f"Refused {request!r}: an active test needs its permit. Nothing was sent.")
+        why = guard.active_blocked(profile, permit.target, permit.os_id, request)
+        if why is None and guard.norm(request) not in (permit.request, guard.RETURN_TO_NORMAL):
+            why = f"not the bytes the person confirmed ({permit.test.name})"
+        if why is None and guard.LINK_CMDS.fullmatch(request) is None:
+            why = f"request {request!r} is not written the way the module link sends it"
+        if why is None and self.header != guard.module_header(profile, permit.target):
+            why = f"the header is {self.header or 'not set'}, not {permit.target}"
+        if why is None and self.maybe_every_node:
+            why = "the header may still point at every Class 2 node (FE): an ATSH or reset wasn't confirmed"
+        if why:
+            raise guard.Refused(f"Refused {request!r}: {why}. Nothing was sent.")
+        return self._write(request, wait)
+
+    def car_state(self, wait: float = 3.0, left: Callable[[], float] | None = None) -> guard.CarState:
+        """Speed, RPM and battery voltage now, for an active test. Needs headers on and no module header set. A
+        reading that didn't come back whole is None; when several ECUs answer, the highest counts. `left()`: seconds
+        until the readings must be done, so no wait runs past it."""
+        if self.header not in (None, guard.norm(guard.CLASS2_DEFAULT_HEADER)) or self.maybe_every_node:
+            raise guard.Refused("Refused the car's state: a module header is still set. Nothing was sent.")
+
+        def limit() -> float:
+            return wait if left is None else min(wait, max(0.1, left()))
+
+        def obd(pid: int, size: int) -> list[int] | None:
+            lines = self.cmd(f"01{pid:02X}", wait=limit())
+            if not self.trusted:
+                return None
+            msgs = [m for ms in ecu_messages(lines).values() for m in ms]
+            return max((m[2 : 2 + size] for m in msgs if m[:2] == [0x41, pid] and len(m) >= 2 + size), default=None)
+
+        speed = obd(0x0D, 1)
+        if not self.trusted:  # a lost reply rules the state out: don't wait for more
+            return guard.CarState(None, None, None)
+        rpm = obd(0x0C, 2)
+        if not self.trusted:
+            return guard.CarState(speed[0] if speed else None, None, None)
+        volts = parse_volts(self.cmd("ATRV", wait=limit()))
+        return guard.CarState(
+            speed=speed[0] if speed else None,
+            rpm=(256 * rpm[0] + rpm[1]) / 4 if rpm else None,
+            volts=volts if self.trusted else None,
+        )
 
     def clear_codes(
         self, confirmed: bool, save_scan: Callable[[Elm], object], wait: float = 15.0

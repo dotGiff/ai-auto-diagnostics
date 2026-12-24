@@ -37,6 +37,7 @@ LOG = "2026-11-02_demo_drive.csv"
 # One run per command, on made-up data. Each one shows the command's main output; `scan` and `clear` use the fake
 # adapter.
 ARGV: dict[str, tuple[str, ...]] = {
+    "active-test": ("list", "--vehicle", "demo-car"),
     "brief": ("list",),
     "car": ("new", "golden-wagon", "--year", "2016", "--make", "Example", "--model", "Demo Wagon"),
     "cat-temp": ("--vehicle", "demo-car", "--rounds", "3"),

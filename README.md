@@ -119,15 +119,16 @@ Every command, its arguments and its `--json` keys: [docs/commands.md](docs/comm
 ## Safety
 
 autodiag only reads. A guard checks every command before it reaches the adapter and refuses anything that could
-write to the car, change a module or unlock it. The one exception is `autodiag clear --yes`, which clears trouble
+write to the car, change a module or unlock it. The first exception is `autodiag clear --yes`, which clears trouble
 codes. That is the owner's call: run it only on your own car, after a repair, knowing it erases the code history
 and the readiness monitors.
 
 Nobody works the laptop while driving: start a log before you drive, or let a passenger run it. Check the VIN
 against the car's `profile.md` every session.
 
-Active tests (commanding a part, such as closing the EVAP vent for a smoke test) are not in 0.1. Read
-[SAFETY.md](SAFETY.md) for the full rules and how the guard works.
+The second is `autodiag active-test run`, which moves a part for a few seconds on a GM Class 2 truck. You type yes at
+the terminal for each run, and any harm to the car or to people is your responsibility. No test ships yet: the
+command is ready, and a test joins once its bytes have a source. Read [SAFETY.md](SAFETY.md) for the full rules and how the guard works.
 
 ## Skills
 

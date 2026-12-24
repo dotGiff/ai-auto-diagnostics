@@ -1,0 +1,10 @@
+exit 0
+{
+  "command": "active-test",
+  "format": 1,
+  "action": "list",
+  "make": null,
+  "tests": [],
+  "result": null,
+  "files": []
+}

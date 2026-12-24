@@ -106,6 +106,34 @@ A make profile adds a manufacturer's modules and read-only identifiers. It can't
   anything else; a profile is never half-loaded.
 - Add tests with recorded replies (VINs sanitized), including the profile passing `validate`.
 
+## Active tests
+
+An active test (GM Class 2 only, service AE) is data in the make profile: an `ActiveTest` in `active_tests`, with one
+`ActiveBytes` per operating system ID (OS ID), because the bytes differ by OS. Made-up example:
+
+```python
+ActiveTest(
+    name="example-sweep",
+    module="IPC",
+    what="sweeps every gauge needle",
+    engine="off",
+    seconds=5,
+    variants=(
+        ActiveBytes("11223344", "AE01020304050607", confirmed=False, source="who published the bytes, for which OS"),
+    ),
+)
+```
+
+- **Bytes come from a named source, whole.** Never guess, complete or shorten them, and never copy them from another OS
+  ID because it looks close. No source, no test.
+- **To add an OS ID,** run the test: the refusal names the ID the module reported (`autodiag module discover` lists it
+  too). Add an `ActiveBytes` with that ID, the bytes a source gives for it, and `confirmed=False`.
+- **To confirm it,** the owner runs it on their own truck with `--try-unconfirmed`, sees the part do what `what` says,
+  and sees it return to normal at the end. Then set `confirmed=True` for that OS ID only.
+- Safety steps live in `adapter/guard.py` and `capture/active_test.py`, never in the profile.
+
+An actuator command on any other bus or service needs its own ticket and its own path through the guard.
+
 ## Changing the guard
 
 `src/autodiag/adapter/guard.py` decides what reaches the car. A change to it, or to how `adapter/session.py` uses
@@ -116,5 +144,5 @@ it, lands with the test first:
 3. Keep every existing refusal test passing. A change that only ever narrows what is sent is easier to accept than
    one that widens it; a widening needs a written reason and a source for why the command can't write.
 
-Never add a write, clear, actuator, session, security-access or programming service. `SAFETY.md` must match the
+Never add a write, clear, session, security-access or programming service. `SAFETY.md` must match the
 code: update it in the same change.
