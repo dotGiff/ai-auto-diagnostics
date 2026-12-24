@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import datetime as dt
+import functools
 import json
 import os
 import re
@@ -26,18 +27,22 @@ import signal
 import subprocess
 import sys
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from autodiag import config, home, plans, report, runbooks, term
+from autodiag import config, home, menus, plans, report, runbooks, term
 from autodiag.contract import Command, DataError, ExitCode, GuardRefusal, Result, StopSignal, UsageError, UserError
+from autodiag.menus import Option
 from autodiag.runbooks import Runbook, Step
 from autodiag.skill_files import skills_dir
 
 RESULT_KEYS = ("runbook", "vehicle", "mode", "steps", "prompt_file", "agent")
 ANSWERS_FILE = "answers.toml"
 PAUSE_KEYS = "Press Enter (nothing typed) when done, s to skip, q to quit"
+QUIT = Option("q", "Quit")
+YES = Option("y", "Yes", also=("yes",))
+NO = Option("n", "No", also=("no",))
 PLAN_RUNBOOK = "continue"  # the runbook whose menu offers the car's saved plan first
 
 
@@ -85,9 +90,11 @@ def launch_agent(argv: list[str], cwd: Path) -> int:
     return subprocess.run(argv, cwd=cwd, check=False).returncode
 
 
-def ask(prompt: str) -> str:
-    """The person's answer. End of input or Ctrl-C at a prompt means quit (`q`)."""
+def ask(prompt: str, menu: Callable[[], str] | None = None) -> str:
+    """The person's answer, typed at `prompt` or picked from `menu`. End of input or Ctrl-C means quit (`q`)."""
     try:
+        if menu is not None:
+            return menu().strip()
         return (term.ask(prompt) if term.active() else input(prompt)).strip()
     except (EOFError, KeyboardInterrupt):
         say("")
@@ -105,10 +112,31 @@ def is_terminal() -> bool:
     return sys.stdin.isatty()
 
 
-def _until(prompt: str, ok: Callable[[str], bool], valid: str) -> str:
-    """Ask until `ok(answer)`. A wrong answer says what is allowed (`valid`) and asks again."""
+def _until(
+    prompt: str,
+    ok: Callable[[str], bool],
+    valid: str,
+    options: Sequence[Option] = (),
+    question: str = "",
+    start: int = 0,
+    listed: bool = False,
+) -> str:
+    """Ask until `ok(answer)`. A wrong answer says what is allowed (`valid`) and asks again.
+
+    On a terminal that can draw one, `options` show as an arrow-key menu under `question`, with option `start`
+    highlighted; its answers go through the same `ok`. Otherwise the answer is typed at `prompt`, as always, after a
+    list of the options when they are `listed` (a numbered list; q is named in the prompt)."""
+    menu = None
+    if options and menus.usable():
+        if question:
+            say(question)
+        menu = functools.partial(menus.pick, options, start, early_enter=ok(""))
+    elif listed:
+        for opt in options:
+            if opt is not QUIT:
+                say(f"  {opt.line}")
     while True:
-        answer = ask(prompt)
+        answer = ask(prompt, menu)
         if ok(answer):
             return answer
         say(f"{answer!r} isn't an answer here. {valid}.")
@@ -263,10 +291,10 @@ def _cars(h: Path, listings: bool = False) -> list[str]:
 def _pick_runbook() -> Runbook:
     books = runbooks.all_runbooks()
     say("Runbooks:")
-    for i, rb in enumerate(books, 1):
-        say(f"  {i}. {rb.name}: {rb.title}")
+    options = [*(Option(str(i), f"{rb.name}: {rb.title}") for i, rb in enumerate(books, 1)), QUIT]
     numbers = f"Type a number from 1 to {len(books)}, or q to quit"
-    answer = _until(f"Pick one [1-{len(books)}, q to quit]: ", lambda a: _in_range(a, 1, len(books)), numbers)
+    prompt = f"Pick one [1-{len(books)}, q to quit]: "
+    answer = _until(prompt, lambda a: _in_range(a, 1, len(books)), numbers, options, listed=True)
     if answer.lower() == "q":
         raise _Quit
     return books[int(answer) - 1]
@@ -291,11 +319,13 @@ def _pick_vehicle(h: Path, flag: str | None, listings: bool = False) -> str:
             "Make one with `autodiag car new <name> --year ... --make ... --model ...`, then run this again.",
         )
     say("Which car?")
+    options = []
     for i, name in enumerate(cars, 1):
         mark = "" if (home.vehicles_dir(h) / name).is_dir() else " (listing)"
-        say(f"  {i}. {name}{mark}")
+        options.append(Option(str(i), f"{name}{mark}"))
     numbers = f"Type a number from 1 to {len(cars)}, or q to quit"
-    answer = _until(f"Pick one [1-{len(cars)}, q to quit]: ", lambda a: _in_range(a, 1, len(cars)), numbers)
+    prompt = f"Pick one [1-{len(cars)}, q to quit]: "
+    answer = _until(prompt, lambda a: _in_range(a, 1, len(cars)), numbers, [*options, QUIT], listed=True)
     if answer.lower() == "q":
         raise _Quit
     say(f"Car: {cars[int(answer) - 1]}.")
@@ -478,7 +508,8 @@ class _Run:
             say("")
             say(f"---- Step {self.count}: DO THIS ----")
             say(self.text(step))
-            answer = _until(f"{PAUSE_KEYS}: ", lambda a: a.lower() in ("", "s", "q"), PAUSE_KEYS).lower()
+            options = [Option("", "Done"), Option("s", "Skip this step"), QUIT]
+            answer = _until(f"{PAUSE_KEYS}: ", lambda a: a.lower() in ("", "s", "q"), PAUSE_KEYS, options).lower()
             if answer == "q":
                 self.record(step, "quit")
                 raise _Quit
@@ -530,8 +561,14 @@ class _Run:
         if step.example is not None:
             what = what.split(", like ")[0] + f", like {step.example}"
         valid = f"Type {what}; {', '.join(keys)}"
+        menu = None
+        if (default is not None or step.optional) and menus.usable():  # else there is only text to type
+            options = [Option("", default)] if default is not None else []
+            if step.optional:
+                options.append(Option("" if default is None else "-", "Leave it unknown"))
+            menu = functools.partial(menus.pick, [*options, QUIT], hint="Arrows and Enter, or type an answer: ")
         while True:
-            raw = ask(f"Answer ({', '.join(keys)}): ")
+            raw = ask(f"Answer ({', '.join(keys)}): ", menu)
             if raw.lower() == "q":
                 self.record(step, "quit")
                 raise _Quit
@@ -571,7 +608,9 @@ class _Run:
         if step.confirm:
             yes = "Type y to go ahead; n or Enter to skip; q to quit"
             ok = ("", "y", "yes", "n", "no", "q")
-            answer = _until(f"{_fill_text(step.confirm, values)} [y/N] ", lambda a: a.lower() in ok, yes).lower()
+            question = _fill_text(step.confirm, values)
+            options = [YES, NO, QUIT]
+            answer = _until(f"{question} [y/N] ", lambda a: a.lower() in ok, yes, options, question, start=1).lower()
             if answer == "q":
                 self.record(step, "quit", shown)
                 raise _Quit
@@ -581,8 +620,9 @@ class _Run:
                 return
         self.execute(step, argv, shown)
 
-    def execute(self, step: Step, argv: list[str], shown: str) -> None:
-        """Run the command, retrying or skipping on failure as the person says, and record how it ended."""
+    def execute(self, step: Step, argv: list[str], shown: str, car_writes: bool = False) -> None:
+        """Run the command, retrying or skipping on failure as the person says, and record how it ended. A command
+        that writes to the car (`car_writes`) is retried only on a typed r: no menu, so a stray Enter can't."""
         while True:
             say(f"$ {shown}")
             try:
@@ -594,9 +634,9 @@ class _Run:
                 say("")
                 say("Step stopped (Ctrl-C). Files it already wrote are kept.")
                 keys = "Press Enter (nothing typed) to go on with the next step, q to quit"
-                answer = _until(
-                    "Enter to go on with the next step, q to quit: ", lambda a: a.lower() in ("", "q"), keys
-                )
+                options = [Option("", "Go on with the next step"), QUIT]
+                prompt = "Enter to go on with the next step, q to quit: "
+                answer = _until(prompt, lambda a: a.lower() in ("", "q"), keys, options)
                 if answer.lower() == "q":
                     self.record(step, "stopped (Ctrl-C), then quit", shown)
                     raise _Quit from None
@@ -609,7 +649,9 @@ class _Run:
                 return
             say(f"That step failed (exit {code}). The error above says what to fix.")
             keys = "Type r to retry, s to skip, q to quit"
-            answer = _until("r to retry, s to skip, q to quit: ", lambda a: a.lower() in ("r", "s", "q"), keys).lower()
+            options = () if car_writes else (Option("r", "Retry"), Option("s", "Skip this step"), QUIT)
+            prompt = "r to retry, s to skip, q to quit: "
+            answer = _until(prompt, lambda a: a.lower() in ("r", "s", "q"), keys, options).lower()
             if answer == "s":
                 self.record(step, f"skipped after it failed (exit {code})", shown)
                 if step.kind == "car":
@@ -655,12 +697,15 @@ class _Run:
             return
         self.header(step)
         needs = step.option_needs or ((),) * len(step.options)
-        for i, ((label, _), need) in enumerate(zip(step.options, needs, strict=True), 1):
-            say(f"  {i}. {label}" + (f" (needs: {'; '.join(need)})" if need else ""))
-        say("  0. None, hand off to the agent")
+        options = [
+            Option(str(i), label + (f" (needs: {'; '.join(need)})" if need else ""))
+            for i, ((label, _), need) in enumerate(zip(step.options, needs, strict=True), 1)
+        ]
+        options += [Option("0", "None, hand off to the agent"), QUIT]
         n = len(step.options)
         valid = f"Type a number from 0 to {n}, or q to quit"
-        answer = _until(f"Pick one [0-{n}, q to quit]: ", lambda a: _in_range(a, 0, n), valid).lower()
+        prompt = f"Pick one [0-{n}, q to quit]: "
+        answer = _until(prompt, lambda a: _in_range(a, 0, n), valid, options, listed=True).lower()
         if answer == "q":
             self.record(step, "quit")
             raise _Quit
@@ -721,10 +766,11 @@ class _Run:
         ok = ("", "y", "yes", "n", "no", "q")
         if plan.stale():
             say(plan.stale_note() or "")
-            prompt, yes = "Run it now? [y/N] ", ("y", "yes")
+            prompt, yes, start = "Run it now? [y/N] ", ("y", "yes"), 1
         else:
-            prompt, yes = "Run it now? [Y/n] ", ("", "y", "yes")
-        answer = _until(prompt, lambda a: a.lower() in ok, "Type y or n, or q to quit").lower()
+            prompt, yes, start = "Run it now? [Y/n] ", ("", "y", "yes"), 0
+        valid, options = "Type y or n, or q to quit", [YES, NO, QUIT]
+        answer = _until(prompt, lambda a: a.lower() in ok, valid, options, "Run it now?", start).lower()
         if answer == "q":
             raise _Quit
         if answer not in yes:
@@ -801,13 +847,15 @@ class _Run:
             what = "writes to the car" if info["class"] == "CAR_WRITES" else "changes the car's records"
             say(f"  This step {what}: {info['reason']}.")
             say(f"  $ {info['command_after_yes']}")
-            if info["class"] == "CAR_WRITES":
+            if info["class"] == "CAR_WRITES":  # always typed, never a menu
                 answer = ask("  Type yes to run it; anything else skips it, q quits: ").lower()
                 ok = answer == "yes"
             else:
                 keys = "Type y to go ahead; n or Enter to skip; q to quit"
                 choices = ("", "y", "yes", "n", "no", "q")
-                answer = _until("  Run it? [y/N] ", lambda a: a.lower() in choices, keys).lower()
+                options = [YES, NO, QUIT]
+                prompt, question = "  Run it? [y/N] ", "  Run it?"
+                answer = _until(prompt, lambda a: a.lower() in choices, keys, options, question, start=1).lower()
                 ok = answer in ("y", "yes")
             if answer == "q":
                 self.record(step, "quit", info["command"])
@@ -818,7 +866,7 @@ class _Run:
                 return
             flag = runbooks.CONFIRM_FLAGS.get(argv[0])
             argv = argv + ([flag] if flag else [])
-        self.execute(step, argv, "autodiag " + shlex.join(argv))
+        self.execute(step, argv, "autodiag " + shlex.join(argv), car_writes=info["class"] == "CAR_WRITES")
 
     def show(self, what: str) -> None:
         assert self.vdir is not None
@@ -1049,7 +1097,8 @@ def _hand_off(run: _Run, ended: str, offer: bool) -> tuple[Path, str]:
         return path, "not offered"
     ok = ("", "y", "yes", "n", "no", "q")
     keys = "Press Enter or type y to open it, n not to"
-    answer = _until("Open the agent now? [Y/n] ", lambda a: a.lower() in ok, keys).lower()
+    question = "Open the agent now?"
+    answer = _until(f"{question} [Y/n] ", lambda a: a.lower() in ok, keys, [YES, NO], question).lower()
     if answer not in ("", "y", "yes"):
         return path, "declined"
     argv = agent_argv(prompt, run.home)
