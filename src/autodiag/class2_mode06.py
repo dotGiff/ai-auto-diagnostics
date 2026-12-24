@@ -276,7 +276,7 @@ def results(rec):
 
 
 def lost(rec):
-    """How many Class 2 Mode 06 reply lines arrived damaged or cut short: such a line may have held a failed test, so
+    """How many Class 2 Mode 06 replies never came, or came damaged or cut short: one may have held a failed test, so
     a scan with any is never a clean pass. Counted again from the raw replies (older scans counted fewer kinds)."""
     block = rec.get("mode06_class2")
     if not isinstance(block, dict):
@@ -331,11 +331,18 @@ def applies(vehicle_dir, vin=None):
 def records(tid, lines):
     """Reply lines (headers on) to `06 <tid>` -> [record dicts], every ECU's frames in arrival order. A frame that
     isn't 46 <tid> plus exactly 5 bytes, or a line that can't be read as a frame, is skipped (counted in `skipped`).
-    A plain NO DATA is not."""
+    So is a request that got nothing at all or only another request's answer, and an ECU whose last word was "busy"
+    or "still working". A plain NO DATA, or a refusal as the ECU doesn't have the test, is not: nothing was lost."""
     out, skipped = [], sum(1 for ln in lines if sd.parse_frame(ln) is None and not sd._quiet_line(ln))
+    stray = False
+    skipped += not lines  # the adapter wouldn't settle or timed out: not even a NO DATA
     for hdr, msgs in sd.ecu_messages(lines).items():
-        for m in msgs:
+        for i, m in enumerate(msgs):
+            if m[:1] == [0x7F]:
+                skipped += i == len(msgs) - 1 and sd._nrc(hdr, m) not in sd.NOT_SUPPORTED_NRC
+                continue
             if m[:2] not in ([0x46, tid], [0x46], []):
+                stray = True
                 continue
             if len(m) != RECORD_LEN:
                 skipped += 1
@@ -351,7 +358,7 @@ def records(tid, lines):
                     **judge(tid, m[2], m[3] << 8 | m[4], m[5] << 8 | m[6]),
                 }
             )
-    return out, skipped
+    return out, skipped or int(stray and not out)  # only another request's answer came: this one's was lost
 
 
 def read(cmd):
@@ -377,8 +384,8 @@ def markdown(res):
     out = [f"  GM Class 2 Mode 06 ({len(rows)} records): {summary(rec)}. {SOURCE}."]
     flags = {"FAIL": "   <-- FAIL", "NOT RUN": "   (not run)"}
     out += [f"  {label(r)}: {reading(r)}{flags.get(r['status'], '')}" for r in rows]
-    if not rows:
+    if lost(rec):
+        out.append("  Lost replies never came, or came damaged or cut short, and were left out (see raw replies).")
+    elif not rows:
         out.append("  No ECU answered a Class 2 Mode 06 test ID.")
-    if res.get("skipped"):
-        out.append("  Lost replies arrived damaged or cut short and were left out (see raw replies).")
     return out

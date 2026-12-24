@@ -137,7 +137,7 @@ def info_rows(rec):
                 "severity": "medium" if fails else "low",
                 "dealbreaker": False,
                 "status": status,
-                "value": class2_mode06.summary(rec) if recs else "no records",
+                "value": class2_mode06.summary(rec) if recs or class2_mode06.lost(rec) else "no records",
                 "detail": "Pass or fail only where GM's own document settles it: "
                 + (
                     "; ".join(
@@ -148,9 +148,16 @@ def info_rows(rec):
                     or "no records"
                 )
                 + (f" (+{len(recs) - len(shown)} more)" if len(recs) > len(shown) else ""),
+                "fails": sorted({f"TID {r['tid']} CID {r['cid']}" for r in fails}),
             }
         )
     return out
+
+
+def _unread_fails(old, rec):
+    """Class 2 Mode 06 tests that failed in the earlier row and that this scan has no result for."""
+    read = {f"TID {r['tid']} CID {r['cid']}" for r in class2_mode06.results(rec) if r["status"]}
+    return [t for t in old.get("fails") or [] if t not in read]
 
 
 def apply(sc, rec):
@@ -187,8 +194,15 @@ def apply(sc, rec):
             checks.append(row)
         elif row["status"] == "pending" and old.get("status") not in (None, "pending"):
             old["scan_note"] = f"{rec.get('file') or 'this scan'} couldn't read these codes; kept previous result"
-        elif row["id"] == "mode06_class2" and row["value"] == "no records" and old.get("status") in ("pass", "fail"):
-            old["scan_note"] = f"{rec.get('file') or 'this scan'} got no Mode 06 answer; kept previous result"
+        elif row["id"] == "mode06_class2" and old.get("status") in ("pass", "fail") and not class2_mode06.results(rec):
+            old["scan_note"] = f"{rec.get('file') or 'this scan'} got no usable Mode 06 answer; kept previous result"
+        elif row["id"] == "mode06_class2" and (unread := _unread_fails(old, rec)):
+            tests = f"{rec.get('file') or 'this scan'} got no result for {', '.join(unread)}, which failed before"
+            if row["status"] == "fail":  # new fails to show: the earlier ones stay on the list until re-read
+                old.update({**row, "fails": sorted({*row["fails"], *unread}), "detail": f"{row['detail']}. {tests}"})
+                old.pop("scan_note", None)
+            else:
+                old["scan_note"] = f"{tests}; kept previous result"
         else:
             old.update(row)
             old.pop("scan_note", None)

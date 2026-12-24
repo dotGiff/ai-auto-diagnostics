@@ -299,6 +299,29 @@ class TestLostReplies:
     def test_a_plain_no_answer_is_not(self, line):
         assert c2.records(0x02, [line]) == ([], 0)
 
+    @pytest.mark.parametrize(
+        "lines",
+        [
+            [],
+            ["48 6B 10 7F 06 02 00 78 00"],
+            ["48 6B 10 7F 06 02 00 21 00"],
+            [GOOD],  # the answer to another test ID
+        ],
+    )
+    def test_an_answer_that_never_came_is_counted(self, lines):
+        assert c2.records(0x02, lines) == ([], 1)
+        rec = {"mode06_class2": c2.read(lambda r: {"0602": lines, "0605": [GOOD]}.get(r, ["NO DATA"]))}
+        assert make_patterns.info_rows(rec)[0]["status"] == "na"
+
+    def test_a_late_answer_after_still_working_is_not_lost(self):
+        got, skipped = c2.records(0x05, ["48 6B 10 7F 06 05 00 78 00", GOOD])
+        assert len(got) == 1 and skipped == 0
+
+    def test_only_lost_replies_never_reads_as_no_answer(self):
+        rec = {"mode06_class2": c2.read(lambda r: ["48 6B 10 46 02 21 00"] if r == "0602" else ["NO DATA"])}
+        assert "No ECU answered" not in "\n".join(c2.markdown(rec["mode06_class2"]))
+        assert "1 reply lost" in make_patterns.info_rows(rec)[0]["value"]
+
     def rec(self, lost="48 6B 10 46 02 21 00 21 00 <DATA ERROR"):
         replies = {"0602": [lost], "0605": [GOOD]}
         return {"mode06_class2": c2.read(lambda r: replies.get(r, ["NO DATA"]))}
@@ -349,3 +372,20 @@ def test_a_scan_with_no_answers_keeps_the_earlier_fail(tmp_path):
     assert _check(sc)["status"] == "fail" and "kept previous result" in _check(sc)["scan_note"]
     make_patterns.apply(sc, {**rec, "mode06_class2": {"records": [one(0x02, 0x21, 0x10, 0x20)]}})
     assert _check(sc)["status"] == "pass" and "scan_note" not in _check(sc)
+
+
+@pytest.mark.parametrize("later", [(0x05, 0x87, 0x30, 0x20), (0x02, 0x99, 1, 2)])
+def test_a_scan_that_missed_the_failed_test_keeps_the_fail(tmp_path, later):
+    sc, rec = _truck_card(tmp_path, (0x02, 0x21, 0x21, 0x20), (0x05, 0x87, 0x30, 0x20))
+    make_patterns.apply(sc, {**rec, "mode06_class2": {"records": [one(*later)]}})
+    assert _check(sc)["status"] == "fail" and "TID 02 CID 21" in _check(sc)["scan_note"]
+
+
+def test_a_new_fail_does_not_hide_an_earlier_one(tmp_path):
+    sc, rec = _truck_card(tmp_path, (0x02, 0x21, 0x21, 0x20))
+    for later in ((0x05, 0x87, 0x10, 0x20), (0x05, 0x87, 0x30, 0x20)):  # another test fails, then passes
+        make_patterns.apply(sc, {**rec, "mode06_class2": {"records": [one(*later)]}})
+        assert _check(sc)["status"] == "fail" and "TID 02 CID 21" in str(_check(sc))
+    both = [one(0x02, 0x21, 0x10, 0x20), one(0x05, 0x87, 0x30, 0x20)]
+    make_patterns.apply(sc, {**rec, "mode06_class2": {"records": both}})
+    assert _check(sc)["status"] == "pass" and _check(sc)["fails"] == []
