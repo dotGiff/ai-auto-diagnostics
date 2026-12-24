@@ -15,7 +15,6 @@ from autodiag import makes
 SUM_TOLERANCE = 0.05
 
 KNOWN_RUN = 6  # a masked VIN on file still has its last 6
-GM_VIN_BLOCKS = ("01", "02", "03")  # service 3C
 VIN_CHARS = "[A-HJ-NPR-Z0-9]"
 
 
@@ -30,11 +29,12 @@ def whole_vin(text):
 
 
 def hide_vin(result, did, vehicle_dir):
-    """Drop a raw block that reads as VIN text from a read result, in place, before anything prints or saves it.
-    A block of numbers (parts, or Did.numbers) and a GM ID block other than the VIN ones can look like text, so there
-    only this car's own VIN or a whole VIN counts, not any few letters. In numbers it takes KNOWN_RUN characters of
-    this car's VIN: a VIN ending 2222 must not hide a row of equal readings."""
-    if did.nbytes or result["value"] is None:
+    """Drop a raw CAN block (service 21, or one with parts) that reads as VIN text from a read result, in place,
+    before anything prints or saves it. GM Class 2 reads are left alone: that profile names its VIN blocks, and the
+    owner asked for them. A block of numbers (parts, or Did.numbers) can look like text, so there only this car's own
+    VIN or a whole VIN counts, not any few letters. In numbers it takes KNOWN_RUN characters of this car's VIN: a VIN
+    ending 2222 must not hide a row of equal readings."""
+    if did.nbytes or result["value"] is None or not (did.parts or did.service == "21"):
         return
     from autodiag.capture.class2_probe import _vin_bits, scrub  # here: that module imports module_read
 
@@ -43,8 +43,7 @@ def hide_vin(result, did, vehicle_dir):
     if did.parts or did.numbers:
         hide = any(vin[i : i + KNOWN_RUN] in text for i in range(len(vin) - KNOWN_RUN + 1))
     else:
-        any_text = did.service != "3C" or did.did in GM_VIN_BLOCKS
-        hide = scrub(data, vin, unknown_text=any_text)[0] is None
+        hide = scrub(data, vin)[0] is None
     if hide or whole_vin(text):
         result.update(value=None, raw=None, note="redacted: the reply reads as VIN text")
 

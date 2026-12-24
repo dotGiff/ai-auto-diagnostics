@@ -294,15 +294,14 @@ class TestVin:
         assert self.hexed() not in md + json.dumps(rec)
         assert rec["modules"]["ENG"]["dids"]["B1"]["raw"] is None
 
-    @pytest.mark.parametrize(
-        "ident,text,kept", [("04", "12593058", True), ("0A", "12593058", True), ("01", "ZZZ00", False)]
-    )
-    def test_gm_part_numbers_are_kept_and_vin_blocks_are_not(self, tmp_path, ident, text, kept):
+    @pytest.mark.parametrize("ident,text", [("04", "12593058"), ("0A", "12593058"), ("01", "ZZZ00")])
+    def test_gm_reads_are_left_alone(self, tmp_path, ident, text):
+        """The GM profile names its VIN blocks on purpose; a read the owner asked for is shown."""
         did = next(d for d in gm.PROFILE.dids if d.service == "3C" and d.did == ident)
         raw = " ".join(f"{b:02X}" for b in text.encode())
         r = {"value": text, "raw": raw, "note": ""}
         mp.hide_vin(r, did, tmp_path)
-        assert (r["raw"] == raw) is kept
+        assert r == {"value": text, "raw": raw, "note": ""}
 
     def test_plain_block_is_kept(self, tmp_path):
         md, rec = read(tmp_path, eng_car(**{"21B9": "61 B9 01 02 03"}), ["B9"])
