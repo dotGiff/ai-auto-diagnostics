@@ -2,7 +2,7 @@
 id: 40
 title: Class 2 probe: what a real GM truck answers
 release: 0.3
-status: built, waits on a real truck run
+status: truck run done 2026-12-24; waits on ticket 39 labels and the doc page
 depends_on: 38
 ---
 ## Why
@@ -43,3 +43,17 @@ Read only. Same guard as 38. Never `$23`, `$28` or 4x.
 - Real truck only: whether modules answer `3F` with header `6C` (some tools use priority `8C`); which addresses
   answer; which PIDs answer and what the bytes mean; real timing per request.
 - Doc page: `docs/class2-probe.md`.
+
+## Real truck, 2026-12-24
+- Probe: exit 0 in 11.6 s, adapter restored. With `--sweep`: exit 0 in 65 s, 262 of 262 asked, 87 answered, no early
+  stop. The sweep needed protocol 2 forced (ticket 44).
+- **`3F` to FE:** nobody answered, with any header. The `3C` reads are what found the modules, so an empty `3F` list
+  must not be read as "no modules".
+- **`3C` replies** came with header `6C F1 <addr>`; no `8C` seen. PCM, EBCM 29 and BCM gave ID blocks. SDM and IPC refused
+  them (`7F .. 31`). EBCM 29 answered with filler (`FF FF FF FF FF FE`): show that as "no ID", not as an ID.
+- **Misfire counts** `1205-1208`, `11EA-11ED` answered, all 00 with the engine off. Not proven to be misfire counts.
+- `22 1954` (named entry) was refused (`7F .. 31`), as were the other 174 that didn't answer.
+- Research notes are updated in the owner's workspace.
+
+**Left:** the ticket 39 labels, and `docs/class2-probe.md`: `3F` may get no answer, `8C` was not seen, and what to do
+when the truck won't connect (once ticket 44 settles it).

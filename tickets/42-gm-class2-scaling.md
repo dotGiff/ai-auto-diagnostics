@@ -2,7 +2,7 @@
 id: 42
 title: GM Class 2 scaling: named reads and Mode 06 pass/fail
 release: 0.3
-status: in progress
+status: in progress; real truck data in, one Mode 06 scaling looks wrong
 depends_on: 39, 40
 ---
 ## Why
@@ -25,3 +25,22 @@ As ticket 38. Fixtures made up.
 - 2026-12-24: item 2 is built from GM's document (rev3, no model years named). A 0 under a minimum gets no verdict,
   since the document doesn't say how a cleared result reads. A 0 under a maximum counts as a pass: check that on a
   real truck after a clear. Item 1 and the real truck check are still open.
+
+## Real truck, 2026-12-24
+**Named reads (item 1, still open).** The dash has no transmission temperature or oil life, and there was no scan tool.
+
+`22 1940` rises with engine heat, and raw minus 40 in C is plausible but not confirmed. `22 1110` was only read parked, so
+it still needs a read at steady highway speed. `$3C 6D` barely moved. The truck's own frames, codes and readings stay out of this public repo.
+Leave all three raw until a scan tool agrees.
+
+**Mode 06 (item 2).** Decoded on a real truck; some records got no verdict.
+1. **TID 02 CID 31 (purge leak, vacuum) looks wrongly scaled.** A small positive raw value and limit are shown as
+   about -3270 inH2O. `class2_mode06.py` has it unsigned; its neighbours CID 12, 20 and 26 are `signed=True`. Signed gives
+   believable numbers. Check GM's document, then this row and the other unsigned `VACUUM`, `INDEX` and `DECAY`
+   rows (52, 60, 66, 71). This result's verdict doesn't change, but the numbers shown are wrong.
+2. **Wrong names in "Every supported value".** The same scan lists TID 02, 06, 07 and 0C as CAN oxygen sensor monitors
+   ("O2 Sensor Monitor Bank 1 - Sensor 2"), because `obd_values.py` looks the TID up in `MID_NAMES`. On J1850 they are
+   EVAP, oxygen sensor heater, EGR and catalyst. Use the Class 2 names there.
+3. Not in GM's document, seen here: TID 02 CID 84, 90, 91, B0, C0, C6. TID 07 CID 0C and 0D: listed both as a maximum and
+   as a minimum. Leave all without a verdict.
+4. Not compared with another tool, and not checked after a clear.

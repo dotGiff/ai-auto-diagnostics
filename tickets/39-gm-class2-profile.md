@@ -2,7 +2,7 @@
 id: 39
 title: GM Class 2 make profile (reads) for GMT800 trucks
 release: 0.3
-status: built 2026-12-17 on a fake truck; waits on a real truck scan (owner)
+status: built; real truck scan done 2026-12-24 with faults, repeat it after 38 and 44
 depends_on: 38
 ---
 ## Why
@@ -33,3 +33,13 @@ As ticket 38. No full VIN anywhere. Fixtures made up.
   names (used) but scaling per component with no general rule, so values and limits are not graded: ticket 42.
 - The transfer case row stays pending unless a code is seen: its module address is unknown (ticket 40).
 - The GM profile is also picked by make name; truck pattern rows need a truck WMI plus J1850 VPW.
+
+## Real truck, 2026-12-24
+Run with protocol 2 forced (ticket 44); 0.4.0 as released could not connect for `scan --modules`.
+- **Answered:** PCM 10, EBCM 29, BCM 40, SDM 58, IPC 60. **Silent:** EBCM 28, HVAC 99. So 29 is right for this truck.
+  Keep trying both 28 and 29: one truck doesn't rule 28 out.
+- **Can become `confirmed`:** addresses 10, 29, 40, 58 and 60; `$3C 01-03`, `04`, `08`, `0A` on the PCM.
+- **Answered, meaning still `reported`:** `22 1940`, `22 1110`, `$3C 6D`. See ticket 42.
+- Code lists from four modules were dropped: ticket 38. VIN check and other scan gaps: ticket 45.
+
+**Left:** change those labels in `makes/gm.py`, then repeat the scan on a real truck once 38 and 44 are in.
