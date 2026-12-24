@@ -566,7 +566,8 @@ class _Run:
             options = [Option("", default)] if default is not None else []
             if step.optional:
                 options.append(Option("" if default is None else "-", "Leave it unknown"))
-            menu = functools.partial(menus.pick, [*options, QUIT], hint="Arrows and Enter, or type an answer: ")
+            hint = "Arrows and Enter, or type an answer: "
+            menu = functools.partial(menus.pick, [*options, QUIT], hint=hint, free_text=True)
         while True:
             raw = ask(f"Answer ({', '.join(keys)}): ", menu)
             if raw.lower() == "q":

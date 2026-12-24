@@ -248,6 +248,7 @@ def menu(terminal):
         ([b"3", DOWN, ENTER], "q"),  # an arrow goes on from the typed option
         ([ESC, ENTER], "1"),  # the Esc key alone does nothing
         ([ESC, b"2", ENTER], "2"),
+        ([b"\x1b[[A", b"\x1b[[B", ENTER], "1"),  # F1 and F2 on a Linux text console
         (["caf\u00e9".encode(), ENTER], "caf\u00e9"),
         ([b"\n"], "1"),
     ],
@@ -533,6 +534,7 @@ def test_a_save_confirm_still_defaults_to_no(go, keys, runs):
         ('default = "blue"\noptional = true', [DOWN, ENTER], "unknown (left blank)"),
         ("optional = true", [ENTER], "unknown (left blank)"),
         ("optional = true", [b"green", ENTER], "green"),
+        ("optional = true", [b"a long reply", DOWN, UP, DOWN, ENTER], "a long reply"),  # an arrow never drops it
     ],
 )
 def test_a_question_with_a_default_takes_arrows_or_text(go, demo, extra, keys, answer):

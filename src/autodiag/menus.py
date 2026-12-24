@@ -119,12 +119,15 @@ class _Keys:
         elif self.seq:
             if ch < " ":  # not part of any sequence: a control key such as Enter still counts
                 self.seq = ""
+            elif self.seq == "\x1b[" and ch == "[":  # a Linux text console's F1 to F5: ESC [ [ A
+                self.seq += ch
+                return None
             elif self.seq[1] == "[" and not "@" <= ch <= "~":  # parameters, as in ESC [ 1 ; 5 A
                 self.seq += ch
                 return None
             else:
-                self.seq = ""
-                return {"A": "up", "B": "down"}.get(ch)
+                function_key, self.seq = self.seq == "\x1b[[", ""
+                return None if function_key else {"A": "up", "B": "down"}.get(ch)
         if ch in self.CONTROL:
             return self.CONTROL[ch]
         return ch if ch.isprintable() else None
@@ -184,8 +187,8 @@ def _keys_at_once(fd: int, resumed: list[bool]) -> Iterator[None]:
 
 
 class _Menu:
-    def __init__(self, options: Sequence[Option], start: int, hint: str) -> None:
-        self.options, self.current, self.hint = options, start, hint
+    def __init__(self, options: Sequence[Option], start: int, hint: str, free_text: bool) -> None:
+        self.options, self.current, self.hint, self.free_text = options, start, hint, free_text
         self.typed = ""
         self.top = 0  # the first option on screen
         self.drawn: list[int] = []  # the width of each line on screen, to find the first one again
@@ -205,6 +208,8 @@ class _Menu:
 
     def move(self, by: int) -> None:
         here = self.highlighted()
+        if here is None and self.free_text:  # the text is the answer: an arrow must not throw it away
+            return
         self.current = ((self.current if here is None else here) + by) % len(self.options)
         self.typed = ""
 
@@ -290,14 +295,17 @@ class _Menu:
         return answer
 
 
-def pick(options: Sequence[Option], start: int = 0, hint: str = HINT, early_enter: bool = True) -> str:
+def pick(
+    options: Sequence[Option], start: int = 0, hint: str = HINT, early_enter: bool = True, free_text: bool = False
+) -> str:
     """Show the menu with option `start` highlighted and return the answer: the picked option's, or the text typed.
 
     `early_enter=False`: an Enter pressed before the menu was on screen (left over from the step before) is
-    dropped, for a question where a bare Enter was never an answer. Text typed ahead is kept."""
+    dropped, for a question where a bare Enter was never an answer. Text typed ahead is kept.
+    `free_text=True`: any text is an answer, so an arrow leaves typed text that names no option alone."""
     fd = sys.stdin.fileno()
     sys.stdout.flush()
-    menu, keys, resumed = _Menu(options, start, hint), _Keys(), []
+    menu, keys, resumed = _Menu(options, start, hint, free_text), _Keys(), []
     with _keys_at_once(fd, resumed):
         early = _ready(fd)  # until what was typed before the menu came up has been read
         menu.draw()
