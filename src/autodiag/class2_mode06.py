@@ -17,7 +17,8 @@ A record gets a pass or fail only when its row is in GRADED. A row is there only
   bit clear, and there the reply doesn't show which one applies;
 - it is a measurement with a limit, not a set threshold, a status, or a "pass test" (missing one of those may only
   mean a later test decides);
-- no footnote changes its meaning for some vehicles.
+- no footnote changes its meaning for some vehicles;
+- its scale is not in doubt.
 Every other row stays raw with a "not decoded" note (UNGRADED has the reasons).
 """
 
@@ -91,9 +92,7 @@ GRADED = {
     (0x02, 0x20): Row("weak vacuum", "max", *INDEX, 1, signed=True),
     (0x02, 0x21): Row("purge leak, time", "max", *TENTHS, 1),
     (0x02, 0x26): Row("too much vacuum", "max", *VACUUM, 1, signed=True),
-    # 31, 52, 60, 66 and 71 print 0000 - FFFF with no footnote 1: an offset. 31 may be a slip for a signed row
-    # (71 repeats its name, as 52 repeats 12), but the document doesn't say so.
-    (0x02, 0x31): Row("purge leak, vacuum", "max", *VACUUM, 1),
+    # 52, 60, 66 and 71 print 0000 - FFFF with no footnote 1: an offset. So does 31, but see UNGRADED.
     (0x02, 0x36): Row("too much vacuum, time", "max", *TENTHS, 1),
     (0x02, 0x52): Row("small leak decay rate", "max", *DECAY, 1),
     (0x02, 0x60): Row("weak vacuum", "max", *INDEX, 1),
@@ -194,6 +193,9 @@ GRADED = {
 _BIT = "GM lists it as a minimum, but its ID reads as a maximum"
 _BOTH = "GM lists it both as a maximum and as a minimum"
 _SET = "a set threshold, not a test result"
+# 02/31 is printed as an offset, but may be a slip for a signed row: 71 repeats its name 40 hex higher, as 52, 60 and
+# 66 repeat the signed 12, 20 and 26. The two scales can give opposite verdicts, so it gets neither.
+_SCALE = "GM's document leaves its scale in doubt"
 _NOTE = "GM's footnote reads it differently on some vehicles"
 
 
@@ -206,6 +208,7 @@ def _why(reason, tid, *cids):
 UNGRADED = {
     **_why("a status, not a measurement", 0x02, 0x04),
     **_why(_BIT, 0x02, 0x06, 0x10, 0x11, 0x30, 0x40, 0x46, 0x50),
+    **_why(_SCALE, 0x02, 0x31),
     **_why(_BOTH, 0x03, 0x03, 0x13, 0x16),
     **_why(_BIT, 0x03, 0x04, 0x14),
     **_why(_NOTE, 0x04, 0x61, 0x71),
