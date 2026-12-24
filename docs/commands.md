@@ -27,6 +27,24 @@ styled.
 | 5 | refused by the read-only guard |
 | 130 | stopped by Ctrl-C or SIGTERM (with `--json`, error `interrupted`); files already written are kept |
 
+## `autodiag active-test`
+
+List or run a make's active tests (GM Class 2): a person types yes, every exit sends the hand-back.
+
+```
+autodiag active-test <action> [<name>] [--try-unconfirmed] [--vehicle <NAME>] [--port <port>] [--json]
+```
+
+Arguments:
+
+- `action` (positional, required): list this car's tests, or run one. Choices: `list`, `run`.
+- `name` (positional, optional): the test to run (from `active-test list`).
+- `--try-unconfirmed` (option, optional): run a test nobody has confirmed on a real truck yet; every safety step still runs.
+- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
+
+Result keys: `command`, `format`, `files`, `action`, `make`, `tests`, `result`.
+
 ## `autodiag brief`
 
 What to bring for a hands-on test: tools, time, a helper and the safety steps.

@@ -1,0 +1,2 @@
+exit 0
+No make profile for this car (make Example from profile.md: no make profile), so no active tests.

@@ -1,5 +1,5 @@
-"""`autodiag clear --yes`: clear diagnostic codes (mode 04), the only write this tool sends to a car. It erases stored
-and pending codes, freeze frame and readiness monitors; a buyer or inspector will see "monitors incomplete".
+"""`autodiag clear --yes`: clear diagnostic codes (mode 04). It erases stored and pending codes,
+freeze frame and readiness monitors; a buyer or inspector will see "monitors incomplete".
 
 Refuses without `--yes` (the owner's explicit approval) before it opens the adapter. Then, all in one session: it
 reads key on, RPM and battery voltage itself and goes on only when the engine is off (RPM 0, voltage from 9 V to

@@ -12,6 +12,8 @@ Sources (research notes 2026-12-16, which name each one; facts only, no table co
   04 hardware number, 08 calibration ID, 0A operating system ID, 6D oil life).
 - Parameters: trans temp 22 1940 answers on GM VPW trucks (reported); TCC 22 1110 (reported). Neither source gives
   a length or a formula, so both are read raw (nbytes 0): the bytes as sent, no value made up.
+- Active tests (AE): none ships. The IPC gauge sweep AE 20 FF FF 00 00 00 00 is reported on a 2006 H2 cluster, but no
+  source gives that cluster's OS ID; the PCM fuel pump test is reported with no bytes. How to add one: CONTRIBUTING.md.
 
 Picked by the VIN's WMI (GM truck and SUV WMIs below) or the make in profile.md, and only used on protocol 2: a GM
 on CAN (about 2007 on) reads ATDPN 6, and `scan --modules` then says so and sends nothing to a module.

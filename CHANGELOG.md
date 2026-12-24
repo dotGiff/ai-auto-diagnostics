@@ -14,6 +14,10 @@
   labelled by how well its source supports it. Not yet tried on a real car.
 - **Protocol mismatch.** When a car's protocol doesn't match its make profile, the module code read no longer changes
   the adapter's header.
+- **Active tests, no test yet.** `autodiag active-test list|run` can move a part for a few seconds on a GM Class 2 truck:
+  a person types yes at a terminal, the car's state is checked before and during, and control is handed back on every
+  exit the program can handle. No test ships yet: none has both sourced bytes and an operating system ID. Tested on
+  the simulated car only.
 
 ## 0.3.2 (2026-12-20)
 
