@@ -1,4 +1,4 @@
-"""Ticket 39: the GM Class 2 make profile on a made-up GMT800 truck: all-module codes, named reads, raw Mode 06,
+"""Ticket 39: the GM Class 2 make profile on a made-up GMT800 truck: all-module codes, named reads, Mode 06,
 and the scorecard rows. No real truck's data (tests/golden_cars.py GMT800 is made up)."""
 
 import contextlib
@@ -100,7 +100,7 @@ class TestScanModules:
     def test_mode06_raw(self, tmp_path):
         _, md, rec = truck_scan(tmp_path)
         m6 = rec["mode06_class2"]
-        assert m6["decoded"] is False and "gsi.ext.gm.com" in m6["source"]
+        assert m6["decoded"] is True and "gsi.ext.gm.com" in m6["source"]
         assert [(r["tid"], r["cid"], r["value_raw"], r["limit_raw"]) for r in m6["records"]] == [
             ("02", "04", "0050", "0100"),
             ("02", "11", "0020", "0010"),
@@ -108,7 +108,7 @@ class TestScanModules:
         ]
         assert m6["skipped"] == 1 and m6["answered"] == ["02", "04"]
         text = md.read_text(encoding="utf-8")
-        assert "GM Class 2 Mode 06, read raw" in text and "val=" not in text.split("GM Class 2 Mode 06")[1][:400]
+        assert "GM Class 2 Mode 06 (3 records)" in text and "val=" not in text.split("GM Class 2 Mode 06")[1][:400]
         assert rec["mode06"] == []  # the CAN Mode 06 rows stay empty
 
     def test_markdown_has_codes_and_reads(self, tmp_path):
@@ -208,7 +208,7 @@ class TestScorecardRows:
         assert r["gm_knock"]["status"] == "pass"
         assert r["gm_evap"]["status"] == "fail"  # P0455 stored in the engine
         assert r["module_reads"]["status"] == "na" and "INOQ00" not in r["module_reads"]["detail"]
-        assert r["mode06_class2"]["status"] == "na" and r["mode06_class2"]["value"] == "3 records"
+        assert r["mode06_class2"]["status"] == "na" and "1 pass" in r["mode06_class2"]["value"]
 
     def test_transfer_case_never_passes_on_silence(self, tmp_path):
         _, _, rec = truck_scan(tmp_path)

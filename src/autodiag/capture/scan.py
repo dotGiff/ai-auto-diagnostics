@@ -359,7 +359,7 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
             and "J1850 VPW" in (rec.get("protocol") or "").upper()
             and class2_mode06.applies(vehicle_dir, rec.get("vin"))
         ):
-            print("Reading GM Class 2 Mode 06 (raw)...")  # ticket 39: GM's own TIDs, autodiag.class2_mode06
+            print("Reading GM Class 2 Mode 06...")  # ticket 39: GM's own TIDs, autodiag.class2_mode06
             rec["mode06_class2"] = class2_mode06.read(lambda req: rd.cmd(req, wait=5))
             for line in class2_mode06.markdown(rec["mode06_class2"]):
                 say(line)

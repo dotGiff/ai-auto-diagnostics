@@ -8,14 +8,16 @@ record. Codes are looked for in the engine codes (Mode 03 / 07 / 0A) and in ever
 - pass: no matching code, the engine codes were read and at least one of the pattern's modules gave a code list
 - pending: no matching code, but the codes that would show it couldn't be read (unknown, never "none")
 
-Two information rows (status na, never graded) carry what a Class 2 read found but can't judge yet: the named
-module reads (raw values, labelled with their source) and the raw GM Mode 06 records. Text reads (VIN pieces) are
-not copied into the scorecard.
+Two more rows carry what a Class 2 read found: the named module reads (raw values, labelled with their source, never
+graded) and GM's Class 2 Mode 06, graded only where class2_mode06 gives a verdict. Text reads (VIN pieces) are not
+copied into the scorecard.
 """
 
 from __future__ import annotations
 
 import importlib
+
+from autodiag import class2_mode06
 
 PATTERN_SEVERITY = {"drivetrain": "high", "engine": "medium", "emissions": "low"}
 
@@ -96,7 +98,8 @@ def rows(rec, make, year=None):
 
 
 def info_rows(rec):
-    """The na rows: named module reads and raw Class 2 Mode 06, when the scan has them."""
+    """Named module reads (never graded) and Class 2 Mode 06, when the scan has them. Mode 06 fails on any failed
+    test, passes only when every record passed, and is na otherwise: a raw or not-run record is never a pass."""
     out = []
     reads = [r for r in ((rec.get("module_codes") or {}).get("reads") or []) if r.get("unit") != "text"]
     if reads:
@@ -119,25 +122,30 @@ def info_rows(rec):
         )
     m6 = rec.get("mode06_class2")
     if m6:
-        recs = m6.get("records") or []
+        recs = class2_mode06.results(rec)
+        fails = [r for r in recs if r["status"] == "FAIL"]
+        status = "fail" if fails else "pass" if recs and all(r["status"] == "PASS" for r in recs) else "na"
+        shown = sorted(recs, key=lambda r: (r["status"] != "FAIL", r["status"] is None))[: max(8, len(fails))]
         out.append(
             {
                 "id": "mode06_class2",
                 "group": "emissions",
-                "label": "GM Class 2 Mode 06 (not graded)",
+                "label": "GM Class 2 Mode 06" + (" (not graded)" if status == "na" else ""),
                 "source": "obd",
-                "severity": "low",
+                "severity": "medium" if fails else "low",
                 "dealbreaker": False,
-                "status": "na",
-                "value": f"{len(recs)} records",
-                "detail": "Raw only, GM scaling not decoded yet: "
+                "status": status,
+                "value": class2_mode06.counts(recs) if recs else "no records",
+                "detail": "Pass or fail only where GM's own document settles it: "
                 + (
                     "; ".join(
-                        f"{r['monitor']} CID {r['cid']} test {r['value_raw']} limit {r['limit_raw']}" for r in recs[:8]
+                        f"{'FAIL ' if r['status'] == 'FAIL' else ''}{class2_mode06.label(r)}: "
+                        f"{class2_mode06.reading(r)}{' (not run)' if r['status'] == 'NOT RUN' else ''}"
+                        for r in shown
                     )
                     or "no records"
                 )
-                + (f" (+{len(recs) - 8} more)" if len(recs) > 8 else ""),
+                + (f" (+{len(recs) - len(shown)} more)" if len(recs) > len(shown) else ""),
             }
         )
     return out

@@ -22,7 +22,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from autodiag import plans
+from autodiag import class2_mode06, plans
 from autodiag.analysis import clear_check, trend
 from autodiag.contract import DataError
 from autodiag.scan_data import (
@@ -255,6 +255,16 @@ def _module_codes(rec: dict[str, Any]) -> list[str]:
     return [line]
 
 
+def class2_mode06_lines(rec: dict[str, Any], name: str | None) -> list[str]:
+    """GM Class 2 Mode 06 for the car report: the counts, then each failed test. [] when the scan has none."""
+    rows = class2_mode06.results(rec)
+    if not rows:
+        return []
+    out = [f"{name}: GM Class 2, {len(rows)} test{'s' if len(rows) != 1 else ''}: {class2_mode06.counts(rows)}."]
+    fails = [f"- FAIL {class2_mode06.label(r)}: {class2_mode06.reading(r)}" for r in rows if r["status"] == "FAIL"]
+    return out + ([""] + fails if fails else [])
+
+
 def _readiness(rec: dict[str, Any]) -> str:
     if "readiness" in not_read(rec):
         return "not read"
@@ -478,9 +488,11 @@ def build(vdir: Path) -> dict[str, Any]:
         out.append(f"Not read: {last.get('file')} stopped before Mode 06. Results unknown.")
     else:
         tests = mode06_tests(last)
-        if not tests:
+        class2 = class2_mode06_lines(last, last.get("file"))
+        out += class2
+        if not tests and not class2:
             out.append(f"{last.get('file')} has no Mode 06 results.")
-        else:
+        elif tests:
             n = {s: sum(1 for t in tests if t.get("status") == s) for s in ("PASS", "FAIL", "NOT RUN")}
             out.append(
                 f"{last.get('file')}: {len(tests)} test{'s' if len(tests) != 1 else ''}: {n['PASS']} pass, "
