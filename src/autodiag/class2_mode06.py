@@ -246,6 +246,8 @@ def judge(tid, cid, value_raw, limit_raw):
         out["status"] = "NOT RUN"
     elif v == lim and row.limit == "min":
         out["note"] = "no verdict: equal to the minimum, and GM doesn't say if that passes"
+    elif row.limit == "min" and (value_raw == 0 or v == zero):  # a cleared result with its limit kept looks the same
+        out["note"] = "no verdict: reads 0, so it failed or hasn't run since the codes were cleared"
     else:
         out["status"] = "PASS" if (v <= lim if row.limit == "max" else v > lim) else "FAIL"
     return out

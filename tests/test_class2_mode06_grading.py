@@ -273,7 +273,7 @@ def test_scale_and_sign_of_every_graded_row():
             assert got["unit"] == unit, i
 
 
-@pytest.mark.parametrize("value, limit, status", [(0, 1, "FAIL"), (1, 0, "PASS"), (0, 0, "NOT RUN")])
+@pytest.mark.parametrize("value, limit, status", [(1, 2, "FAIL"), (1, 0, "PASS"), (0, 0, "NOT RUN")])
 def test_a_tiny_number_is_not_zero(value, limit, status):
     assert one(0x0C, 0xE1, value, limit)["status"] == status
 
@@ -389,3 +389,11 @@ def test_a_new_fail_does_not_hide_an_earlier_one(tmp_path):
     both = [one(0x02, 0x21, 0x10, 0x20), one(0x05, 0x87, 0x30, 0x20)]
     make_patterns.apply(sc, {**rec, "mode06_class2": {"records": both}})
     assert _check(sc)["status"] == "pass" and _check(sc)["fails"] == []
+
+
+def test_a_zero_under_a_minimum_has_no_verdict():
+    """A truck may clear the result and keep the limit: a 0 there is a failed test or one that hasn't run."""
+    r = c2.judge(0x05, 0x87, 0, 20)  # switches, minimum 20
+    assert r["status"] is None and "reads 0" in r["note"]
+    assert c2.judge(0x03, 0x83, 0x8000, 0x9000)["status"] is None  # 0 kPa on a scale that starts below 0
+    assert c2.judge(0x05, 0x87, 1, 20)["status"] == "FAIL"
