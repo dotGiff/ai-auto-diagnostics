@@ -2,7 +2,7 @@
 id: 42
 title: GM Class 2 scaling: named reads and Mode 06 pass/fail
 release: 0.3
-status: in progress; real truck data in, one Mode 06 scaling looks wrong
+status: desk part built 2026-12-24; scan-tool comparison on a real truck still to do
 depends_on: 39, 40
 ---
 ## Why

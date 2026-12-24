@@ -196,7 +196,7 @@ CLASS2_TESTER = "F1"
 CLASS2_DEFAULT_HEADER = "68 6A F1"
 CLASS2_REPLY_PREFIX = "6CF1"  # reply header key before the sender byte (scan_data.parse_frame keys all 3 bytes)
 # Reads a Class 2 profile may enable, with the exact request length (hex digits):
-#   19 <status mask> FF 00  trouble codes by status, all groups (one frame per code, ends 00 00 FF)
+#   19 <status mask> FF 00  trouble codes by status, all groups (one frame per code, ends 00 00 and any status)
 #   22 <hi> <lo> 01         one parameter by ID; GM requests carry a trailing 01 (research: reported, two sites)
 #   3C <block>              read a data block (VIN pieces, part numbers, oil life)
 #   20                      return to normal mode (ends any diagnostic state; sends nothing to the car's outputs)

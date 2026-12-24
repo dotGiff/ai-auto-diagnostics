@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+Fixes from the first real GM Class 2 truck run. Tested on a fake truck only so far.
+
+- **GM module code lists.** Lists that end with any status byte are now read instead of showing "couldn't read: reply
+  cut short or malformed". If a module never marks the end of its list, autodiag asks again, shows the codes it got and
+  says the list may be incomplete: in the scan, triage, scorecard, compare and hand-off.
+- **GM names and labels.** "Every supported value" uses GM's own Mode 06 names instead of the CAN ones. Modules and ID
+  blocks that answered on a real truck are marked confirmed, and the probe shows "no ID" for filler blocks.
+- **GM Mode 06 test 02, component 31.** Raw again, with no pass or fail: GM's document leaves its scale in doubt.
+
 ## 0.4.0 (2026-12-24)
 
 More makes, arrow-key menus, and the groundwork for active tests. The new car reads have run on the simulated car

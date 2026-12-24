@@ -7,7 +7,7 @@ Sources (research notes 2026-12-16, which name each one; facts only, no table co
   PcmHammer VPW.cs).
 - Addresses: PCM 10, EBCM 29, SDM 58, BCM 40 and IPC 60 are "confirmed": they answered on one real GMT800 truck.
   EBCM 28 and HVAC 99 did not answer there, which doesn't rule them out on another truck: still asked, "reported".
-- Services: 19 <mask> FF 00 (codes by status, one frame per code, ends with code 00 00 status FF; D2 includes
+- Services: 19 <mask> FF 00 (codes by status, one frame per code, ends with code 00 00, any status; D2 includes
   pending), 22 <hi> <lo> 01 (a parameter by ID, trailing 01 reported on two sites), 3C <block> (01-03 VIN pieces,
   04 hardware number, 08 calibration ID, 0A operating system ID, 6D oil life). The PCM answered 01-04, 08 and 0A
   on that truck ("confirmed"); 6D stays "reported".

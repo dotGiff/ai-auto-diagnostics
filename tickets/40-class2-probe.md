@@ -2,7 +2,7 @@
 id: 40
 title: Class 2 probe: what a real GM truck answers
 release: 0.3
-status: truck run done 2026-12-24; waits on ticket 39 labels and the doc page
+status: built; truck run, labels and doc page done 2026-12-24
 depends_on: 38
 ---
 ## Why

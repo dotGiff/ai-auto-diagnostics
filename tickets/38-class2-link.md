@@ -2,7 +2,7 @@
 id: 38
 title: Module link over J1850 VPW (GM Class 2)
 release: 0.3
-status: reopened 2026-12-24 (real truck: valid code lists are rejected)
+status: built 2026-12-24 on the fake truck; real truck scan still to do (needs 44)
 depends_on: none
 ---
 ## Why
