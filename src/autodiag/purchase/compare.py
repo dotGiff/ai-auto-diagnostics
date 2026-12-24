@@ -221,6 +221,11 @@ def car(d, sc, offer=None, label=None):
             for c in sc.get("checks", [])
             if c.get("incomplete") and c["status"] in ("fail", "warn")
         ]
+        + [
+            f"{c['label']}: passed on an earlier scan; in the newest, {S.MAYBE_MORE}"
+            for c in sc.get("checks", [])
+            if c["status"] == "pass" and S.kept_over_partial(c)
+        ]
         + [c["label"] + ": no repair priced" for c in unpriced_flags(sc, g)]
         + list(dict.fromkeys(admitted_reason(mi, n) for mi, n in admitted_unpriced(sc)))
         + ["shop price unknown for " + mask(str(r.get("item") or "a repair")).lower() for r in dly]

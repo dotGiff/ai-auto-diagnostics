@@ -245,6 +245,12 @@ def maybe_more(c):
     return bool(c.get("incomplete")) and c.get("id") not in ("stored_codes", "permanent_codes")
 
 
+def kept_over_partial(c):
+    """True for a check whose earlier result was kept because the newest scan's module code list may be incomplete
+    (make_patterns.apply writes the note)."""
+    return make_patterns.MAYBE_MORE_NOTE in str(c.get("scan_note") or "")
+
+
 class FillChecks(dict):
     """fill-obd's check map: a standard check the scorecard lacks (a hand-trimmed file, e.g. the demo car) is added
     as `init` makes it the first time fill-obd looks it up, never a KeyError (ticket 26). Lookups that only read
@@ -1683,6 +1689,10 @@ def set_check(sc, check_id, status, value=None, detail=None, supersede=None):
                     hand["wrote"][k] = v
     else:
         ch.pop("override_write", None)
+    if maybe_more(ch):  # a person's result no longer rests on the scan's code list
+        ch.pop("incomplete")
+    if kept_over_partial(ch):
+        ch.pop("scan_note")
     stamp(ch, "manual")
     return ch, ov
 
@@ -2418,8 +2428,15 @@ def kept_line(sc):
     kept = [c for c in sc.get("checks", []) if c.get("scan_note")]
     if not kept:
         return None
-    return "Kept from an earlier scan (the newest couldn't read them, adapter/read failure): " + ", ".join(
-        f"{c['label'].lower()} {c['status']}" for c in kept
+    partial = [c for c in kept if kept_over_partial(c)]
+    why = [
+        ("the newest couldn't read them, adapter/read failure", [c for c in kept if c not in partial]),
+        ("in the newest, " + MAYBE_MORE, partial),
+    ]
+    return "; ".join(
+        f"Kept from an earlier scan ({w}): " + ", ".join(f"{c['label'].lower()} {c['status']}" for c in cs)
+        for w, cs in why
+        if cs
     )
 
 

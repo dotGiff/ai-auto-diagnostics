@@ -22,6 +22,8 @@ import re
 
 from autodiag import class2_mode06
 
+MAYBE_MORE_NOTE = "has a module code list that may be incomplete"  # scan_note words, read by scorecard
+
 PATTERN_SEVERITY = {"drivetrain": "high", "engine": "medium", "emissions": "low"}
 
 
@@ -193,7 +195,7 @@ def _keep_codes(old, row):
     had = re.findall(r"\b[PCBU][0-9A-F]{4}\b", str(old.get("value") or ""))
     gone = [c for c in had if c not in now]
     fell = old["status"] == "fail" and row["status"] == "warn"
-    said = [f"{c}: {_how(old, c)} in an earlier scan" for c in (had if fell else gone)]
+    said = [f"{c}: {_how(old, c)} in an earlier scan" for c in (had if fell else gone) if _how(old, c) != _how(row, c)]
     if not said and not fell:
         return row
     detail = "; ".join(said) + ". " if said else "Failed in an earlier scan. "
@@ -248,9 +250,7 @@ def apply(sc, rec):
             (row["status"] == "pass" and old.get("status") in ("warn", "fail"))
             or (row["status"] == "pending" and old.get("status") not in (None, "pending"))
         ):
-            old["scan_note"] = (
-                f"{rec.get('file') or 'this scan'} has a module code list that may be incomplete; kept previous result"
-            )
+            old["scan_note"] = f"{rec.get('file') or 'this scan'} {MAYBE_MORE_NOTE}; kept previous result"
         elif short and row["status"] in ("warn", "fail") and old.get("status") in ("warn", "fail"):
             old.update(_keep_codes(old, row))
             old.pop("scan_note", None)

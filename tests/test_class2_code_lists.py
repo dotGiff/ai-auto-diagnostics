@@ -223,7 +223,11 @@ class TestScorecard:
     def test_codes_stay_through_more_incomplete_scans(self, tmp_path):
         c = self.card(tmp_path, [ONE, END], ["59 40 35 08"], ["59 40 35 08"], [OTHER])
         assert c["status"] == "fail" and c["value"] == "C0035, C0265" and "may be incomplete" in c["scan_note"]
-        assert c["detail"].count("in an earlier scan") == 2 and "C0265: EBCM stored in an earlier" in c["detail"]
+        assert (
+            c["detail"].count("in an earlier scan") == 1
+            and c["detail"].count("C0035:") == 1
+            and "C0265: EBCM stored in an earlier" in c["detail"]
+        )
 
     def test_a_code_from_an_unexpected_module_needs_its_full_list_to_clear(self, tmp_path):
         _, _, rec = scan(tmp_path, [END])
@@ -287,6 +291,58 @@ class TestScorecard:
         c = self.card(tmp_path, [END], [OTHER])
         assert c["status"] == "pass" and "may be incomplete" in c["scan_note"]
 
+    def test_a_kept_pass_is_never_none_found(self, tmp_path):
+        from autodiag.purchase import compare, handoff, scorecard
+
+        sc = {"vehicle": {"make": "Chevrolet", "vin": "1GC"}, "checks": []}
+        for answer in (END, OTHER):
+            make_patterns.apply(sc, scan(tmp_path, answer)[2])
+        h = handoff.handoff_data(sc)
+        assert h["unread"] == 1 and "couldn't fully read 1 check" in handoff.none_found({**h, "scanned": True})
+        assert any(x.startswith("Re-check, passed only on the earlier scan") for x in h["also"])
+        assert "passed on an earlier scan" in " ".join(compare.car("x", sc)["pending"])
+        line = scorecard.kept_line(sc)
+        assert "code list may be incomplete" in line and "adapter/read failure" not in line
+
+    @pytest.mark.parametrize("status", ["pass", "warn", "fail"])
+    @pytest.mark.parametrize("answers", [[ONE], [END, OTHER]])
+    def test_a_result_set_by_hand_drops_the_mark(self, tmp_path, status, answers):
+        from autodiag.purchase import scorecard
+
+        sc = {"vehicle": {"make": "Chevrolet", "vin": "1GC"}, "checks": []}
+        for answer in answers:
+            make_patterns.apply(sc, scan(tmp_path, answer)[2])
+        c, _ = scorecard.set_check(sc, "gm_abs_wheel_speed", status)
+        assert c["status"] == status and "incomplete" not in c and "scan_note" not in c
+
     def test_complete_scan_replaces_it(self, tmp_path):
         c = self.card(tmp_path, [ONE, END], [END])
         assert c["status"] == "pass" and "scan_note" not in c
+
+
+class TestTriage:
+    def triage(self, tmp_path, answer, stored=()):
+        from types import SimpleNamespace
+
+        from autodiag.commands import triage
+
+        rec = scan(tmp_path, answer)[2]
+        rec["codes"] = {"stored": list(stored), "pending": [], "permanent": []}
+        path = tmp_path / "scan_made_up.json"
+        path.write_text(json.dumps(rec), encoding="utf-8")
+        return triage._run(SimpleNamespace(scan=str(path), codes=None))
+
+    def test_names_the_module_and_does_not_say_no_codes(self, tmp_path):
+        res = self.triage(tmp_path, ONE)
+        assert res.data["modules_incomplete"] == {"EBCM": ["C0265"]} and res.data["no_codes"] is None
+        assert "EBCM's code list may be incomplete (it gave C0265, not triaged here)" in res.text
+        assert "symptom only" not in res.text
+
+    def test_with_engine_codes_too(self, tmp_path):
+        res = self.triage(tmp_path, ONE, ["P0171"])
+        assert "P0171" in res.text and "EBCM's code list may be incomplete" in res.text
+        assert "No engine codes" not in res.text
+
+    def test_a_full_list_changes_nothing(self, tmp_path):
+        res = self.triage(tmp_path, END)
+        assert res.data["modules_incomplete"] == {} and res.data["no_codes"] and res.data["no_codes"] in res.text
