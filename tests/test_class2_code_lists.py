@@ -103,6 +103,12 @@ class TestReads:
         _, r = ebcm(tmp_path, [ONE], second)
         assert r["result"] == "incomplete" and codes(r) == [("C0265", "91")] and r["nrc"] is None
 
+    @pytest.mark.parametrize("rest", [["59 42 65"], [END, END]])
+    def test_whole_codes_in_an_unreadable_second_read_are_kept(self, tmp_path, rest):
+        _, r = ebcm(tmp_path, [ONE], [ONE, TWO, *rest])
+        assert r["result"] == "incomplete" and codes(r) == [("C0265", "91"), ("C0035", "10")]
+        assert "second answer was unreadable" in r["result_text"]
+
     def test_same_code_with_two_statuses_shows_both_and_counts_once(self, tmp_path):
         _, r = ebcm(tmp_path, ["59 42 65 02"], ["59 42 65 10", END])
         assert codes(r) == [("C0265", "02"), ("C0265", "10")]
@@ -115,6 +121,12 @@ class TestReads:
         r = res["modules"]["EBCM"]
         assert r["result"] == "incomplete" and codes(r) == [("C0265", "91")]
         assert res["interrupted"] or res["error"]
+
+    def test_stop_during_the_second_read_prints_the_first(self, tmp_path):
+        said = []
+        fake = Truck({ABS: [[ONE], KeyboardInterrupt()]})
+        mc.read_all(Elm(fake, fake.port, 38400), GM, tmp_path, report=said.append)
+        assert [r["result"] for r in said if r.get("module") == "EBCM"] == ["incomplete"]
 
     def test_named_reads_still_go_to_a_module_with_an_incomplete_list(self, tmp_path):
         _, res = read(tmp_path, ["59 18 70 90"], addr="10")
@@ -205,15 +217,40 @@ class TestScorecard:
     def test_incomplete_scan_does_not_replace_a_worse_result(self, tmp_path):
         pending = "59 40 35 08"  # C0035 pending only: a warn; the stored C0265 may be in the missing part
         c = self.card(tmp_path, [ONE, END], [pending])
-        assert c["status"] == "fail" and c["value"] == "C0265"
-        assert "may be incomplete" in c["scan_note"] and "C0035" in c["scan_note"]
+        assert c["status"] == "fail" and c["value"] == "C0035, C0265"
+        assert "may be incomplete" in c["detail"] and "C0265: EBCM stored in an earlier scan" in c["detail"]
+
+    def test_codes_stay_through_more_incomplete_scans(self, tmp_path):
+        c = self.card(tmp_path, [ONE, END], ["59 40 35 08"], ["59 40 35 08"], [OTHER])
+        assert c["status"] == "fail" and c["value"] == "C0035, C0265" and "may be incomplete" in c["scan_note"]
+        assert c["detail"].count("in an earlier scan") == 2 and "C0265: EBCM stored in an earlier" in c["detail"]
+
+    def test_a_code_from_an_unexpected_module_needs_its_full_list_to_clear(self, tmp_path):
+        _, _, rec = scan(tmp_path, [END])
+        sc = {"vehicle": {"make": "Chevrolet", "vin": "1GC"}, "checks": []}
+        other = rec["module_codes"]["modules"]["BCM"]
+        hit = {"code": "C0265", "dtc": "C0265", "status": "10", "stored": True, "pending": False, "failing_now": False}
+        for result, found in (("incomplete", [hit]), ("incomplete", []), ("no_codes", [])):
+            other.update(result=result, codes=found)
+            make_patterns.apply(sc, rec)
+            c = next(c for c in sc["checks"] if c["id"] == "gm_abs_wheel_speed")
+            assert c["status"] == ("pass" if result == "no_codes" else "fail")
+
+    def test_compare_says_why(self, tmp_path):
+        from autodiag.purchase import compare
+
+        _, _, rec = scan(tmp_path, [ONE])
+        sc = {"vehicle": {"make": "Chevrolet", "vin": "1GC"}, "checks": []}
+        make_patterns.apply(sc, rec)
+        why = " ".join(compare.car("x", sc)["pending"])
+        assert "a module's code list may be incomplete" in why and "couldn't decode" not in why
 
     def test_a_code_missing_from_an_incomplete_list_stays_on_the_row(self, tmp_path):
         other = "59 40 35 10"  # C0035 stored: also a fail
         c = self.card(tmp_path, [ONE, END], [other], [other])
         assert c["status"] == "fail" and c["value"] == "C0035, C0265" and c["incomplete"] is True
         assert "scan_note" not in c  # this scan's own result, not one kept from an earlier scan
-        assert "C0265: seen in an earlier scan" in c["detail"]
+        assert "C0265: EBCM stored in an earlier scan" in c["detail"]
 
     def test_complete_scan_after_an_incomplete_one_clears_the_mark(self, tmp_path):
         c = self.card(tmp_path, [ONE], [END])

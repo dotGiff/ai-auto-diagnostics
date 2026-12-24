@@ -215,8 +215,9 @@ def _class2_result(frames, form, short=None):
 
 def read_class2(link, module, request, first, r, form, keep=None):
     """Fill r from a Class 2 list. With no end frame, r becomes "incomplete" (and goes to `keep`, so a stop loses
-    nothing), then the module is asked once more. The codes are both answers together. The list counts as full only
-    when the second answer has its end frame and every code of the first."""
+    nothing), then the module is asked once more. The codes are both answers together, whole code frames in an
+    otherwise unreadable second answer included. The list counts as full only when the second answer has its end
+    frame and every code of the first."""
     if first.status == "ok":
         r.update(_class2_result(first.frames, form))
         return
@@ -225,10 +226,16 @@ def read_class2(link, module, request, first, r, form, keep=None):
         keep(r)
     again = link.request(module, request)
     r["raw"] += again.lines
-    if again.status not in ("ok", "incomplete") or mdisc.adapter_error(again.lines):
+    bad = again.status == "unreadable" or bool(mdisc.adapter_error(again.lines))
+    msgs = sd.ecu_messages(again.lines).get(module.response_id, []) if bad else []
+    more = [list(x[1:]) for x in msgs if len(x) == 4 and x[0] == 0x59 and any(x[1:3])] if bad else again.frames
+    frames = first.frames + [f for f in more if f not in first.frames]
+    if bad:
+        r.update(_class2_result(frames, form, "no end marker, and the second answer was unreadable"))
+        return
+    if again.status not in ("ok", "incomplete"):  # silence or a refusal: the first answer is all there is
         return
     seen, seen2 = ({tuple(f[:2]) for f in rep.frames} for rep in (first, again))
-    frames = first.frames + [f for f in again.frames if f not in first.frames]
     if again.status == "ok" and seen <= seen2:
         r.update(_class2_result(frames, form))
     else:
@@ -418,7 +425,12 @@ def read_all(elm, profile, vehicle_dir, all_=False, report=None, chosen_by=""):
                     ask.append(m)
 
                 def one(link_, m):
-                    r = read_module(link_, m, profile, keep=lambda part: res["modules"].update({m.name: part}))
+                    try:
+                        r = read_module(link_, m, profile, keep=lambda part: res["modules"].update({m.name: part}))
+                    except (KeyboardInterrupt, ml.LinkError, OSError):
+                        if report and res["modules"][m.name]["result"] == "incomplete":
+                            report(res["modules"][m.name])  # stopped while asking again: show the first answer
+                        raise
                     res["modules"][m.name] = r
                     return r
 

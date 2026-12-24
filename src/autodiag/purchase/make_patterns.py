@@ -180,15 +180,29 @@ def _unread_fails(old, rec):
     return [t for t in old.get("fails") or [] if t not in read]
 
 
+def _how(row, code):
+    """How a row's detail says a code was seen ("<module> stored"), without the earlier-scan words."""
+    m = re.search(rf"\b{code}: ([^.;]*)", row.get("detail") or "")
+    return m[1].split(" in an earlier scan")[0] if m else "seen"
+
+
 def _keep_codes(old, row):
-    """A row with codes from a list that may be incomplete, plus the earlier row's codes it doesn't show: that list
-    can't prove they are gone."""
+    """A row with codes from a list that may be incomplete, plus what the earlier row had and this one doesn't (its
+    codes, a worse status): that list can't prove they are gone."""
     now = row["value"].split(", ")
-    gone = [c for c in re.findall(r"\b[PCBU][0-9A-F]{4}\b", str(old.get("value") or "")) if c not in now]
-    if not gone:
+    had = re.findall(r"\b[PCBU][0-9A-F]{4}\b", str(old.get("value") or ""))
+    gone = [c for c in had if c not in now]
+    fell = old["status"] == "fail" and row["status"] == "warn"
+    said = [f"{c}: {_how(old, c)} in an earlier scan" for c in (had if fell else gone)]
+    if not said and not fell:
         return row
-    said = f"{', '.join(gone)}: seen in an earlier scan, not in this one. {row['detail']}"
-    return {**row, "value": ", ".join(now + gone), "detail": said}
+    detail = "; ".join(said) + ". " if said else "Failed in an earlier scan. "
+    return {
+        **row,
+        "status": old["status"] if fell else row["status"],
+        "value": ", ".join(now + gone),
+        "detail": detail + row["detail"],
+    }
 
 
 def apply(sc, rec):
@@ -219,17 +233,23 @@ def apply(sc, rec):
         year = None
     new = rows(rec, make, year)
     checks = sc.setdefault("checks", [])
-    worse = {"pass": 0, "warn": 1, "fail": 2}
+    partial = _codes(rec)[3]
     for row in new:
         old = next((c for c in checks if c.get("id") == row["id"]), None)
+        if old and row["id"] not in ("module_reads", "mode06_class2") and not row.get("incomplete"):
+            # a module that showed one of the old codes, any module: its list has to be full to clear them
+            said = old.get("detail") or ""
+            if was := [m for m in partial if re.search(rf"\b{re.escape(m)} (stored|pending|seen|failing now)\b", said)]:
+                row = {**row, "incomplete": True, "detail": _maybe(was) + row["detail"]}
         short = row.get("incomplete")
         if old is None:
             checks.append(row)
-        elif short and worse.get(row["status"], -1) < worse.get(old.get("status"), -1):
-            saw = f" (it showed {row['value']})" if row["status"] == "warn" else ""
+        elif short and (
+            (row["status"] == "pass" and old.get("status") in ("warn", "fail"))
+            or (row["status"] == "pending" and old.get("status") not in (None, "pending"))
+        ):
             old["scan_note"] = (
-                f"{rec.get('file') or 'this scan'} has a module code list that may be incomplete{saw}; "
-                "kept previous result"
+                f"{rec.get('file') or 'this scan'} has a module code list that may be incomplete; kept previous result"
             )
         elif short and row["status"] in ("warn", "fail") and old.get("status") in ("warn", "fail"):
             old.update(_keep_codes(old, row))
