@@ -219,7 +219,12 @@ def read_module(link, module, profile):
 
 
 def protocol_name(protocol):
-    return {"2": "SAE J1850 VPW, GM Class 2"}.get(protocol, "ISO 15765-4 CAN 11-bit")
+    names = {
+        "2": "SAE J1850 VPW, GM Class 2",
+        "7": "ISO 15765-4 CAN 29-bit, 500k",
+        "9": "ISO 15765-4 CAN 29-bit, 250k",
+    }
+    return names.get(protocol, "ISO 15765-4 CAN 11-bit")
 
 
 def named_reads(link, profile, results, report=None, out=None):

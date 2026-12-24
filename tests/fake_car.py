@@ -7,7 +7,7 @@ fixtures in tests/fixtures/obd_decode. Every command written is checked with `gu
 loudly if anything sends a command the read-only guard would refuse. No real adapter or car is ever attached.
 
 A car is a dict:
-  {"protocol": "6" | "7" | "3" | "2",      # ATDPN: 6 CAN 11/500, 7 CAN 29/500, 3 ISO 9141-2, 2 J1850 VPW
+  {"protocol": "6" | "7" | "9" | "3" | "2",  # ATDPN: 6 CAN 11/500, 7 / 9 CAN 29/500 / 250, 3 ISO 9141-2, 2 J1850 VPW
    "volts": "12.6V",
    "replies": {"0101": {"7E8": "41 01 83 07 65 04"}, "0102": "NO DATA", ...},
    "modules": {"28": {"19D2FF00": ["59 05 65 80", "59 00 00 FF"]}}}   # GM Class 2 only, see below
@@ -21,6 +21,12 @@ pass `guard.link_blocked` for that profile and every request sent while the head
 (a payload or a list of payloads, one frame each) as `6C F1 <addr> <payload> <crc>`. A Class 2 probe read
 (`guard.class2_probe_blocked`) passes too; with the header on every node (AT SH 6C FE F1) each module in
 car["all_nodes"][request] ({address: payload}) answers with its own frame.
+
+CAN modules (ticket 13): with a profile and a "modules" key, a module link works on a CAN car too. The header picks
+the module (AT SH 7E0), which answers from car["modules"][request ID][request] with ISO-TP frames from its reply ID;
+AT CRA hides every other sender. On 29-bit CAN the header is AT SH DA <target> F1, the request ID 18DA<target>F1 and
+AT SH DB 33 F1 goes to every ECU; an 11-bit car given a 29-bit header or filter fails the test. 7DF, ATZ,
+ATWS and ATD point the header back at every ECU ("replies").
 """
 
 from __future__ import annotations
@@ -30,9 +36,11 @@ from autodiag.adapter import guard
 PROTOCOL_NAMES = {
     "6": "ISO 15765-4 (CAN 11/500)",
     "7": "ISO 15765-4 (CAN 29/500)",
+    "9": "ISO 15765-4 (CAN 29/250)",
     "3": "ISO 9141-2",
     "2": "SAE J1850 VPW",
 }
+CAN = ("6", "7", "9")
 ADAPTER_REPLIES = {"ATI": "ELM327 v1.5", "ATZ": "ELM327 v1.5", "ATWS": "ELM327 v1.5", "STI": "?", "STDI": "?"}
 
 
@@ -58,10 +66,10 @@ def _iso_tp(payload):
 
 def render(protocol, ecu, payload, headers):
     """Reply lines for one ECU message, as an ELM327 prints them."""
-    if protocol in ("6", "7"):
+    if protocol in CAN:
         frames = _iso_tp(payload)
         if headers:
-            head = ecu if protocol == "6" else f"18 DA F1 {ecu}"
+            head = ecu if protocol == "6" else f"18 DA F1 {ecu[-2:]}"
             return [f"{head} {hx(f)}" for f in frames]
         if len(frames) == 1:
             return [hx(payload)]
@@ -92,13 +100,17 @@ class FakeCar:
 
     def __init__(self, car, profile=None):
         self.car, self.profile = car, profile
-        self.target = None  # Class 2: the module address the header points at (AT SH 6C <addr> F1), else None
+        # the module the header points at: a Class 2 address (AT SH 6C <addr> F1) or a CAN request ID, else None
+        self.target = None
+        self.filter = None  # CAN: the only reply ID let through (AT CRA <id>), None for all
         self.written: list[str] = []
         self._in = b""
         self._out = b""
         self.headers = False
         self.closed = False
         self.silent: set[str] = set()  # commands the adapter takes but whose reply and prompt are lost
+        # CAN modules answer only when the test's car lists them (older fixtures have "replies" alone)
+        self.can_modules = profile is not None and car["protocol"] in CAN and "modules" in car
         self.baudrate, self.timeout, self.port, self.portstr = 38400, 1, "/dev/autodiag-fake-obd", "fake"
 
     # -- what the car says
@@ -108,7 +120,12 @@ class FakeCar:
             if n in ("ATH0", "ATH1", "ATZ", "ATWS", "ATD"):
                 self.headers = n == "ATH1"
             if n in ("ATZ", "ATWS", "ATD", "ATSH686AF1"):
-                self.target = None
+                self.target = self.filter = None
+            elif n.startswith("ATCRA"):
+                self.filter = n[5:] or None
+            elif self.can_modules and n.startswith("ATSH"):
+                h = n[4:]
+                self.target = None if h in (guard.DEFAULT_HEADER, "DB33F1") else f"18{h}" if len(h) == 6 else h
             elif n.startswith("ATSH6C") and n.endswith("F1"):
                 self.target = n[6:8]
             if n == "ATRV":
@@ -128,6 +145,16 @@ class FakeCar:
                     b = [0x6C, 0xF1, int(addr, 16)] + _bytes(m)
                     lines.append(hx(b + [j1850_crc(b)]) if self.headers else m)
             return lines
+        if self.can_modules and self.target is not None:
+            mod = next(m for m in self.profile.modules if m.request_id == self.target)
+            msgs = self.car["modules"].get(self.target, {}).get(n)
+            if msgs is None or self.filter not in (None, mod.response_id):
+                return ["NO DATA"]
+            return [
+                ln
+                for m in ([msgs] if isinstance(msgs, str) else msgs)
+                for ln in render(self.car["protocol"], mod.response_id, _bytes(m), self.headers)
+            ]
         if self.target is not None:
             msgs = self.car.get("modules", {}).get(self.target, {}).get(n)
             if msgs is None:
@@ -171,6 +198,8 @@ class FakeCar:
             if guard.LINK_CMDS.fullmatch(c) and c.startswith(("AT", "ST")):
                 if guard.CLASS2_LINK_ONLY.fullmatch(c) and self.car.get("protocol") != guard.CLASS2_PROTOCOL:
                     return f"{c} is a Class 2 command, but this car is on protocol {self.car.get('protocol')}"
+                if guard.CAN29_LINK_ONLY.fullmatch(c) and self.car.get("protocol") not in guard.CAN29_PROTOCOLS:
+                    return f"{c} is a 29-bit CAN command, but this car is on protocol {self.car.get('protocol')}"
                 return guard.probe_link_blocked(c, self.profile)  # link guard, plus the probe's every-node header
             if self.target is not None and not c.startswith(("AT", "ST")):
                 bus = self.profile.default_bus().name

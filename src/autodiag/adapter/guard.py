@@ -5,18 +5,24 @@ unchanged in what they allow. The session (`adapter/session.py`) is the only cod
 and it checks one of these before every write:
 
 - `blocked(cmd)`: generic OBD-II. Read-only modes (READ_MODES: 01, 02, 03, 05, 06, 07, 09, 0A) and informational
-  adapter commands (ADAPTER_CMDS). Everything else is refused: 04, 22, UDS, ATCAF0, STPX, ATSH...
+  adapter commands (ADAPTER_CMDS). Everything else is refused: 04, 21, 22, UDS, ATCAF0, STPX, ATSH...
 - `link_blocked(cmd, profile)`: the adapter commands a module link may write (LINK_CMDS): ATH0/1, ATSH and ATCRA
   with a module ID from the profile, the bus switches, ATTP to re-arm the receive filter.
 - `module_blocked(profile, bus, request_id, request)`: a make profile's enhanced reads. The request ID must be in
-  the profile's module table on that bus, the service one the profile enables, a 22 read exactly one DID the
-  profile names for that module.
+  the profile's module table on that bus, the service one the profile enables, a 22 read exactly one DID and a 21
+  read exactly one local identifier the profile names for that module.
 - `validate(profile)`: a make profile can name modules, identifiers and read services from ENABLEABLE. It can never
   enable a CORE_BLOCKED service or add a mode: a profile that tries is refused when it loads (ProfileError).
 - `clear_permit(...)`: clearing codes (mode 04) is the one write to the car. The session sends it only after it
   reads 0100, ATRV and 010C itself and this check passes: the owner said yes (`--yes`), the ECU answered, and RPM
   and battery voltage show key on, engine off. In between, the session saves a new scan of the car (codes and freeze
   frame) and sends 04 only if that scan was saved with its codes read (`Elm.clear_codes`, `clear_codes_known`).
+
+29-bit CAN (ticket 13): a profile whose default bus is protocol 7 or 9 (CAN29_PROTOCOLS) names its modules by the
+full ISO 15765-4 physical IDs, request 18DA<target>F1 and response 18DAF1<target>, and nothing else is a module ID
+there: no functional or broadcast target, no other priority, tester or format byte. Its link may set only those
+headers and filters, the priority 18 and the functional OBD header (18DB33F1) it puts back. Same requests, same
+services as 11-bit CAN. The 11-bit and Class 2 header commands are refused on it, and the 29-bit ones on them.
 
 GM Class 2 (SAE J1850 VPW, ticket 38): a profile whose default bus is protocol 2 talks to one-byte module addresses
 (two hex digits) with header `6C <addr> F1` and only the Class 2 reads in CLASS2_ENABLEABLE. Every service
@@ -71,10 +77,13 @@ CORE_BLOCKED = MappingProxyType({
     "37": "transfer exit", "3B": "write data (KWP)", "3D": "write memory by address",
     "85": "DTC setting control",
 })  # fmt: skip
-# Why generic OBD-II refuses a mode: the core blocklist, plus Mode 22 (a read, but only through a make profile).
-KNOWN_WRITES = MappingProxyType(
-    {**CORE_BLOCKED, "22": "manufacturer data (Mode 22: only a make profile's named reads)"}
-)
+# Why generic OBD-II refuses a mode: the core blocklist, plus services 21 and 22 (reads, but only through a make
+# profile).
+KNOWN_WRITES = MappingProxyType({
+    **CORE_BLOCKED,
+    "21": "manufacturer data (service 21: only a make profile's named reads)",
+    "22": "manufacturer data (Mode 22: only a make profile's named reads)",
+})  # fmt: skip
 
 
 def normalize(cmd: str) -> str:
@@ -102,6 +111,10 @@ def blocked(cmd: str) -> str | None:
 ENABLEABLE = MappingProxyType(
     {
         "22": 6,  # read data by identifier: 22 + one 2-byte DID
+        # KWP2000 readDataByLocalIdentifier (ISO 14230-3): 21 + one 1-byte identifier. It only reads: the request
+        # has no field for a value, and writing by local identifier is its own service, 3B (30 for outputs), both
+        # in CORE_BLOCKED.
+        "21": 4,
         "1901": 6,  # number of DTCs by status mask: 19 01 <mask>
         "1902": 6,  # DTCs by status mask: 19 02 <mask>
         "3E00": 4,  # tester present, no sub-function bits
@@ -132,9 +145,27 @@ DTC_MASK_REQUIRED = 0x0D  # ISO 14229-1 status bits 0 (testFailed), 2 (pending),
 LINK_CMDS = re.compile(
     r"ATH[01]|ATSH [0-9A-F]{3}|ATCRA( [0-9A-F]{3})?|ATTP [6-9]|STP 33|STP 53|STPR|[0-9A-F]{2}( [0-9A-F]+)?"
     r"|ATSH 6C [0-9A-F]{2} F1|ATSH 68 6A F1|ATSR F1|ATAR|ATAL|ATNL|ATDPN"
+    r"|ATCP 18|ATSH DA [0-9A-F]{2} F1|ATSH DB 33 F1|ATCRA 18 DA F1 [0-9A-F]{2}"
 )
 CAN_LINK_ONLY = re.compile(r"ATSH [0-9A-F]{3}|ATCRA( [0-9A-F]{3})?|ATTP [6-9]|STP 33|STP 53|STPR")
+CAN29_LINK_ONLY = re.compile(r"ATCP 18|ATSH DA [0-9A-F]{2} F1|ATSH DB 33 F1|ATCRA 18 DA F1 [0-9A-F]{2}")
 CLASS2_LINK_ONLY = re.compile(r"ATSH 6C [0-9A-F]{2} F1|ATSH 68 6A F1|ATSR F1|ATAR|ATAL|ATNL")
+
+# ------------------------------------------------------------------------------------- 29-bit CAN (ISO 15765-4)
+# ATDPN 7 = 29-bit 500k, 9 = 29-bit 250k (ELM327 datasheet, ELM327DSH, p. 24). ISO 15765-4 normal fixed addressing:
+# priority 18, DA (one module) or DB (functional), target, source; F1 = the scan tool. 18DB33F1 is the OBD request to
+# every ECU, what the adapter sends with no ATSH (OBDLink FRPM rev. F p. 14).
+# As sent, a form every ELM327 and OBDLink takes: AT CP sets the priority byte (ELM327DSH p. 13), AT SH the other three
+# (p. 23), AT CRA with four bytes the one ID let through (p. 14; FRPM p. 14). Flow control goes to the request ID, the
+# reply's with its last two bytes swapped (FRPM p. 61), so a response must carry its own request's target.
+# On an 11-bit protocol the adapter would keep only the last 11 bits of a three-byte AT SH (ELM327DSH p. 23), some other
+# CAN ID: the link reads ATDPN before it sets any of these.
+CAN29_PROTOCOLS = ("7", "9")
+CAN29_PRIORITY = "18"
+CAN29_DEFAULT_HEADER = "DB 33 F1"
+# Targets a profile may name: 00-EF. F0-FD are testers, FE/FF every node (SAE J2178-1), 33 the functional OBD address.
+CAN29_TARGET_RANGE = (0x00, 0xEF)
+CAN29_NOT_MODULE = frozenset({"33"})
 
 # ------------------------------------------------------------------------------------- GM Class 2 (J1850 VPW)
 # Facts (research notes 2026-12-16, sources named there): Class 2 is SAE J1850 VPW at 10.4 kbit/s, ATDPN 2
@@ -220,7 +251,8 @@ class Bus:
 
 @dataclass(frozen=True)
 class Module:
-    """One module: request_id / response_id (CAN 11-bit, 3 hex, inside REQUEST_ID_RANGE / RESPONSE_ID_RANGE),
+    """One module: request_id / response_id (CAN 11-bit, 3 hex, inside REQUEST_ID_RANGE / RESPONSE_ID_RANGE; CAN
+    29-bit, 8 hex, 18DA<target>F1 / 18DAF1<target>),
     bus name, confidence (checked / seen / reported / unknown), source. presence_did: an identifier any present
     module answers (discovery). Names are unique in a profile: a module on two buses needs two entries."""
 
@@ -251,13 +283,15 @@ class Did:
     add: float = 0
     signed: bool = False
     column: str = ""
-    # GM Class 2 only: "22" (one parameter, did = 4 hex) or "3C" (one data block, did = its 2-hex block number).
+    # The read service. CAN: "22" (did = 4 hex) or "21" (one local identifier, did = 2 hex). GM Class 2: "22" (one
+    # parameter, did = 4 hex) or "3C" (one data block, did = its 2-hex block number).
     service: str = "22"
     text: bool = False  # the bytes are ASCII text (a part number), not a number
 
     def decode(self, data):
         """Value from the data bytes after the echoed DID, or None when the length is wrong. nbytes 0 (Class 2
-        only): length and scaling not known, so the value is the bytes as hex (or as text), never a made-up number."""
+        and service 21): length and scaling not known, so the value is the bytes as hex (or as text), never a made-up
+        number."""
         if self.nbytes == 0:
             if not data:
                 return None
@@ -284,7 +318,7 @@ class MakeProfile:
     buses: tuple
     modules: tuple
     dids: tuple
-    services: tuple  # keys of ENABLEABLE this make uses, e.g. ("22", "1901", "1902", "3E00")
+    services: tuple  # keys of ENABLEABLE this make uses, e.g. ("21", "22", "1901", "1902", "3E00")
     attribution: str = ""  # where the tables come from, with licence
     # Module trouble codes (UDS 19 02 <mask>). dtc_mask: the status mask this make's own tools send (2 hex digits;
     # "" = no module code read). dtc_form: how this make's tools print a code, from {code} (letter + 4) and {ft}
@@ -332,6 +366,11 @@ class MakeProfile:
     def class2(self):
         """True for a GM Class 2 (J1850 VPW) profile: its default bus is protocol 2."""
         return any(b.default and b.protocol == CLASS2_PROTOCOL for b in self.buses)
+
+    @property
+    def can29(self):
+        """True for a 29-bit CAN profile: its default bus is protocol 7 or 9."""
+        return any(b.default and b.protocol in CAN29_PROTOCOLS for b in self.buses)
 
 
 def norm(s) -> str:
@@ -388,15 +427,26 @@ def class2_header(addr) -> str:
     return f"6C {norm(addr)} {CLASS2_TESTER}"
 
 
-def module_header(profile: MakeProfile | None, request_id) -> str:
-    """The header (normalized) a module link sets to talk to this module: 6C28F1 on Class 2, the CAN ID on CAN."""
+def can29_header(request_id) -> str:
+    """The AT SH bytes for a 29-bit request ID, as sent (AT CP holds the priority): 18DA10F1 -> "DA 10 F1"."""
     rid = norm(request_id)
-    return norm(class2_header(rid)) if profile is not None and profile.class2 else rid
+    return f"{rid[2:4]} {rid[4:6]} {rid[6:]}"
+
+
+def module_header(profile: MakeProfile | None, request_id) -> str:
+    """The header (normalized) a module link sets to talk to this module: 6C28F1 on Class 2, DA10F1 on 29-bit CAN,
+    the CAN ID on 11-bit CAN."""
+    rid = norm(request_id)
+    if profile is not None and profile.class2:
+        return norm(class2_header(rid))
+    return norm(can29_header(rid)) if profile is not None and profile.can29 else rid
 
 
 def default_header(profile: MakeProfile | None) -> str:
-    """The header a module link puts back: 68 6A F1 on Class 2, 7DF on CAN."""
-    return CLASS2_DEFAULT_HEADER if profile is not None and profile.class2 else DEFAULT_HEADER
+    """The header a module link puts back: 68 6A F1 on Class 2, DB 33 F1 on 29-bit CAN, 7DF on 11-bit CAN."""
+    if profile is not None and profile.class2:
+        return CLASS2_DEFAULT_HEADER
+    return CAN29_DEFAULT_HEADER if profile is not None and profile.can29 else DEFAULT_HEADER
 
 
 def dtc_request(profile: MakeProfile) -> str:
@@ -406,10 +456,10 @@ def dtc_request(profile: MakeProfile) -> str:
 
 
 def did_request(profile: MakeProfile, d: Did) -> str:
-    """The request for one named read: 22 <did> (CAN), 22 <did> 01 or 3C <block> (Class 2)."""
+    """The request for one named read: 22 <did> or 21 <id> (CAN), 22 <did> 01 or 3C <block> (Class 2)."""
     if profile.class2:
         return f"3C{d.did}" if d.service == "3C" else f"22{d.did}01"
-    return f"22{d.did}"
+    return f"{d.service}{d.did}"
 
 
 def _validate_class2(p: MakeProfile, bad) -> None:
@@ -490,6 +540,53 @@ def _validate_class2(p: MakeProfile, bad) -> None:
         bad("sweep_range must be (first, last), 4 upper-case hex digits each, first <= last")
 
 
+def _validate_can11_module(p: MakeProfile, m: Module, responses: set, bad) -> None:
+    """An 11-bit profile's module: both IDs in core's diagnostic ranges, response = request + 8."""
+    if not (_hex(m.request_id, 3) and _hex(m.response_id, 3)):
+        bad(
+            f"module {m.name}: request/response IDs must be CAN 11-bit (3 upper-case hex digits) on protocol "
+            f"{p.default_bus().protocol}"
+        )
+    q, r = int(m.request_id, 16), int(m.response_id, 16)
+    if m.request_id == DEFAULT_HEADER or m.response_id == DEFAULT_HEADER:
+        bad(f"module {m.name}: {DEFAULT_HEADER} is the functional broadcast ID, not a module")
+    if not REQUEST_ID_RANGE[0] <= q <= REQUEST_ID_RANGE[1] or q in OBD_RESPONSE_IDS:
+        bad(
+            f"module {m.name}: request ID {m.request_id} is outside core's diagnostic request range "
+            f"({REQUEST_ID_RANGE[0]:X}-{REQUEST_ID_RANGE[1]:X}, not the OBD response IDs "
+            f"{OBD_RESPONSE_IDS[0]:X}-{OBD_RESPONSE_IDS[-1]:X})"
+        )
+    if not RESPONSE_ID_RANGE[0] <= r <= RESPONSE_ID_RANGE[1]:
+        bad(
+            f"module {m.name}: response ID {m.response_id} is outside core's diagnostic range "
+            f"({RESPONSE_ID_RANGE[0]:X}-{RESPONSE_ID_RANGE[1]:X})"
+        )
+    if q == r:
+        bad(f"module {m.name}: request and response ID are the same")
+    if r != q + 8:
+        bad(
+            f"module {m.name}: response ID must be request ID + 8 ({q + 8:03X}): the adapter sends ISO-TP "
+            "flow control to response - 8, which must be this module's request ID"
+        )
+    if m.request_id in responses:
+        bad(f"module {m.name}: request ID {m.request_id} is another module's response ID")
+
+
+def _validate_can29_module(p: MakeProfile, m: Module, bad) -> None:
+    """A 29-bit profile's module: exactly 18DA<target>F1 and 18DAF1<the same target>, target a module address."""
+    q = re.fullmatch(r"18DA([0-9A-F]{2})F1", m.request_id)
+    if not q or m.response_id != f"18DAF1{q[1]}":
+        bad(
+            f"module {m.name}: on protocol {p.default_bus().protocol} request/response IDs must be CAN 29-bit, "
+            f"18DA<target>F1 and 18DAF1<target> (8 upper-case hex digits), not {m.request_id!r} and {m.response_id!r}"
+        )
+    if not CAN29_TARGET_RANGE[0] <= int(q[1], 16) <= CAN29_TARGET_RANGE[1] or q[1] in CAN29_NOT_MODULE:
+        bad(
+            f"module {m.name}: 29-bit target {q[1]} is not one module's address "
+            f"({CAN29_TARGET_RANGE[0]:02X}-{CAN29_TARGET_RANGE[1]:02X}, not {', '.join(sorted(CAN29_NOT_MODULE))})"
+        )
+
+
 def validate(p: MakeProfile) -> MakeProfile:
     """Raise ProfileError if the profile would widen the core rules or is malformed; else return it."""
 
@@ -542,6 +639,8 @@ def validate(p: MakeProfile) -> MakeProfile:
             bad(f"default bus {b.name} can't have switch commands")
         if not b.default and not (b.enter and b.leave):
             bad(f"bus {b.name} needs enter and leave commands")
+        if not b.default and b.protocol in CAN29_PROTOCOLS:
+            bad(f"bus {b.name}: only a profile's default bus can be 29-bit CAN (protocol {b.protocol})")
         if not b.default:
             ret = DEFAULT_BUS_RETURN.get(p.default_bus().protocol)
             if ret is None:
@@ -559,31 +658,10 @@ def validate(p: MakeProfile) -> MakeProfile:
         if m.name in names:
             bad(f"module name {m.name} used twice (a module on two buses needs two names, e.g. {m.name}-HS)")
         names.add(m.name)
-        if not (_hex(m.request_id, 3) and _hex(m.response_id, 3)):
-            bad(f"module {m.name}: request/response IDs must be CAN 11-bit (3 upper-case hex digits)")
-        q, r = int(m.request_id, 16), int(m.response_id, 16)
-        if m.request_id == DEFAULT_HEADER or m.response_id == DEFAULT_HEADER:
-            bad(f"module {m.name}: {DEFAULT_HEADER} is the functional broadcast ID, not a module")
-        if not REQUEST_ID_RANGE[0] <= q <= REQUEST_ID_RANGE[1] or q in OBD_RESPONSE_IDS:
-            bad(
-                f"module {m.name}: request ID {m.request_id} is outside core's diagnostic request range "
-                f"({REQUEST_ID_RANGE[0]:X}-{REQUEST_ID_RANGE[1]:X}, not the OBD response IDs "
-                f"{OBD_RESPONSE_IDS[0]:X}-{OBD_RESPONSE_IDS[-1]:X})"
-            )
-        if not RESPONSE_ID_RANGE[0] <= r <= RESPONSE_ID_RANGE[1]:
-            bad(
-                f"module {m.name}: response ID {m.response_id} is outside core's diagnostic range "
-                f"({RESPONSE_ID_RANGE[0]:X}-{RESPONSE_ID_RANGE[1]:X})"
-            )
-        if q == r:
-            bad(f"module {m.name}: request and response ID are the same")
-        if r != q + 8:
-            bad(
-                f"module {m.name}: response ID must be request ID + 8 ({q + 8:03X}): the adapter sends ISO-TP "
-                "flow control to response - 8, which must be this module's request ID"
-            )
-        if m.request_id in responses:
-            bad(f"module {m.name}: request ID {m.request_id} is another module's response ID")
+        if p.can29:
+            _validate_can29_module(p, m, bad)
+        else:
+            _validate_can11_module(p, m, responses, bad)
         if not p.bus(m.bus):
             bad(f"module {m.name}: unknown bus {m.bus}")
         if (m.bus, m.request_id) in seen:
@@ -591,6 +669,8 @@ def validate(p: MakeProfile) -> MakeProfile:
         seen.add((m.bus, m.request_id))
         if m.presence_did and not _hex(m.presence_did, 4):
             bad(f"module {m.name}: presence DID must be 4 hex digits")
+        if m.presence_did and "22" not in map(norm, p.services):  # else discovery is refused at its first module
+            bad(f"module {m.name}: a presence DID is a 22 read, and 22 is not in the profile's services")
     if p.dtc_mask:
         if not _hex(norm(p.dtc_mask), 2) or norm(p.dtc_mask) != p.dtc_mask:
             bad("dtc_mask must be one status-mask byte (2 upper-case hex digits)")
@@ -608,21 +688,32 @@ def validate(p: MakeProfile) -> MakeProfile:
             "or format spec; no | ` { } or control characters in the text)"
         )
     for d in p.dids:
-        if d.service != "22" or d.text:
-            bad(f"DID {d.did}: service {d.service} and text values are Class 2 only; CAN profiles read with 22")
-        if not _hex(d.did, 4):
+        if d.service not in ("21", "22") or d.text:
+            bad(f"DID {d.did}: service {d.service} and text values are Class 2 only; CAN profiles read with 21 or 22")
+        if d.service == "21" and not _hex(d.did, 2):
+            bad(f"DID {d.did}: a service 21 identifier must be 2 upper-case hex digits")
+        if d.service == "22" and not _hex(d.did, 4):
             bad(f"DID {d.did}: must be 4 hex digits")
+        if d.service == "21" and "21" not in map(norm, p.services):
+            bad(f"DID {d.did}: service 21 is not in the profile's services")
         if not p.module(d.module):
             bad(f"DID {d.did}: unknown module {d.module}")
-        if not 1 <= d.nbytes <= 8 or not d.div:
+        if not (0 if d.service == "21" else 1) <= d.nbytes <= 8 or not d.div:  # 21, 0: length not known, read raw
             bad(f"DID {d.did}: bad size or divisor")
+        if not d.nbytes and (d.unit != "raw" or (d.mul, d.add, d.div) != (1, 0, 1)):  # the bytes are kept as hex
+            bad(f"DID {d.did}: a read of unknown length (nbytes 0) must have unit 'raw' and no scaling")
+    if p.log_dids and p.can29:
+        bad("log DIDs need 11-bit CAN (the enhanced logger can't address a 29-bit CAN module yet)")
     cols = set()
     for x in p.log_dids:
-        d = p.did(x)
+        named = [d for d in p.dids if d.did == norm(x)]  # modules may share an identifier: the engine's is the one
+        d = next((d for d in named if is_engine_module(p, d.module)), named[0] if named else None)
         if d is None:
             bad(f"log DID {x}: not in the DID table")
         if not LOG_COLUMN.fullmatch(d.column or ""):
             bad(f"log DID {x}: needs a log column name (lowercase, unit suffix, e.g. coolant_C), not {d.column!r}")
+        if not d.nbytes:
+            bad(f"log DID {x}: needs a known length (nbytes) to be a number in the log")
         if d.column in cols:
             bad(f"log DID {x}: column {d.column} used twice")
         cols.add(d.column)
@@ -667,11 +758,15 @@ def module_blocked(profile: MakeProfile | None, bus: str, request_id: str, reque
     if len(c) != ENABLEABLE[key]:
         if key == "22" and len(c) > 6:
             return "one DID per request (this asks for more than one)"
+        if key == "21" and len(c) > 4:
+            return "one identifier per request (this asks for more than one)"
         return f"service {key} request must be {ENABLEABLE[key] // 2} bytes"
     if key == "22":
         did = c[2:]
         if not profile.did(did, mod.name) and did != (mod.presence_did or ""):
             return f"DID {did} is not in the {profile.make} profile for the {mod.name}"
+    if key == "21" and not any(d.did == c[2:] and d.service == "21" for d in profile.dids_for(mod.name)):
+        return f"service 21 identifier {c[2:]} is not in the {profile.make} profile for the {mod.name}"
     return None
 
 
@@ -765,13 +860,27 @@ def link_blocked(cmd: str, profile: MakeProfile | None) -> str | None:
         return "no make profile for this car: no module link"
     arg = cmd.split(" ", 1)[1] if " " in cmd else ""
     if profile.class2:
-        if CAN_LINK_ONLY.fullmatch(cmd):
+        if CAN_LINK_ONLY.fullmatch(cmd) or CAN29_LINK_ONLY.fullmatch(cmd):
             return f"adapter command {cmd!r} is CAN only; the {profile.make} profile is Class 2 (J1850 VPW)"
         if cmd.startswith("ATSH 6C") and arg[3:5] not in {m.request_id for m in profile.modules}:
             return f"header {arg} is not a module address in the {profile.make} profile"
         return None
     if CLASS2_LINK_ONLY.fullmatch(cmd):
         return f"adapter command {cmd!r} is Class 2 (J1850 VPW) only; the {profile.make} profile is CAN"
+    if profile.can29:
+        if CAN_LINK_ONLY.fullmatch(cmd) and cmd not in ("ATCRA", f"ATTP {profile.default_bus().protocol}"):
+            return f"adapter command {cmd!r} is not for 29-bit CAN; the {profile.make} profile is 29-bit"
+        if (
+            cmd.startswith("ATSH")
+            and arg != CAN29_DEFAULT_HEADER
+            and arg not in {can29_header(m.request_id) for m in profile.modules}
+        ):
+            return f"header {arg} is not a module's in the {profile.make} profile"
+        if cmd.startswith("ATCRA") and arg and norm(arg) not in {m.response_id for m in profile.modules}:
+            return f"receive filter {arg} is not a module response ID in the {profile.make} profile"
+        return None
+    if CAN29_LINK_ONLY.fullmatch(cmd):
+        return f"adapter command {cmd!r} is 29-bit CAN only; the {profile.make} profile is 11-bit"
     if cmd.startswith("ATSH") and arg != DEFAULT_HEADER and arg not in {m.request_id for m in profile.modules}:
         return f"header {arg} is not a module request ID in the {profile.make} profile"
     if cmd.startswith("ATCRA") and arg and arg not in {m.response_id for m in profile.modules}:

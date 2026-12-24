@@ -379,10 +379,10 @@ def restored_line(ok, problems, switched=(), default="HS-CAN"):
     )
 
 
-def _say_restored(ok, problems, switched=(), default="HS-CAN"):
+def _say_restored(ok, problems, switched=(), default="HS-CAN", header=guard.DEFAULT_HEADER):
     if ok:
         print(
-            "Adapter restored: yes (receive filter reset and re-armed, header 7DF, headers off"
+            f"Adapter restored: yes (receive filter reset and re-armed, header {header}, headers off"
             + (f", back on {default} confirmed by STPR" if switched else "")
             + ")."
         )
@@ -399,7 +399,8 @@ def run(elm, profile, vehicle_dir, today=None, stamp=None, chosen_by=""):
     J1979. Exits before any header is set when the engine computer doesn't answer 0100 or the car isn't on the
     default bus's protocol. From ATH1 to the end of discovery one try/finally restores the adapter; every exit
     says whether that was confirmed."""
-    from autodiag.capture import module_read as modcmd  # it imports this module
+    from autodiag.capture import module_codes  # both import this module
+    from autodiag.capture import module_read as modcmd
 
     vehicle_dir = Path(vehicle_dir)
     today = today or dt.date.today().isoformat()
@@ -421,8 +422,9 @@ def run(elm, profile, vehicle_dir, today=None, stamp=None, chosen_by=""):
                 dpn = " ".join(elm.cmd("ATDPN")).strip().upper()
                 if dpn.lstrip("A") != bus.protocol:
                     stop = (
-                        f"Module discovery needs protocol {bus.protocol} on {bus.name} (ISO 15765-4 CAN "
-                        f"11-bit); this car reports ATDPN {dpn or '?'}. Nothing was sent to a module."
+                        f"Module discovery needs protocol {bus.protocol} on {bus.name} "
+                        f"({module_codes.protocol_name(bus.protocol)}); this car reports ATDPN {dpn or '?'}. "
+                        "Nothing was sent to a module."
                     )
             if not stop:
                 obd = obd_responders(profile, r)
@@ -440,7 +442,7 @@ def run(elm, profile, vehicle_dir, today=None, stamp=None, chosen_by=""):
         else:
             problems, restored = list(link.restore_problems), bool(link.restored)
     if stop:
-        _say_restored(restored, problems)
+        _say_restored(restored, problems, header=guard.default_header(profile))
         sys.exit(stop)
     if res is None:
         todo = candidates(profile)
@@ -466,7 +468,9 @@ def run(elm, profile, vehicle_dir, today=None, stamp=None, chosen_by=""):
     print(f"\nSaved {md}\nSaved {js}")
     if res["results"]:
         print(f"Saved {save_inventory(vehicle_dir, profile, res['results'], today, obd, when)}")
-    _say_restored(res["restored"], res["restore_problems"], res.get("switched"), bus.name)
+    _say_restored(
+        res["restored"], res["restore_problems"], res.get("switched"), bus.name, guard.default_header(profile)
+    )
     return md, js
 
 

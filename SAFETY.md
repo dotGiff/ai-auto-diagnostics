@@ -45,7 +45,7 @@ What generic OBD-II may send (`guard.blocked`):
 Everything else is refused, including:
 
 - Mode 04 (clear codes) outside `autodiag clear`, and Mode 08 (on-board actuator test).
-- Mode 22 (manufacturer data), even though it reads: only a make profile's named reads reach it.
+- Mode 22 and service 21 (manufacturer data), even though they read: only a make profile's named reads reach them.
 - UDS and KWP services that write, clear, actuate or unlock: 10 (session control), 11 (ECU reset), 14 (clear
   diagnostic info), 27 (security access), 28 (communication control), 2C (define data ID), 2E (write data by ID),
   2F and 30 (I/O control), 31 (routine control), 34 to 37 (download, upload, transfer), 3B (write data), 3D (write
@@ -87,15 +87,22 @@ The session trusts only what the adapter confirmed:
 A make profile (`src/autodiag/makes/`) can name modules, identifiers and read services. It can never widen the
 core rules:
 
-- The services a profile may enable are fixed in `guard.ENABLEABLE`: 22 (one 2-byte identifier per request), 19 01
-  and 19 02 (codes by status mask) and 3E 00 (tester present). Each must have its exact length.
+- The services a profile may enable are fixed in `guard.ENABLEABLE`: 22 (one 2-byte identifier per request), 21
+  (one 1-byte identifier per request), 19 01 and 19 02 (codes by status mask) and 3E 00 (tester present). Each must
+  have its exact length. 21 is KWP2000 readDataByLocalIdentifier (ISO 14230-3), used by makes that predate 22: the
+  request holds only the identifier, no value to write. Writing by local identifier is another service (3B, and 30
+  for outputs), and both stay blocked.
 - A profile that names a blocked service, a module ID outside the CAN diagnostic range (700 to 7F7 for requests),
   or a bus-switch command other than `STP 33`, `STP 53` and `STPR` is refused when it loads, never half-loaded.
-- A module request goes only to a module in the profile's table, and a 22 read only for an identifier the profile
-  names for that module.
+- A module request goes only to a module in the profile's table, and a 22 or 21 read only for an identifier the
+  profile names for that module.
 - The module link may set `ATSH` and `ATCRA` only to IDs in the profile, and always puts the adapter back
   (`ATCRA`, `ATTP`, `ATSH 7DF`, headers) when it finishes, on error, on Ctrl-C, SIGTERM or SIGHUP.
 - The enhanced logger addresses only the engine module on the default bus and never switches buses.
+- 29-bit CAN (protocol 7 or 9): a profile names a module only as request `18DA<target>F1` and response
+  `18DAF1<target>`, target 00 to EF but not 33, the functional OBD address. No broadcast, no other 29-bit ID, no bus
+  switch, and no mixing with 11-bit IDs. The module link checks `ATDPN` before it sets a 29-bit header, and puts back
+  the functional OBD header (`ATCP 18`, `ATSH DB 33 F1`).
 - GM Class 2 (J1850 VPW, older GM trucks): a profile names one-byte module addresses (00 to EF, not 6A/6B) and only
   the reads in `guard.CLASS2_ENABLEABLE`: `19 <mask> FF 00` (codes), `22 <hi> <lo> 01` (one named parameter),
   `3C <block>` (one named block, never the VIN blocks `3C 01` to `03`, which are refused even if a profile names
