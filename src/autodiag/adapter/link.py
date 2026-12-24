@@ -420,8 +420,8 @@ class ModuleLink:
 
     def return_to_normal(self, permit, again, wait):
         """Send 20 to an active test's module -> Reply. again: something went wrong before, so headers on, the header
-        and the filter are sent first. One that fails doesn't stop the 20: the session sends it whenever the header
-        the adapter last confirmed is the module's."""
+        and the filter are sent first. One that fails doesn't stop the 20 (the session checks the header itself),
+        but an adapter that has stopped answering ends this try at once, so the person hears about it soon."""
         mod = self.profile.module_at(self.default.name, permit.target)
         if again or self._target != mod:
             self._target, self._auto_receive = None, True
@@ -432,6 +432,8 @@ class ModuleLink:
             ):
                 with contextlib.suppress(Exception):
                     self._step(cmd, "OK")
+                if not self.elm.sent:
+                    return Reply("no_answer")
         lines = self.elm.active_request(self.profile, permit, guard.RETURN_TO_NORMAL, wait=wait)
         return classify(lines, mod, guard.RETURN_TO_NORMAL) if self.elm.trusted else Reply("no_answer", lines=lines)
 

@@ -61,6 +61,9 @@ class Elm:
         # True from the moment an every-node ATSH is written until the adapter confirms a later ATSH or a reset: the
         # header may be FE even when its OK was lost, so generic reads are refused (audit A-3).
         self.maybe_every_node = False
+        # An ATSH that was written but neither confirmed nor refused: the adapter may be on this header instead.
+        self.header_maybe: str | None = None
+        self.sent = True  # the last command was written; False: the adapter wouldn't settle, so it was sent nothing
         self._settled = True  # the last reply ended with the prompt: nothing more is on its way
         self.trusted = True  # the last reply was read from a settled adapter, so it answers the command just sent
 
@@ -105,12 +108,14 @@ class Elm:
     def _write(self, c: str, wait: float) -> list[str]:
         """Send one command and read its reply lines. Private: every caller checks the guard first. `trusted`
         afterwards: the reply ended with the prompt and nothing late from an earlier command can be in it. An
-        adapter that won't settle (`_sync`) is sent nothing: the reply is [] and untrusted."""
+        adapter that won't settle (`_sync`) is sent nothing: the reply is [] and untrusted, and `sent` is False."""
+        self.sent = False
         if not (self._settled or self._sync()):
             self.trusted = False
             return []
         self.s.reset_input_buffer()
         self._settled = self.trusted = False  # until the read completes: an interrupt mid-read leaves it unsettled
+        self.sent = True
         self.s.write((c + "\r").encode())
         buf, settled = self._read(wait)
         self._settled = self.trusted = settled
@@ -140,7 +145,7 @@ class Elm:
             raise guard.Refused(f"Refused {c!r}: {why}. Nothing was sent.")
         reply = self._write(n, wait)
         if n in RESETS and self._confirmed(n, reply):  # an unconfirmed reset leaves what the session knew
-            self.header, self.maybe_every_node = None, False
+            self.header, self.header_maybe, self.maybe_every_node = None, None, False
         return reply
 
     def link_cmd(self, c: str, profile: guard.MakeProfile | None, wait: float = 2.0, probe: bool = False) -> list[str]:
@@ -153,12 +158,17 @@ class Elm:
         new = guard.norm(c.split(" ", 1)[1]) if c.startswith("ATSH ") else None
         if new == EVERY_NODE:  # before the write: a lost reply may still have set it
             self.maybe_every_node = True
-        reply = self._write(c, wait)
+        reply = None
+        try:
+            reply = self._write(c, wait)
+        finally:  # an error or Ctrl-C while reading its answer leaves the header unsure too
+            if new is not None and self.sent and not (self.trusted and reply and "?" in reply):
+                self.header_maybe = new
         if new is not None and self._confirmed(c, reply):
             # Only an ATSH the adapter confirmed moves the header (7E0, or 6C28F1 on GM Class 2). One it refused or
             # never answered leaves the old header, so a failed restore off the every-node header keeps the FE
             # check in cmd() on.
-            self.header = new
+            self.header, self.header_maybe = new, None
             self.maybe_every_node = new == EVERY_NODE
         return reply
 
@@ -198,7 +208,9 @@ class Elm:
         self, profile: guard.MakeProfile | None, permit: guard.ActivePermit, request: str, wait: float = 1.0
     ) -> list[str]:
         """Send an active test's $AE bytes, or 20 (return to normal), to the permit's module (guard.active_permit,
-        guard.active_blocked). The header must already point there (link_cmd ATSH 6C <target> F1)."""
+        guard.active_blocked). The header must already point there (link_cmd ATSH 6C <target> F1). $AE needs that
+        header confirmed. 20 also goes when the last ATSH written was the module's and only its OK was lost: handing
+        control back matters more than that OK."""
         if not isinstance(permit, guard.ActivePermit):
             raise guard.Refused(f"Refused {request!r}: an active test needs its permit. Nothing was sent.")
         why = guard.active_blocked(profile, permit.target, permit.os_id, request)
@@ -206,8 +218,12 @@ class Elm:
             why = f"not the bytes the person confirmed ({permit.test.name})"
         if why is None and guard.LINK_CMDS.fullmatch(request) is None:
             why = f"request {request!r} is not written the way the module link sends it"
-        if why is None and self.header != guard.module_header(profile, permit.target):
-            why = f"the header is {self.header or 'not set'}, not {permit.target}"
+        if why is None:
+            want, last = guard.module_header(profile, permit.target), self.header_maybe or self.header
+            if last != want:
+                why = f"the header is {last or 'not set'}, not {permit.target}"
+            elif (self.header_maybe or self.header != want) and guard.norm(request) != guard.RETURN_TO_NORMAL:
+                why = f"the adapter did not confirm the header for {permit.target}"
         if why is None and self.maybe_every_node:
             why = "the header may still point at every Class 2 node (FE): an ATSH or reset wasn't confirmed"
         if why:

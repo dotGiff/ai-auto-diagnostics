@@ -1111,6 +1111,16 @@ def active_check_state(test: ActiveTest, state: CarState) -> None:
         )
 
 
+def active_yes(test: ActiveTest, typed: str | None) -> None:
+    """Only the word yes starts a test. Raises a GuardRefusal on anything else."""
+    if not isinstance(typed, str) or typed.strip().lower() != "yes":
+        raise GuardRefusal(
+            "active_not_confirmed",
+            f"{test.name} was not run: only the word yes, typed by the person at the terminal, starts it.",
+            "Run it again and type yes when the car is ready.",
+        )
+
+
 def active_permit(
     profile: MakeProfile, test: ActiveTest, os_id: str, typed: str | None, state: CarState, try_unconfirmed: bool
 ) -> ActivePermit:
@@ -1125,12 +1135,7 @@ def active_permit(
         )
     v = active_variant(test, os_id)
     active_precheck(test, try_unconfirmed, v)
-    if not isinstance(typed, str) or typed.strip().lower() != "yes":
-        raise GuardRefusal(
-            "active_not_confirmed",
-            f"{test.name} was not run: only the word yes, typed by the person at the terminal, starts it.",
-            "Run it again and type yes when the car is ready.",
-        )
+    active_yes(test, typed)
     active_check_state(test, state)
     return ActivePermit(test, profile.module(test.module).request_id, norm(os_id), norm(v.request), v.confirmed, state)
 

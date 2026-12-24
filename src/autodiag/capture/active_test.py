@@ -8,12 +8,13 @@ Every step is here, in code, in this order:
 4. Send the test's bytes, read the state again, and send the bytes again every RESEND_EVERY seconds (never more than
    guard.ACTIVE_RESEND_S apart) until the test's time is up. A refusal, a lost reply, a changed or unreadable state,
    or a stop signal ends it early.
-5. Send $20 (return to normal) on every way out, up to HAND_BACK_TRIES times until the module confirms it. If it
-   never does, say loudly to turn the key off.
+5. Send $20 (return to normal) on every way out, up to HAND_BACK_TRIES times until the module confirms it. Right
+   after a first try it doesn't confirm, say loudly to turn the key off, then keep trying.
 
-From the first $AE until the module is handed back, stop signals (Ctrl-C, SIGTERM, SIGHUP, Ctrl-Z, Ctrl-\\) are only
-recorded, so none can land between the test and its $20; they take effect right after. A killed process (SIGKILL) or a
-computer that loses power can't send $20: then the module drops the test by itself about 2 s after the last $AE."""
+From the first $AE until the adapter is put back, stop signals (Ctrl-C, SIGTERM, SIGHUP, Ctrl-Z, Ctrl-\\) are only
+recorded, so none can land between the test and its $20 or hide the key-off message; they take effect right after. A
+killed process (SIGKILL) or a computer that loses power can't send $20: then the module drops the test by itself about
+2 s after the last $AE."""
 
 from __future__ import annotations
 
@@ -23,7 +24,7 @@ import time
 
 from autodiag.adapter import guard
 from autodiag.adapter.link import LinkError, ModuleLink
-from autodiag.contract import AdapterError, StopSignal
+from autodiag.contract import AdapterError, GuardRefusal, StopSignal
 
 RESEND_EVERY = 1.5  # seconds from one $AE to the next
 REPLY_WAIT = guard.ACTIVE_MIN_S  # wait for one reply while the test runs; no send starts with less time left
@@ -39,7 +40,8 @@ KEY_OFF_FIX = (
 
 
 class _Stops:
-    """While inside, stop signals are recorded in `first` and nothing else happens. One already ignored stays so."""
+    """From start() to the end of the `with`, stop signals are recorded in `first` and nothing else happens. One
+    already ignored stays so. The recorded one is raised at the end, unless another error is already on its way."""
 
     def __init__(self):
         self.first, self._old = None, {}
@@ -49,17 +51,21 @@ class _Stops:
             self.first = signum
 
     def __enter__(self):
+        return self
+
+    def start(self):
         for name in SIGNALS:
             sig = getattr(signal, name, None)
             # ValueError: not the main thread, where no handler can be set and no signal lands
             with contextlib.suppress(ValueError):
                 if sig is not None and signal.getsignal(sig) is not signal.SIG_IGN:
                     self._old[sig] = signal.signal(sig, self._record)
-        return self
 
-    def __exit__(self, *exc):
+    def __exit__(self, kind, *exc):
         for sig, handler in self._old.items():
             signal.signal(sig, handler)
+        if kind is None and self.first is not None:
+            raise self.error()
 
     def error(self):
         """The exception the recorded signal stands for, else None."""
@@ -117,16 +123,17 @@ def run(elm, profile, test, *, ask, say, try_unconfirmed=False, now=None, sleep=
     guard.active_precheck(test, try_unconfirmed)
     link = ModuleLink(elm, profile, wait=REPLY_WAIT)
     try:
-        with link:
+        with _Stops() as stops, link:
             state = link.car_state(REPLY_WAIT * 3)
             guard.active_check_state(test, state)
             variant = guard.active_variant(test, _read_os_id(link, mod))
             guard.active_precheck(test, try_unconfirmed, variant)
             say(_notice(test, mod, variant, state))
             typed = ask(f"In Park, parking brake set, and you accept that? Type yes to run {test.name}: ")
+            guard.active_yes(test, typed)
             os_id = _read_os_id(link, mod)
             if os_id != guard.norm(variant.os_id):
-                raise AdapterError(
+                raise GuardRefusal(
                     "active_os_changed",
                     f"{mod.name} gave OS ID {guard.norm(variant.os_id)} before the yes and {os_id} after it. Nothing "
                     "was commanded.",
@@ -134,7 +141,7 @@ def run(elm, profile, test, *, ask, say, try_unconfirmed=False, now=None, sleep=
                 )
             state = link.car_state(REPLY_WAIT * 3)
             permit = guard.active_permit(profile, test, os_id, typed, state, try_unconfirmed)
-            sent, seconds = _drive(link, permit, say, now, sleep)
+            sent, seconds = _drive(link, permit, stops, say, now, sleep)
     except LinkError as ex:
         raise AdapterError("active_link", f"The adapter could not be set up: {ex}.", "Replug it and retry.") from None
     return {
@@ -155,23 +162,21 @@ def run(elm, profile, test, *, ask, say, try_unconfirmed=False, now=None, sleep=
     }
 
 
-def _drive(link, permit, say, now, sleep):
+def _drive(link, permit, stops, say, now, sleep):
     """Send the test and always hand back. -> (times sent, seconds from the first $AE to the hand-back's start)."""
     link.aim_active(permit)  # nothing sent to the module yet: a failure here needs no hand-back
-    with _Stops() as stops:
-        run_ = _Run(link, permit, stops, now, sleep)
-        stop = None
-        try:
-            run_.loop()
-        except BaseException as ex:  # noqa: BLE001 - every exit hands back first
-            stop = ex
-        seconds = now() - run_.start if run_.sent else 0.0
-        ok, why, late = _hand_back(link, permit, after_error=stop is not None) if run_.sent else (True, "", None)
+    stops.start()
+    run_ = _Run(link, permit, stops, now, sleep)
+    stop = None
+    try:
+        run_.loop()
+    except BaseException as ex:  # noqa: BLE001 - every exit hands back first
+        stop = ex
+    seconds = now() - run_.start if run_.sent else 0.0
+    ok, why, late = _hand_back(link, permit, say, after_error=stop is not None) if run_.sent else (True, "", None)
     stop = stop or late or stops.error()
     if not ok:
         reason = f" The test had already stopped: {_words(stop)}." if stop else ""
-        with contextlib.suppress(OSError, ValueError):  # the error below says it too
-            say(f"!!! TURN THE KEY OFF NOW !!!\n{permit.test.module} did not confirm it is back to normal ({why}).")
         raise AdapterError(
             "active_not_handed_back",
             f"{permit.test.module} did not confirm return to normal after {permit.test.name} ({why}).{reason}",
@@ -183,7 +188,7 @@ def _drive(link, permit, say, now, sleep):
                 f"{permit.test.name} {'stopped' if stop else 'finished'}: {permit.test.module} confirmed it is back "
                 "to normal."
             )
-    if isinstance(stop, LinkError) and run_.sent:
+    if isinstance(stop, (LinkError, OSError)) and run_.sent:
         why = str(stop).replace("; nothing was asked", "")
         raise _stopped("active_adapter", f"The test was stopped: {why}.") from stop
     if stop:
@@ -195,9 +200,10 @@ def _words(ex):
     return (getattr(ex, "cause", None) or str(ex) or type(ex).__name__).rstrip(".")
 
 
-def _hand_back(link, permit, after_error):
+def _hand_back(link, permit, say, after_error):
     """$20 until the module confirms it. -> (confirmed, why not, a stop that arrived meanwhile). An ordinary error on
-    the way to a confirmed hand-back is dropped: the next try got through."""
+    the way to a confirmed hand-back is dropped: the next try got through. The person is told to turn the key off
+    after the first try that isn't confirmed: with a silent adapter the other tries take many seconds."""
     why, late = "", None
     for n in range(HAND_BACK_TRIES):
         try:
@@ -209,6 +215,12 @@ def _hand_back(link, permit, after_error):
             why = f"20: {_words(ex)}"
             if late is None or isinstance(late, Exception):  # a stop is kept over an ordinary error
                 late = ex
+        if n == 0:
+            with contextlib.suppress(Exception):  # a screen that went away must not stop the next try
+                say(
+                    f"!!! TURN THE KEY OFF NOW !!!\n{permit.test.module} did not confirm it is back to normal "
+                    f"({why}). Still trying."
+                )
     return False, why, late
 
 

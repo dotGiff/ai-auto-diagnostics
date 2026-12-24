@@ -11,18 +11,20 @@ import os
 import signal
 import subprocess
 import sys
+import termios
+import time
 import types
 
 import pytest
 
 from autodiag import makes
-from autodiag.adapter import guard
+from autodiag.adapter import guard, session
 from autodiag.adapter import link as link_mod
 from autodiag.adapter.link import ModuleLink
 from autodiag.adapter.session import Elm
 from autodiag.capture import active_test as at
 from autodiag.commands import active_test as cmd
-from autodiag.contract import AdapterError, GuardRefusal, StopSignal, UsageError
+from autodiag.contract import AdapterError, DataError, GuardRefusal, StopSignal, UsageError
 from autodiag.makes import gm
 from fake_car import FakeCar
 
@@ -207,11 +209,36 @@ class TestGuard:
             elm.active_request(PROFILE, None, SWEEP_REQ)
         with pytest.raises(guard.Refused, match="header"):
             elm.active_request(PROFILE, good, SWEEP_REQ)
-        with pytest.raises(guard.Refused):
-            elm.active_request(PROFILE, good, "AE 0C")  # listed for the module, but not this permit's test
-        with pytest.raises(guard.Refused):
-            elm.active_request(gm.PROFILE, good, SWEEP_REQ)  # a profile without the test
         assert car.written == []
+        elm.link_cmd("ATSH 6C 60 F1", PROFILE)
+        with pytest.raises(guard.Refused, match="not the bytes the person confirmed"):
+            elm.active_request(PROFILE, good, "AE 0C")  # listed for the module, but not this permit's test
+        with pytest.raises(guard.Refused, match="no active test is listed"):
+            elm.active_request(gm.PROFILE, good, SWEEP_REQ)  # a profile without the test
+        elm.maybe_every_node = True
+        for req in (SWEEP_REQ, "20"):
+            with pytest.raises(guard.Refused, match="every Class 2 node"):
+                elm.active_request(PROFILE, good, req)
+        assert car.written == ["ATSH 6C 60 F1"]
+
+    def test_a_header_whose_ok_was_lost(self):
+        """$AE needs the module's header confirmed. 20 may also go when the last header written was the module's."""
+        car = TimedCar()
+        elm = Elm(car, car.port, 38400)
+        good = guard.active_permit(PROFILE, SWEEP, OS_HEX, "yes", guard.CarState(0, 0, 12.3), False)
+        elm.link_cmd("ATSH 6C 60 F1", PROFILE)
+        car.silent = {"ATSH 68 6A F1"}
+        elm.link_cmd("ATSH 68 6A F1", PROFILE, wait=0.1)  # taken by the adapter, its OK lost
+        car.refuse = {"ATSH 6C 60 F1"}
+        elm.link_cmd("ATSH 6C 60 F1", PROFILE)  # refused: still 68 6A F1
+        for req in (SWEEP_REQ, "20"):
+            with pytest.raises(guard.Refused, match="header"):
+                elm.active_request(PROFILE, good, req)
+        car.refuse, car.silent = set(), {"ATSH 6C 60 F1"}
+        elm.link_cmd("ATSH 6C 60 F1", PROFILE, wait=0.1)
+        with pytest.raises(guard.Refused, match="header"):
+            elm.active_request(PROFILE, good, SWEEP_REQ)
+        assert elm.active_request(PROFILE, good, "20")
 
     @pytest.mark.parametrize(
         ("kw", "error"),
@@ -350,7 +377,7 @@ class TestRun:
             c.car["modules"]["60"]["3C0A"] = "7C 0A " + other
             return "yes"
 
-        with pytest.raises(AdapterError) as ex:
+        with pytest.raises(GuardRefusal) as ex:
             drive(car, test, typed=typed)
         assert ex.value.error == "active_os_changed" and OS_HEX in ex.value.cause and ae(car) == []
 
@@ -382,6 +409,17 @@ class TestRun:
             drive(car, typed=typed)
         assert ex.value.error == "active_not_confirmed" and ae(car) == [] and "20" not in car.written
         assert car.written[-1] == "ATH0"
+
+    def test_a_no_is_not_followed_by_more_reads(self):
+        car = TimedCar()
+
+        def no(c):
+            del c.car["modules"]["60"]["3C0A"]
+            return "no"
+
+        with pytest.raises(GuardRefusal) as ex:
+            drive(car, typed=no)
+        assert ex.value.error == "active_not_confirmed" and car.written.count("3C 0A") == 1
 
     def test_each_run_asks_again(self):
         car = TimedCar()
@@ -530,9 +568,11 @@ class TestHandBack:
                 raise boom("made up")
 
         car.hooks[where] = raise_once
-        with pytest.raises(boom):
+        with pytest.raises(AdapterError if boom is OSError else boom) as ex:
             drive(car)
         assert seen
+        if boom is OSError:  # the port failed: an adapter problem, not a bug in the tool
+            assert ex.value.error == "active_adapter" and "made up" in ex.value.cause
         assert_handed_back(car)
 
     def test_ctrl_c_during_the_hand_back(self):
@@ -549,7 +589,7 @@ class TestHandBack:
             drive(car)
         assert car.written.count("20") == 3
         assert_handed_back(car)
-        assert not any("KEY OFF" in s for s in car.said)
+        assert "KEY OFF" in car.said[-2] and "confirmed it is back to normal" in car.said[-1]
 
     @pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
     @pytest.mark.parametrize("where", [SWEEP_REQ, "010D"])
@@ -589,6 +629,90 @@ class TestHandBack:
         assert ex.value.error == "active_not_handed_back" and "key" in ex.value.fix.lower()
         assert car.written.count("20") == at.HAND_BACK_TRIES
         assert any("TURN THE KEY OFF" in s for s in car.said)
+
+    @pytest.mark.parametrize("where", ["ATNL", "say"])
+    @pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM])
+    def test_a_stop_signal_never_hides_a_failed_hand_back(self, where, sig):
+        car = TimedCar()
+        old = signal.getsignal(sig)
+        del car.car["modules"]["60"]["20"]
+
+        class Said(list):
+            def append(self, text):
+                super().append(text)
+                if where == "say" and "KEY OFF" in text:
+                    os.kill(os.getpid(), sig)
+
+        said = Said()
+        if where != "say":
+            car.hooks[where] = lambda c: os.kill(os.getpid(), sig)
+        with pytest.raises(AdapterError) as ex:
+            drive(car, said=said)
+        assert ex.value.error == "active_not_handed_back" and "KEY OFF" in "".join(said)
+        assert car.written[-1] == "ATH0" and signal.getsignal(sig) is old
+
+    def test_a_stop_signal_during_the_restore_still_stops(self):
+        car = TimedCar()
+        car.hooks["ATNL"] = lambda c: os.kill(os.getpid(), signal.SIGINT)
+        with pytest.raises(KeyboardInterrupt):
+            drive(car)
+        assert_handed_back(car)
+
+    @pytest.mark.parametrize("when", [SWEEP_REQ, "ATAR"])
+    def test_a_silent_adapter_says_key_off_soon(self, when, monkeypatch):
+        """The adapter stops answering for good: 20 can't go out, so the person must hear it within seconds."""
+        car = TimedCar()
+        warned = []
+
+        class Said(list):
+            def append(self, text):
+                super().append(text)
+                if "TURN THE KEY OFF" in text:
+                    warned.append(car.clock.t)
+
+        dead = []
+
+        def read(n=1):
+            if dead:
+                car._out = b""
+            out = FakeCar.read(car, n)
+            if not out:
+                car.clock.t += 0.05
+            return out
+
+        car.read = read
+        car.hooks[when] = lambda c: dead.append(1) if ae(c) else None
+        monkeypatch.setattr(session, "time", types.SimpleNamespace(time=car.clock.now))
+        with pytest.raises(AdapterError) as ex:
+            drive(car, said=Said())
+        assert ex.value.error == "active_not_handed_back"
+        assert len(warned) == 1 and warned[0] - car.times(SWEEP_REQ)[-1] <= 9
+
+    def test_key_off_shown_then_a_later_try_confirms(self):
+        car = TimedCar()
+        car.silent.add("20")
+        car.hooks["20"] = lambda c: c.silent.discard("20") if c.written.count("20") > 1 else None
+        drive(car)
+        loud = [i for i, t in enumerate(car.said) if "TURN THE KEY OFF" in t]
+        assert len(loud) == 1 and "confirmed it is back to normal" in car.said[-1] and loud[0] < len(car.said) - 1
+
+    def test_an_answer_without_the_adapters_prompt_is_not_trusted(self):
+        """The whole answer arrives but not the prompt: something may still be on its way, so the test stops."""
+        car = TimedCar()
+        real, cut = FakeCar.read, []
+
+        def read(n=1):
+            out = real(car, n)
+            if out and car.written[-1] == SWEEP_REQ and not cut:
+                cut.append(1)
+                return out.replace(b">", b"")
+            return out
+
+        car.read = read
+        with pytest.raises(AdapterError) as ex:
+            drive(car)
+        assert cut and ex.value.error == "active_refused" and len(ae(car)) == 1
+        assert_handed_back(car)
 
     def test_loud_even_when_something_else_stopped_it(self):
         car = TimedCar()
@@ -761,6 +885,40 @@ class TestCommand:
         with pytest.raises(GuardRefusal) as ex:
             cmd.COMMAND.run(ns())
         assert ex.value.error == "active_needs_terminal" and not truck.opened
+
+    def test_the_vin_is_checked_before_anything_else(self, truck, monkeypatch):
+        def other_car(e, vdir):
+            raise DataError("vin_mismatch", "This is another car.", "Pick the right one.")
+
+        monkeypatch.setattr(sys, "stdin", Tty("yes\n"))
+        monkeypatch.setattr(sys, "stderr", Tty())
+        monkeypatch.setattr(cmd, "check_car", other_car)
+        with pytest.raises(DataError, match="another car"):
+            cmd.COMMAND.run(ns())
+        assert ae(truck) == [] and "3C 0A" not in truck.written
+
+    def test_keys_typed_before_the_question_are_thrown_away(self, monkeypatch):
+        main, term = os.openpty()
+        try:
+            with os.fdopen(term, "r", encoding="utf-8") as stdin:
+                monkeypatch.setattr(sys, "stdin", stdin)
+
+                class Err(Tty):
+                    def flush(self):  # the question is on the screen: only what comes after the clearing counts
+                        os.write(main, b"yes\n")
+                        time.sleep(0.05)
+
+                monkeypatch.setattr(sys, "stderr", Err())
+                real = termios.tcflush
+
+                def flush_then_type(fd, queue):
+                    real(fd, queue)
+                    os.write(main, b"no\n")
+
+                monkeypatch.setattr(termios, "tcflush", flush_then_type)
+                assert cmd._ask("? ") == "no\n"
+        finally:
+            os.close(main)
 
     def test_end_of_input_is_not_a_yes(self, truck, monkeypatch):
         monkeypatch.setattr(sys, "stdin", Tty(""))
