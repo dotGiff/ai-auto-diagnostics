@@ -1084,9 +1084,15 @@ def apply_scan(sc, scan, banks):
         setc(C["evap"], "pending", "not run", "Evap tests have not run since the codes were last cleared")
     apply_code_fails(C, scan, banks)
     if scan.get("record"):  # a make's known weak spots from engine and module codes (ticket 39: GMT800)
-        make_patterns.apply(sc, scan["record"])
+        added = make_patterns.apply(sc, scan["record"])
+        if any(r["id"] == "mode06_class2" for r in added):  # these rows read only the CAN Mode 06: point to the other
+            for ch in (C["catalyst_b1"], C["catalyst_b2"], C["evap"]):
+                detail = ch.get("detail") or ""
+                if "Mode 06" in detail and CLASS2_NOTE not in detail:
+                    ch["detail"] = detail + CLASS2_NOTE
 
 
+CLASS2_NOTE = " (GM Class 2 Mode 06 has its own row)"
 EVAP_FAIL_CODES = frozenset(c for c in EVAP_CODES if "P0440" <= c <= "P0457")  # the evap leak family (ticket 43)
 CODE_FAIL_HEAD = re.compile(r"P\w{4} \([a-z, ]+\)(?:, P\w{4} \([a-z, ]+\))*: the car flagged [^.;]*")  # its detail
 CATALYST_CODES = {  # catalyst efficiency codes per bank (SAE J2012: P0420-P0424 bank 1, P0430-P0434 bank 2)

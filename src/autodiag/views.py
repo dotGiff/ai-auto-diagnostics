@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from autodiag import code_titles, term
+from autodiag import class2_mode06, code_titles, term
 from autodiag import scan_data as sd
 
 GRADE_STYLE = {"A": "bold green", "B": "green", "C": "yellow", "D": "bold red", "F": "bold red"}
@@ -106,6 +106,16 @@ def scan(rec: Mapping[str, Any], text: str) -> Any:
             limits = f"{m.get('min')} to {m.get('max')} {m.get('units') or ''}".rstrip()
             value = Text(f"{m.get('value')} {m.get('units') or ''}".rstrip(), style="bold red")
             table.add_row(Text(str(name)), value, Text(limits))
+        parts.append(table)
+    class2 = class2_mode06.results(dict(rec))
+    if class2 or class2_mode06.lost(dict(rec)):
+        parts.append(Text(f"GM Class 2 Mode 06: {class2_mode06.summary(dict(rec))}."))
+    failed = [r for r in class2 if r["status"] == "FAIL"]
+    if failed:
+        table = _table("Test", "Value", "Limit", title="GM Class 2 Mode 6 tests outside their limits")
+        for r in failed:
+            value = Text(f"{r['value']:.7g} {r['unit']}", style="bold red")
+            table.add_row(Text(class2_mode06.label(r)), value, Text(class2_mode06.limit_text(r)))
         parts.append(table)
     shopping = _section(lines, "## Car shopping")
     if shopping:

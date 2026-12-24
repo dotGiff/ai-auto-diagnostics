@@ -8,14 +8,16 @@ record. Codes are looked for in the engine codes (Mode 03 / 07 / 0A) and in ever
 - pass: no matching code, the engine codes were read and at least one of the pattern's modules gave a code list
 - pending: no matching code, but the codes that would show it couldn't be read (unknown, never "none")
 
-Two information rows (status na, never graded) carry what a Class 2 read found but can't judge yet: the named
-module reads (raw values, labelled with their source) and the raw GM Mode 06 records. Text reads (VIN pieces) are
-not copied into the scorecard.
+Two more rows carry what a Class 2 read found: the named module reads (raw values, labelled with their source, never
+graded) and GM's Class 2 Mode 06, graded only where class2_mode06 gives a verdict. Text reads (VIN pieces) are not
+copied into the scorecard.
 """
 
 from __future__ import annotations
 
 import importlib
+
+from autodiag import class2_mode06
 
 PATTERN_SEVERITY = {"drivetrain": "high", "engine": "medium", "emissions": "low"}
 
@@ -96,7 +98,9 @@ def rows(rec, make, year=None):
 
 
 def info_rows(rec):
-    """The na rows: named module reads and raw Class 2 Mode 06, when the scan has them."""
+    """Named module reads (never graded) and Class 2 Mode 06, when the scan has them. Mode 06 fails on any failed
+    test, passes only when every record passed and no reply was lost, and is na otherwise: a raw or not-run record
+    is never a pass."""
     out = []
     reads = [r for r in ((rec.get("module_codes") or {}).get("reads") or []) if r.get("unit") != "text"]
     if reads:
@@ -119,28 +123,41 @@ def info_rows(rec):
         )
     m6 = rec.get("mode06_class2")
     if m6:
-        recs = m6.get("records") or []
+        recs = class2_mode06.results(rec)
+        fails = [r for r in recs if r["status"] == "FAIL"]
+        clean = recs and not class2_mode06.lost(rec) and all(r["status"] == "PASS" for r in recs)
+        status = "fail" if fails else "pass" if clean else "na"
+        shown = sorted(recs, key=lambda r: (r["status"] != "FAIL", r["status"] is None))[: max(8, len(fails))]
         out.append(
             {
                 "id": "mode06_class2",
                 "group": "emissions",
-                "label": "GM Class 2 Mode 06 (not graded)",
+                "label": "GM Class 2 Mode 06" + (" (not graded)" if status == "na" else ""),
                 "source": "obd",
-                "severity": "low",
+                "severity": "medium" if fails else "low",
                 "dealbreaker": False,
-                "status": "na",
-                "value": f"{len(recs)} records",
-                "detail": "Raw only, GM scaling not decoded yet: "
+                "status": status,
+                "value": class2_mode06.summary(rec) if recs or class2_mode06.lost(rec) else "no records",
+                "detail": "Pass or fail only where GM's own document settles it: "
                 + (
                     "; ".join(
-                        f"{r['monitor']} CID {r['cid']} test {r['value_raw']} limit {r['limit_raw']}" for r in recs[:8]
+                        f"{'FAIL ' if r['status'] == 'FAIL' else ''}{class2_mode06.label(r)}: "
+                        f"{class2_mode06.reading(r)}{' (not run)' if r['status'] == 'NOT RUN' else ''}"
+                        for r in shown
                     )
                     or "no records"
                 )
-                + (f" (+{len(recs) - 8} more)" if len(recs) > 8 else ""),
+                + (f" (+{len(recs) - len(shown)} more)" if len(recs) > len(shown) else ""),
+                "fails": sorted({f"TID {r['tid']} CID {r['cid']}" for r in fails}),
             }
         )
     return out
+
+
+def _unread_fails(old, rec):
+    """Class 2 Mode 06 tests that failed in the earlier row and that this scan has no result for."""
+    read = {f"TID {r['tid']} CID {r['cid']}" for r in class2_mode06.results(rec) if r["status"]}
+    return [t for t in old.get("fails") or [] if t not in read]
 
 
 def apply(sc, rec):
@@ -177,6 +194,15 @@ def apply(sc, rec):
             checks.append(row)
         elif row["status"] == "pending" and old.get("status") not in (None, "pending"):
             old["scan_note"] = f"{rec.get('file') or 'this scan'} couldn't read these codes; kept previous result"
+        elif row["id"] == "mode06_class2" and old.get("status") in ("pass", "fail") and not class2_mode06.results(rec):
+            old["scan_note"] = f"{rec.get('file') or 'this scan'} got no usable Mode 06 answer; kept previous result"
+        elif row["id"] == "mode06_class2" and (unread := _unread_fails(old, rec)):
+            tests = f"{rec.get('file') or 'this scan'} got no result for {', '.join(unread)}, which failed before"
+            if row["status"] == "fail":  # new fails to show: the earlier ones stay on the list until re-read
+                old.update({**row, "fails": sorted({*row["fails"], *unread}), "detail": f"{row['detail']}. {tests}"})
+                old.pop("scan_note", None)
+            else:
+                old["scan_note"] = f"{tests}; kept previous result"
         else:
             old.update(row)
             old.pop("scan_note", None)
