@@ -1,9 +1,9 @@
 # Class 2 probe: what a GM truck answers, in two minutes (about five with `--sweep`)
 
 For 2000-2005 GM full-size trucks and SUVs (GMT800: Silverado, Sierra, Tahoe, Yukon, Suburban, Avalanche,
-Escalade). These talk GM Class 2 (SAE J1850 VPW). Most of what autodiag knows about their modules comes from forum
-reports; one probe on a real truck settles which modules are there and which parameters the engine computer
-answers. Everything it sends is a read. It never clears codes, never starts a test, never writes anything.
+Escalade). These talk GM Class 2 (SAE J1850 VPW). Some of the modules autodiag knows are confirmed on one real truck;
+the rest, and most parameters, come from forum reports. A probe shows which modules this truck has and which
+parameters its engine computer answers. Everything it sends is a read. It never clears codes, never starts a test, never writes anything.
 
 ## At the seller's truck
 
@@ -17,12 +17,14 @@ answers. Everything it sends is a read. It never clears codes, never starts a te
    ```
 
    Under a minute. It checks the key is on (0100) and the truck is on J1850 VPW (`ATDPN` = 2), then:
-   - asks every node once (`3F`, tester present) and lists who answered;
+   - asks every node once (`3F`, tester present) and lists who answered. If nobody does, that does not mean
+     the truck has no modules: the next step asks each one directly;
    - asks each module in the GM profile for its ID blocks (`3C 0A`, `04`, `08`: operating system, hardware and
-     calibration numbers). A module that stays silent is asked once, not three times.
+     calibration numbers). A module that stays silent is asked once, not three times. "no ID" means the module
+     answered with filler bytes only.
    A module that answers `3F` but is not in the profile is listed, never asked anything else.
-   Reply headers other than `6C F1 <sender>` (some tools say modules answer with priority `8C`) are listed by
-   their header bytes only. No new module is started after 60 seconds.
+   Reply headers other than `6C F1 <sender>` are listed by their header bytes only. Some tools say modules answer
+   with priority `8C`; the one truck tried so far sent none. No new module is started after 60 seconds.
 
 4. Optional, up to 3 minutes more (usually 1 to 2): add `--sweep`
 
@@ -40,6 +42,10 @@ answers. Everything it sends is a read. It never clears codes, never starts a te
 
 Add `--json` for an agent. A start that fails (key off, a CAN truck) says what to do and sends nothing to a module.
 
+## If the truck won't connect
+
+<!-- Ticket 44 fills in this section. -->
+
 ## What it saves
 
 In the car's folder:
@@ -56,6 +62,6 @@ yourself first and remove anything that identifies the truck (a mileage you reco
 ## What it can't tell
 
 - Silence is not "absent": a module asleep, an option the truck doesn't have and a wrong address look the same.
-- Whether modules answer `3F` at all on these trucks is itself one of the open questions; the ID blocks are the
-  second check.
+- No answer to `3F` does not mean no modules. On the one truck tried so far nobody answered it, but modules answered
+  the ID blocks. Go by the ID blocks.
 - Parameter bytes are saved raw (hex). No scaling is known for most of them yet.

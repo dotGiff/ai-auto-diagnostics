@@ -5,11 +5,12 @@ Sources (research notes 2026-12-16, which name each one; facts only, no table co
 - Bus: every 2000-2005 GMT800 talks Class 2 (J1850 VPW, 10.4 kbit/s); the BCM is the Class 2 gateway (GM 2005 LD
   C/K electrical PDF, gmupfitter.com). Headers 6C <target> F1, replies 6C F1 <source> (fastfieros.com VPW page;
   PcmHammer VPW.cs).
-- Addresses: PCM 10 is confirmed; BCM 40, IPC 60, EBCM 28 (one report of 29), SDM 58 and HVAC 99 are reported. So
-  every module here is "reported" until a real truck answers (ticket 40 records that).
+- Addresses: PCM 10, EBCM 29, SDM 58, BCM 40 and IPC 60 are "confirmed": they answered on one real GMT800 truck.
+  EBCM 28 and HVAC 99 did not answer there, which doesn't rule them out on another truck: still asked, "reported".
 - Services: 19 <mask> FF 00 (codes by status, one frame per code, ends with code 00 00 status FF; D2 includes
   pending), 22 <hi> <lo> 01 (a parameter by ID, trailing 01 reported on two sites), 3C <block> (01-03 VIN pieces,
-  04 hardware number, 08 calibration ID, 0A operating system ID, 6D oil life).
+  04 hardware number, 08 calibration ID, 0A operating system ID, 6D oil life). The PCM answered 01-04, 08 and 0A
+  on that truck ("confirmed"); 6D stays "reported".
 - Parameters: trans temp 22 1940 answers on GM VPW trucks (reported); TCC 22 1110 (reported). Neither source gives
   a length or a formula, so both are read raw (nbytes 0): the bytes as sent, no value made up.
 - Active tests (AE): none ships. The IPC gauge sweep AE 20 FF FF 00 00 00 00 is reported on a 2006 H2 cluster, but no
@@ -26,40 +27,41 @@ Chevrolet, GMC and Cadillac trucks and SUVs built in the US (1G), Canada (2G) an
 from autodiag.adapter.guard import Bus, Did, MakeProfile, Module
 
 RESEARCH = "research notes 2026-12-16"
+TRUCK = "answered on one real GMT800 truck"
 BUS = "CLASS2"
 
 
-def _m(name, addr, source, note):
+def _m(name, addr, source, note, confidence="reported"):
     return Module(
         name=name,
         request_id=addr,
         response_id="6CF1" + addr,
         bus=BUS,
-        confidence="reported",
+        confidence=confidence,
         source=source,
         note=note,
     )
 
 
 MODULES = (
-    _m("PCM", "10", f"{RESEARCH}: confirmed (PcmHammer, fastfieros)", "engine and transmission computer"),
+    _m("PCM", "10", f"{TRUCK}; {RESEARCH} (PcmHammer, fastfieros)", "engine and transmission computer", "confirmed"),
     _m("EBCM", "28", f"{RESEARCH}: reported", "anti-lock brakes (EBCM)"),
-    _m("EBCM-29", "29", f"{RESEARCH}: one report of 29", "anti-lock brakes, other reported address"),
-    _m("SDM", "58", f"{RESEARCH}: reported", "airbag (sensing and diagnostic module)"),
-    _m("BCM", "40", f"{RESEARCH}: reported", "body module, Class 2 gateway"),
-    _m("IPC", "60", f"{RESEARCH}: reported", "instrument cluster"),
+    _m("EBCM-29", "29", f"{TRUCK}; {RESEARCH}", "anti-lock brakes, other address", "confirmed"),
+    _m("SDM", "58", f"{TRUCK}; {RESEARCH}", "airbag (sensing and diagnostic module)", "confirmed"),
+    _m("BCM", "40", f"{TRUCK}; {RESEARCH}", "body module, Class 2 gateway", "confirmed"),
+    _m("IPC", "60", f"{TRUCK}; {RESEARCH}", "instrument cluster", "confirmed"),
     _m("HVAC", "99", f"{RESEARCH}: reported", "climate control"),
 )
 
 
-def _raw(did, name, source, service="22", text=False):
+def _raw(did, name, source, service="22", text=False, confidence="reported"):
     return Did(
         did=did,
         name=name,
         module="PCM",
         nbytes=0,
         unit="text" if text else "raw",
-        confidence="reported",
+        confidence=confidence,
         source=source,
         service=service,
         text=text,
@@ -70,12 +72,12 @@ DIDS = (
     _raw("1940", "Transmission fluid temp (raw, scaling not confirmed)", f"{RESEARCH}: reported on GM VPW trucks"),
     _raw("1110", "Torque converter clutch (raw, meaning not confirmed)", f"{RESEARCH}: reported"),
     _raw("6D", "Oil life (raw, scaling not confirmed)", f"{RESEARCH}: reported", service="3C"),
-    _raw("01", "VIN, part 1", f"{RESEARCH}: 3C 01-03 VIN", service="3C", text=True),
-    _raw("02", "VIN, part 2", f"{RESEARCH}: 3C 01-03 VIN", service="3C", text=True),
-    _raw("03", "VIN, part 3", f"{RESEARCH}: 3C 01-03 VIN", service="3C", text=True),
-    _raw("04", "Hardware number", f"{RESEARCH}: 3C 04", service="3C"),
-    _raw("08", "Calibration ID", f"{RESEARCH}: 3C 08", service="3C"),
-    _raw("0A", "Operating system ID", f"{RESEARCH}: 3C 0A", service="3C"),
+    _raw("01", "VIN, part 1", f"{TRUCK}; {RESEARCH}: 3C 01-03 VIN", service="3C", text=True, confidence="confirmed"),
+    _raw("02", "VIN, part 2", f"{TRUCK}; {RESEARCH}: 3C 01-03 VIN", service="3C", text=True, confidence="confirmed"),
+    _raw("03", "VIN, part 3", f"{TRUCK}; {RESEARCH}: 3C 01-03 VIN", service="3C", text=True, confidence="confirmed"),
+    _raw("04", "Hardware number", f"{TRUCK}; {RESEARCH}: 3C 04", service="3C", confidence="confirmed"),
+    _raw("08", "Calibration ID", f"{TRUCK}; {RESEARCH}: 3C 08", service="3C", confidence="confirmed"),
+    _raw("0A", "Operating system ID", f"{TRUCK}; {RESEARCH}: 3C 0A", service="3C", confidence="confirmed"),
 )
 
 # Ticket 40: the opt-in parameter sweep on the PCM (`autodiag module discover --sweep`). Named first, then the range.

@@ -40,8 +40,18 @@ class TestProfile:
         assert {m.name: m.request_id for m in GM.modules} == {
             "PCM": "10", "EBCM": "28", "EBCM-29": "29", "SDM": "58", "BCM": "40", "IPC": "60", "HVAC": "99",
         }  # fmt: skip
-        assert all(m.confidence == "reported" for m in GM.modules)
-        assert all(d.confidence == "reported" for d in GM.dids)
+
+    def test_confirmed_only_where_a_real_truck_answered(self):
+        by_module = {m.name: m.confidence for m in GM.modules}
+        assert {n for n, c in by_module.items() if c == "confirmed"} == {"PCM", "EBCM-29", "SDM", "BCM", "IPC"}
+        assert by_module["EBCM"] == by_module["HVAC"] == "reported"  # still in the table, so still asked
+        by_read = {(d.service, d.did): d.confidence for d in GM.dids}
+        assert {k for k, c in by_read.items() if c == "confirmed"} == {
+            ("3C", b) for b in ("01", "02", "03", "04", "08", "0A")
+        }
+        for key in (("22", "1940"), ("22", "1110"), ("3C", "6D")):
+            did = next(d for d in GM.dids if (d.service, d.did) == key)
+            assert (did.confidence, did.unit, did.nbytes) == ("reported", "raw", 0), key
 
     @pytest.mark.parametrize("make", ["Chevrolet", "GMC", "chevy", "GM"])
     def test_picked_by_make(self, make):
@@ -110,6 +120,16 @@ class TestScanModules:
         text = md.read_text(encoding="utf-8")
         assert "GM Class 2 Mode 06 (3 records)" in text and "val=" not in text.split("GM Class 2 Mode 06")[1][:400]
         assert rec["mode06"] == []  # the CAN Mode 06 rows stay empty
+
+    def test_mode06_rows_use_gm_names_not_can_ones(self, tmp_path):
+        car = copy.deepcopy(GMT800)
+        car["replies"]["060C"] = {"10": "46 0C 60 90 00 A0 00"}
+        _, md, rec = truck_scan(tmp_path, car)
+        names = {r["id"]: r["name"] for r in rec["values"] if r["mode"] == "06"}
+        assert names == {t: class2_mode06.TIDS[int(t, 16)] for t in ("02", "04", "07", "0C")}
+        assert not any(r["decoded"] for r in rec["values"] if r["mode"] == "06")  # raw here, graded in its own section
+        text = md.read_text(encoding="utf-8")
+        assert "EVAP monitor 1" in text and "O2 Sensor Monitor" not in text
 
     def test_markdown_has_codes_and_reads(self, tmp_path):
         _, md, _ = truck_scan(tmp_path)

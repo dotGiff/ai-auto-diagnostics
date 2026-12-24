@@ -105,9 +105,18 @@ def scrub(data, vin, unknown_text=True):
     return " ".join(f"{x:02X}" for x in b), ""
 
 
+NO_ID = "no ID (only filler bytes)"
+
+
+def filler(data):
+    """True when an ID block holds no ID, only filler: every byte FF, or FFs with a last byte FE."""
+    b = bytes(data or [])
+    return b[:1] == b"\xff" and not b[:-1].strip(b"\xff") and b[-1] in (0xFE, 0xFF)
+
+
 def other_headers(lines):
     """Header bytes (first 3) of reply frames to 3F that are not 6C F1 <sender>, e.g. a module answering with
-    priority 8C. Headers only, never the payload: whether modules answer 3F this way is an open question."""
+    priority 8C. Headers only, never the payload. The one truck tried so far sent none."""
     out = set()
     for ln in lines or []:
         toks = ln.split()
@@ -133,6 +142,8 @@ def _module(link, mod, heard, vin):
         rep = link.probe(mod.request_id, "3C" + blk)
         replies.append(rep.lines)
         raw, note = scrub(rep.data, vin, unknown_text=False) if rep.status == "ok" else (None, "")
+        if rep.status == "ok" and filler(rep.data):
+            raw, note = None, NO_ID
         blocks[blk] = {"name": BLOCK_NAMES[blk], "status": _status_text(rep), "raw": raw, "note": note}
         if rep.nrc is not None and refusal is None:
             refusal = rep.nrc
@@ -157,6 +168,7 @@ def _module(link, mod, heard, vin):
         "status": status,
         "answered_by": by,
         "part_number": f"hex {hw}" if hw else None,
+        "no_id": blocks.get("04", {}).get("note") == NO_ID,  # so a filler number saved earlier is dropped
         "silent": not disc.answered(status) and mod.request_id not in heard and all(disc.quiet(x) for x in replies),
         "adapter_error": err,
         "detail": "; ".join(f"3C {k}: {v['status']}" for k, v in blocks.items()),

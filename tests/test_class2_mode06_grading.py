@@ -32,8 +32,8 @@ class TestScaling:
             (0x02, 0x21, 0x0064, 10.0, "s"),  # unsigned
             (0x02, 0x26, 0xFFFF, -0.1, "inH2O"),  # signed: FFFF is just below zero
             (0x02, 0x26, 0x8000, -3276.8, "inH2O"),
-            (0x02, 0x31, 0x0000, -3276.8, "inH2O"),  # offset: 0000 is the lowest number
-            (0x02, 0x31, 0x8000, 0.0, "inH2O"),
+            (0x02, 0x66, 0x0000, -3276.8, "inH2O"),  # offset: 0000 is the lowest number
+            (0x02, 0x66, 0x8000, 0.0, "inH2O"),
             (0x04, 0x20, 0x8000, -555.0, "mV"),
             (0x04, 0x60, 0x8000, 0.0, "mV"),
             (0x07, 0x4C, 0x0000, -45.0, "kPa"),
@@ -53,6 +53,16 @@ class TestScaling:
         assert not set(c2.GRADED) & set(c2.UNGRADED)
         assert all(tid in c2.TIDS for tid, _ in c2.UNGRADED)
 
+    def test_evap_rows_use_the_scale_the_document_prints(self):
+        """Page 1 (0A/48: page 8): 8000 - 7FFF with footnote 1 is signed, 0000 - FFFF without it is an offset."""
+        signed = {(0x02, c) for c in (0x12, 0x20, 0x26)}
+        offset = {(0x02, c) for c in (0x52, 0x60, 0x66, 0x71)} | {(0x0A, 0x48)}
+        assert {k for k in signed | offset if c2.GRADED[k].signed} == signed
+        for tid, cid in signed | offset:  # the verdict and the numbers shown are on the same scale
+            for value, limit in ((0x7FFF, 0x8001), (0x8001, 0x7FFF)):
+                got = c2.judge(tid, cid, value, limit)
+                assert got["status"] == ("PASS" if got["value"] <= got["limit"] else "FAIL")
+
 
 class TestStatus:
     @pytest.mark.parametrize(
@@ -67,11 +77,11 @@ class TestStatus:
             (0x02, 0x26, 0xFFFF, 0x0001, "PASS"),  # signed: -0.1 against 0.1
             (0x02, 0x26, 0x0001, 0xFFFF, "FAIL"),
             (0x02, 0x26, 0x7FFF, 0x8000, "FAIL"),
-            (0x02, 0x31, 0x7FFF, 0x8000, "PASS"),  # offset: raw order is number order
+            (0x02, 0x66, 0x7FFF, 0x8000, "PASS"),  # offset: raw order is number order
             (0x02, 0x21, 0x0000, 0x0000, "NOT RUN"),
             (0x05, 0x87, 0x0000, 0x0000, "NOT RUN"),
-            (0x02, 0x31, 0x0000, 0x0000, "NOT RUN"),
-            (0x02, 0x31, 0x8000, 0x8000, "NOT RUN"),  # zero and zero once scaled
+            (0x02, 0x66, 0x0000, 0x0000, "NOT RUN"),
+            (0x02, 0x66, 0x8000, 0x8000, "NOT RUN"),  # zero and zero once scaled
         ],
     )
     def test_status(self, tid, cid, value, limit, status):
@@ -83,6 +93,10 @@ class TestStatus:
         "tid, cid, value, limit",
         [
             (0x02, 0x99, 1, 2),  # not in the document
+            *((0x02, cid, 1, 2) for cid in (0x84, 0x90, 0x91, 0xB0, 0xC0, 0xC6)),  # nor these
+            (0x02, 0x31, 0x0001, 0x8001),  # signed and offset readings give opposite verdicts
+            (0x07, 0x0C, 1, 2),  # listed both as a maximum and a minimum
+            (0x07, 0x0D, 1, 2),
             (0x02, 0x04, 0x50, 0x100),  # a status, not a measurement
             (0x02, 0x11, 0x20, 0x10),  # minimum, but its ID reads as a maximum
             (0x05, 0x05, 1, 2),  # listed both as a maximum and a minimum
@@ -223,7 +237,7 @@ def test_damaged_record_stays_raw_everywhere(bad):
 # 0000 stands for, the number the highest raw count stands for, and the unit.
 SCALES = [
     ("0221 0236 0A03 0A84", 0, 6553.5, "s"),
-    ("0231 0266 0271 0A48", -3276.8, 3276.7, "inH2O"),
+    ("0266 0271 0A48", -3276.8, 3276.7, "inH2O"),
     ("0252", -32.768, 32.767, "inH2O/s"),
     ("0260", -3276.8, 3276.7, "index-seconds"),
     ("0262 0272", -12800, 12799.6, "% slope error"),

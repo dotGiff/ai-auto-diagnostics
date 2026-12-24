@@ -370,6 +370,41 @@ class TestFindings:
         _, rec = run_fake(tmp_path, FakeCar(car, GM))
         assert rec["modules"]["PCM"]["blocks"]["08"]["raw"] == "31 32 35 38 38 38 30 34"
 
+    @pytest.mark.parametrize("filler", ["FF FF FF FF FF FF", "FF FF FF FE", "FF FE", "FF"])
+    def test_filler_is_not_an_id(self, tmp_path, filler):
+        car = truck()
+        for blk in ("0A", "04", "08"):
+            car["modules"]["40"]["3C" + blk] = f"7C {blk} {filler}"
+        fake, rec = run_fake(tmp_path, FakeCar(car, GM))
+        bcm = rec["modules"]["BCM"]
+        assert bcm["status"] == "answered"  # the module is there; it just holds no ID
+        for blk in ("0A", "04", "08"):
+            b = bcm["blocks"][blk]
+            assert b["status"] == "answered" and b["raw"] is None and b["note"].startswith("no ID")
+        md = (tmp_path / "scans" / f"{rec['file']}.md").read_text(encoding="utf-8")
+        row = next(ln for ln in md.splitlines() if ln.startswith("| BCM "))
+        assert row.count("no ID") == 3 and "FF" not in row
+        inv = json.loads((tmp_path / "module_inventory.json").read_text(encoding="utf-8"))
+        assert not inv["modules"]["BCM"].get("part_number")
+
+    def test_a_filler_number_saved_earlier_is_dropped(self, tmp_path):
+        run_fake(tmp_path, FakeCar(truck(), GM))
+        p = tmp_path / "module_inventory.json"
+        inv = json.loads(p.read_text(encoding="utf-8"))
+        inv["modules"]["BCM"]["part_number"] = "hex FF FF FF FE"
+        p.write_text(json.dumps(inv), encoding="utf-8")
+        car = truck()
+        car["modules"]["40"]["3C04"] = "7C 04 FF FF FF FE"
+        run_fake(tmp_path, FakeCar(car, GM))
+        assert json.loads(p.read_text(encoding="utf-8"))["modules"]["BCM"]["part_number"] is None
+
+    @pytest.mark.parametrize("data", ["FF FF 12 FE", "FE FF FF FF", "00 00 00 00", "FF FF FE FE", "FE"])
+    def test_other_bytes_stay_an_id(self, tmp_path, data):
+        car = truck()
+        car["modules"]["40"]["3C04"] = f"7C 04 {data}"
+        _, rec = run_fake(tmp_path, FakeCar(car, GM))
+        assert rec["modules"]["BCM"]["blocks"]["04"]["raw"] == data
+
     def test_forged_every_node_module_refused(self):
         from autodiag.adapter import link as ml
 
