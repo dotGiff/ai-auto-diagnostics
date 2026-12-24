@@ -669,6 +669,8 @@ def validate(p: MakeProfile) -> MakeProfile:
         seen.add((m.bus, m.request_id))
         if m.presence_did and not _hex(m.presence_did, 4):
             bad(f"module {m.name}: presence DID must be 4 hex digits")
+        if m.presence_did and "22" not in map(norm, p.services):  # else discovery is refused at its first module
+            bad(f"module {m.name}: a presence DID is a 22 read, and 22 is not in the profile's services")
     if p.dtc_mask:
         if not _hex(norm(p.dtc_mask), 2) or norm(p.dtc_mask) != p.dtc_mask:
             bad("dtc_mask must be one status-mask byte (2 upper-case hex digits)")
@@ -698,6 +700,8 @@ def validate(p: MakeProfile) -> MakeProfile:
             bad(f"DID {d.did}: unknown module {d.module}")
         if not (0 if d.service == "21" else 1) <= d.nbytes <= 8 or not d.div:  # 21, 0: length not known, read raw
             bad(f"DID {d.did}: bad size or divisor")
+        if not d.nbytes and (d.unit != "raw" or (d.mul, d.add, d.div) != (1, 0, 1)):  # the bytes are kept as hex
+            bad(f"DID {d.did}: a read of unknown length (nbytes 0) must have unit 'raw' and no scaling")
     if p.log_dids and p.can29:
         bad("log DIDs need 11-bit CAN (the enhanced logger can't address a 29-bit CAN module yet)")
     cols = set()

@@ -146,8 +146,19 @@ class TestValidate:
         with pytest.raises(guard.ProfileError, match="services"):
             guard.validate(replace(KWP, services=("22",)))
 
+    @pytest.mark.parametrize("kw", [{"unit": "°C"}, {"unit": "raw", "add": -40}, {"unit": "raw", "mul": 2}])
+    def test_a_read_of_unknown_length_must_say_raw(self, kw):
+        # its bytes are kept as hex: a unit or scaling would make hex 50 look like 50 degrees
+        with pytest.raises(guard.ProfileError, match="raw"):
+            guard.validate(replace(KWP, dids=(did21("A5", nbytes=0, **kw),)))
+
+    def test_a_presence_did_needs_22_in_services(self):
+        eng = replace(KWP.modules[0], presence_did="F187")
+        with pytest.raises(guard.ProfileError, match="presence DID"):
+            guard.validate(kwp_profile(modules=(eng, KWP.modules[1]), dids=KWP.dids[:1], services=("21", "3E00")))
+
     def test_a_raw_block_cannot_be_a_log_column(self):
-        raw = did21("A5", nbytes=0, column="block")
+        raw = did21("A5", nbytes=0, unit="raw", column="block")
         with pytest.raises(guard.ProfileError, match="log DID A5"):
             guard.validate(replace(KWP, dids=(raw,), log_dids=("A5",)))
 
@@ -217,7 +228,7 @@ class TestLink:
     def test_multi_frame_missing_a_frame_is_unreadable(self):
         lines = ["7E8 10 12 61 A5 10 11 12 13", "7E8 22 1B 1C 1D 1E 1F"]
         with ml.ModuleLink(FakeElm({"21 A5": lines}), KWP) as link:
-            assert ml.read_did(link, KWP.did("A5"))["status"] in ("unreadable", "no_answer")
+            assert ml.read_did(link, KWP.did("A5"))["status"] == "unreadable"
 
 
 # ------------------------------------------------------------------------------------------------ module read

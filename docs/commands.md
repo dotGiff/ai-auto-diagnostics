@@ -440,7 +440,7 @@ Arguments:
 - `--wait` (option, optional): wait up to S seconds (default 600) for the adapter and key on before logging. Default: `0.0`.
 - `--cue` (option, optional): say TEXT once the first row is saved.
 - `--out` (option, optional): write exactly this CSV (refuses to overwrite).
-- `--enhanced` (option, optional): also log the make profile's Mode 22 columns.
+- `--enhanced` (option, optional): also log the make profile's own columns.
 - `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
