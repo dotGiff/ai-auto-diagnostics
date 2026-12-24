@@ -2,7 +2,7 @@
 id: 42
 title: GM Class 2 scaling: named reads and Mode 06 pass/fail
 release: 0.3
-status: todo
+status: in progress
 depends_on: 39, 40
 ---
 ## Why
@@ -20,3 +20,8 @@ As ticket 38. Fixtures made up.
 
 ## Done when
 - Fake-truck tests for each decoded value; one real truck agrees.
+
+## Notes
+- 2026-12-24: item 2 is built from GM's document (rev3, no model years named). A 0 under a minimum gets no verdict,
+  since the document doesn't say how a cleared result reads. A 0 under a maximum counts as a pass: check that on a
+  real truck after a clear. Item 1 and the real truck check are still open.
