@@ -115,6 +115,12 @@ ENABLEABLE = MappingProxyType(
         # has no field for a value, and writing by local identifier is its own service, 3B (30 for outputs), both
         # in CORE_BLOCKED.
         "21": 4,
+        # KWP2000 readDiagnosticTroubleCodes (ISO 14230-3 clause 8.1, listed at https://www.ime-actia.de/en/?p=5089):
+        # 13 + one byte that says which group of codes. The request has no value to write, and clearing is its own
+        # service, 14, in CORE_BLOCKED. Measured on a 2009 hybrid, 13 B0 and 13 80 answer 53 and a list
+        # (https://github.com/alrighdee/BETSY docs/PROTOCOL.md 7.1). The standard's own text was not read, so 13 is
+        # tighter than the others: only the exact request a profile names for that one module (Module.code_request).
+        "13": 4,
         "1901": 6,  # number of DTCs by status mask: 19 01 <mask>
         "1902": 6,  # DTCs by status mask: 19 02 <mask>
         "3E00": 4,  # tester present, no sub-function bits
@@ -264,6 +270,41 @@ class Module:
     source: str
     presence_did: str | None = None
     note: str = ""
+    # The trouble-code request this module answers instead of the profile's 19 02 (CAN): "13" + one group byte, e.g.
+    # "13B0". "" = 19 02 <dtc_mask>.
+    code_request: str = ""
+    code_note: str = ""  # how sure the code read is on this module; shown with its result
+
+
+@dataclass(frozen=True)
+class Part:
+    """One value, or a row of `count` equal ones, inside a long read (Did.parts). at: first byte, counted from 0 after
+    the echoed identifier; step: bytes from one to the next (0 = nbytes); each is raw * mul / div + add.
+    sum_to: for block or cell voltages, whose scale differs by model. (did, part name) = the pack voltage their sum
+    must agree with before they are shown; () = no pack voltage is known here, so they are never shown as volts.
+    needs: (part name, value) another part of the same block must have for this layout to hold, such as 14 blocks."""
+
+    name: str
+    at: int
+    nbytes: int
+    unit: str
+    mul: float = 1
+    div: float = 1
+    add: float = 0
+    signed: bool = False
+    count: int = 1
+    step: int = 0
+    sum_to: tuple | None = None
+    needs: tuple = ()
+
+    def decode(self, data):
+        """The values, or None when the reply is too short to hold them all."""
+        step = self.step or self.nbytes
+        if len(data) < self.at + step * (self.count - 1) + self.nbytes:
+            return None
+        spots = (self.at + step * i for i in range(self.count))
+        raws = (int.from_bytes(bytes(data[i : i + self.nbytes]), "big", signed=self.signed) for i in spots)
+        return [r * self.mul / self.div + self.add for r in raws]
 
 
 @dataclass(frozen=True)
@@ -287,6 +328,8 @@ class Did:
     # parameter, did = 4 hex) or "3C" (one data block, did = its 2-hex block number).
     service: str = "22"
     text: bool = False  # the bytes are ASCII text (a part number), not a number
+    parts: tuple = ()  # CAN: what is known inside a long block (nbytes 0); the value stays the raw bytes
+    numbers: bool = False  # nbytes 0: the source says the block holds numbers, so bytes that look like text aren't
 
     def decode(self, data):
         """Value from the data bytes after the echoed DID, or None when the length is wrong. nbytes 0 (Class 2
@@ -326,6 +369,7 @@ class MakeProfile:
     dtc_mask: str = ""
     dtc_form: str = "{code}:{ft}"
     dtc_source: str = ""
+    codes_note: str = ""  # one line printed under the module codes: what they can't show
     log_dids: tuple = ()  # DIDs the enhanced logger adds as log columns (each needs a column), in column order
     # Class 2 probe sweep (ticket 40): the one module a 22 sweep may address (a module name), the named parameters
     # asked first ((4-hex ID, name, source), ...), and the default range after them ((first, last), 4 hex each).
@@ -449,8 +493,11 @@ def default_header(profile: MakeProfile | None) -> str:
     return CAN29_DEFAULT_HEADER if profile is not None and profile.can29 else DEFAULT_HEADER
 
 
-def dtc_request(profile: MakeProfile) -> str:
-    """The module trouble-code request the profile names, as hex: 19 02 <mask> (UDS) or 19 <mask> FF 00 (Class 2)."""
+def dtc_request(profile: MakeProfile, module: Module | None = None) -> str:
+    """The trouble-code request the profile names, as hex: the module's own (13 <group>) if it has one, else
+    19 02 <mask> (UDS) or 19 <mask> FF 00 (Class 2)."""
+    if module is not None and module.code_request:
+        return module.code_request
     mask = norm(profile.dtc_mask)
     return f"19{mask}FF00" if profile.class2 else f"1902{mask}"
 
@@ -593,7 +640,14 @@ def validate(p: MakeProfile) -> MakeProfile:
     def bad(msg):
         raise ProfileError(f"{getattr(p, 'make', '?')} profile: {msg}")
 
+    for m in p.modules:
+        if m.code_request and (p.class2 or not re.fullmatch(r"13[0-9A-F]{2}", m.code_request)):
+            bad(f"module {m.name}: code_request must be 13 and one group byte (e.g. 13B0), on CAN only")
+        if m.code_request and "13" not in map(norm, p.services):
+            bad(f"module {m.name}: code_request needs service 13 in services")
     if p.class2:
+        if any(d.parts for d in p.dids):
+            bad("named parts inside a read are CAN only")
         _validate_class2(p, bad)
         return p
     if p.sweep_module or p.sweep_pids or p.sweep_range:
@@ -698,10 +752,12 @@ def validate(p: MakeProfile) -> MakeProfile:
             bad(f"DID {d.did}: service 21 is not in the profile's services")
         if not p.module(d.module):
             bad(f"DID {d.did}: unknown module {d.module}")
-        if not (0 if d.service == "21" else 1) <= d.nbytes <= 8 or not d.div:  # 21, 0: length not known, read raw
+        # 0 = read raw: a 21 read of unknown length, or a long block with named parts
+        if not (0 if d.service == "21" or d.parts else 1) <= d.nbytes <= 8 or not d.div:
             bad(f"DID {d.did}: bad size or divisor")
         if not d.nbytes and (d.unit != "raw" or (d.mul, d.add, d.div) != (1, 0, 1)):  # the bytes are kept as hex
             bad(f"DID {d.did}: a read of unknown length (nbytes 0) must have unit 'raw' and no scaling")
+        _validate_parts(p, d, bad)
     if p.log_dids and p.can29:
         bad("log DIDs need 11-bit CAN (the enhanced logger can't address a 29-bit CAN module yet)")
     cols = set()
@@ -723,6 +779,27 @@ def validate(p: MakeProfile) -> MakeProfile:
                 "the logger addresses nothing else"
             )
     return p
+
+
+def _validate_parts(p: MakeProfile, d: Did, bad) -> None:
+    if d.parts and d.nbytes:
+        bad(f"DID {d.did}: parts need nbytes 0 (the whole reply is kept as hex)")
+    if len({x.name for x in d.parts}) != len(d.parts):
+        bad(f"DID {d.did}: part names must differ")
+    for x in d.parts:
+        if x.at < 0 or not 1 <= x.nbytes <= 8 or x.count < 1 or not x.div or (x.step and x.step < x.nbytes):
+            bad(f"DID {d.did}: part {x.name}: bad position, size, count or divisor")
+        if x.needs and not any(y.name == x.needs[0] and y.count == 1 and not y.needs for y in d.parts):
+            bad(f"DID {d.did}: part {x.name}: needs names no single value in this block")
+        if x.unit == "V" and x.count > 1 and x.sum_to is None:
+            bad(f"DID {d.did}: part {x.name}: a row of voltages needs sum_to (the pack voltage to check it against)")
+        if x.sum_to:
+            pack = next(
+                (y for o in p.dids_for(d.module) if o.did == x.sum_to[0] for y in o.parts if y.name == x.sum_to[1]),
+                None,
+            )
+            if pack is None or pack.sum_to is not None or pack.count != 1 or pack.unit != x.unit:
+                bad(f"DID {d.did}: part {x.name}: sum_to names no single {x.unit} value on the {d.module}")
 
 
 def is_engine_module(p: MakeProfile, name: str) -> bool:
@@ -767,6 +844,8 @@ def module_blocked(profile: MakeProfile | None, bus: str, request_id: str, reque
             return f"DID {did} is not in the {profile.make} profile for the {mod.name}"
     if key == "21" and not any(d.did == c[2:] and d.service == "21" for d in profile.dids_for(mod.name)):
         return f"service 21 identifier {c[2:]} is not in the {profile.make} profile for the {mod.name}"
+    if key == "13" and c != mod.code_request:
+        return f"code request {c} is not the one the {profile.make} profile names for the {mod.name}"
     return None
 
 

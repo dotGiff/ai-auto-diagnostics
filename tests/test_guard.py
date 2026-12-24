@@ -411,8 +411,9 @@ class TestProfileCannotAddAMode:
     @pytest.mark.parametrize("mode", ALL_SERVICES)
     def test_any_service_outside_enableable_refused_at_load(self, mode):
         """No one-byte service can be enabled on its own, generic OBD modes included, except 22 (one DID)
-        and 21 (one local identifier, ticket 13), the two whole-service reads ENABLEABLE allows."""
-        if mode in ("21", "22"):
+        21 (one local identifier, ticket 13) and 13 (old trouble codes, ticket 13: only the exact request a
+        module names, see test_module_svc13.py), the whole-service reads ENABLEABLE allows."""
+        if mode in ("13", "21", "22"):
             guard.validate(dummy_profile(services=(mode,)))
             return
         with pytest.raises(guard.ProfileError):

@@ -110,6 +110,9 @@ Schema (SCHEMA = 1). Bump it on any change a reader must know about; add fields 
                   result: "codes" | "no_codes" (only a complete 59 02 from the module's own ID) | "unsupported"
                     (7F 19 11/12/31) | "refused" (other 7F) | "no_answer" | "unreadable" | "adapter_error" |
                     "not_asked". stored / pending / failing_now are null when the codes are unknown, never [].
+                  A module may also have request ("13 B0": the older code read it was asked instead of the block's
+                    request; its codes have status and failure_type null and pending / failing_now null = unknown)
+                    and code_note str (how sure that module's code read is); the block may have codes_note str.
                   GM Class 2 (J1850 VPW, ticket 39): class2 true, request "19 D2 FF 00", codes carry the Class 2
                     status flags (lamp, failed_this_key_on, history, failed_since_clear, not_run_since_clear,
                     failing_now; stored = history), failure_type null; reads [{did, name, module, service "22" |

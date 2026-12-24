@@ -29,6 +29,10 @@ operation cycle, bit 2 pending, bit 3 confirmed (stored), bit 7 warning indicato
 SAE generic codes only (P0/P2/P34-P39/B0/B3/C0/C3/U0/U3, autodiag.code_titles); manufacturer codes say
 "description not looked up". Never clears: service 14 stays blocked in core.
 
+Older modules (service 13, KWP2000): a module whose profile entry names a code_request is asked that instead, e.g.
+13 B0. The reply is 53 <count> then 2 bytes per code, no failure type and no status, so pending and failing now stay
+unknown. A count that doesn't match the bytes is "couldn't read".
+
 GM Class 2 (J1850 VPW, ticket 39): the request is 19 <mask> FF 00 (the profile's dtc_mask, all groups). Each code
 comes as its own frame, 59 <code hi> <code lo> <status>, and the list ends with code 00 00 status FF: only a list
 that reaches that end is a code list (link.classify_class2). Status bits (research notes 2026-12-16): 80 lamp,
@@ -99,8 +103,34 @@ def decode_records(data, form="{code}:{ft}"):
     return data[1], out
 
 
-def request_for(profile):
-    return guard.dtc_request(profile)
+def decode_13(data):
+    """Data of a 53 reply after the service byte: <count> then 2 bytes per code, no status -> [record dicts]. The
+    reply doesn't say whether a code is pending or failing now, so those are None (unknown). ValueError unless every
+    counted code is there: never a partial list."""
+    data = list(data or [])
+    if not data:
+        raise ValueError("not a 13 reply")
+    end = 1 + 2 * data[0]
+    if len(data) < end:
+        raise ValueError(f"{data[0]} codes counted, {len(data) - 1} bytes sent")
+    if any(data[end:]):
+        raise ValueError(f"more bytes than the {data[0]} codes counted")
+    pairs = list(zip(data[1:end:2], data[2:end:2], strict=True))
+    if (0, 0) in pairs:
+        raise ValueError(f"{data[0]} codes counted, but one is empty")
+    unknown = dict.fromkeys([name for _, name in STATUS_BITS] + ["failure_type", "status"])
+    return [
+        unknown | {"code": c, "dtc": c, "stored": True, "description": describe(c)}
+        for c in (dtc_code(a, b) for a, b in pairs)
+    ]
+
+
+def request_for(profile, module=None):
+    return guard.dtc_request(profile, module)
+
+
+def spaced(request):
+    return " ".join(re.findall("..", request))
 
 
 CLASS2_STATUS_BITS = (
@@ -140,6 +170,9 @@ def readable(result):
 
 # ----------------------------------------------------------------------------------------------- read
 def _blank(m, result, text=None):
+    # only modules whose profile entry says more than "ask 19 02" carry these two
+    extra = {"request": spaced(m.code_request)} if m.code_request else {}
+    extra |= {"code_note": m.code_note} if m.code_note else {}
     return {
         "module": m.name,
         "request_id": m.request_id,
@@ -155,14 +188,18 @@ def _blank(m, result, text=None):
         "pending": None,
         "failing_now": None,
         "raw": [],
+        **extra,
     }
 
 
 def read_module(link, module, profile):
-    """One 19 02 <mask> through the link -> result dict. result: codes | no_codes | unsupported | refused |
-    no_answer | unreadable | adapter_error. stored/pending/failing_now are lists only when readable, else None."""
-    rep = link.request(module, request_for(profile))
-    kind = "Class 2" if profile.class2 else "UDS"
+    """One 19 02 <mask> (or the module's own 13 request) through the link -> result dict. result: codes | no_codes |
+    unsupported | refused | no_answer | unreadable | adapter_error. stored/pending/failing_now are lists only when
+    readable, else None."""
+    request = request_for(profile, module)
+    rep = link.request(module, request)
+    sid = request[:2]
+    kind = "Class 2" if profile.class2 else "older (service 13)" if sid == "13" else "UDS"
     r = _blank(module, rep.status)
     r["raw"] = list(rep.lines)
     err = mdisc.adapter_error(rep.lines)
@@ -188,19 +225,19 @@ def read_module(link, module, profile):
         return r
     if rep.status == "ok":
         try:
-            mask, recs = decode_records(rep.data, profile.dtc_form)
+            mask, recs = (None, decode_13(rep.data)) if sid == "13" else decode_records(rep.data, profile.dtc_form)
         except ValueError as ex:
             r.update(result="unreadable", result_text=f"couldn't read: {ex}")
             return r
         n = len(recs)
         r.update(
             result="codes" if recs else "no_codes",
-            availability_mask=f"{mask:02X}",
+            availability_mask=None if mask is None else f"{mask:02X}",
             codes=recs,
             result_text=f"{n} code{'s' if n != 1 else ''}" if recs else "no codes",
             stored=[c["code"] for c in recs if c["stored"]],
-            pending=[c["code"] for c in recs if c["pending"]],
-            failing_now=[c["code"] for c in recs if c["failing_now"]],
+            pending=None if sid == "13" else [c["code"] for c in recs if c["pending"]],
+            failing_now=None if sid == "13" else [c["code"] for c in recs if c["failing_now"]],
         )
         return r
     if rep.nrc is not None:
@@ -208,10 +245,10 @@ def read_module(link, module, profile):
         if rep.nrc in UNSUPPORTED:
             r.update(
                 result="unsupported",
-                result_text=f"doesn't support the {kind} code read (7F 19 {rep.nrc:02X})",
+                result_text=f"doesn't support the {kind} code read (7F {sid} {rep.nrc:02X})",
             )
         else:
-            r.update(result="refused", result_text=f"couldn't read: refused (7F 19 {rep.nrc:02X})")
+            r.update(result="refused", result_text=f"couldn't read: refused (7F {sid} {rep.nrc:02X})")
         return r
     r["result"] = "no_answer" if rep.status == "no_answer" else "unreadable"
     r["result_text"] = TEXT[r["result"]]
@@ -308,9 +345,10 @@ def read_all(elm, profile, vehicle_dir, all_=False, report=None, chosen_by=""):
     res.update(
         read=True,
         bus=bus.name,
-        request=" ".join(re.findall("..", request_for(profile))),
+        request=spaced(request_for(profile)),
         class2=profile.class2,
         dtc_source=profile.dtc_source,
+        codes_note=profile.codes_note,
         buses=[b.name for b in profile.bus_order() if any(m.bus == b.name for m in todo)],
     )
     for m in todo:
@@ -434,13 +472,14 @@ def record(res):
         "unread": _unread(res),
         "status_bits_source": STATUS_BITS_SOURCE,
         "dtc_source": res.get("dtc_source"),
+        **({"codes_note": res["codes_note"]} if res.get("codes_note") else {}),
         "modules": mods,
         **({"reads": res.get("reads") or []} if "reads" in res else {}),
     }
 
 
 def _cell(r, key):
-    if not readable(r):
+    if not readable(r) or r[key] is None:
         return "unknown"
     return ", ".join(r[key]) or "—"
 
@@ -456,11 +495,13 @@ def markdown(res):
     mods = list(res["modules"].values())
     buses = res.get("buses") or [res["bus"]]
     class2 = bool(res.get("class2"))
+    older = [r for r in mods if r.get("request")]
     what = "GM Class 2 19 (codes by status, all groups)" if class2 else "UDS 19 02 (DTCs by status mask)"
     lines = [
         f"## Module codes ({res['request']} on {' + '.join(buses)}, {res['make']} profile)",
         f"Read-only: one {what} per module, default session, through the module guard"
         + (f"; one bus at a time, the adapter put back on {res['bus']} after" if len(buses) > 1 else "")
+        + (f". {', '.join(r['module'] for r in older)}: the older code read, service 13, instead" if older else "")
         + ". Engine codes are above (Mode 03/07/0A).",
         "",
         "| Bus | Module | Request / response | Result | Stored | Pending | Failing now |",
@@ -473,18 +514,27 @@ def markdown(res):
         )
     codes = [(r["bus"], r["module"], c) for r in mods for c in r["codes"]]
     if codes:
-        yn = {True: "yes", False: "no"}
+        yn = {True: "yes", False: "no", None: "unknown"}
         lines += [
             "",
             "| Bus | Module | Code | Status | Stored | Pending | Failing now | Lamp | Description |",
             "|---|---|---|---|---|---|---|---|---|",
         ]
         lines += [
-            f"| {b} | {m} | {c['code']} | {c['status']} | {yn[c['stored']]} | {yn[c['pending']]} | "
+            f"| {b} | {m} | {c['code']} | {c['status'] or '—'} | {yn[c['stored']]} | {yn[c['pending']]} | "
             f"{yn[c['failing_now']]} | {yn[c['lamp']]} | {c['description']} |"
             for b, m, c in codes
         ]
     lines.append("")
+    noted = [r for r in mods if r.get("code_note")]
+    if noted:
+        lines += ["How sure each module's code read is:", ""]
+        for r in noted:
+            said = "" if readable(r) else "not read. "
+            lines.append(f"- {r['module']} ({r.get('request') or res['request']}): {said}{r['code_note']}")
+        lines.append("")
+    if res.get("codes_note"):
+        lines += [f"**{res['codes_note']}**", ""]
     unread = _unread(res)
     if unread:
         lines.append(
@@ -525,6 +575,11 @@ def markdown(res):
         else f"Status byte (ISO 14229-1, {STATUS_BITS_SOURCE}): bit 0 = failing now, bit 2 = pending, bit 3 = "
         "confirmed (stored), bit 7 = warning lamp requested. "
     )
+    if older:
+        bits += (
+            "A service 13 reply has no status byte: stored means the module listed the code; pending and failing now "
+            "are unknown. "
+        )
     lines += [
         "",
         bits + "Code form and status mask: "

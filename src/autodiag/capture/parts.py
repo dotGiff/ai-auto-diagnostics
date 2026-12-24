@@ -1,0 +1,90 @@
+"""Decode the named parts of a long module read (Did.parts), such as a hybrid battery's block voltages.
+
+The reply itself stays as hex. A part is shown only when the reply is long enough to hold all of it. Block and cell
+voltages need more: their scale differs by model, and a wrong scale gives believable volts. They are shown only when
+their sum agrees with the pack voltage the same module reported in the same run. Otherwise the raw bytes stand and the
+reason says the scale isn't known.
+"""
+
+import re
+
+# How far the sum of the blocks may be from the pack voltage. The two published block scales (79.99 / 65535 V and
+# 1 / 913.5 V per count) are 11% apart, so the wrong one is caught; 5% leaves room for the load changing between reads.
+SUM_TOLERANCE = 0.05
+
+GM_VIN_BLOCKS = ("01", "02", "03")  # service 3C
+# Exactly 17 VIN characters, the last 4 digits. A longer run is a row of numbers, such as 14 blocks near 16 V.
+WHOLE_VIN = re.compile(rb"(?<![A-HJ-NPR-Z0-9])[A-HJ-NPR-Z0-9]{13}[0-9]{4}(?![A-HJ-NPR-Z0-9])")
+
+
+def hide_vin(result, did, vehicle_dir):
+    """Drop a raw block that reads as VIN text from a read result, in place, before anything prints or saves it.
+    A block of numbers (parts, or Did.numbers) and a GM ID block other than the VIN ones can look like text, so there
+    only this car's own VIN or a whole VIN counts, not any few letters."""
+    if did.nbytes or result["value"] is None:
+        return
+    from autodiag.capture.class2_probe import _vin_bits, scrub  # here: that module imports module_read
+
+    data = bytes.fromhex(result["raw"])
+    any_text = not (did.parts or did.numbers or (did.service == "3C" and did.did not in GM_VIN_BLOCKS))
+    kept, note = scrub(data, _vin_bits(vehicle_dir), unknown_text=any_text)
+    if kept is not None and WHOLE_VIN.search(data.upper()):
+        kept, note = None, "redacted: the reply reads as VIN text"
+    if kept is None:
+        result.update(value=None, raw=None, note=note)
+
+
+def decode(profile, results):
+    """{(module, identifier): [{name, unit, values [number] | None, why}]} for the reads in this run that have parts.
+    values is None, with the reason in why, whenever the numbers can't be trusted."""
+    data = {(r["module"], r["did"]): bytes.fromhex(r["raw"]) for r in results if r["raw"] is not None}
+    out = {}
+    for module, ident in data:
+        did = profile.did(ident, module)
+        if did.parts:
+            out[module, ident] = [_part(profile, module, ident, x, data[module, ident], data) for x in did.parts]
+    return out
+
+
+def _single(did, name, raw):
+    """The one value of the named part of this block, or None when the reply is too short."""
+    values = next(x for x in did.parts if x.name == name).decode(raw)
+    return values and values[0]
+
+
+def _part(profile, module, ident, part, raw, data):
+    values, why = part.decode(raw), ""
+    if values is None:
+        why = "the reply is too short for this layout"
+    elif part.needs and _single(profile.did(ident, module), part.needs[0], raw) != part.needs[1]:
+        values, why = None, f"this layout is for {part.needs[0]} = {part.needs[1]}, see the raw bytes"
+    elif part.sum_to is not None:
+        why = _sum_problem(profile, module, part, values, data)
+        values = None if why else values
+    return {"name": part.name, "unit": part.unit, "values": values, "why": why}
+
+
+def _sum_problem(profile, module, part, values, data):
+    """Why these block voltages can't be shown, or "" when their sum agrees with the pack voltage."""
+    if not part.sum_to:
+        return "the scale isn't known: no pack voltage to check it against, see the raw bytes"
+    ident, name = part.sum_to
+    pack_part = next(x for x in profile.did(ident, module).parts if x.name == name)
+    pack = pack_part.decode(data.get((module, ident), b""))
+    if pack is None:
+        return f"the scale isn't known: the pack voltage ({ident}) wasn't read in this run, see the raw bytes"
+    if pack[0] <= 0 or abs(sum(values) - pack[0]) > SUM_TOLERANCE * pack[0]:
+        return (
+            f"the scale isn't known: the sum would be {sum(values):.1f} {part.unit} but the pack reads "
+            f"{pack[0]:.1f} {pack_part.unit}, see the raw bytes"
+        )
+    return ""
+
+
+def show(part):
+    """One decoded part as text: its value, a row of values, or why there is none."""
+    if part["values"] is None:
+        return f"not decoded ({part['why']})"
+    digits = 3 if part["unit"] == "V" and len(part["values"]) > 1 else 2
+    text = ", ".join(f"{round(v, digits):g}" for v in part["values"])
+    return f"{text} {part['unit']}".rstrip()
