@@ -2,7 +2,7 @@
 id: 44
 title: Connect reliably to GM Class 2 (J1850 VPW) trucks
 release: next
-status: ready
+status: built 2026-12-24 on the fake truck; 10 connections in a row on a real truck still to do
 depends_on: none
 ---
 ## Why

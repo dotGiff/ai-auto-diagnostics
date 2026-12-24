@@ -4,6 +4,9 @@
 
 Fixes from the first real GM Class 2 truck run. Tested on a fake truck only so far.
 
+- **Connecting to GM Class 2 trucks.** When the adapter's automatic search finds no car, autodiag tries protocol 2 (GM
+  Class 2) once, then remembers it for that car if it worked. Every command that reads the car does this, and
+  automatic search is put back at the end. An error now says which protocols were tried and what else to check.
 - **GM module code lists.** Lists that end with any status byte are now read instead of showing "couldn't read: reply
   cut short or malformed". If a module never marks the end of its list, autodiag asks again, shows the codes it got and
   says the list may be incomplete: in the scan, triage, scorecard, compare and hand-off.

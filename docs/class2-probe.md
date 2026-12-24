@@ -44,7 +44,18 @@ Add `--json` for an agent. A start that fails (key off, a CAN truck) says what t
 
 ## If the truck won't connect
 
-<!-- Ticket 44 fills in this section. -->
+Some adapters' automatic protocol search can miss a Class 2 truck even with the key on. When the search finds nothing,
+autodiag tries protocol 2 (GM Class 2) once by itself, and remembers it in the car's folder (`protocol.json`) if the
+truck answers. The next connection then starts with protocol 2 and falls back to the search.
+
+If it still says the engine computer did not answer, the message names what was tried. Check, in this order:
+
+1. The key is fully ON (engine off is fine).
+2. The adapter is pushed all the way into the OBD port.
+3. Unplug the adapter, plug it back in and run the command again.
+
+To see what the adapter says on protocol 2 alone, run `autodiag raw ATSP2 0100 ATDPN ATSP0`. A reply starting `41 00`
+means the truck answers. The last command puts automatic search back.
 
 ## What it saves
 

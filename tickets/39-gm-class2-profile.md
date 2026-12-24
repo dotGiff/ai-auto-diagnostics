@@ -2,7 +2,7 @@
 id: 39
 title: GM Class 2 make profile (reads) for GMT800 trucks
 release: 0.3
-status: built; real truck scan done 2026-12-24 with faults, repeat it after 38 and 44
+status: built; real truck scan done 2026-12-24 with faults; 38 and 44 are built, repeat the scan
 depends_on: 38
 ---
 ## Why
