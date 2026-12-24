@@ -236,6 +236,15 @@ def check_map(sc):
     return {c["id"]: c for c in sc.get("checks", [])}
 
 
+MAYBE_MORE = "a module's code list may be incomplete"
+
+
+def maybe_more(c):
+    """True for a make-pattern check that rests on a module code list with no proven end (make_patterns). The engine
+    code checks say it in their own words (PARTIAL)."""
+    return bool(c.get("incomplete")) and c.get("id") not in ("stored_codes", "permanent_codes")
+
+
 class FillChecks(dict):
     """fill-obd's check map: a standard check the scorecard lacks (a hand-trimmed file, e.g. the demo car) is added
     as `init` makes it the first time fill-obd looks it up, never a KeyError (ticket 26). Lookups that only read
@@ -1427,7 +1436,8 @@ def cmd_fill_obd(a):
         if (c["status"], c["value"]) != before.get(c["id"]):
             changed += 1
             ob = before.get(c["id"], ("new", None))[0]
-            print(f"  {c['id']:18s} {ob} → {c['status']}" + (f"  ({c['value']})" if c["value"] else ""))
+            more = f"  ({MAYBE_MORE})" if maybe_more(c) else ""
+            print(f"  {c['id']:18s} {ob} → {c['status']}" + (f"  ({c['value']})" if c["value"] else "") + more)
     if not changed:
         print("  no check changed")
     for c in sc["checks"]:
@@ -2118,6 +2128,8 @@ def cmd_status(a):
                 else ""
             )
             print(f" {mark} {FLAG_TITLES.get(c['id'], c['label'])}" + (f": {c['value']}" if c["value"] else "") + db)
+            if maybe_more(c):
+                print(f"     ({MAYBE_MORE})")
             if c.get("scan_note"):
                 print(f"     ({c['scan_note']})")
     pend = sorted((c for c in checks if c["status"] == "pending"), key=lambda c: SEV_RANK.get(c.get("severity"), 3))
@@ -2126,11 +2138,12 @@ def cmd_status(a):
     if high:
         print("Still to check (high):")
         for c in high:
-            print(f" ? {c['label']}")
+            print(f" ? {c['label']}" + (f" ({MAYBE_MORE})" if maybe_more(c) else ""))
     if rest and (a.all or len(rest) <= 6):
         print("Still to check:")
         for c in rest:
-            print(f" ? {c['label']} ({c.get('severity') or 'no severity'})")
+            more = f"; {MAYBE_MORE}" if maybe_more(c) else ""
+            print(f" ? {c['label']} ({c.get('severity') or 'no severity'}{more})")
     elif rest:
         print(f"+ {len(rest)} medium/low pending (status --all to list)")
     kept = [c for c in checks if c.get("scan_note") and c["status"] not in ("fail", "warn")]
@@ -2298,7 +2311,7 @@ def sheet_flags(sc, g, limit=SHEET_FLAGS):
     folded = any(fixes.get(f) for f in g.get("red_flags") or [] if f not in SYMPTOMS)
     for cid in g.get("red_flags") or []:
         c = C.get(cid, {"id": cid, "label": cid, "value": None})
-        title = FLAG_TITLES.get(cid, c["label"])
+        title = FLAG_TITLES.get(cid, c["label"]) + (" (code list may be incomplete)" if maybe_more(c) else "")
         idx = fixes.get(cid) or []
         if idx:
             for i in idx:

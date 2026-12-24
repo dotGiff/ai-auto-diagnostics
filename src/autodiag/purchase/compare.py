@@ -214,9 +214,9 @@ def car(d, sc, offer=None, label=None):
         + [
             c["label"]
             + (
-                ": code list incomplete (couldn't decode the rest of the scan's reply)"
-                if c.get("id") in ("stored_codes", "permanent_codes")
-                else ": a module's code list may be incomplete"
+                f": {S.MAYBE_MORE}"
+                if S.maybe_more(c)
+                else ": code list incomplete (couldn't decode the rest of the scan's reply)"
             )
             for c in sc.get("checks", [])
             if c.get("incomplete") and c["status"] in ("fail", "warn")

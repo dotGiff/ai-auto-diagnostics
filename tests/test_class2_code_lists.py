@@ -256,13 +256,32 @@ class TestScorecard:
         c = self.card(tmp_path, [ONE], [END])
         assert c["status"] == "pass" and "incomplete" not in c
 
-    def test_p_codes_are_settled_by_the_engine_codes_but_say_so(self, tmp_path):
-        _, _, rec = scan(tmp_path, [END])
-        rec["codes"] = {"stored": [], "pending": [], "permanent": []}
-        rec["module_codes"]["modules"]["PCM"].update(result="incomplete")
-        rec["module_codes"]["modules"]["PCM"]["codes"] = []
+    def test_p_codes_need_the_whole_pcm_list_too(self, tmp_path):
+        _, _, rec = scan(tmp_path, [END])  # the engine codes are read and empty
+        rec["module_codes"]["modules"]["PCM"].update(result="incomplete", codes=[])
         r = next(r for r in make_patterns.rows(rec, "GM") if r["id"] == "gm_knock")
-        assert r["status"] == "pass" and "PCM's code list may be incomplete" in r["detail"] and r["incomplete"]
+        assert r["status"] == "pending" and "PCM's code list may be incomplete" in r["detail"]
+
+    @pytest.mark.parametrize("answer", [ONE, OTHER])
+    def test_status_and_handoff_say_so(self, tmp_path, answer, capsys, monkeypatch):
+        from types import SimpleNamespace
+
+        from autodiag.purchase import handoff, scorecard
+
+        sc = {"vehicle": {"make": "Chevrolet", "vin": "1GC"}, "listing": {"asking_price": 5000}, "checks": []}
+        sc["checks"] = [scorecard.new_check(r) for r in scorecard.STANDARD_CHECKS]
+        make_patterns.apply(sc, scan(tmp_path, answer)[2])
+        monkeypatch.setattr(scorecard, "load", lambda d: sc)
+        scorecard.cmd_status(SimpleNamespace(dir=tmp_path, vehicle_dir=tmp_path, all=True))
+        out = capsys.readouterr().out
+        row = out[out.index("ABS module and wheel speed") :].split("\n")
+        assert "may be incomplete" in " ".join(row[:2])
+        h = {**handoff.handoff_data(sc), "scanned": True}
+        if answer is ONE:
+            # the hand-off prints a label this long as "Other check" (its own rule for custom labels)
+            assert handoff.handoff_text(h).count("(code list may be incomplete)") == 1
+        else:
+            assert handoff.none_found(h).startswith("none so far; the scan couldn't fully read")
 
     def test_incomplete_scan_over_a_pass_keeps_it_with_a_note(self, tmp_path):
         c = self.card(tmp_path, [END], [OTHER])

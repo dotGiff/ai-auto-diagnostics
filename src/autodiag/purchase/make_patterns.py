@@ -85,7 +85,7 @@ def rows(rec, make, year=None):
         part = [m for m in short if m in modules.get(pid, ()) or any(h.startswith(f"{m} ") for h in hows)]
         maybe = _maybe(part)
         all_p = all(c.startswith("P") for c in codes)
-        read = any(mods.get(m) for m in modules.get(pid, ())) and not part or all_p
+        read = not part and (all_p or any(mods.get(m) for m in modules.get(pid, ())))
         if hit:
             hard = any(w in " ".join(hows) for w in ("stored", "permanent", "failing now"))
             status = "fail" if hard else "warn"
@@ -94,7 +94,7 @@ def rows(rec, make, year=None):
                 "; ".join(f"{c}: {', '.join(v)}" for c, v in hit.items()) + f". {maybe}{note}.{recall} Source: {source}"
             )
         elif engine_read and read:
-            status, value, detail = "pass", "no codes", f"None of {', '.join(codes)} seen. {maybe}".rstrip() + recall
+            status, value, detail = "pass", "no codes", f"None of {', '.join(codes)} seen.{recall}"
         else:
             status, value = "pending", None
             if part and engine_read:

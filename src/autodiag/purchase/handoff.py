@@ -580,7 +580,7 @@ def red_flags(sc, g):
     for cid in ids:
         c = C.get(cid) or {"id": cid, "label": cid, "source": None}
         look = LOOK.get(cid) or LIFT.get(cid) or f"Confirm: {label_of(c).lower()}"
-        title = title_of(c)
+        title = title_of(c) + (" (code list may be incomplete)" if S.maybe_more(c) else "")
         if cid in later:
             title += " (seller or report says): can't judge yet"
         if c.get("source") != "obd":
@@ -762,6 +762,7 @@ def handoff_data(sc, d=None, g=None):
         "flags_more": f_more,
         "flags_total": len(f_all),
         "unread": unread_count(sc),
+        "read_in_part": any(c.get("status") == "pending" and S.maybe_more(c) for c in sc.get("checks") or []),
         "scanned": bool(files.get("scan")),
         "lift": lft,
         "lift_more": l_more,
@@ -771,14 +772,17 @@ def handoff_data(sc, d=None, g=None):
 
 
 def unread_count(sc):
-    """Scan checks the newest scan couldn't read (kept with a note, or never read): while there are any, no red flag
-    is not "none found" (autodiag slice 6)."""
+    """Scan checks the newest scan couldn't read (kept with a note, or never read) or read only in part: while there
+    are any, no red flag is not "none found" (autodiag slice 6)."""
     return sum(
         1
         for c in sc.get("checks") or []
-        if c.get("id") in S.SCAN_CHECKS
-        and c.get("status") == "pending"
-        and (c.get("scan_note") or str(c.get("detail") or "").startswith("Not read:"))
+        if c.get("status") == "pending"
+        and (
+            S.maybe_more(c)
+            or c.get("id") in S.SCAN_CHECKS
+            and (c.get("scan_note") or str(c.get("detail") or "").startswith("Not read:"))
+        )
     )
 
 
@@ -790,7 +794,8 @@ def none_found(h, html=False):
     if not h.get("unread"):
         return "None found on the scan or drive." if html else "none found"
     n = h["unread"]
-    text = f"none so far; the scan couldn't read {n} check{'s' if n != 1 else ''}: re-scan with the key on"
+    fully = "fully " if h.get("read_in_part") else ""
+    text = f"none so far; the scan couldn't {fully}read {n} check{'s' if n != 1 else ''}: re-scan with the key on"
     return text[0].upper() + text[1:] + "." if html else text
 
 
