@@ -188,3 +188,32 @@ def test_car_report_counts():
     lines = report.class2_mode06_lines(rec_with((0x02, 0x21, 0x21, 0x20), (0x02, 0x99, 1, 2)), "scan_x")
     assert "0 pass, 1 fail, 0 not run, 1 without a verdict" in lines[0]
     assert any(ln.startswith("- FAIL") and "CID 21" in ln for ln in lines) and "CID 99" not in "\n".join(lines)
+
+
+def test_zero_against_zero_is_not_run_on_every_row_that_spans_zero():
+    spans = {k: r for k, r in c2.GRADED.items() if r.low < 0}
+    assert spans
+    for (tid, cid), row in spans.items():
+        zero = 0 if row.signed else 0x8000
+        got = c2.judge(tid, cid, zero, zero)
+        assert (got["value"], got["status"]) == (0, "NOT RUN"), f"{tid:02X}/{cid:02X}"
+
+
+@pytest.mark.parametrize("block", ["abc", ["x"], {"records": "abc"}, {"records": 7}])
+def test_damaged_block_has_no_records(block):
+    assert c2.results({"mode06_class2": block}) == []
+
+
+def _saved(value_raw):
+    return {"tid": "02", "cid": "21", "value_raw": value_raw, "limit_raw": "0020"}
+
+
+@pytest.mark.parametrize("bad", ["x", None, {}, *map(_saved, ("-1", "", "10", "1FFFF", "zz", None, 3))])
+def test_damaged_record_stays_raw_everywhere(bad):
+    rec = {"mode06_class2": {"records": [bad]}}
+    (row,) = c2.results(rec)
+    assert row["status"] is None and row["value"] is None
+    (scored,) = make_patterns.info_rows(rec)
+    assert scored["status"] == "na"
+    assert "1 without a verdict" in report.class2_mode06_lines(rec, "made-up.json")[0]
+    views.scan(rec, "")

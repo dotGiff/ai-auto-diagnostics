@@ -63,7 +63,7 @@ class Row(NamedTuple):
 VACUUM = (-3276.8, 3276.7, "inH2O")
 INDEX = (-3276.8, 3276.7, "index-seconds")
 DECAY = (-32.768, 32.767, "inH2O/s")
-SLOPE = (-12800, 12799.6, "% slope error")
+SLOPE = (-12800, 12799.609375, "% slope error")  # 0.390625 a step; the document rounds the top to 12799.6
 TENTHS = (0, 6553.5, "s")
 KPA = (-32.768, 32.767, "kPa")
 CAT_MV = (-555, 554.9831, "mV")
@@ -250,13 +250,23 @@ def judge(tid, cid, value_raw, limit_raw):
     return out
 
 
+def _from_hex(text, size):
+    data = bytes.fromhex(text)
+    if len(data) != size:
+        raise ValueError(f"{text!r} is not {size} bytes")
+    return int.from_bytes(data)
+
+
 def results(rec):
     """Every Class 2 Mode 06 record of a scan with its verdict, worked out from the raw numbers, so scans saved
     before the grading existed get it too. The scan's own records are left as they are."""
     out = []
-    for r in (rec.get("mode06_class2") or {}).get("records") or []:
+    block = rec.get("mode06_class2")
+    saved = block.get("records") if isinstance(block, dict) else None
+    for r in saved if isinstance(saved, list) else []:
+        r = r if isinstance(r, dict) else {}
         try:
-            nums = [int(r[k], 16) for k in ("tid", "cid", "value_raw", "limit_raw")]
+            nums = [_from_hex(r[k], n) for k, n in (("tid", 1), ("cid", 1), ("value_raw", 2), ("limit_raw", 2))]
         except (KeyError, TypeError, ValueError):
             nums = [-1, -1, 0, 0]  # a damaged record: no row matches, so it stays raw
         monitor = TIDS.get(nums[0]) or r.get("monitor") or "?"
