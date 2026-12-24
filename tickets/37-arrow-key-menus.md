@@ -2,7 +2,7 @@
 id: 37
 title: Arrow-key menus for questions with options
 release: after 0.2
-status: in progress (built 2026-12-24; the owner still has to try it in `go`)
+status: done (built 2026-12-24; the owner tried it in `go` on 2026-12-24)
 depends_on: 30
 ---
 ## Why
