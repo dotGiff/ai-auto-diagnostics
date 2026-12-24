@@ -521,7 +521,7 @@ def markdown(res):
             "|---|---|---|---|---|---|---|---|---|",
         ]
         lines += [
-            f"| {b} | {m} | {c['code']} | {c['status'] or '—'} | {yn[c['stored']]} | {yn[c['pending']]} | "
+            f"| {b} | {m} | {c['code']} | {c['status'] or 'not given'} | {yn[c['stored']]} | {yn[c['pending']]} | "
             f"{yn[c['failing_now']]} | {yn[c['lamp']]} | {c['description']} |"
             for b, m, c in codes
         ]
