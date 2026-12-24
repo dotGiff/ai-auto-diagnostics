@@ -10,6 +10,10 @@
 - **Arrow-key menus in `autodiag go`.** Questions with fixed options are menus: arrow keys and Enter, or type the
   number or letter as before. Anything that writes to the car still needs a typed yes. `--plain`, `NO_COLOR` and
   `TERM=dumb` keep the typed prompts.
+- **Toyota and Lexus.** A read-only make profile: module codes, hybrid battery blocks and e-TNGA battery reads, each
+  labelled by how well its source supports it. Not yet tried on a real car.
+- **Protocol mismatch.** When a car's protocol doesn't match its make profile, the module code read no longer changes
+  the adapter's header.
 
 ## 0.3.2 (2026-12-20)
 
