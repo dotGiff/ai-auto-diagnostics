@@ -702,7 +702,8 @@ def validate(p: MakeProfile) -> MakeProfile:
         bad("log DIDs need 11-bit CAN (the enhanced logger can't address a 29-bit CAN module yet)")
     cols = set()
     for x in p.log_dids:
-        d = p.did(x)
+        named = [d for d in p.dids if d.did == norm(x)]  # modules may share an identifier: the engine's is the one
+        d = next((d for d in named if is_engine_module(p, d.module)), named[0] if named else None)
         if d is None:
             bad(f"log DID {x}: not in the DID table")
         if not LOG_COLUMN.fullmatch(d.column or ""):

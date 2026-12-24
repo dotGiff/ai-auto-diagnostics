@@ -9,9 +9,11 @@ from dataclasses import replace
 
 import pytest
 
+from autodiag import makes
 from autodiag.adapter import guard
 from autodiag.adapter import link as ml
 from autodiag.adapter.session import Elm
+from autodiag.capture import log
 from autodiag.capture import module_read as modcmd
 from autodiag.makes import ford
 from fake_car import FakeCar
@@ -219,6 +221,29 @@ class TestLink:
 
 
 # ------------------------------------------------------------------------------------------------ module read
+class TestSharedIdentifierInTheLog:
+    """Two modules may name the same one-byte identifier: the logger's is always the engine's, in any table order."""
+
+    ENG01 = did21("01", "Fluid temp", add=-40, unit="°C", column="fluid_C")
+    TRN01 = did21("01", "Gear", module="TRN", unit="", column="gear")
+
+    @pytest.mark.parametrize("engine_first", [True, False])
+    def test_the_engines_is_logged(self, tmp_path, monkeypatch, engine_first):
+        dids = (self.ENG01, self.TRN01) if engine_first else (self.TRN01, self.ENG01)
+        prof = guard.validate(kwp_profile(dids=dids, log_dids=("01",)))
+        monkeypatch.setattr(makes, "for_vehicle", lambda *a, **kw: (prof, "test"))
+        res = [{"did": "01", "module": m, "status": "ok"} for m in ("ENG", "TRN")]
+        ml.record_support(tmp_path, prof, res, "2026-01-01")
+        elm, fake = elm_for(profile=prof)
+        enh = log.EnhancedLog.setup(elm, tmp_path, ())
+        assert [(d.module, d.column) for d in enh.dids] == [("ENG", "fluid_C")]
+        assert "ATSH 7E1" not in fake.written
+
+    def test_only_another_modules_is_still_refused(self):
+        with pytest.raises(guard.ProfileError, match="TRN isn't the engine module"):
+            guard.validate(kwp_profile(dids=(self.TRN01,), log_dids=("01",)))
+
+
 class TestModuleRead:
     def run(self, tmp_path, dids=None, profile=KWP):
         elm, fake = elm_for(profile=profile)
