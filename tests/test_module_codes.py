@@ -480,7 +480,7 @@ class ScanWithModules(unittest.TestCase):
             self.assertNotIn("not_read", rec)
 
     def test_no_profile(self):
-        md, rec, car = self.run_scan(True, profile_md="- Make: Toyota\n")
+        md, rec, car = self.run_scan(True, profile_md="- Make: Honda\n")
         self.assertIn("Module codes: not read", md)
         self.assertFalse(rec["module_codes"]["read"])
         self.assertFalse(any(c.startswith("19") for c in car.sent))

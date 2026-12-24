@@ -1,0 +1,49 @@
+{
+ "credit": "Decoded knowledge from etnga-obd (https://github.com/kezarjg/etnga-obd), licensed under CC-BY-4.0.",
+ "source": "https://github.com/kezarjg/etnga-obd",
+ "commit": "817da3e",
+ "licence": "CC-BY-4.0 (https://creativecommons.org/licenses/by/4.0/)",
+ "changes": "Selected modules and reads only, names reworded, byte positions counted from 0.",
+ "seen_on": "e-TNGA electric cars (Toyota bZ4X, Subaru Solterra, Lexus RZ)",
+ "modules": [
+  {"name": "REAR-MOTOR", "request_id": "705", "response_id": "70D", "note": "rear drive motor",
+   "codes_seen": false},
+  {"name": "FRONT-MOTOR", "request_id": "724", "response_id": "72C", "note": "front drive motor",
+   "codes_seen": false},
+  {"name": "CHARGER", "request_id": "745", "response_id": "74D", "note": "plug-in charge control",
+   "codes_seen": true},
+  {"name": "FRONT-CAMERA", "request_id": "792", "response_id": "79A", "note": "front recognition camera",
+   "codes_seen": false}
+ ],
+ "reads": [
+  {"module": "BATTERY", "did": "1F5B", "name": "Pack charge", "parts": [
+   {"name": "Pack charge", "at": 0, "nbytes": 1, "unit": "%", "mul": 100, "div": 255}
+  ]},
+  {"module": "BATTERY", "did": "1F9A", "name": "Pack voltage and current", "parts": [
+   {"name": "Pack voltage", "at": 2, "nbytes": 2, "unit": "V", "div": 64},
+   {"name": "Pack current (+ = discharging)", "at": 4, "nbytes": 2, "unit": "A", "div": 10, "signed": true}
+  ]},
+  {"module": "BATTERY", "did": "182E", "name": "Cell voltages", "parts": [
+   {"name": "Cell voltages, 1 to 96", "at": 0, "nbytes": 2, "unit": "V", "mul": 5, "div": 65535, "count": 96,
+    "sum_to": ["1F9A", "Pack voltage"]}
+  ]},
+  {"module": "BATTERY", "did": "1814", "name": "Battery temperatures", "parts": [
+   {"name": "Battery temperatures, 1 to 24", "at": 0, "nbytes": 1, "unit": "°C", "add": -50, "count": 24, "step": 2}
+  ]},
+  {"module": "BATTERY", "did": "1848", "name": "Battery coolant temperature", "parts": [
+   {"name": "Battery coolant temperature", "at": 1, "nbytes": 1, "unit": "°C", "add": -50}
+  ]},
+  {"module": "CHARGER", "did": "1739", "name": "Charge shown while charging", "parts": [
+   {"name": "Charge shown while charging", "at": 0, "nbytes": 1, "unit": "%"}
+  ]},
+  {"module": "EV-CONTROL", "did": "1F0D", "name": "Vehicle speed", "parts": [
+   {"name": "Vehicle speed", "at": 0, "nbytes": 1, "unit": "km/h"}
+  ]},
+  {"module": "CLUSTER", "did": "1021", "name": "12 V battery voltage", "parts": [
+   {"name": "12 V battery voltage", "at": 0, "nbytes": 1, "unit": "V", "div": 10}
+  ]},
+  {"module": "CLUSTER", "did": "1141", "name": "Outside temperature", "parts": [
+   {"name": "Outside temperature", "at": 0, "nbytes": 1, "unit": "°C", "div": 2, "add": -40}
+  ]}
+ ]
+}

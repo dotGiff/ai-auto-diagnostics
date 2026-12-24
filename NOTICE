@@ -11,6 +11,13 @@ src/autodiag/data/code_titles.tsv
   The code titles follow SAE J2012 / ISO 15031-6.
   Rebuild with scripts/build_code_titles.py.
 
+src/autodiag/data/toyota_etnga.json
+  Module addresses and reads of Toyota's e-TNGA electric cars.
+  Decoded knowledge from etnga-obd (https://github.com/kezarjg/etnga-obd), licensed under CC-BY-4.0.
+  Commit: 817da3e
+  Licence: CC-BY-4.0, https://creativecommons.org/licenses/by/4.0/
+  Changed: a selection, with names reworded and byte positions counted from 0.
+
 OBD-II decoding (src/autodiag/j1979.py)
   Formulas, scaling tables, fuel-system status wording and readiness monitor names follow SAE J1979 / ISO 15031-5.
   No code is taken from other OBD libraries.
