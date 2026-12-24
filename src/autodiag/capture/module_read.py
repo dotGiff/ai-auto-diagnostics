@@ -12,8 +12,8 @@ this car" once it answered here, otherwise with the profile's source (e.g. "from
 "not supported on this car" (7F 22 31 or 7F 21 31), "no answer" and "unreadable" are never a value of zero.
 
 The make comes from the vehicle's profile.md (`- Make: Ford`) or the VIN's WMI. No make profile: generic
-OBD-II only, and the adapter is not opened. Needs ISO 15765-4 CAN 11-bit (ATDPN 6) on the default bus.
-Ctrl-C, errors and refusals all end with the adapter restored (ATCRA, ATTP 6, ATSH 7DF, ATH0); if that can't be
+OBD-II only, and the adapter is not opened. The car must be on the profile's default bus protocol (ATDPN).
+Ctrl-C, errors and refusals all end with the adapter restored (adapter/link.py says how per protocol); if that can't be
 confirmed the command says so: unplug and replug the adapter before the next tool.
 """
 
@@ -136,7 +136,8 @@ def run(elm, profile, vehicle_dir, kind, dids=None, today=None, stamp=None, chos
         print(
             "Adapter restored (automatic receive, normal length, header 68 6A F1, headers off)."
             if profile.class2
-            else "Adapter restored (receive filter reset and re-armed, header 7DF, headers off)."
+            else "Adapter restored (receive filter reset and re-armed, header "
+            f"{guard.default_header(profile)}, headers off)."
         )
     else:
         print(

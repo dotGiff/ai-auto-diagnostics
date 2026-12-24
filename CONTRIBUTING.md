@@ -100,6 +100,8 @@ A make profile adds a manufacturer's modules and read-only identifiers. It can't
 - An identifier is read with service 22 (4 hex digits, the default) or, with `service="21"`, service 21 (2 hex
   digits, and `"21"` in `services`). When a 21 reply's length or scaling isn't known, use `nbytes=0`: the bytes are
   shown as hex, never as a made-up number.
+- On 29-bit CAN, set the default bus's protocol to `"7"` (500k) or `"9"` (250k) and give every module its full IDs:
+  `request_id="18DA10F1"`, `response_id="18DAF110"` for target 10. One profile can't mix 11-bit and 29-bit modules.
 - Services come only from `guard.ENABLEABLE`. `guard.validate` refuses the whole profile at load time if it names
   anything else; a profile is never half-loaded.
 - Add tests with recorded replies (VINs sanitized), including the profile passing `validate`.

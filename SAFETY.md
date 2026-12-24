@@ -99,6 +99,10 @@ core rules:
 - The module link may set `ATSH` and `ATCRA` only to IDs in the profile, and always puts the adapter back
   (`ATCRA`, `ATTP`, `ATSH 7DF`, headers) when it finishes, on error, on Ctrl-C, SIGTERM or SIGHUP.
 - The enhanced logger addresses only the engine module on the default bus and never switches buses.
+- 29-bit CAN (protocol 7 or 9): a profile names a module only as request `18DA<target>F1` and response
+  `18DAF1<target>`, target 00 to EF but not 33, the functional OBD address. No broadcast, no other 29-bit ID, no bus
+  switch, and no mixing with 11-bit IDs. The module link checks `ATDPN` before it sets a 29-bit header, and puts back
+  the functional OBD header (`ATCP 18`, `ATSH DB 33 F1`).
 - GM Class 2 (J1850 VPW, older GM trucks): a profile names one-byte module addresses (00 to EF, not 6A/6B) and only
   the reads in `guard.CLASS2_ENABLEABLE`: `19 <mask> FF 00` (codes), `22 <hi> <lo> 01` (one named parameter),
   `3C <block>` (one named block, never the VIN blocks `3C 01` to `03`, which are refused even if a profile names

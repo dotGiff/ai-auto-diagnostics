@@ -11,6 +11,11 @@ a cut-short or mismatched reply = "unreadable". None of them is ever a value of 
 filter open ("re-armed only when ATSP, ATTP or STP is issued", OBDLink FRPM rev. F p. 13), so every module's
 broadcast frames flood the next request's reply and enhanced and drive logs lose rows.
 
+29-bit CAN (ticket 13; ISO 15765-4 normal fixed addressing, sources at guard.CAN29_PROTOCOLS): ATDPN first, because on
+an 11-bit bus the adapter would cut a 29-bit header down to some other CAN ID, then once per link ATH1 and AT CP 18,
+then per module AT SH DA <target> F1 and AT CRA 18 DA F1 <target>. ISO-TP and the replies are the same as on 11-bit.
+restore() sends ATCRA, ATTP 7 (or 9), AT CP 18, AT SH DB 33 F1 and ATH0.
+
 GM Class 2 (SAE J1850 VPW, ticket 38): per module ATH1, AT AL and AT SR F1 once (only frames sent to the scan tool;
 ELM327 datasheet ELM327DSJ p. 24: SR filters on the target byte, so the module's own frames are picked by their
 sender byte here, from the 6C F1 <address> header), then AT SH 6C <address> F1. No ISO-TP: one frame per line, a
@@ -72,8 +77,16 @@ class Reply:
 
 
 def is_class2_module(module):
-    """A Class 2 module's response ID is its reply header key (6C F1 <address>, 6 hex), a CAN one is 3 hex."""
+    """A Class 2 module's response ID is its reply header key (6C F1 <address>, 6 hex), a CAN one is 3 or 8 hex."""
     return len(module.response_id) == 6
+
+
+def _cut_can29(lines, module):
+    """True when a line from this 29-bit module is too short (or damaged) to be a frame, e.g. "18 DA F1 10 05": it
+    did answer, so that is an unreadable reply, never silence."""
+    rid = module.response_id
+    own = [ln for ln in lines if "".join(ln.split()).startswith(rid)] if len(rid) == 8 else []
+    return any((sd.parse_frame(ln) or ("",))[0] != rid for ln in own)
 
 
 def _pending(msg, class2=False):
@@ -120,10 +133,15 @@ def classify(lines, module, request):
     c = norm(request)
     sid = int(c[:2], 16)
     msgs = sd.ecu_messages(lines).get(module.response_id, [])
+    if _cut_can29(lines, module):
+        return Reply("unreadable", lines=list(lines))
     finals = [m for m in msgs if not _pending(m)]
     if not finals:
         return Reply("no_answer", lines=list(lines))
-    if sd._short_can([ln for ln in lines if ln.split()[:1] == [module.response_id]]):
+    own = [ln for ln in lines if ln.split()[:1] == [module.response_id]]
+    if len(module.response_id) == 8:
+        own = [ln for ln in lines if "".join(ln.split()).startswith(module.response_id)]
+    if sd._short_can(own):
         return Reply("unreadable", lines=list(lines))
     m = finals[-1]
     if len(m) >= 3 and m[0] == 0x7F and m[1] == sid:
@@ -154,17 +172,18 @@ class ModuleLink:
     reply still coming after 7F xx 78. Per module it sends ATH1 (once), ATSH <request ID>, ATCRA <response ID>; the
     adapter's automatic ISO-TP flow control then goes to response ID - 8 (OBDLink FRPM section 12). On a module
     on another bus it first sends that bus's `enter` commands. On exit (normal, error, Ctrl-C) it sends ATCRA,
-    ATSH 7DF, ATH0 and, if it switched, the bus's `leave` + `confirm`. `restored` is True only when all of that
-    went through (each restore command answered OK, the bus confirm answered as expected).
+    ATSH 7DF, ATH0 (29-bit CAN and Class 2: see the module docstring) and, if it switched, the bus's `leave` +
+    `confirm`. `restored` is True only when all of that went through (each restore command answered OK, the bus
+    confirm answered as expected).
 
     A caller that shares the adapter with its own setup (`autodiag log` runs with ATH1 on) must re-send that setup
     after the link closes: restore leaves headers off, the receive filter reset and re-armed, and header 7DF."""
 
     def __init__(self, elm, profile, wait=2.0):
         self.elm, self.profile, self.wait = elm, guard.validate(profile), wait
-        self.class2 = profile.class2
-        self._c2_ready = False  # AT AL and AT SR F1 sent (Class 2, once per link)
-        self._c2_on = False  # the ATDPN check passed: Class 2 setup may have started, so restore undoes it
+        self.class2, self.can29 = profile.class2, profile.can29
+        self._ready = False  # Class 2 and 29-bit CAN: the once-per-link setup went through (AT SR F1 / AT CP 18)
+        self._on = False  # the ATDPN check passed: that setup may have started, so restore undoes it
         self.default = profile.default_bus()
         self._bus, self._target, self._h1 = self.default, None, False
         self.restored = None
@@ -278,6 +297,8 @@ class ModuleLink:
             self._target = None  # until every setup step answered OK
             if self.class2:
                 self._aim_class2(mod.request_id, mod.name)
+            elif self.can29:
+                self._aim_can29(mod)
             else:
                 self._setup([(f"ATSH {mod.request_id}", "OK"), (f"ATCRA {mod.response_id}", "OK")], mod.name)
             self._target = mod
@@ -293,20 +314,34 @@ class ModuleLink:
                 raise LinkError(f"adapter setup for the {what} failed ({why}); nothing was asked")
             if cmd == "ATH1":
                 self._h1 = True
-            if cmd.startswith("ATSR"):
-                self._c2_ready = True
+            if cmd.startswith(("ATSR", "ATCP")):
+                self._ready = True
+
+    def _check_protocol(self, name):
+        """ATDPN must say the car is on the profile's protocol before a header that only means something there."""
+        dpn = " ".join(self._send("ATDPN")).strip().upper()
+        if dpn.lstrip("A") != self.default.protocol:
+            raise LinkError(
+                f"the car reports protocol {dpn or '?'} (ATDPN), not {self.default.protocol} ({name}); "
+                "nothing was asked"
+            )
+        self._on = True
+
+    def _aim_can29(self, mod):
+        """Point a 29-bit link at `mod`: the ATDPN check and AT CP 18 once, then its AT SH and AT CRA."""
+        steps = []
+        if not self._ready:
+            self._check_protocol("ISO 15765-4 CAN 29-bit")
+            steps.append((f"ATCP {guard.CAN29_PRIORITY}", "OK"))
+        steps.append((f"ATSH {guard.can29_header(mod.request_id)}", "OK"))
+        steps.append((f"ATCRA {' '.join(mod.response_id[i : i + 2] for i in range(0, 8, 2))}", "OK"))
+        self._setup(steps, mod.name)
 
     def _aim_class2(self, addr, what):
         """Point a Class 2 link at `addr`: the ATDPN check and AT AL / AT SR F1 once, then AT SH 6C <addr> F1."""
-        if not self._c2_ready:  # ticket 38 item 2: the car must be on J1850 VPW before any Class 2 header
-            dpn = " ".join(self._send("ATDPN")).strip().upper()
-            if dpn.lstrip("A") != guard.CLASS2_PROTOCOL:
-                raise LinkError(
-                    f"the car reports protocol {dpn or '?'} (ATDPN), not {guard.CLASS2_PROTOCOL} "
-                    "(SAE J1850 VPW, GM Class 2); nothing was asked"
-                )
-            self._c2_on = True
-        steps = [] if self._c2_ready else [("ATAL", "OK"), (f"ATSR {guard.CLASS2_TESTER}", "OK")]
+        if not self._ready:  # ticket 38 item 2: the car must be on J1850 VPW before any Class 2 header
+            self._check_protocol("SAE J1850 VPW, GM Class 2")
+        steps = [] if self._ready else [("ATAL", "OK"), (f"ATSR {guard.CLASS2_TESTER}", "OK")]
         self._setup(steps + [(f"ATSH {guard.class2_header(addr)}", "OK")], what)
 
     def _settle(self, lines, mod, c):
@@ -366,8 +401,15 @@ class ModuleLink:
             # Class 2 steps only once the car was confirmed on J1850 VPW: on a CAN car ATSH 68 6A F1 would leave a
             # non-diagnostic CAN ID for the rest of the scan. Before that, nothing but the header switch was sent.
             steps = []
-            if self._c2_on:
+            if self._on:
                 steps = [("ATAR", "OK"), ("ATNL", "OK"), (f"ATSH {guard.CLASS2_DEFAULT_HEADER}", "OK")]
+            steps.append(("ATH1" if headers_on else "ATH0", "OK"))
+            return self._run_restore(steps, headers_on, before_step)
+        if self.can29:  # same rule: before the ATDPN check passed, no 29-bit header or filter was sent
+            steps = []
+            if self._on:
+                steps = [("ATCRA", "OK"), (f"ATTP {self.default.protocol}", "OK")]
+                steps += [(f"ATCP {guard.CAN29_PRIORITY}", "OK"), (f"ATSH {guard.CAN29_DEFAULT_HEADER}", "OK")]
             steps.append(("ATH1" if headers_on else "ATH0", "OK"))
             return self._run_restore(steps, headers_on, before_step)
         steps = [("ATCRA", "OK")]
@@ -408,8 +450,8 @@ class ModuleLink:
                 self.restore_problems.append(
                     "header was not confirmed off every node (FE); adapter warm-started (ATWS)"
                 )
-        self._bus, self._target, self._c2_ready = self.default, None, False
-        self._c2_on = self._c2_on and bool(self.restore_problems)  # a failed step: undo it again next time
+        self._bus, self._target, self._ready = self.default, None, False
+        self._on = self._on and bool(self.restore_problems)  # a failed step: undo it again next time
         self._h1 = headers_on and not self.restore_problems
         self.restored = not self.restore_problems
         if stop:
