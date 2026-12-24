@@ -212,9 +212,19 @@ def car(d, sc, offer=None, label=None):
         ]
         + code_why
         + [
-            c["label"] + ": code list incomplete (couldn't decode the rest of the scan's reply)"
+            c["label"]
+            + (
+                f": {S.MAYBE_MORE}"
+                if S.maybe_more(c)
+                else ": code list incomplete (couldn't decode the rest of the scan's reply)"
+            )
             for c in sc.get("checks", [])
             if c.get("incomplete") and c["status"] in ("fail", "warn")
+        ]
+        + [
+            f"{c['label']}: passed on an earlier scan; in the newest, {S.MAYBE_MORE}"
+            for c in sc.get("checks", [])
+            if c["status"] == "pass" and S.kept_over_partial(c)
         ]
         + [c["label"] + ": no repair priced" for c in unpriced_flags(sc, g)]
         + list(dict.fromkeys(admitted_reason(mi, n) for mi, n in admitted_unpriced(sc)))

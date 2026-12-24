@@ -174,9 +174,10 @@ def _bad_scan(path: Path, why: str) -> DataError:
     )
 
 
-def load_scan(path: Path) -> tuple[dict[str, list[str]], list[str], bool | None, dict[str, str]]:
-    """Codes (each with the lists it was in), the code lists that could not be read, the MIL state, and why each
-    unread list is unknown (scan_data.code_gaps)."""
+def load_scan(path: Path) -> tuple[dict[str, list[str]], list[str], bool | None, dict[str, str], dict[str, list[str]]]:
+    """Codes (each with the lists it was in), the code lists that could not be read, the MIL state, why each unread
+    list is unknown (scan_data.code_gaps), and the other modules whose code list may be incomplete, with the codes
+    they did give."""
     try:
         rec = json.loads(path.read_text(encoding="utf-8"))
     except OSError as exc:
@@ -211,7 +212,16 @@ def load_scan(path: Path) -> tuple[dict[str, list[str]], list[str], bool | None,
     unread = [_MODE_KIND[m] for m in _MODE_KIND if m in undecoded]
     mil = rec.get("mil")
     gaps = sd.code_gaps(rec)  # the same kinds as unread: both come from dtc_undecoded
-    return found, unread, mil if isinstance(mil, bool) else None, gaps
+    return found, unread, mil if isinstance(mil, bool) else None, gaps, _modules_incomplete(rec)
+
+
+def _modules_incomplete(rec: dict[str, Any]) -> dict[str, list[str]]:
+    mods = (rec.get("module_codes") or {}).get("modules") or {}
+    return {
+        name: list(dict.fromkeys(c["code"] for c in r.get("codes") or []))
+        for name, r in mods.items()
+        if r.get("result") == "incomplete"
+    }
 
 
 # ----------------------------------------------------------------------------- command
@@ -247,6 +257,16 @@ def _gap_lines(entries: list[dict[str, Any]], unread: list[str], gaps: dict[str,
     return sd.code_gaps_text(gaps, dict.fromkeys(found_in, True))
 
 
+def _module_lines(modules: dict[str, list[str]]) -> list[str]:
+    """Modules whose code list may be incomplete. Their codes are named, not triaged: the table is for engine codes."""
+    return [
+        f"{name}'s code list may be incomplete"
+        + (f" (it gave {', '.join(codes)}, not triaged here)" if codes else "")
+        + ": see the scan report."
+        for name, codes in modules.items()
+    ]
+
+
 def _text(source: str, mil: bool | None, entries: list[dict[str, Any]], gap_lines: list[str], t: Tables) -> str:
     lines = [f"{source}. Check engine light: {_LIGHT[mil]}.", ""]
     stops = {s["id"]: s for s in t.safety_stops}
@@ -276,15 +296,20 @@ def _run(ns: argparse.Namespace) -> Result:
         )
     if ns.codes is not None:
         found, unread, mil, gaps, scan = _parse_codes(ns.codes), [], None, {}, None
+        modules: dict[str, list[str]] = {}
         source = f"Codes given: {', '.join(found)}"
     else:
         path = _scan_path(ns.scan)
-        found, unread, mil, gaps = load_scan(path)
+        found, unread, mil, gaps, modules = load_scan(path)
         scan = str(path)
         source = f"Scan {path.name}"
     t = tables()
     entries = triage(found)
     gap_lines = _gap_lines(entries, unread, gaps)
+    if modules:
+        if not entries and not unread:
+            gap_lines.append("No engine codes.")
+        gap_lines += _module_lines(modules)
     headline = f"{source}. Check engine light: {_LIGHT[mil]}."
     data = {
         "scan": scan,
@@ -292,9 +317,10 @@ def _run(ns: argparse.Namespace) -> Result:
         "codes": entries,
         "unread": unread,
         "not_read_from": sd.not_read_from(gaps),
+        "modules_incomplete": modules,
         "safety": any(e["safety"] for e in entries),
         "safety_stops": [dict(s) for s in t.safety_stops],
-        "no_codes": t.no_codes_note if not entries and not unread else None,
+        "no_codes": t.no_codes_note if not entries and not unread and not modules else None,
     }
     text = _text(source, mil, entries, gap_lines, t)
     return Result(data=data, text=text, view=partial(views.triage, data, headline, gap_lines))
@@ -304,7 +330,17 @@ COMMAND = Command(
     name="triage",
     summary="Sort a scan's trouble codes into families, safety first, with the first test for each.",
     run=_run,
-    result_keys=("scan", "mil", "codes", "unread", "not_read_from", "safety", "safety_stops", "no_codes"),
+    result_keys=(
+        "scan",
+        "mil",
+        "codes",
+        "unread",
+        "not_read_from",
+        "modules_incomplete",
+        "safety",
+        "safety_stops",
+        "no_codes",
+    ),
     add_arguments=_add_arguments,
     example_argv=("--codes", "P0171"),
     error_argv=("no-such-scan.json",),

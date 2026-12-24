@@ -11,7 +11,7 @@ from autodiag.adapter import link as ml
 from autodiag.adapter.session import Elm
 from autodiag.makes import ford
 from fake_adapter import LinkFake
-from fake_car import FakeCar
+from fake_car import FakeCar, j1850_crc
 
 Bus, Module, Did, MakeProfile = guard.Bus, guard.Module, guard.Did, guard.MakeProfile
 
@@ -334,6 +334,12 @@ def rep(lines, module="ABS", req="19D2FF00"):
     return ml.classify(lines, C2.module(module), req)
 
 
+def frame(payload, addr="28"):
+    """One reply line from module `addr`, with its real J1850 checksum."""
+    b = [0x6C, 0xF1, int(addr, 16)] + [int(x, 16) for x in payload.split()]
+    return " ".join(f"{x:02X}" for x in b + [j1850_crc(b)])
+
+
 class TestClass2Replies:
     def test_codes_end_on_the_terminator(self):
         r = rep(["6C F1 28 59 42 65 80 00", "6C F1 28 59 00 00 FF 00"])
@@ -343,11 +349,36 @@ class TestClass2Replies:
         r = rep(["6C F1 28 59 00 00 FF 00"])
         assert r.status == "ok" and r.frames == []
 
-    def test_list_cut_short_is_unreadable(self):
-        assert rep(["6C F1 28 59 42 65 80 00"]).status == "unreadable"
+    @pytest.mark.parametrize("status", ["FF", "00", "20", "01", "7E"])
+    def test_code_00_00_ends_the_list_with_any_status(self, status):
+        end = frame(f"59 00 00 {status}")
+        r = rep([frame("59 42 65 81"), end])
+        assert r.status == "ok" and r.frames == [[0x42, 0x65, 0x81]]
+        r = rep([end])
+        assert r.status == "ok" and r.frames == []
 
-    def test_malformed_frame_is_unreadable(self):
-        assert rep(["6C F1 28 59 42 65 00", "6C F1 28 59 00 00 FF 00"]).status == "unreadable"
+    def test_codes_with_no_end_frame_are_incomplete_never_ok(self):
+        r = rep([frame("59 42 65 80"), frame("59 43 06 10")])
+        assert r.status == "incomplete" and r.frames == [[0x42, 0x65, 0x80], [0x43, 0x06, 0x10]]
+
+    @pytest.mark.parametrize(
+        "msgs",
+        [
+            ["59 42 65", "59 00 00 FF"],  # a code frame one byte short
+            ["59 42 65 80 00", "59 00 00 20"],  # one byte long
+            ["59 42 65"],  # short, and no end
+            ["59 42 65 80", "59 00 00"],  # the end frame itself cut short
+            ["59 00 00 20 00"],
+            ["59"],
+            ["59 00 00 20", "59 42 65 80"],  # end first
+            ["59 42 65 80", "59 00 00 20", "59 43 06 10", "59 00 00 20"],  # end in the middle
+            ["59 00 00 20", "59 00 00 FF"],  # end twice
+            ["59 42 65 80", "7F 19 D2 FF 00 22"],  # codes, then a refusal
+        ],
+    )
+    def test_malformed_lists_are_unreadable(self, msgs):
+        r = rep([frame(m) for m in msgs])
+        assert r.status == "unreadable" and r.frames == []
 
     def test_frames_from_another_module_ignored(self):
         r = rep(["6C F1 40 59 12 34 80 00", "6C F1 28 59 00 00 FF 00", "48 6B 10 41 00 BE 3E B8 11 00"])

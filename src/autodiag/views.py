@@ -234,7 +234,8 @@ def triage(data: Mapping[str, Any], headline: str, gap_lines: Sequence[str]) -> 
             table.add_row(code, str(row["rank"]) if row else "-", what, term.styled(move))
         parts.append(table)
     if gap_lines:
-        parts.append(Panel(term.styled("\n".join(gap_lines)), title="Not read", border_style="yellow", expand=False))
+        title = "Not read" if data.get("unread") else "Not fully read"
+        parts.append(Panel(term.styled("\n".join(gap_lines)), title=title, border_style="yellow", expand=False))
     elif data.get("unread"):
         parts.append(Text(f"Not read: {', '.join(data['unread'])}.", style="yellow"))
     elif not codes and data.get("no_codes"):

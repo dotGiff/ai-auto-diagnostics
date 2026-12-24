@@ -58,7 +58,7 @@ command prints `{error, cause, fix}` (stdout with `--json`, stderr otherwise) an
 - `autodiag scan [--modules] [--all] [--vehicle <NAME>] [--port <port>]`: Ignition ON: read codes, readiness, freeze frame, Mode 6 and every supported value; save a scan. Result keys: command, format, files, scan.
 - `autodiag scorecard <action> <car> [<ARG>...] [--year <year>] [--make <make>] [--model <model>] [--trim <trim>] [--engine <engine>] [--transmission <transmission>] [--drivetrain <drivetrain>] [--vin <vin>] [--url <url>] [--source <source>] [--location <location>] [--title-status <title_status>] [--mileage <mileage>] [--price <price>] [--scan <scan>] [--log <log>] [--value <value>] [--detail <detail>] [--supersede <WHY>] [--all] [--out <out>]`: Used-car purchase scorecard: create, fill from a scan, record checks, grade, report, offer sheet. Result keys: command, format, files, action, car, grade, checks.
 - `autodiag trend [--all] [--measure <TEXT>] [--chart <OUT>] [--vehicle <NAME>]`: Trends across a car's scans and logs: Mode 06 results and fuel trims moving toward a limit. Result keys: command, format, files, details.
-- `autodiag triage [<scan>] [--codes <codes>]`: Sort a scan's trouble codes into families, safety first, with the first test for each. Result keys: command, format, files, scan, mil, codes, unread, not_read_from, safety, safety_stops, no_codes.
+- `autodiag triage [<scan>] [--codes <codes>]`: Sort a scan's trouble codes into families, safety first, with the first test for each. Result keys: command, format, files, scan, mil, codes, unread, not_read_from, modules_incomplete, safety, safety_stops, no_codes.
 
 ## Docs
 

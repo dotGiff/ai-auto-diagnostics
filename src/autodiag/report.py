@@ -250,6 +250,8 @@ def _module_codes(rec: dict[str, Any]) -> list[str]:
     line = f"- Other modules: {len(mods)} asked, {len(with_codes)} with codes"
     if with_codes:
         line += f" ({', '.join(with_codes)})"
+    if mc.get("incomplete"):  # absent on scans saved before this field
+        line += f"; code list may be incomplete: {', '.join(sorted(mc['incomplete']))}"
     if unread:
         line += f"; not read (unknown): {', '.join(unread)}"
     return [line]
