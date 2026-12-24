@@ -250,6 +250,22 @@ class TestSharedIdentifierInTheLog:
         assert [(d.module, d.column) for d in enh.dids] == [("ENG", "fluid_C")]
         assert "ATSH 7E1" not in fake.written
 
+    def test_unsupported_on_the_engine_is_said_so(self, tmp_path, monkeypatch, capsys):
+        a5 = did21("A5", "Other", column="other_C")
+        prof = guard.validate(kwp_profile(dids=(self.ENG01, self.TRN01, a5), log_dids=("01", "A5")))
+        monkeypatch.setattr(makes, "for_vehicle", lambda *a, **kw: (prof, "test"))
+        res = [
+            {"did": "01", "module": "ENG", "status": "not_supported"},
+            {"did": "01", "module": "TRN", "status": "ok"},
+            {"did": "A5", "module": "ENG", "status": "ok"},
+        ]
+        ml.record_support(tmp_path, prof, res, "2026-01-01")
+        elm, _ = elm_for(profile=prof)
+        enh = log.EnhancedLog.setup(elm, tmp_path, ())
+        assert enh.columns == ["other_C"]
+        out = capsys.readouterr().out
+        assert "not supported at the last probe: 01" in out and "not on the engine module" not in out
+
     def test_only_another_modules_is_still_refused(self):
         with pytest.raises(guard.ProfileError, match="TRN isn't the engine module"):
             guard.validate(kwp_profile(dids=(self.TRN01,), log_dids=("01",)))

@@ -137,7 +137,7 @@ class EnhancedLog:
             return None
         bus = profile.default_bus()
         # only the engine module (guard.ENGINE_REQUEST_ID on the default bus): never another module or bus switch
-        engine = {d.did for d in sup if guard.is_engine_module(profile, d.module)}
+        engine = {d.did for d in profile.dids if guard.is_engine_module(profile, d.module)}
         off_engine = [d.did for d in sup if d.did in set(map(guard.norm, profile.log_dids)) and d.did not in engine]
         by_id = {d.did: d for d in sup if guard.is_engine_module(profile, d.module)}  # modules may share an identifier
         dids = [by_id[x] for x in map(guard.norm, profile.log_dids) if x in by_id]

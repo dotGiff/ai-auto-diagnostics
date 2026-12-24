@@ -427,10 +427,12 @@ class TestDiscover:
         out = capsys.readouterr().out
         assert "header DB 33 F1" in out and "7DF" not in out
 
-    def test_wrong_protocol_named(self, tmp_path):
+    def test_wrong_protocol_named(self, tmp_path, capsys):
         elm, _ = elm_for({**CAR, "protocol": "6", "replies": {"0100": {"7E8": "41 00 BE 3E B8 11"}}})
         with pytest.raises(SystemExit, match="29-bit"):
             discover.run(elm, P29, tmp_path)
+        out = capsys.readouterr().out
+        assert "header DB 33 F1" in out and "7DF" not in out
 
 
 # ------------------------------------------------------------------------------------------------ 11-bit unchanged
