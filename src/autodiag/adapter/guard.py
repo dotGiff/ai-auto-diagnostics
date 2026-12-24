@@ -5,12 +5,12 @@ unchanged in what they allow. The session (`adapter/session.py`) is the only cod
 and it checks one of these before every write:
 
 - `blocked(cmd)`: generic OBD-II. Read-only modes (READ_MODES: 01, 02, 03, 05, 06, 07, 09, 0A) and informational
-  adapter commands (ADAPTER_CMDS). Everything else is refused: 04, 22, UDS, ATCAF0, STPX, ATSH...
+  adapter commands (ADAPTER_CMDS). Everything else is refused: 04, 21, 22, UDS, ATCAF0, STPX, ATSH...
 - `link_blocked(cmd, profile)`: the adapter commands a module link may write (LINK_CMDS): ATH0/1, ATSH and ATCRA
   with a module ID from the profile, the bus switches, ATTP to re-arm the receive filter.
 - `module_blocked(profile, bus, request_id, request)`: a make profile's enhanced reads. The request ID must be in
-  the profile's module table on that bus, the service one the profile enables, a 22 read exactly one DID the
-  profile names for that module.
+  the profile's module table on that bus, the service one the profile enables, a 22 read exactly one DID and a 21
+  read exactly one local identifier the profile names for that module.
 - `validate(profile)`: a make profile can name modules, identifiers and read services from ENABLEABLE. It can never
   enable a CORE_BLOCKED service or add a mode: a profile that tries is refused when it loads (ProfileError).
 - `clear_permit(...)`: clearing codes (mode 04) is the one write to the car. The session sends it only after it
@@ -71,10 +71,13 @@ CORE_BLOCKED = MappingProxyType({
     "37": "transfer exit", "3B": "write data (KWP)", "3D": "write memory by address",
     "85": "DTC setting control",
 })  # fmt: skip
-# Why generic OBD-II refuses a mode: the core blocklist, plus Mode 22 (a read, but only through a make profile).
-KNOWN_WRITES = MappingProxyType(
-    {**CORE_BLOCKED, "22": "manufacturer data (Mode 22: only a make profile's named reads)"}
-)
+# Why generic OBD-II refuses a mode: the core blocklist, plus services 21 and 22 (reads, but only through a make
+# profile).
+KNOWN_WRITES = MappingProxyType({
+    **CORE_BLOCKED,
+    "21": "manufacturer data (service 21: only a make profile's named reads)",
+    "22": "manufacturer data (Mode 22: only a make profile's named reads)",
+})  # fmt: skip
 
 
 def normalize(cmd: str) -> str:
@@ -102,6 +105,10 @@ def blocked(cmd: str) -> str | None:
 ENABLEABLE = MappingProxyType(
     {
         "22": 6,  # read data by identifier: 22 + one 2-byte DID
+        # KWP2000 readDataByLocalIdentifier (ISO 14230-3): 21 + one 1-byte identifier. It only reads: the request
+        # has no field for a value, and writing by local identifier is its own service, 3B (30 for outputs), both
+        # in CORE_BLOCKED.
+        "21": 4,
         "1901": 6,  # number of DTCs by status mask: 19 01 <mask>
         "1902": 6,  # DTCs by status mask: 19 02 <mask>
         "3E00": 4,  # tester present, no sub-function bits
@@ -251,13 +258,15 @@ class Did:
     add: float = 0
     signed: bool = False
     column: str = ""
-    # GM Class 2 only: "22" (one parameter, did = 4 hex) or "3C" (one data block, did = its 2-hex block number).
+    # The read service. CAN: "22" (did = 4 hex) or "21" (one local identifier, did = 2 hex). GM Class 2: "22" (one
+    # parameter, did = 4 hex) or "3C" (one data block, did = its 2-hex block number).
     service: str = "22"
     text: bool = False  # the bytes are ASCII text (a part number), not a number
 
     def decode(self, data):
         """Value from the data bytes after the echoed DID, or None when the length is wrong. nbytes 0 (Class 2
-        only): length and scaling not known, so the value is the bytes as hex (or as text), never a made-up number."""
+        and service 21): length and scaling not known, so the value is the bytes as hex (or as text), never a made-up
+        number."""
         if self.nbytes == 0:
             if not data:
                 return None
@@ -284,7 +293,7 @@ class MakeProfile:
     buses: tuple
     modules: tuple
     dids: tuple
-    services: tuple  # keys of ENABLEABLE this make uses, e.g. ("22", "1901", "1902", "3E00")
+    services: tuple  # keys of ENABLEABLE this make uses, e.g. ("21", "22", "1901", "1902", "3E00")
     attribution: str = ""  # where the tables come from, with licence
     # Module trouble codes (UDS 19 02 <mask>). dtc_mask: the status mask this make's own tools send (2 hex digits;
     # "" = no module code read). dtc_form: how this make's tools print a code, from {code} (letter + 4) and {ft}
@@ -406,10 +415,10 @@ def dtc_request(profile: MakeProfile) -> str:
 
 
 def did_request(profile: MakeProfile, d: Did) -> str:
-    """The request for one named read: 22 <did> (CAN), 22 <did> 01 or 3C <block> (Class 2)."""
+    """The request for one named read: 22 <did> or 21 <id> (CAN), 22 <did> 01 or 3C <block> (Class 2)."""
     if profile.class2:
         return f"3C{d.did}" if d.service == "3C" else f"22{d.did}01"
-    return f"22{d.did}"
+    return f"{d.service}{d.did}"
 
 
 def _validate_class2(p: MakeProfile, bad) -> None:
@@ -608,13 +617,17 @@ def validate(p: MakeProfile) -> MakeProfile:
             "or format spec; no | ` { } or control characters in the text)"
         )
     for d in p.dids:
-        if d.service != "22" or d.text:
-            bad(f"DID {d.did}: service {d.service} and text values are Class 2 only; CAN profiles read with 22")
-        if not _hex(d.did, 4):
+        if d.service not in ("21", "22") or d.text:
+            bad(f"DID {d.did}: service {d.service} and text values are Class 2 only; CAN profiles read with 21 or 22")
+        if d.service == "21" and not _hex(d.did, 2):
+            bad(f"DID {d.did}: a service 21 identifier must be 2 upper-case hex digits")
+        if d.service == "22" and not _hex(d.did, 4):
             bad(f"DID {d.did}: must be 4 hex digits")
+        if d.service == "21" and "21" not in map(norm, p.services):
+            bad(f"DID {d.did}: service 21 is not in the profile's services")
         if not p.module(d.module):
             bad(f"DID {d.did}: unknown module {d.module}")
-        if not 1 <= d.nbytes <= 8 or not d.div:
+        if not (0 if d.service == "21" else 1) <= d.nbytes <= 8 or not d.div:  # 21, 0: length not known, read raw
             bad(f"DID {d.did}: bad size or divisor")
     cols = set()
     for x in p.log_dids:
@@ -623,6 +636,8 @@ def validate(p: MakeProfile) -> MakeProfile:
             bad(f"log DID {x}: not in the DID table")
         if not LOG_COLUMN.fullmatch(d.column or ""):
             bad(f"log DID {x}: needs a log column name (lowercase, unit suffix, e.g. coolant_C), not {d.column!r}")
+        if not d.nbytes:
+            bad(f"log DID {x}: needs a known length (nbytes) to be a number in the log")
         if d.column in cols:
             bad(f"log DID {x}: column {d.column} used twice")
         cols.add(d.column)
@@ -667,11 +682,15 @@ def module_blocked(profile: MakeProfile | None, bus: str, request_id: str, reque
     if len(c) != ENABLEABLE[key]:
         if key == "22" and len(c) > 6:
             return "one DID per request (this asks for more than one)"
+        if key == "21" and len(c) > 4:
+            return "one identifier per request (this asks for more than one)"
         return f"service {key} request must be {ENABLEABLE[key] // 2} bytes"
     if key == "22":
         did = c[2:]
         if not profile.did(did, mod.name) and did != (mod.presence_did or ""):
             return f"DID {did} is not in the {profile.make} profile for the {mod.name}"
+    if key == "21" and not any(d.did == c[2:] and d.service == "21" for d in profile.dids_for(mod.name)):
+        return f"service 21 identifier {c[2:]} is not in the {profile.make} profile for the {mod.name}"
     return None
 
 

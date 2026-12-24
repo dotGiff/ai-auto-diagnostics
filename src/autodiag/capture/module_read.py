@@ -1,6 +1,7 @@
-"""Read manufacturer-enhanced values (Mode 22, read data by identifier) from a module, read-only, through the
-vehicle's make profile. `autodiag raw` stays as strict as before: this composes its own adapter commands (ATSH /
-ATCRA), the user never types a header, and every request passes guard.module_blocked().
+"""Read manufacturer-enhanced values (Mode 22, read data by identifier, and service 21, its older one-byte form)
+from a module, read-only, through the vehicle's make profile. `autodiag raw` stays as strict as before: this composes
+its own adapter commands (ATSH / ATCRA), the user never types a header, and every request passes
+guard.module_blocked().
 
 `autodiag module` runs it (see commands/module.py for the actions). probe / read skip a module only when discovery
 says no_answer (NO DATA on 2+ runs 20 h apart, never answered, not the module that answers 0100); --all asks every
@@ -8,7 +9,7 @@ module anyway.
 
 probe and read write scans/enhanced_<stamp>.md plus a JSON twin (.json). Each value is labelled "checked on
 this car" once it answered here, otherwise with the profile's source (e.g. "from OBDb, seen on a 2010").
-"not supported on this car" (7F 22 31), "no answer" and "unreadable" are never a value of zero.
+"not supported on this car" (7F 22 31 or 7F 21 31), "no answer" and "unreadable" are never a value of zero.
 
 The make comes from the vehicle's profile.md (`- Make: Ford`) or the VIN's WMI. No make profile: generic
 OBD-II only, and the adapter is not opened. Needs ISO 15765-4 CAN 11-bit (ATDPN 6) on the default bus.
@@ -39,12 +40,13 @@ def pick_dids(profile, vehicle_dir, kind, dids, all_=False):
     if dids:
         out = []
         for d in dids:
-            x = profile.did(d)
-            if x is None:
+            # every module that names it: one-byte service 21 identifiers repeat from module to module
+            x = [p for p in profile.dids if p.did == guard.norm(d)]
+            if not x:
                 sys.exit(
                     f"Refused {d}: not in the {profile.make} profile's DID table (`autodiag module info` lists them)."
                 )
-            out.append(x)
+            out.extend(x)
         return out, ""
     st = module_discover.module_states(vehicle_dir, profile)
     skip = set() if all_ else {d.module for d in profile.dids if st.get(d.module) == "no_answer"}
@@ -154,6 +156,15 @@ def _source(res, did, before):
     return did.source
 
 
+def _services(profile):
+    """(how the read was made, the "not supported" replies), for the report: 21 is named when the make uses it."""
+    if not any(d.service == "21" for d in profile.dids):
+        return "Mode 22", "7F 22 31"
+    if all(d.service == "21" for d in profile.dids):
+        return "service 21,", "7F 21 31"
+    return "services 21 and 22,", "7F 21 31 or 7F 22 31"
+
+
 def write_report(vehicle_dir, profile, kind, stamp, results, before, link, interrupted, error, chosen_by, dpn):
     out = vehicle_dir / "scans"
     out.mkdir(parents=True, exist_ok=True)
@@ -172,6 +183,7 @@ def write_report(vehicle_dir, profile, kind, stamp, results, before, link, inter
         "attribution": profile.attribution,
         "modules": {},
     }
+    how, not_supported = _services(profile)
     rows = []
     for res in results:
         d = profile.did(res["did"], res["module"])
@@ -197,7 +209,7 @@ def write_report(vehicle_dir, profile, kind, stamp, results, before, link, inter
     lines = [
         f"# Enhanced {kind} {stamp}",
         f"Make profile: {profile.make}" + (f" ({chosen_by})" if chosen_by else "") + f". Protocol: ATDPN {dpn}.",
-        "Read-only: Mode 22 one identifier per request, default session, through the module guard.",
+        f"Read-only: {how} one identifier per request, default session, through the module guard.",
         "",
         "| Module | DID | Name | Value | Status | Source |",
         "|---|---|---|---|---|---|",
@@ -222,7 +234,7 @@ def write_report(vehicle_dir, profile, kind, stamp, results, before, link, inter
     lines += [
         "",
         f"Decode tables: {profile.attribution}. Values marked “checked on this car” answered here; "
-        "others are only known from that source. “not supported on this car” = 7F 22 31; "
+        f"others are only known from that source. “not supported on this car” = {not_supported}; "
         "“no answer” = silence. Neither is a zero.",
     ]
     with f:

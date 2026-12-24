@@ -63,7 +63,9 @@ class BusError(LinkError):
 @dataclass
 class Reply:
     status: str  # ok | not_supported | service_not_supported | refused | no_answer | unreadable
-    data: list = field(default_factory=list)  # positive reply bytes after the service byte (22: after the DID)
+    data: list = field(
+        default_factory=list
+    )  # positive reply bytes after the service byte (21/22: after the identifier)
     nrc: int = None
     lines: list = field(default_factory=list)
     frames: list = field(default_factory=list)  # Class 2 code list: each positive frame's bytes after the 59
@@ -129,12 +131,15 @@ def classify(lines, module, request):
         return Reply(st.get(m[2], "refused"), nrc=m[2], lines=list(lines))
     if not m or m[0] != sid + 0x40:
         return Reply("unreadable", lines=list(lines))
-    # The positive reply echoes what was asked: 22 -> the DID, 19 01/19 02 -> the sub-function, 3E 00 -> 00.
+    # The positive reply echoes what was asked: 22 -> the DID, 21 -> the local identifier (ISO 14230-3), 19 01/19 02
+    # -> the sub-function, 3E 00 -> 00.
     # Anything else (e.g. 59 04 for a 19 02 request) is an answer to another question: unreadable, never ok.
-    echo = bytes.fromhex(c[2:6]) if c[:2] == "22" else bytes.fromhex(c[2:4]) if c[:2] in ("19", "3E") else b""
+    echo = bytes.fromhex(c[2:6]) if c[:2] == "22" else bytes.fromhex(c[2:4]) if c[:2] in ("19", "21", "3E") else b""
     if bytes(m[1 : 1 + len(echo)]) != echo:
         return Reply("unreadable", lines=list(lines))
-    skip = len(echo) if c[:2] == "22" else 0  # data: 22 after the DID; 19/3E after the service byte (as before)
+    skip = (
+        len(echo) if c[:2] in ("21", "22") else 0
+    )  # data: 21/22 after the identifier; 19/3E after the service byte (as before)
     return Reply("ok", data=list(m[1 + skip :]), lines=list(lines))
 
 

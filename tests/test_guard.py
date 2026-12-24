@@ -410,9 +410,9 @@ ALL_SERVICES = [f"{b:02X}" for b in range(256)]
 class TestProfileCannotAddAMode:
     @pytest.mark.parametrize("mode", ALL_SERVICES)
     def test_any_service_outside_enableable_refused_at_load(self, mode):
-        """No one-byte service can be enabled on its own, generic OBD modes included: 22 alone is the only one
-        ENABLEABLE allows, and only as a one-DID read."""
-        if mode == "22":
+        """No one-byte service can be enabled on its own, generic OBD modes included, except 22 (one DID)
+        and 21 (one local identifier, ticket 13), the two whole-service reads ENABLEABLE allows."""
+        if mode in ("21", "22"):
             guard.validate(dummy_profile(services=(mode,)))
             return
         with pytest.raises(guard.ProfileError):

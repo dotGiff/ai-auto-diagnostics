@@ -21,6 +21,10 @@ pass `guard.link_blocked` for that profile and every request sent while the head
 (a payload or a list of payloads, one frame each) as `6C F1 <addr> <payload> <crc>`. A Class 2 probe read
 (`guard.class2_probe_blocked`) passes too; with the header on every node (AT SH 6C FE F1) each module in
 car["all_nodes"][request] ({address: payload}) answers with its own frame.
+
+CAN modules (ticket 13): with a profile and a "modules" key, a module link works on a CAN car too. The header picks
+the module (AT SH 7E0), which answers from car["modules"][request ID][request] with ISO-TP frames from its reply ID;
+AT CRA hides every other sender. 7DF, ATZ, ATWS and ATD point the header back at every ECU ("replies").
 """
 
 from __future__ import annotations
@@ -33,6 +37,7 @@ PROTOCOL_NAMES = {
     "3": "ISO 9141-2",
     "2": "SAE J1850 VPW",
 }
+CAN = ("6", "7")
 ADAPTER_REPLIES = {"ATI": "ELM327 v1.5", "ATZ": "ELM327 v1.5", "ATWS": "ELM327 v1.5", "STI": "?", "STDI": "?"}
 
 
@@ -58,7 +63,7 @@ def _iso_tp(payload):
 
 def render(protocol, ecu, payload, headers):
     """Reply lines for one ECU message, as an ELM327 prints them."""
-    if protocol in ("6", "7"):
+    if protocol in CAN:
         frames = _iso_tp(payload)
         if headers:
             head = ecu if protocol == "6" else f"18 DA F1 {ecu}"
@@ -92,13 +97,17 @@ class FakeCar:
 
     def __init__(self, car, profile=None):
         self.car, self.profile = car, profile
-        self.target = None  # Class 2: the module address the header points at (AT SH 6C <addr> F1), else None
+        # the module the header points at: a Class 2 address (AT SH 6C <addr> F1) or a CAN request ID, else None
+        self.target = None
+        self.filter = None  # CAN: the only reply ID let through (AT CRA <id>), None for all
         self.written: list[str] = []
         self._in = b""
         self._out = b""
         self.headers = False
         self.closed = False
         self.silent: set[str] = set()  # commands the adapter takes but whose reply and prompt are lost
+        # CAN modules answer only when the test's car lists them (older fixtures have "replies" alone)
+        self.can_modules = profile is not None and car["protocol"] in CAN and "modules" in car
         self.baudrate, self.timeout, self.port, self.portstr = 38400, 1, "/dev/autodiag-fake-obd", "fake"
 
     # -- what the car says
@@ -108,7 +117,11 @@ class FakeCar:
             if n in ("ATH0", "ATH1", "ATZ", "ATWS", "ATD"):
                 self.headers = n == "ATH1"
             if n in ("ATZ", "ATWS", "ATD", "ATSH686AF1"):
-                self.target = None
+                self.target = self.filter = None
+            elif n.startswith("ATCRA"):
+                self.filter = n[5:] or None
+            elif self.can_modules and n.startswith("ATSH"):
+                self.target = None if n[4:] == guard.DEFAULT_HEADER else n[4:]
             elif n.startswith("ATSH6C") and n.endswith("F1"):
                 self.target = n[6:8]
             if n == "ATRV":
@@ -128,6 +141,16 @@ class FakeCar:
                     b = [0x6C, 0xF1, int(addr, 16)] + _bytes(m)
                     lines.append(hx(b + [j1850_crc(b)]) if self.headers else m)
             return lines
+        if self.can_modules and self.target is not None:
+            mod = next(m for m in self.profile.modules if m.request_id == self.target)
+            msgs = self.car["modules"].get(self.target, {}).get(n)
+            if msgs is None or self.filter not in (None, mod.response_id):
+                return ["NO DATA"]
+            return [
+                ln
+                for m in ([msgs] if isinstance(msgs, str) else msgs)
+                for ln in render(self.car["protocol"], mod.response_id, _bytes(m), self.headers)
+            ]
         if self.target is not None:
             msgs = self.car.get("modules", {}).get(self.target, {}).get(n)
             if msgs is None:
