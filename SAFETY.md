@@ -155,7 +155,8 @@ Nothing in a make profile, `config.toml` or a command argument can widen these l
    with no codes may stay silent to 03, so its silence counts as "none" when its own 01 01 says 0 codes and lamp off.
    When no ECU answers 03, the adapter must have said NO DATA, and that count must hold for every ECU heard on 0100,
    01 01, 07 or 0A. Silence never counts as "none" for 07, on CAN or ISO 14230-4, or after an error or a refusal.
-   Otherwise it refuses (`clear_codes_unknown`) and keeps the scan as the record. No answer to Mode 0A is allowed: cars before about 2010 don't support it.
+   Otherwise it refuses (`clear_codes_unknown`) and keeps the scan as the record. No answer to Mode 0A is allowed:
+   cars before about 2010 don't support it.
 6. **Key on, engine off again,** read right before 04, since the scan takes time.
 
 Then it sends 04 with headers on, reports each ECU's reply, and reads back stored, pending and permanent codes and

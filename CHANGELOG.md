@@ -16,6 +16,11 @@ Fixes from the first real GM Class 2 truck run. Tested on a fake truck only so f
   request. A computer that stays silent about stored codes but counts 0 shows as none. `trend` uses these scans. Drive
   logs on cars that answer one value per request read RPM and speed more than twice as often, and include voltage.
   Coolant and voltage are read less often there, so their alerts can take 6 to 12 seconds.
+- **Clearing codes on older cars.** `autodiag clear` now works on J1850 and ISO 9141-2 cars whose computers don't answer
+  the stored-code read when they have no codes, if each one's own count is 0 with the check-engine light off.
+- **Charging log and automatic drive logs.** With the key off, the charging log leaves shorter gaps between battery
+  voltage readings. `drive auto` no longer counts its timed checks under a charger against the checks a charger's new
+  voltage levels may use.
 - **VIN blocks.** Module reads show only the last 6 characters of the VIN on screen and in `--json`.
 - **Repeated readings.** Drive alerts and trim checks on every car count only new readings, never a repeated one.
 - **GM Mode 06 test 02, component 31.** Raw again, with no pass or fail: GM's document leaves its scale in doubt.

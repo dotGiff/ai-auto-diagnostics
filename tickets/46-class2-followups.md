@@ -2,7 +2,7 @@
 id: 46
 title: Drive auto's check budget on a real clock, and key-off cycles in the charging log
 release: next
-status: ready
+status: built 2026-12-24 on the fake truck; not tried on a real car
 depends_on: 44
 ---
 ## Why
