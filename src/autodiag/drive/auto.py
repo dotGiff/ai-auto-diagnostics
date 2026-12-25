@@ -702,6 +702,9 @@ class Watcher:
         3 an hour), so they don't use up what a charger's new levels may spend."""
         return (Counter(self.confirms) - Counter(self.paced)).total()
 
+    def _checks_left(self):
+        return max(0, self.s["confirm_cap_per_h"] - len(self.confirms))
+
     def _wall_at(self, t):
         return (self.wall() + timedelta(seconds=t - self.now())).strftime("%H:%M") if t != NEVER else "?"
 
@@ -817,7 +820,7 @@ class Watcher:
                     f"chg-back{v:.1f}",
                     f"{v:.1f} V, back at a charger's level after {off:.0f} s away, "
                     f"and {len(self.confirms)} PCM checks this hour are used: taken as "
-                    f"the charger, leaving {s['confirm_cap_per_h'] - len(self.confirms)} for the next start",
+                    f"the charger, leaving {self._checks_left()} for the next start",
                 )
             else:
                 charger, reentry = False, off
@@ -994,7 +997,7 @@ class Watcher:
                     f"chg-budget{v:.1f}",
                     f"{v:.1f} V, a new level straight up from a charger's, "
                     f"and {len(self.confirms)} PCM checks this hour are used: "
-                    f"taken as the charger, leaving {s['confirm_cap_per_h'] - len(self.confirms)} "
+                    f"taken as the charger, leaving {self._checks_left()} "
                     "for the next start",
                 )
             if len(self.confirms) >= s["confirm_cap_per_h"]:
@@ -1065,7 +1068,7 @@ class Watcher:
                 return self._missed(
                     "crank-cap",
                     f"{v:.1f} V (a crank?), and {len(self.confirms)} PCM checks this "
-                    f"hour are used ({START_RESERVE} kept for >= {s['start_v']:.1f} V): "
+                    f"hour are used ({self._checks_left()} left for >= {s['start_v']:.1f} V): "
                     "not asked",
                 )
             if self._confirm(g, v, room=s["confirm_cap_per_h"] - START_RESERVE - len(self.confirms)):

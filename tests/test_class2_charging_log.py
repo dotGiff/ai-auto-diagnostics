@@ -1,6 +1,6 @@
 """Ticket 46: with the key off, the charging log asks the adapter's search and protocol 2 one per row, so battery volts
-are read between them, and neither kind of car is noticed later than when one connect() did both. Made-up cars; the
-clock is fake and moves by what each command costs."""
+are read between them. Whichever is asked second comes one voltage reading later than when one connect() did both.
+Made-up cars; the clock is fake and moves by what each command costs."""
 
 from __future__ import annotations
 
@@ -110,7 +110,7 @@ def test_key_on_is_noticed_within_one_retry_cycle(name, remembered, monkeypatch,
                 session.remember_protocol(b.folder)
             delays.append(b.run(key_at + 40).noticed())
     assert None not in delays
-    # the worst case before ticket 46: a whole cycle, a voltage reading, and the requests the car answers
+    # close to the worst case before ticket 46: a whole cycle, a voltage reading, and the requests the car answers
     assert max(delays) <= PERIOD + VOLTS + 4 * ANSWER
     assert session.remembered_protocol(b.folder) == (None if finds else "2")
 

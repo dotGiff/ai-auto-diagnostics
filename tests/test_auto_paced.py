@@ -63,6 +63,8 @@ def test_the_log_says_how_many_checks_are_really_left_for_the_next_start():
     r.run_until(3390)
     assert len(r.w.confirms) == ad.DEFAULTS["confirm_cap_per_h"]  # one at first, two paced, three new levels
     assert any("6 PCM checks this hour are used: taken as the charger, leaving 0 for" in m[1] for m in r.w.missed)
+    r.w.s = {**r.w.s, "confirm_cap_per_h": 4}  # lowered since: none left, not fewer than none
+    assert r.w._checks_left() == 0
 
 
 def test_the_hourly_cap_still_counts_paced_checks():
