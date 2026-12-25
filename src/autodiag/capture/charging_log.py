@@ -12,8 +12,10 @@ import datetime as dt
 import time
 from pathlib import Path
 
-from autodiag.adapter.session import connect, parse_volts
+from autodiag.adapter.session import connect, parse_volts, remembered_protocol
 from autodiag.home import open_new
+
+RETRY_S = 5.0  # key off: seconds between two tries to reach the engine computer
 
 
 def run(e, vehicle_dir, secs=600):
@@ -42,6 +44,10 @@ def run(e, vehicle_dir, secs=600):
             single[0] = True
         return got
 
+    # Key off: the search and protocol 2 are asked one per row, so battery volts are read between them. The one asked
+    # second goes right after that reading; the next pair starts RETRY_S later, less the time the reading took, so
+    # neither is asked any less often than when one connect() did both.
+    second, class2, first_done = False, False, 0.0  # is the pair's second due, which one is asked, when the first ended
     t0, n, online, next_try, warned = time.time(), 0, False, 0.0, False
     with f:
         w = csv.DictWriter(f, fieldnames=["t_s", "wall", "batt_V", "module_V", "rpm"])
@@ -50,10 +56,17 @@ def run(e, vehicle_dir, secs=600):
             while time.time() - t0 < secs:
                 row = {"batt_V": parse_volts(e.cmd("ATRV", wait=1.0))}
                 if online or time.time() >= next_try:
-                    answered = None
+                    answered, other, spent = None, False, 0.0
                     if not online:
-                        # protocol search; key off = "UNABLE TO CONNECT", try again in 5 s
-                        answered = mode01_answered(connect(e, wait=8, vehicle_dir=vehicle_dir))
+                        if second:
+                            class2, spent = not class2, time.time() - first_done
+                        else:  # protocol 2 first when the session is on it or the car is remembered on it
+                            class2 = getattr(e, "class2", False) or remembered_protocol(vehicle_dir) is not None
+                        reply = connect(e, wait=8, vehicle_dir=vehicle_dir, tries=1, class2_first=class2)
+                        answered = mode01_answered(reply)
+                        # key off = "UNABLE TO CONNECT" from the search; only then is protocol 2 worth asking
+                        missed = class2 or any("UNABLE TO CONNECT" in ln.upper() for ln in reply)
+                        other = missed and not answered and not second
                     got = ecu() if online or answered else {}  # key off: no extra requests (each can search)
                     if answered and not got and not warned:
                         print(
@@ -66,8 +79,10 @@ def run(e, vehicle_dir, secs=600):
                     if got and not online:
                         print("\nEngine computer answered (key on).", flush=True)
                     online = bool(got)
+                    second = other
                     if not online:
-                        next_try = time.time() + 5
+                        first_done = time.time()
+                        next_try = first_done if other else first_done + RETRY_S - spent
                     row.update(got)
                 row.update(t_s=round(time.time() - t0, 2), wall=dt.datetime.now().strftime("%H:%M:%S"))
                 w.writerow(row)

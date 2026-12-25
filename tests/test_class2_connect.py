@@ -98,7 +98,7 @@ def test_leak_hunt_connects_too(hw, folder, capsys):
     assert "leak hunt needs PIDs" in capsys.readouterr().err
 
 
-def plain(e, request="0100", wait=10, vehicle_dir=None, send=None, tries=2):
+def plain(e, request="0100", wait=10, vehicle_dir=None, send=None, tries=2, class2_first=None):
     """How every caller asked before ticket 44."""
     return send(request, wait) if send else e.cmd(request, wait=wait)
 
