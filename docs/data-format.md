@@ -106,6 +106,11 @@ example `scan_2026-12-08_0930.md`. autodiag never replaces a file. If the name i
 `scan_2026-12-08_0930_2.md`. A scan's `.md` and `.json` twins always share a name: if either is taken, both move on,
 and a save that fails leaves neither behind.
 
+In a log, an empty cell means the car gave no reading for that row. On cars that answer one value per request (J1850,
+ISO 9141-2, KWP) a drive log reads RPM, speed and throttle every row and the rest in turn: most columns repeat the last
+reading until the next one, but `coolant_C` and `module_V` are filled only on the rows that read them. When such a car
+doesn't report PID 42, `module_V` is the voltage the adapter measures at the OBD port.
+
 Logs keep car-diag's names, date first, so logs moved by `autodiag migrate` sort with new ones and the analysis
 commands find both.
 
@@ -167,14 +172,14 @@ schema 1. Top-level keys (the full description, nested keys included, is the doc
 | `pids`, `freeze_frame` | key-on PID snapshot and the freeze frame, `{name: {"value", "units"}}` |
 | `mode06` | on-board test results, one row per test |
 | `raw_dtc` | the Mode 03, 07 and 0A reply lines as received |
-| `dtc_undecoded` | optional: modes whose codes couldn't be read, that no ECU answered (03/07), or that a stopped scan didn't read (03/07/0A); unknown, not empty |
+| `dtc_undecoded` | optional: modes whose codes couldn't be read, that no ECU answered (03/07; 03 counts as answered when a silent J1850 or ISO 9141-2 ECU's own 01 01 says 0 codes), or that a stopped scan didn't read (03/07/0A); unknown, not empty |
 | `not_read` | optional: sections that couldn't be read this scan, from the one the read stopped in (Ctrl-C or the adapter going away; the adapter not confirmed restored after `--modules`; python-OBD not connecting, in older scans), in this order: `mode09` (VIN, calibration ID, CVN), `codes`, `readiness`, `pids`, `freeze_frame`, `mode06`, `all_values` (the full read of every supported value). What was read before the stop is kept; empty values in these sections are unknown, never none |
 | `raw_replies` | every OBD request the scan sent (modes 01, 02, 06, 09, headers on) and its reply lines as received; absent on scans from before 0.1 slice 4c |
 | `raw_unparsed` | optional, converted records only: lines under the .md's raw replies heading that don't parse, kept as text |
 | `supported` | with `raw_replies`: the Mode 01 PIDs, Mode 06 MIDs and Mode 09 info types each ECU lists as supported |
 | `values` | with `raw_replies`: one row per ECU per Mode 01 / 06 / 09 request it answered, raw bytes plus the decoded value (`decoded: false` and the raw kept when there is no decoder yet), plus an "Other reply (not decoded)" row for a refusal (7F) or any unexpected message |
 | `flags` | with `raw_replies`: plain hints for a buyer, such as `iupr_low` (monitor run counts low for the car's age); never a verdict |
-| `module_codes` | optional, `scan --modules` only: other modules' codes by UDS 19 02 (CAN), or by Class 2 `19` on GM J1850 VPW trucks, where it also holds the profile's named module reads (`reads`, raw values). A module with result `incomplete` (listed in `incomplete`) gave codes but no end to its list: there may be more |
+| `module_codes` | optional, `scan --modules` only: other modules' codes by UDS 19 02 (CAN), or by Class 2 `19` on GM J1850 VPW trucks, where it also holds the profile's named module reads (`reads`, raw values; VIN blocks are whole here and cut to the last 6 characters in the .md). A module with result `incomplete` (listed in `incomplete`) gave codes but no end to its list: there may be more |
 | `mode06_class2` | optional, GM J1850 VPW trucks only: Mode 06 records per GM test ID, raw hex test value and limit, plus the scaled value, limit and `status` (PASS, FAIL, NOT RUN) for the tests GM's own document settles; `status` null means no verdict, with the reason in `note`; the reply lines are also in `raw_replies`, but a .json rebuilt from the .md does not have this key yet |
 | `taken_by` | optional: `"clear"` on the scan `autodiag clear` saves before it clears; absent for `autodiag scan` |
 
@@ -188,7 +193,8 @@ schema 1 or the data format version: they are new, optional keys, and readers ig
 - `codes`: `{"stored": [...], "pending": [...], "permanent": [...]}`, trouble codes like `P0171`.
 - `dtc_undecoded`: optional list of OBD modes (`"03"` stored, `"07"` pending, `"0A"` permanent) whose codes could
   not be read, or (stored and pending only) that not every ECU answered: the ECUs that answered 0100 are the roster,
-  and each must answer with a code list, or that a scan which stopped part-way (Ctrl-C, the adapter going away)
+  and each must answer with a code list (on J1850 and ISO 9141-2 cars an ECU with no stored codes may stay silent to
+  03, so there its own 01 01, lamp off and 0 codes, counts as "none" and the .md says so), or that a scan which stopped part-way (Ctrl-C, the adapter going away)
   didn't read (0A included). Those code lists are unknown or partial, not empty. The .md says "couldn't decode",
   "no ECU answered (codes unknown)", "no answer from TCM (codes unknown)" or "not read (the scan stopped before it was
   read)" on that line, never "none". A permanent (0A) read nobody answered is not listed: the .md says permanent
