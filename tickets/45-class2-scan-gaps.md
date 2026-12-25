@@ -2,7 +2,7 @@
 id: 45
 title: Scan, VIN check, trend and log gaps on GM Class 2 trucks
 release: next
-status: ready
+status: built 2026-12-24 on the fake truck; real truck checks still to do
 depends_on: 38, 44
 ---
 ## Why
@@ -11,8 +11,8 @@ Once connected to a real GMT800 truck (2026-12-24), a scan ran to the end, but t
 ## Scope
 1. **The VIN check never runs.** The engine computer refuses Mode 09 (`7F 09 02 11`), so `vin_check.check` gets no VIN
    and skips. The same computer gives its VIN through `3C 01` to `3C 03`, which `scan --modules` reads later. Risk: a
-   scan with the wrong `--vehicle` is saved in another car's folder, and `clear` refuses a car that gives no VIN when
-   `profile.md` has an ending. Fix: on protocol 2 with a GM profile, when Mode 09 gives no VIN, read `3C 01-03` from the
+   scan with the wrong `--vehicle` is saved in another car's folder, and `clear` goes ahead on a car it could
+   not check. Fix: on protocol 2 with a GM profile, when Mode 09 gives no VIN, read `3C 01-03` from the
    PCM through the profile's named reads and check that, before anything is saved. Callers: `capture/scan.py` (the
    `0902` read), `commands/module.py` (`check_car`), and the clear path. The probe (`class2_probe.py`) must still never
    save VIN blocks.
