@@ -458,7 +458,10 @@ def analyze_log(path):
             {
                 "b1": crossings("o2_b1s2_V") if has("o2_b1s2_V") else None,
                 "b2": crossings("o2_b2s2_V") if has("o2_b2s2_V") else None,
-                "samples": len(cruise),
+                "samples": max(
+                    sum(m and c in rd for m, rd in zip(cruise_mask, reads, strict=False))
+                    for c in ("o2_b1s2_V", "o2_b2s2_V")
+                ),
             }
             if len(cruise) >= 30
             else None

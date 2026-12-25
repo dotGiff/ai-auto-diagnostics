@@ -32,8 +32,8 @@ rides in a request that has room, else it is sent on its own only when the code 
 One PID per request (J1850, ISO 9141-2 and KWP cars, not CAN): a drive log reads only rpm, speed and throttle every
 row, and takes turns with the rest, 3 a row (class Turns): MAF, trims, O2, coolant and MAP come round often, the
 others less often. The first row reads everything. Between turns a column carries the last value read, as secondary
-PIDs do on CAN, and a PID that was asked and didn't answer is blank. coolant_C and module_V are left blank between
-reads instead: their alerts and verdicts count readings, and one bad reading must not look like several.
+PIDs do on CAN, and a PID that was asked and didn't answer is blank. coolant_C, module_V and the O2 voltages are left
+blank between reads instead: their alerts and verdicts count readings, and one reading must not look like several.
 If such a car doesn't support PID 0x42, module_V is the adapter's own reading (ATRV, every 4th row, blank in
 between): the voltage at the OBD port, not the one the engine computer measures.
 
@@ -345,7 +345,8 @@ SECONDARY = [0x03, 0x1F, 0x04, 0x0D, 0x0E, 0x0F, 0x11, 0x2E, 0x2F, 0x32, 0x33, 0
 
 EVERY_ROW = [0x0C, 0x0D, 0x11]  # rpm, speed, throttle: what a drive log reads each row at one PID per request
 TURNS_PER_ROW = 3  # and how many of the other PIDs it reads each row
-SINGLE_READS = ("coolant_C", "module_V")  # readers count single readings of these: blank between reads, never a copy
+# readers count single readings of these (O2: the switches): blank between reads, never a copy
+SINGLE_READS = ("coolant_C", "module_V", "o2_b1s1_V", "o2_b1s2_V", "o2_b2s1_V", "o2_b2s2_V")
 
 
 class Turns:

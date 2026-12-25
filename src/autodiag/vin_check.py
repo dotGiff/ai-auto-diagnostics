@@ -111,7 +111,7 @@ def check(vehicle_dir: Path, vin: str | None) -> str:
         raise VinMismatch(
             "vin_mismatch",
             f"This car's VIN ends {read}, but {vehicle_dir.name}'s profile.md says {on_file}. "
-            "Nothing was saved or sent to a module.",
+            "Nothing was saved or changed.",
             "Pass the right car with --vehicle <name>, or make a folder for it with `autodiag car new <name> "
             f"--year <year> --make <make> --model <model> --vin-ending {read}`. If {vehicle_dir.name}/{PROFILE} is "
             "wrong, fix its VIN ending.",

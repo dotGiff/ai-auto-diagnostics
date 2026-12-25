@@ -1029,7 +1029,7 @@ class Recorder:
         self.log = Path(log)
         self.triggers = [t for t in (load_triggers() if triggers is None else triggers) if t["enabled"]]
         self.open = []  # {"path", "name", "to"}: captures still collecting their after-window
-        self.held = {}  # column rule name -> since t_s, or "fired"
+        self.held = {}  # column rule name -> (since t_s, columns not read again since), or "fired"
         self.files = {}  # (code rule name, CodeWatch item id) -> capture file
         self.anchors = {}  # CodeWatch item id -> its moment (row of the hold or of the capture)
         self.last_t = None
@@ -1104,8 +1104,9 @@ class Recorder:
         _write(path, rec)
 
     def row(self, row, old=()):
-        """One log row. `old`: columns that carry an earlier row's reading (a car read one PID at a time): a held
-        condition on one of them neither starts nor fires until it is read again, so one reading can't fill for_s."""
+        """One log row. `old`: columns that carry an earlier row's reading (a car read one PID at a time): a rule
+        held for a time fires once each of its columns was read again since the hold began, so one reading can't fill
+        for_s."""
         t = _num(row.get("t_s"))
         if t is None:
             return
@@ -1116,14 +1117,14 @@ class Recorder:
                 continue
             ok = all(_test(row.get(cl["column"]), cl) for cl in c["all"])
             h = self.held.get(trig["name"])
-            if ok and any(cl["column"] in old for cl in c["all"]):
-                continue
+            wait = {cl["column"] for cl in c["all"]}  # columns to read again since the hold began
             if not ok:
                 self.held.pop(trig["name"], None)
             elif h is None:
-                self.held[trig["name"]] = t
-                h = t
-            if ok and h != "fired" and t - h >= c["for_s"]:
+                h = self.held[trig["name"]] = (t, wait if c["for_s"] else set())
+            elif h != "fired":
+                h = self.held[trig["name"]] = (h[0], h[1] - (wait - set(old)))
+            if ok and h != "fired" and not h[1] and t - h[0] >= c["for_s"]:
                 self.held[trig["name"]] = "fired"
                 what = " and ".join(f"{cl['column']} {cl['op']} {cl['value']}" for cl in c["all"])
                 self.start(trig, row, reasons=[f"{what} for {c['for_s']:g} s"])

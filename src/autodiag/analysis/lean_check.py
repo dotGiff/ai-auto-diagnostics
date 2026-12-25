@@ -184,7 +184,8 @@ def normalize(cols, rows):
 
 
 def load(path):
-    # trims and λ are read every row: a blank cell is a failed read, not a slow PID to carry forward
+    # a blank trim or λ cell is a failed read, not a slow PID to carry forward (the logger itself repeats the last
+    # reading where a car is read one PID at a time)
     cols, rows = load_rows(
         path, no_fill={c for k in ("stft1", "stft2", "ltft1", "ltft2", "lam1", "lam2") for c in ALIASES[k]}
     )

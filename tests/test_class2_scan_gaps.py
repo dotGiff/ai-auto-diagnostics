@@ -236,6 +236,25 @@ def test_readers_of_the_saved_scan_do_not_show_the_vin(cmd, plug, folder, capsys
         shows_no_more_than_the_ending(out.out + out.err)
 
 
+def test_the_scorecard_hand_off_and_compare_do_not_show_the_vin(plug, folder, capsys):
+    plug(vin_truck())
+    assert go("scan", "--modules") == 0
+    made = ("--year", "2005", "--make", "Chevrolet", "--model", "Test", "--price", "5000")
+    listings = folder.parent.parent / "listings"
+    car, other = listings / "listed-truck", listings / "other-truck"
+    steps = [("scorecard", "init", str(d), *made) for d in (car, other)]
+    steps.append(("scorecard", "fill-obd", str(car), "--scan", str(max((folder / "scans").glob("scan_*.json")))))
+    steps += [("scorecard", a, str(car)) for a in ("grade", "status", "render", "sheet", "handoff")]
+    capsys.readouterr()
+    for argv in [*steps, ("compare", car.name, other.name), ("compare", car.name, other.name, "--json")]:
+        assert main([*argv]) == 0, argv
+        out = capsys.readouterr()
+        shows_no_more_than_the_ending(out.out + out.err)
+    for f in listings.rglob("*"):
+        if f.suffix in (".md", ".html", ".json", ".txt"):
+            shows_no_more_than_the_ending(f.read_text(encoding="utf-8"))
+
+
 def test_masked_read_leaves_other_reads_alone():
     r = {"name": "Oil life", "value": "50", "raw": "32"}
     assert vin_check.masked_read(r) is r

@@ -15,7 +15,7 @@ from tests.test_class2_connect import NAME, truck
 
 from autodiag import readers
 from autodiag.adapter import session
-from autodiag.analysis import cooling_check, lean_check
+from autodiag.analysis import cat_check, cooling_check, lean_check
 from autodiag.capture import log as log_mod
 from autodiag.capture import triggers
 from autodiag.cli import main
@@ -43,7 +43,7 @@ PIDS = {
     0x18: "5A 80",
     0x19: "82 FF",
 }  # 18 logged PIDs and 01
-REQUEST_S = 0.23  # one request on the bus: 13.5 of them a row took about 3.1 s
+REQUEST_S = 0.23  # one request on the bus: about 15 of them a row took 3.5 s
 SECS = 240
 BEFORE = 69  # rpm and speed reads in SECS with every priority PID on each row (measured on this car at 244fed2)
 
@@ -240,3 +240,34 @@ def test_a_capture_rule_waits_for_a_second_reading(tmp_path, monkeypatch):
     for i in range(6):
         rec.row({"t_s": i * 1.4, "module_V": 11.0}, () if i in (0, 5) else {"module_V"})
     assert fired == [7.0]
+
+
+def test_a_capture_rule_on_two_columns_read_in_turn_still_fires(tmp_path, monkeypatch):
+    """They are never read on the same row; the rule needs each read again after it became true."""
+    fired = []
+    rec = triggers.Recorder(tmp_path / "x.csv", [])
+    both = [{"column": "coolant_C", "op": ">", "value": 100}, {"column": "stft1_pct", "op": ">", "value": 10}]
+    rec.triggers = [{"name": "hot_lean", "condition": {"all": both, "for_s": 3}}]
+    monkeypatch.setattr(rec, "start", lambda trig, row, reasons: fired.append(row["t_s"]))
+    for i in range(12):
+        old = {"coolant_C", "stft1_pct"} - ({"coolant_C"} if i % 6 == 0 else {"stft1_pct"} if i % 6 == 3 else set())
+        rec.row({"t_s": i * 1.0, "coolant_C": 110, "stft1_pct": 20}, old)
+    assert fired == [6.0]
+
+
+@pytest.mark.parametrize("every, verdict", [(1, "weak"), (4, "too_slow")])
+def test_o2_sensors_read_in_turn_give_no_converter_ratio(tmp_path, every, verdict):
+    """Read on some rows only, the fast upstream sensor loses switches and a good converter would look worse."""
+    lines = ["t_s,rpm,speed_kph,coolant_C,fuel_sys,o2_b1s1_V,o2_b1s2_V"]
+    for i in range(600):
+        up, down = (0.8 if i // 4 % 2 else 0.1), (0.8 if i // 8 % 2 else 0.2)
+        lines.append(f"{i},2000,100,90,2," + (f"{up},{down}" if i % every == 0 else ","))
+    path = tmp_path / "2026-01-05_test_drive.csv"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    bank = cat_check.o2_switching(path)["banks"][0]
+    assert bank["verdict"] == verdict and (bank["ratio"] is None) == (every > 1)
+
+
+def test_the_o2_columns_hold_only_their_own_readings(log):
+    r = log(pid_truck())
+    assert sum(bool(row["o2_b1s2_V"]) for row in r.rows) == r.sent.count("0115")
