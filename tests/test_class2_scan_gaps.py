@@ -317,11 +317,64 @@ def test_a_can_or_kwp_ecu_must_answer_03():
     assert sd.none_by_count(["NO DATA"], ["86 F1 10 41 01 00 07 65 00 AA"]) == set()
 
 
-def test_clear_still_needs_an_03_answer(plug, folder, capsys):
-    """The guard's own rule is unchanged: with 03 silent there is no list of what a clear would erase."""
+def test_clear_goes_on_when_03_is_silent_and_every_count_is_0(plug, folder, capsys):
+    """The owner approved this rule: an older car with no codes may stay silent to 03, and its count says so."""
     hw = plug(silent_truck(0))
+    assert go("clear", "--yes", "--json") == 0, capsys.readouterr().err
+    assert hw.log.count("04") == 1 and hw.log.index("03") < hw.log.index("04")
+    assert record(folder)["taken_by"] == "clear"
+
+
+TWO = {"10": "41 00 BE 3E B8 11", "18": "41 00 80 00 00 00"}  # engine and transmission computers answer 0100
+
+
+def two_silent(tcm_0101, roster=True):
+    car = silent_truck(0)
+    if roster:
+        car["replies"]["0100"] = dict(TWO)
+        car["replies"]["07"] = {"10": "47 00 00 00 00 00 00", "18": "47 00 00 00 00 00 00"}
+    if tcm_0101:
+        car["replies"]["0101"]["18"] = tcm_0101
+    return car
+
+
+def changed(**replies):
+    car = silent_truck(0)
+    for mode, reply in replies.items():
+        car["replies"][mode.lstrip("m")] = reply
+    return car
+
+
+def test_clear_goes_on_when_two_silent_computers_both_count_0(plug, folder, capsys):
+    hw = plug(two_silent("41 01 00 07 65 00"))
+    assert go("clear", "--yes") == 0, capsys.readouterr().err
+    assert hw.log.count("04") == 1
+
+
+NO_CLEAR = {
+    "count above 0": silent_truck(2),
+    "count 0 but the lamp is on": silent_truck(0, mil=0x80),
+    "no 01 01 reply": changed(m0101="NO DATA"),
+    "a 01 01 reply cut short": changed(m0101={"10": "41 01 00"}),
+    "two silent, one counts 2": two_silent("41 01 02 07 65 00"),
+    "two silent, one gives no count": two_silent(None),
+    "two silent, the one that counts 2 did not answer 0100": two_silent("41 01 02 07 65 00", roster=False),
+    "CAN ERROR on 03": changed(m03="CAN ERROR"),
+    "BUS ERROR on 03": changed(m03="BUS ERROR"),
+    "03 refused, not supported": changed(m03={"10": "7F 03 00 00 00 11"}),
+    "03 refused, busy": changed(m03={"10": "7F 03 00 00 00 21"}),
+    "03 refused by a computer that did not answer 0100": changed(m03={"18": "7F 03 00 00 00 11"}),
+    "silent 07": changed(m07="NO DATA"),
+    "silent 07, 03 answered with none": changed(m07="NO DATA", m03={"10": "43 00 00 00 00 00 00"}),
+}
+
+
+@pytest.mark.parametrize("why", NO_CLEAR)
+def test_clear_still_refuses_a_silent_03_that_is_not_known_to_be_none(why, plug, folder, capsys):
+    hw = plug(NO_CLEAR[why])
     assert go("clear", "--yes", "--json") == 5
     assert "clear_codes_unknown" in capsys.readouterr().out and "04" not in hw.log
+    assert record(folder)["taken_by"] == "clear"  # the scan is kept
 
 
 def test_the_check_after_a_clear_reads_a_silent_03_by_the_count(plug, folder, capsys):

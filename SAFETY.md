@@ -151,7 +151,9 @@ Nothing in a make profile, `config.toml` or a command argument can widen these l
    `scans/scan_<stamp>.md` and `.json`, marked as taken by clear, never replacing a file. If the scan can't be
    saved, nothing is cleared (`clear_scan_not_saved`).
 5. **The codes in that scan were read.** Every ECU that answered 0100 must have answered the stored (03) and
-   pending (07) code reads, and every code reply must decode. Otherwise it refuses (`clear_codes_unknown`) and
+   pending (07) code reads, and every code reply must decode. One exception: on SAE J1850 and ISO 9141-2 cars an ECU
+   with no codes may stay silent to 03, so silence there counts as "none" when that ECU's own 01 01 says 0 codes and
+   lamp off. It never does for 07, on CAN or ISO 14230-4, or after an error or a refusal. Otherwise it refuses (`clear_codes_unknown`) and
    keeps the scan as the record. No answer to Mode 0A is allowed: cars before about 2010 don't support it.
 6. **Key on, engine off again,** read right before 04, since the scan takes time.
 

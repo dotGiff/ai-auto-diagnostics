@@ -480,6 +480,18 @@ def none_by_count(lines, lines0101):
     }
 
 
+def silent_03_is_none(rec):
+    """True when no ECU in this scan record sent anything to Mode 03 and `none_by_count` covers every ECU that
+    answered 0100 or 01 01, from the record's own raw replies: the car's stored code list is known to be empty."""
+    lines = _raw_lines(rec, "raw_dtc", "03")
+    lines0101 = _raw_lines(rec, "raw_replies", "0101")
+    if lines is None or lines0101 is None:
+        return False
+    heard = set(ecu_messages(lines)) | set(ecu_messages(lines0101))
+    heard |= set(ecu_messages(_raw_lines(rec, "raw_replies", "0100") or []))
+    return bool(heard) and heard <= none_by_count(lines, lines0101)
+
+
 def unreadable(rec):
     """{"stored", "pending", "permanent"} kinds whose code list is unknown in this scan record (dtc_undecoded).
     Readers must treat those lists as unknown, never as "no codes"."""
