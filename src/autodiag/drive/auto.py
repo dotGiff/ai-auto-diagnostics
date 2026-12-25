@@ -22,8 +22,8 @@ Start, whichever comes first:
     (a cycling maintainer climbs back to the same level; its usual time under `start_v` is learned, and a
     return after a much longer or shorter time is asked about once). At most `confirm_cap_per_h` (6) silent
     checks an hour, and a charger climbing level after level may use only 4 of them (START_RESERVE keeps 2 for
-    the next start). The backup for a missed key on. On the first reading after the Pi boots it means
-    "Pi booted after engine start".
+    the next start and the paced checks under a charger, which can use both). The backup for a missed key on.
+    On the first reading after the Pi boots it means "Pi booted after engine start".
   - the crank: a poll that lands under CRANK_V (11 V) asks 0100 once (silent = a flat battery, not a crank).
   - a drop under a charger's level that the PCM answers is labelled `car_on` (key on or running: can't tell);
     so is an answer to the periodic probe.
@@ -817,7 +817,7 @@ class Watcher:
                     f"chg-back{v:.1f}",
                     f"{v:.1f} V, back at a charger's level after {off:.0f} s away, "
                     f"and {len(self.confirms)} PCM checks this hour are used: taken as "
-                    f"the charger, keeping {START_RESERVE} for the next start",
+                    f"the charger, leaving {s['confirm_cap_per_h'] - len(self.confirms)} for the next start",
                 )
             else:
                 charger, reentry = False, off
@@ -994,8 +994,8 @@ class Watcher:
                     f"chg-budget{v:.1f}",
                     f"{v:.1f} V, a new level straight up from a charger's, "
                     f"and {len(self.confirms)} PCM checks this hour are used: "
-                    f"taken as the charger, keeping {START_RESERVE} for the "
-                    "next start",
+                    f"taken as the charger, leaving {s['confirm_cap_per_h'] - len(self.confirms)} "
+                    "for the next start",
                 )
             if len(self.confirms) >= s["confirm_cap_per_h"]:
                 return self._missed(

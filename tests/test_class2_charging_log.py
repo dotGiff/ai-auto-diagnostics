@@ -148,5 +148,16 @@ def test_a_truck_that_was_connected_is_asked_on_protocol_2_first_after_key_off(m
 
     b.hw.hook = hook
     b.run(90)
+    off = [n for t, n in b.sent if 30 <= t < 60 and (n == "0100" or n[:4] == "ATSP")]
+    assert off[:3] == ["0100", "ATSP0", "0100"]  # still on protocol 2: asked there, then the search
     got = [float(r["t_s"]) for r in b.rows if r["rpm"]]
     assert any(t < 30 for t in got) and any(60 <= t <= 60 + PERIOD + 1 for t in got)
+
+
+@pytest.mark.parametrize("remembered", [False, True])
+def test_protocol_2_goes_first_only_when_the_car_is_remembered_on_it(remembered, monkeypatch, tmp_path):
+    b = Bench(monkeypatch, tmp_path, truck(), False)
+    if remembered:
+        session.remember_protocol(b.folder)
+    first = ["ATSP2", "0100", "ATSP0", "0100"] if remembered else ["0100", "ATSP2", "0100", "ATSP0"]
+    assert b.run(40).requests()[:8] == first * 2

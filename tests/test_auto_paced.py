@@ -57,6 +57,14 @@ def test_new_charger_levels_are_still_asked_about_after_the_paced_checks():
     assert any(t < 3100 for t in asked) and any(t >= 3100 for t in asked)  # each new level, not only the first
 
 
+def test_the_log_says_how_many_checks_are_really_left_for_the_next_start():
+    levels = [seg(3000 + 100 * i, (13.6 + 0.25 * i, False, 0)) for i in range(1, 5)]
+    r = after_paced_checks(*levels)
+    r.run_until(3390)
+    assert len(r.w.confirms) == ad.DEFAULTS["confirm_cap_per_h"]  # one at first, two paced, three new levels
+    assert any("6 PCM checks this hour are used: taken as the charger, leaving 0 for" in m[1] for m in r.w.missed)
+
+
 def test_the_hourly_cap_still_counts_paced_checks():
     r = RealClockRig([seg(300, OFF)] + [seg(300 + 400 * i, (13.4 + 0.3 * (i % 8), False, 0)) for i in range(1, 60)])
     most = 0
