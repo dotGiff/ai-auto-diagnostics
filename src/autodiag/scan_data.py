@@ -481,15 +481,17 @@ def none_by_count(lines, lines0101):
 
 
 def silent_03_is_none(rec):
-    """True when no ECU in this scan record sent anything to Mode 03 and `none_by_count` covers every ECU heard on
-    0100, 01 01, 07 or 0A, from the record's own raw replies: the car's stored code list is known to be empty. False
-    when the 0100 or 01 01 reply is missing, or any of these replies has a line that can't be read as a whole frame:
-    it may hide another ECU."""
+    """True when Mode 03 got NO DATA in this scan record, no ECU sent anything to it and `none_by_count`
+    covers every ECU heard on 0100, 01 01, 07 or 0A, from the record's own raw replies: the car's stored code list is
+    known to be empty. False when the 0100 or 01 01 reply is missing, or any of these replies has a line that can't be
+    read as a whole frame: it may hide another ECU."""
     lines = _raw_lines(rec, "raw_dtc", "03")
     lines0101 = _raw_lines(rec, "raw_replies", "0101")
     lines0100 = _raw_lines(rec, "raw_replies", "0100")
-    if lines is None or not lines0101 or not lines0100:
+    if not lines0101 or not lines0100:
         return False
+    if not any(ln.strip().upper().startswith("NO DATA") for ln in lines or []):
+        return False  # an empty reply is a read that never finished, not a silent car
     every = lines + lines0100 + lines0101
     every += (_raw_lines(rec, "raw_dtc", "07") or []) + (_raw_lines(rec, "raw_dtc", "0A") or [])
     if any(not _quiet_line(ln) and parse_frame(ln) is None for ln in every):

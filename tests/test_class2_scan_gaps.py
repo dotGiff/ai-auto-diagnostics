@@ -400,6 +400,22 @@ def test_clear_refuses_a_silent_03_when_another_reply_came_in_damaged(request_, 
     assert "clear_codes_unknown" in capsys.readouterr().out and "04" not in hw.log
 
 
+@pytest.mark.parametrize("reply", [[], ["SEARCHING..."], ["BUS INIT: ...OK"]], ids=["empty", "searching", "bus init"])
+def test_clear_refuses_a_03_read_that_never_finished(reply, plug, folder, capsys):
+    """No NO DATA: the adapter never said the car stayed silent, so an answer may have been lost."""
+    hw = plug(silent_truck(0))
+    hw.hook = lambda c: reply if c == "03" else None
+    assert go("clear", "--yes", "--json") == 5
+    assert "clear_codes_unknown" in capsys.readouterr().out and "04" not in hw.log
+
+
+def test_clear_goes_on_when_the_bus_starts_up_before_the_no_data(plug, folder, capsys):
+    hw = plug(silent_truck(0))
+    hw.hook = lambda c: ["BUS INIT: ...OK", "NO DATA"] if c == "03" else None
+    assert go("clear", "--yes") == 0, capsys.readouterr().err
+    assert hw.log.count("04") == 1
+
+
 def test_the_check_after_a_clear_reads_a_silent_03_by_the_count(plug, folder, capsys):
     car = vin_truck()
     hw = plug(car)
