@@ -7,9 +7,6 @@ import json
 import re
 
 import pytest
-from tests.class2_adapter import Adapter, install
-from tests.golden_cars import ascii_hex
-from tests.test_class2_connect import NAME, truck
 
 from autodiag import scan_data as sd
 from autodiag import vin_check
@@ -21,6 +18,9 @@ from autodiag.class2_mode06 import judge
 from autodiag.cli import main
 from autodiag.commands import triage
 from autodiag.makes import gm
+from class2_adapter import Adapter, install
+from golden_cars import ascii_hex
+from test_class2_connect import NAME, truck
 
 VIN = "1FTFW1EF2EF123456"
 BAD_DIGIT = "1FTFW1EF3EF123456"  # one character off: the check digit no longer matches

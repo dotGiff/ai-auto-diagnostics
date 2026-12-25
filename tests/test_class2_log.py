@@ -9,9 +9,6 @@ import itertools
 from types import SimpleNamespace
 
 import pytest
-from tests.class2_adapter import Adapter, install
-from tests.golden_cars import sup
-from tests.test_class2_connect import NAME, truck
 
 from autodiag import readers
 from autodiag.adapter import session
@@ -22,6 +19,9 @@ from autodiag.cli import main
 from autodiag.drive import control, watch
 from autodiag.makes import gm
 from autodiag.purchase import scorecard
+from class2_adapter import Adapter, install
+from golden_cars import sup
+from test_class2_connect import NAME, truck
 
 PIDS = {
     0x01: "00 07 65 00",
@@ -184,7 +184,7 @@ def test_a_key_turned_off_is_not_a_dead_alternator(log, capsys, rpm):
 
 def test_a_can_car_logs_as_before(monkeypatch, tmp_path):
     """The same requests in the same order, and nothing read from the adapter or left blank."""
-    from tests import test_capture as tc
+    import test_capture as tc
 
     clock = tc.Clock()
     car = tc.FakeCar(clock, lambda t: {}, [p for p in tc.SEDAN if p != 0x42])

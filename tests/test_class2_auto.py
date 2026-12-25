@@ -4,14 +4,14 @@ caps, and a car known to be CAN is never asked twice. Made-up cars, fake clock."
 from __future__ import annotations
 
 import pytest
-from tests import golden_cars
-from tests.class2_adapter import SEARCH_FAILS, Adapter, install
-from tests.fake_adapter import FAKE_PORT
-from tests.test_auto_drive import OFF, ON, RUN, FakeAdapter, Rig, VoltsCar, max_per_hour, seg
 
+import golden_cars
 from autodiag.adapter import session
 from autodiag.drive import auto as ad
 from autodiag.makes import gm
+from class2_adapter import SEARCH_FAILS, Adapter, install
+from fake_adapter import FAKE_PORT
+from test_auto_drive import OFF, ON, RUN, FakeAdapter, Rig, VoltsCar, max_per_hour, seg
 
 
 class Truck(FakeAdapter):

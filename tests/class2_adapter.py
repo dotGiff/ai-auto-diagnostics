@@ -10,10 +10,9 @@ from __future__ import annotations
 
 import re
 
-from tests.fake_adapter import FAKE_PORT
-from tests.fake_car import FakeCar
-
 from autodiag.adapter import guard, session
+from fake_adapter import FAKE_PORT
+from fake_car import FakeCar
 
 SEARCH_FAILS = ["SEARCHING...", "UNABLE TO CONNECT"]
 

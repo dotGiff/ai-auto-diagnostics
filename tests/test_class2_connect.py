@@ -8,15 +8,15 @@ import json
 import sys
 
 import pytest
-from tests import golden_cars
-from tests.class2_adapter import Adapter, install
-from tests.fake_adapter import FAKE_PORT
 
 import autodiag.drive.control as control
+import golden_cars
 from autodiag.adapter import session
 from autodiag.capture import log as log_mod
 from autodiag.cli import main
 from autodiag.makes import gm
+from class2_adapter import Adapter, install
+from fake_adapter import FAKE_PORT
 
 NAME = "demo-truck"
 FALLBACK = ["ATSP0", "0100", "ATSP2", "0100"]  # the session's own ATSP0, the failed search, protocol 2
