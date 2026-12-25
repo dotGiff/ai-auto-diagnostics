@@ -24,8 +24,8 @@ import time
 from autodiag import class2_mode06, code_titles, home, j1979, obd_values, vin_check
 from autodiag import scan_data as sd
 from autodiag.adapter.link import PENDING_WAIT  # seconds to keep listening after 7F xx 78
-from autodiag.adapter.session import connect, hexbytes, no_ecu_text
-from autodiag.capture import module_codes
+from autodiag.adapter.session import connect, hexbytes, known_state, no_ecu_text
+from autodiag.capture import module_codes, vin_read
 from autodiag.scan_data import decode_dtcs, dtc_undecoded, ecu_messages, ecu_name, header_kind
 
 
@@ -114,14 +114,16 @@ def missing(per_ecu, roster, mode):
     return sorted(set(roster or ()) - set(per_ecu)) if mode in UNANSWERED_MODES else []
 
 
-def dtc_text(lines, per_ecu, mode=None, roster=None):
+def dtc_text(lines, per_ecu, mode=None, roster=None, counted=()):
     """One scan line's worth for a mode 03/07/0A reply: 'PCM: P0420; TCM: none', 'none', or couldn't decode. A
     03 / 07 that no ECU answered with a code list reads as sd.UNANSWERED (codes unknown), Mode 0A as not supported;
     their code lists stay empty. roster: the ECUs that answered 0100; a 03 / 07 one of them didn't answer adds
-    "no answer from <ECU> (codes unknown)"."""
-    txt = "; ".join(f"{ecu_name(h)}: {', '.join(c) or 'none'}" for h, c in sorted(per_ecu.items()))
-    gone = missing(per_ecu, roster, mode)
-    if per_ecu and gone:
+    "no answer from <ECU> (codes unknown)". counted: ECUs silent on 03 whose own 01 01 counts 0 codes
+    (sd.none_by_count); the line says that is what was seen."""
+    seen = {h: ", ".join(c) or "none" for h, c in per_ecu.items()} | dict.fromkeys(counted, sd.NONE_BY_COUNT)
+    txt = "; ".join(f"{ecu_name(h)}: {c}" for h, c in sorted(seen.items()))
+    gone = missing(seen, roster, mode)
+    if seen and gone:
         txt += f"; {sd.NO_ANSWER_FROM} {', '.join(ecu_name(h) for h in gone)} (codes unknown)"
     if dtc_undecoded(lines, per_ecu):  # error / truncated / unknown reply: never "none", never a full list
         if txt:
@@ -415,15 +417,23 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
         print("Reading Mode 09 (VIN, calibration ID, CVN)...")
         e.cmd("ATH1")
         vin = vin_text(rd.cmd("0902", wait=5))
-        vin_note = vin_check.check(vehicle_dir, vin)  # the wrong car stops here, before anything is saved (C-3)
+        blocks_vin, back = (None, None) if vin else vin_read.from_engine_computer(e, vehicle_dir)
+        vin_note = vin_check.check(
+            vehicle_dir, vin or blocks_vin
+        )  # the wrong car stops here, before anything is saved (C-3)
         sd.set_vin(rec, vin[-17:] if vin else None)
         # printed with the last 6 only (audit B-4); this line of the saved .md and the .json keep it whole (readers and
         # the scorecard's vin_match read it back from the .md). The decoded 09 02 row shows the last 6 everywhere.
-        print(f"VIN: {vin_check.masked(vin[-17:]) if vin else 'n/a'}")
+        # A VIN from a GM truck's own blocks is for the check only: the saved scan says n/a, as Mode 09 did.
+        print(f"VIN: {vin_check.masked((vin or blocks_vin or '')[-17:]) or 'n/a'}")
         report.append(f"VIN: {vin[-17:] if vin else 'n/a'}")
         said.add(at[0])
         print(vin_note)  # printed, not saved: the .md keeps the car's own replies
         shown.add("vin")
+        if back is False:
+            known_state(e)  # AdapterError when even a reset isn't confirmed: the scan stops here
+        if back is not None:
+            e.cmd("ATH1")  # reading the blocks leaves headers off
         cal = {h: [t for t in calid_text(r) if t] for h, r in mode09_records(rd.cmd("0904", wait=5), 0x04, 16).items()}
         sd.set_calibration(rec, cal, {})
         say(f"Calibration ID: {format_per_ecu(cal)}")
@@ -440,13 +450,17 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
             lines = e.cmd(mode, wait=5)
             raw[mode] = lines
             per_ecu = decode_dtcs(lines)
+            counted = set()
+            if mode == "03" and any(h.startswith(sd.MAY_STAY_SILENT) for h in missing(per_ecu, roster, mode)):
+                counted = sd.none_by_count(lines, rd.cmd("0101", wait=5)) & roster
+            read = {**per_ecu, **{h: [] for h in counted}}
             unknown = (
                 dtc_undecoded(lines, per_ecu)
-                or (mode in UNANSWERED_MODES and not per_ecu)
-                or bool(missing(per_ecu, roster, mode))
+                or (mode in UNANSWERED_MODES and not read)
+                or bool(missing(read, roster, mode))
             )
-            sd.set_dtcs(rec, mode, per_ecu, lines, undecoded=unknown)
-            say(f"{name:20s} {dtc_text(lines, per_ecu, mode, roster)}")
+            sd.set_dtcs(rec, mode, read, lines, undecoded=unknown)
+            say(f"{name:20s} {dtc_text(lines, per_ecu, mode, roster, counted)}")
             shown.add(mode)
         at[0] = "readiness"
         e.cmd("ATH0")

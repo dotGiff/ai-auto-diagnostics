@@ -583,7 +583,7 @@ def _setup_step(e: Elm, c: str, wait: float = 3) -> list[str]:
     return r
 
 
-def _known_state(e: Elm) -> None:
+def known_state(e: Elm) -> None:
     """Put the adapter in the state the readers assume, keeping its protocol (audit A-4): ATDPN (the protocol it is
     on), ATD (defaults: header, receive filters, headers off, bus), ATE0, ATL0, ATS1, ATH0, then ATTP<n> or
     ATTPA<n> back to protocol n (1-9) when ATDPN named one (no ATTP when it named none). A step that isn't confirmed
@@ -601,7 +601,7 @@ def _known_state(e: Elm) -> None:
 
 def open_for_poll(setting: str, lock_path: Path | None = None, prefer_baud: int | None = None) -> Elm | None:
     """Open the adapter for one short poll (the key-on watcher): the adapter lock, then the first port (exclusive), ATI,
-    then the known state (`_known_state`: ATD and the display settings, protocol re-selected, no ATZ, so the protocol
+    then the known state (`known_state`: ATD and the display settings, protocol re-selected, no ATZ, so the protocol
     the logger found stays). None if there is no port or nothing answers. An adapter that doesn't confirm the known
     state (a killed module link may have left a module or every-node header) raises AdapterError adapter_setup_failed. A
     held lock raises AdapterError port_busy; a port that won't open raises its OSError. The lock is held until close().
@@ -617,7 +617,7 @@ def open_for_poll(setting: str, lock_path: Path | None = None, prefer_baud: int 
             e = Elm(s, port, baud, lock)
             try:
                 if _is_elm(e.cmd("ATI", wait=1.5)):
-                    _known_state(e)
+                    known_state(e)
                     return e
             except AdapterError:  # it answered but won't confirm a known state: no poll this time
                 e._close_port()

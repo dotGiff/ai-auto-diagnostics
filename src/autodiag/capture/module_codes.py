@@ -47,7 +47,7 @@ labelled with its source until a real truck confirms it.
 
 import re
 
-from autodiag import code_titles, makes
+from autodiag import code_titles, makes, vin_check
 from autodiag import scan_data as sd
 from autodiag.adapter import guard
 from autodiag.adapter import link as ml
@@ -321,7 +321,7 @@ def named_reads(link, profile, results, report=None, out=None):
         r.update(service=d.service, confidence=d.confidence, source=d.source)
         out.append(r)
         if report:
-            report({"bus": "", "module": d.module, "result_text": f"{d.name}: {read_text(r)}"})
+            report({"bus": "", "module": d.module, "result_text": f"{d.name}: {read_text(vin_check.masked_read(r))}"})
     return out
 
 
@@ -625,7 +625,7 @@ def markdown(res):
             "|---|---|---|---|---|",
         ]
         lines += [
-            f"| {r['module']} | {r['name']} | {r['service']} {r['did']} | {read_text(r)} | "
+            f"| {r['module']} | {r['name']} | {r['service']} {r['did']} | {read_text(vin_check.masked_read(r))} | "
             f"{r['confidence']}: {r['source']} |"
             for r in reads
         ]

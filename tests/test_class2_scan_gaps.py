@@ -1,0 +1,393 @@
+"""Ticket 45: the right-car check, VIN masking, a silent Mode 03 and the trend on a GM Class 2 truck (J1850 VPW)
+whose engine computer refuses Mode 09. The truck is made up; its VIN is the allow-listed fake one."""
+
+from __future__ import annotations
+
+import json
+import re
+
+import pytest
+from tests.class2_adapter import Adapter, install
+from tests.golden_cars import ascii_hex
+from tests.test_class2_connect import NAME, truck
+
+from autodiag import scan_data as sd
+from autodiag import vin_check
+from autodiag.adapter import session
+from autodiag.analysis import trend
+from autodiag.capture import scan as scan_mod
+from autodiag.capture import vin_read
+from autodiag.class2_mode06 import judge
+from autodiag.cli import main
+from autodiag.commands import triage
+from autodiag.makes import gm
+
+VIN = "1FTFW1EF2EF123456"
+BAD_DIGIT = "1FTFW1EF3EF123456"  # one character off: the check digit no longer matches
+ENDING = VIN[-6:]
+OTHER = "654321"
+
+
+def vin_truck(vin=VIN, **replies):
+    car = truck()
+    car["replies"]["0902"] = {"10": "7F 09 02 11"}
+    for block, part in (("01", vin[:5]), ("02", vin[5:11]), ("03", vin[11:])):
+        car["modules"]["10"][f"3C{block}"] = f"7C {block} " + ascii_hex(part)
+    car["replies"].update(replies)
+    return car
+
+
+@pytest.fixture
+def folder(data_home):
+    d = data_home / "vehicles" / NAME
+    d.mkdir(parents=True)
+    ending(d, ENDING)
+    return d
+
+
+def ending(folder, last6, make="Chevrolet"):
+    line = f"- VIN ending: {last6}\n" if last6 else ""
+    (folder / "profile.md").write_text(f"# Demo truck\n- Make: {make}\n{line}", encoding="utf-8")
+
+
+@pytest.fixture
+def plug(monkeypatch, folder):
+    monkeypatch.setattr(session, "LATE_WAIT", 0.01)
+    monkeypatch.setattr("autodiag.capture.clear.time.sleep", lambda s: None)
+    return lambda car: install(monkeypatch, Adapter(car, gm.PROFILE))
+
+
+def go(*argv):
+    return main([*argv, "--vehicle", NAME])
+
+
+def files(folder):
+    return sorted(p.name for p in folder.rglob("*") if p.is_file())
+
+
+def record(folder):
+    return json.loads(max((folder / "scans").glob("scan_*.json")).read_text(encoding="utf-8"))
+
+
+def shows_no_more_than_the_ending(text):
+    """No piece of the VIN before its last 6, as text or as the hex that spells it."""
+    flat = re.sub(r"\s", "", text)
+    for piece in (VIN[:5], VIN[5:11]):
+        assert piece not in text
+        assert ascii_hex(piece).replace(" ", "") not in flat
+    assert VIN not in text
+
+
+# ------------------------------------------------------------------------------- 1. the right-car check
+
+COMMANDS = {
+    "scan": ("scan",),
+    "scan --modules": ("scan", "--modules"),
+    "module read": ("module", "read", "1940"),
+    "module discover": ("module", "discover"),
+    "clear": ("clear", "--yes"),
+}
+
+
+@pytest.mark.parametrize("name", COMMANDS)
+def test_right_folder_passes_on_the_vin_blocks(name, plug, folder, capsys):
+    hw = plug(vin_truck())
+    assert go(*COMMANDS[name]) == 0, capsys.readouterr().err
+    out = capsys.readouterr().out
+    assert "isn't checked" not in out and "did not give its VIN" not in out
+    assert [c for c in hw.log if c in ("3C01", "3C02", "3C03")][:3] == ["3C01", "3C02", "3C03"]
+
+
+@pytest.mark.parametrize("name", COMMANDS)
+def test_wrong_folder_is_refused_and_saves_nothing(name, plug, folder, capsys):
+    ending(folder, OTHER)
+    before = files(folder)
+    hw = plug(vin_truck())
+    assert go(*COMMANDS[name], "--json") == 5
+    out = capsys.readouterr()
+    assert "vin_mismatch" in out.out + out.err
+    shows_no_more_than_the_ending(out.out + out.err)
+    assert [f for f in files(folder) if f != session.PROTOCOL_FILE] == before
+    assert "04" not in hw.log and not any(c.startswith(("19", "22")) for c in hw.log)
+
+
+def test_clear_goes_to_the_car_after_the_vin_blocks_were_read(plug, folder, capsys):
+    hw = plug(vin_truck())
+    assert go("clear", "--yes") == 0, capsys.readouterr().err
+    end = hw.log.index("04")
+    last_header = max(i for i, c in enumerate(hw.log) if c.startswith("ATSH"))
+    assert last_header < max(i for i, c in enumerate(hw.log[:end]) if c == "ATD")
+
+
+def test_clear_is_refused_when_the_adapter_will_not_confirm_its_own_header(plug, folder, capsys):
+    hw = plug(vin_truck())
+    hw.hook = lambda c: ["?"] if c == "ATD" and "3C01" in hw.log else None
+    assert go("clear", "--yes", "--json") == 5
+    assert "clear_header_set" in capsys.readouterr().out
+    assert "04" not in hw.log and record(folder)["taken_by"] == "clear"
+
+
+GARBLED = {
+    "a wrong check digit": lambda m: m.update({"3C02": "7C 02 " + ascii_hex(BAD_DIGIT[5:11])}),
+    "a refused block": lambda m: m.update({"3C02": "7F 3C 02 31"}),
+    "a silent block": lambda m: m.pop("3C03"),
+    "a short block": lambda m: m.update({"3C01": "7C 01 " + ascii_hex(VIN[:4])}),
+    "letters no VIN has": lambda m: m.update({"3C01": "7C 01 " + ascii_hex("IOQ00")}),
+}
+
+
+@pytest.mark.parametrize("how", GARBLED)
+def test_a_garbled_vin_read_is_no_vin_never_a_mismatch(how, plug, folder, capsys):
+    ending(folder, OTHER)
+    car = vin_truck()
+    GARBLED[how](car["modules"]["10"])
+    plug(car)
+    assert go("scan") == 0, capsys.readouterr().err
+    assert "did not give its VIN" in capsys.readouterr().out
+
+
+def test_the_blocks_are_not_read_when_mode_09_gave_the_vin(plug, folder):
+    car = vin_truck()
+    b = ascii_hex("\0\0\0" + VIN).split()
+    car["replies"]["0902"] = {"10": [f"49 02 {i + 1:02X} " + " ".join(b[4 * i : 4 * i + 4]) for i in range(5)]}
+    hw = plug(car)
+    assert go("scan") == 0
+    assert "3C01" not in hw.log and record(folder)["vin"] == VIN
+
+
+def test_the_blocks_are_not_read_without_a_gm_profile(plug, folder):
+    ending(folder, ENDING, make="Honda")
+    hw = plug(vin_truck())
+    assert go("scan") == 0
+    assert not any(c.startswith("3C") for c in hw.log)
+
+
+def test_the_saved_scan_does_not_hold_the_vin_the_blocks_gave(plug, folder):
+    plug(vin_truck())
+    assert go("scan") == 0
+    for p in (folder / "scans").iterdir():
+        shows_no_more_than_the_ending(p.read_text(encoding="utf-8"))
+    assert record(folder)["vin"] is None
+
+
+def test_the_scan_after_the_vin_blocks_reads_the_same_as_without_them(plug, folder):
+    """The adapter is back on the car's own header with headers on: every later reply is what a truck that gives no
+    VIN at all gives."""
+    plug(vin_truck())
+    assert go("scan") == 0
+    with_vin = record(folder)
+    for p in (folder / "scans").iterdir():
+        p.unlink()
+    car = vin_truck()
+    for b in ("3C01", "3C02", "3C03"):
+        del car["modules"]["10"][b]
+    plug(car)
+    assert go("scan") == 0
+    assert with_vin["raw_replies"] == record(folder)["raw_replies"]
+    assert with_vin["codes"]["stored"] == ["P1870", "P0455"]
+
+
+def test_whole_needs_all_three_blocks():
+    parts = [VIN[:5].encode(), VIN[5:11].encode(), VIN[11:].encode()]
+    assert vin_read.whole(parts) == VIN
+    assert vin_read.whole(parts[:2]) is None
+    assert vin_read.whole([parts[0], parts[2], parts[1]]) is None
+
+
+# ------------------------------------------------------------------------------- 2. only the last 6 on screen
+
+SHOWS = {
+    "scan --modules": ("scan", "--modules"),
+    "module read vin": ("module", "read", "01", "02", "03"),
+    "module read every": ("module", "read"),
+}
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+@pytest.mark.parametrize("name", SHOWS)
+def test_no_command_shows_more_than_the_last_6(name, as_json, plug, folder, capsys):
+    plug(vin_truck())
+    assert go(*SHOWS[name], *(["--json"] if as_json else [])) == 0, capsys.readouterr().err
+    out = capsys.readouterr()
+    shows_no_more_than_the_ending(out.out + out.err)
+    assert "VIN, part 1" in out.out and ENDING in out.out
+    for md in folder.rglob("*.md"):  # a report may be printed or pasted later
+        shows_no_more_than_the_ending(md.read_text(encoding="utf-8"))
+
+
+def test_the_saved_json_keeps_the_blocks_as_read(plug, folder):
+    plug(vin_truck())
+    assert go("scan", "--modules") == 0
+    reads = {r["name"]: r["value"] for r in record(folder)["module_codes"]["reads"]}
+    assert [reads[f"VIN, part {n}"] for n in (1, 2, 3)] == [VIN[:5], VIN[5:11], VIN[11:]]
+
+
+@pytest.mark.parametrize("cmd", [("triage",), ("next",), ("report",), ("trend",)])
+def test_readers_of_the_saved_scan_do_not_show_the_vin(cmd, plug, folder, capsys):
+    plug(vin_truck())
+    assert go("scan", "--modules") == 0
+    capsys.readouterr()
+    argv = (
+        [cmd[0], str(max((folder / "scans").glob("scan_*.json")))] if cmd == ("triage",) else [*cmd, "--vehicle", NAME]
+    )
+    for extra in ([], ["--json"]):
+        main([*argv, *extra])
+        out = capsys.readouterr()
+        shows_no_more_than_the_ending(out.out + out.err)
+
+
+def test_masked_read_leaves_other_reads_alone():
+    r = {"name": "Oil life", "value": "50", "raw": "32"}
+    assert vin_check.masked_read(r) is r
+
+
+# ------------------------------------------------------------------------------- 3. Mode 03 silent
+
+
+def silent_truck(count, mil=0):
+    car = vin_truck()
+    del car["replies"]["03"]
+    car["replies"]["0101"] = {"10": f"41 01 {mil | count:02X} 07 65 00"}
+    return car
+
+
+def test_03_silent_with_a_count_of_0_is_none(plug, folder, capsys):
+    plug(silent_truck(0))
+    assert go("scan") == 0
+    assert "PCM: none (no reply to 03, and its own 01 01 counts 0 codes)" in capsys.readouterr().out
+    rec = record(folder)
+    assert "03" not in (rec.get("dtc_undecoded") or []) and rec["ecus"]["PCM"]["stored"] == []
+    md = max((folder / "scans").glob("scan_*.md"))
+    back = sd.from_markdown(md.read_text(encoding="utf-8"), md.name)
+    assert "03" not in (back.get("dtc_undecoded") or []) and back["ecus"]["PCM"]["stored"] == []
+    _found, unread, _mil, _gaps, _mods = triage.load_scan(max((folder / "scans").glob("scan_*.json")))
+    assert "stored" not in unread
+
+
+@pytest.mark.parametrize("car", [silent_truck(2), silent_truck(0, mil=0x80)], ids=["count 2", "count 0, lamp on"])
+def test_03_silent_without_a_clean_count_stays_unknown(car, plug, folder, capsys):
+    plug(car)
+    assert go("scan") == 0
+    assert re.search(r"Stored \(confirmed\)\s+no ECU answered \(codes unknown\)", capsys.readouterr().out)
+    assert "03" in record(folder)["dtc_undecoded"]
+
+
+def test_the_count_is_the_silent_ecus_own():
+    pcm0, tcm2 = "48 6B 10 41 01 00 07 65 00 AA", "48 6B 18 41 01 02 07 65 00 AA"
+    assert sd.none_by_count(["NO DATA"], [pcm0, tcm2]) == {"486B10"}
+    assert sd.none_by_count(["NO DATA"], []) == set()
+    assert sd.none_by_count(["CAN ERROR"], [pcm0]) == set()
+    assert sd.none_by_count(["48 6B 10 7F 03 00 00 22 AA"], [pcm0]) == set()
+
+
+def test_a_can_or_kwp_ecu_must_answer_03():
+    assert sd.none_by_count(["NO DATA"], ["7E8 06 41 01 00 07 65 00"]) == set()
+    assert sd.none_by_count(["NO DATA"], ["86 F1 10 41 01 00 07 65 00 AA"]) == set()
+
+
+def test_clear_still_needs_an_03_answer(plug, folder, capsys):
+    """The guard's own rule is unchanged: with 03 silent there is no list of what a clear would erase."""
+    hw = plug(silent_truck(0))
+    assert go("clear", "--yes", "--json") == 5
+    assert "clear_codes_unknown" in capsys.readouterr().out and "04" not in hw.log
+
+
+def test_the_check_after_a_clear_reads_a_silent_03_by_the_count(plug, folder, capsys):
+    car = vin_truck()
+    hw = plug(car)
+
+    def cleared(c):
+        if c == "04":
+            del car["replies"]["03"]
+            car["replies"]["0101"] = {"10": "41 01 00 07 65 00"}
+
+    hw.hook = cleared
+    assert go("clear", "--yes") == 0, capsys.readouterr().err
+    assert re.search(r"Stored\s+PCM: none \(no reply to 03", capsys.readouterr().out)
+
+
+# ---- items 4 and 5: trend
+def row(tid, cid, value, limit, ecu="PCM"):
+    raw = {"value_raw": f"{value:04X}", "limit_raw": f"{limit:04X}"}
+    return {
+        "ecu": ecu,
+        "tid": f"{tid:02X}",
+        "cid": f"{cid:02X}",
+        "monitor": "x",
+        **raw,
+        **judge(tid, cid, value, limit),
+    }
+
+
+def save(folder, stamp, rows, **over):
+    rec = sd.new_scan(stamp)
+    rec["mode06_class2"] = {"records": rows, "raw": {}, "skipped": 0}
+    rec.update(over)
+    (folder / "scans").mkdir(exist_ok=True)
+    (folder / "scans" / f"scan_{stamp}.json").write_text(json.dumps(rec), encoding="utf-8")
+
+
+def text(capsys, *argv):
+    capsys.readouterr()
+    assert go("trend", *argv) == 0
+    return capsys.readouterr().out
+
+
+def test_trend_uses_a_class2_scan(folder, capsys):
+    save(folder, "2026-01-05_0900", [row(0x03, 0x01, 100, 1000), row(0x03, 0x05, 10, 1000)])
+    save(folder, "2026-02-05_0900", [row(0x03, 0x01, 900, 1000), row(0x03, 0x05, 10, 1000)])
+    res = trend.build(folder)
+    assert res["sources"]["scans"] == ["scan_2026-01-05_0900", "scan_2026-02-05_0900"]
+    by = {m["id"]: m for m in res["measures"]}
+    m = by["mode06:tid03:cid01"]
+    assert [p["value"] for p in m["points"]] == [100, 900] and m["better"] == "lower"
+    assert (m["change"]["verdict"], m["tid"], m["cid"], m["mid"], m["bank"]) == ("worse", 3, 1, None, 1)
+    assert res["flags"] == ["mode06:tid03:cid01"] and by["mode06:tid03:cid05"]["change"]["verdict"] == "steady"
+    out = text(capsys, "--all")
+    assert "Secondary air injection (AIR), bank 1 (Mode 06 TID 03 CID 01, counts)" in out and "WORSE" in out
+    assert "2 scan dates" in out
+    assert go("trend", "--chart", "reports/t.svg") == 0 and go("report") == 0
+
+
+def test_a_minimum_limit_is_worse_when_the_value_falls(folder):
+    save(folder, "2026-01-05_0900", [row(0x03, 0x83, 60000, 20000)])
+    save(folder, "2026-02-05_0900", [row(0x03, 0x83, 10000, 20000)])
+    (m,) = trend.build(folder)["measures"]
+    assert m["better"] == "higher" and m["change"]["crossed"] and m["points"][-1]["status"] == "fail"
+
+
+def test_a_result_without_a_verdict_is_no_reading(folder, capsys):
+    save(folder, "2026-01-05_0900", [row(0x03, 0x01, 0, 0), row(0x02, 0x04, 5, 6)])
+    res = trend.build(folder)
+    assert res["measures"] == [] and list(res["sources"]["no_verdict"]) == ["scan_2026-01-05_0900"]
+    line = "No Mode 06 readings from scan_2026-01-05_0900: none of its results has a pass or fail to trend"
+    assert text(capsys).count(line + " (0 pass, 0 fail, 1 not run, 1 without a verdict)") == 1
+
+
+def test_a_second_computers_result_is_its_own_measure(folder):
+    save(folder, "2026-01-05_0900", [row(0x03, 0x01, 1, 9), row(0x03, 0x01, 2, 9, ecu="TCM")])
+    assert [m["id"] for m in trend.build(folder)["measures"]] == ["mode06:tid03:cid01", "mode06:tid03:cid01:TCM"]
+
+
+def test_a_real_scan_of_the_fake_truck_reaches_the_trend(plug, folder, capsys):
+    plug(vin_truck())
+    assert go("scan") == 0
+    assert "1 scan dates" in text(capsys)
+
+
+@pytest.mark.parametrize("scans", [1, 2])
+def test_a_skipped_scan_is_named_once(scans, plug, folder, capsys, monkeypatch):
+    """Two scans stopped in the same minute are two files; each is named once, by its own name."""
+    monkeypatch.setattr(scan_mod.home, "stamp", lambda: "2026-01-05_0900")
+    hw = plug(vin_truck())
+
+    def stop(c):
+        if c.startswith("06"):
+            raise KeyboardInterrupt
+
+    hw.hook = stop
+    for _ in range(scans):
+        main(["scan", "--vehicle", NAME])
+    lines = [ln for ln in text(capsys).splitlines() if ln.startswith("Skipped")]
+    names = ["scan_2026-01-05_0900", "scan_2026-01-05_0900_2"][:scans]
+    assert [ln.split(":")[0] for ln in lines] == [f"Skipped {n}" for n in names]

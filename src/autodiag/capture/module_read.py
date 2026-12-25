@@ -22,6 +22,7 @@ import json
 import sys
 from pathlib import Path
 
+from autodiag import vin_check
 from autodiag.adapter import guard
 from autodiag.adapter import link as ml
 from autodiag.adapter.session import connect, no_ecu_text
@@ -120,7 +121,8 @@ def run(elm, profile, vehicle_dir, kind, dids=None, today=None, stamp=None, chos
                 res = ml.read_did(link, d)
                 mp.hide_vin(res, d, vehicle_dir)
                 results.append(res)
-                val = "" if res["value"] is None else show(res["value"], d.unit)
+                shown = vin_check.masked_read(res)["value"]
+                val = "" if shown is None else show(shown, d.unit)
                 print(f"  {d.module} {d.did} {d.name:40s} {val or status_text(res)}")
     except KeyboardInterrupt:
         interrupted = True
@@ -221,7 +223,7 @@ def write_report(vehicle_dir, profile, kind, stamp, results, before, link, inter
         if (m.name, d.did) in parts:
             mod["dids"][d.did]["parts"] = parts[m.name, d.did]
             decoded += [f"| {m.name} | {d.did} | {x['name']} | {mp.show(x)} |" for x in parts[m.name, d.did]]
-        shown = "—" if res["value"] is None else show(res["value"], d.unit)
+        shown = "—" if res["value"] is None else show(vin_check.masked_read(res)["value"], d.unit)
         rows.append(f"| {m.name} | {d.did} | {d.name} | {shown} | {status_text(res)} | {src} |")
     f, md = open_new(out / f"enhanced_{stamp}.md")
     rec["file"] = md.stem

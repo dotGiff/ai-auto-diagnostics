@@ -7,7 +7,8 @@ its limit by a meaningful amount (first reading vs latest). Sources, all already
 
   scans/scan_*.json|md   Mode 06 test results (via scan_data.load_scans and scan_data.mode06_tests, one per
                          real test; per test, the last scan of a day that ran it wins, so a NOT RUN
-                         re-scan after a clear doesn't erase that day's reading)
+                         re-scan after a clear doesn't erase that day's reading). On a GM Class 2 truck (J1850
+                         VPW): the results of its own test IDs that have a verdict (class2_mode06.results)
   logs/*.csv             warm-idle fuel trims, cruise trims, cruise λ, charging volts (`autodiag log` CSVs; slow
                          PIDs forward-filled before windowing; warm idle and cruise are found with the same
                          rules as scorecard fill-obd: idle < 1 mph, < 1,000 RPM, coolant ≥ 80 °C; cruise
@@ -28,6 +29,9 @@ Measure ids (stable; skills match on them):
                          Changed 2026-12-02: such a pair used to give two ids (mode06:0x3A:0 always PASS,
                          mode06:0x3A:2 always FAIL); the second id (mode06:0x3A:2) is no longer produced.
                          A history.csv row that still names it stays a separate measure.
+  mode06:tidTT:cidCC     GM Class 2 trucks: test ID TT, component CC (hex), from the scans only. A computer
+                         other than the engine's adds its name: mode06:tidTT:cidCC:TCM. "mid" and "index" are
+                         null, "tid" and "cid" are set.
   idle_trim_b1/_b2       mean total trim (STFT + LTFT, %) at warm idle          normal −10..+10
   cruise_trim_b1/_b2     mean total trim at cruise                               normal −10..+10
   cruise_lambda_b1/_b2   median wideband λ (bank sensor 1) at cruise              normal 0.97..1.03
@@ -69,6 +73,8 @@ contradicted.
                "not_read": [scan file],    scans that couldn't read Mode 06 (scan_data not_read): no points
                "stopped": {scan file: why}},  (only when there are any) of those, the ones whose read was stopped:
                                             "Ctrl-C", or the error that stopped it
+               "no_verdict": {scan file: count of each kind of result},  (only when there are any) Class 2 scans
+                                            whose Mode 06 results hold no pass or fail: no points
    "flags": [measure id],                       measures with "flag": true, in output order
    "measures": [{
      "id", "name", "kind": "mode06" | "log", "units",
@@ -119,6 +125,7 @@ import statistics
 import sys
 from pathlib import Path
 
+from autodiag import class2_mode06
 from autodiag.readers import is_cruise, is_warm_idle, load_log
 from autodiag.scan_data import MID_NAMES, STOPPED_CTRL_C, UnreadableFile, load_scans, mode06_tests, not_read
 
@@ -458,6 +465,24 @@ def new_measure(mid_=None, index=None, name=None, units=None, tid=None, log_id=N
     }
 
 
+def class2_points(rec):
+    """[(measure, value, min, max, status)] for a GM Class 2 truck's Mode 06 results that have a verdict. One without
+    (not run, or a scale GM doesn't give) is not a reading to trend."""
+    out = []
+    for r in class2_mode06.results(rec):
+        if r["status"] not in ("PASS", "FAIL"):
+            continue
+        other = "" if r.get("ecu") in (None, "PCM") else r["ecu"]
+        name = f"{r['monitor']}, {r['name']}" + (f" ({other})" if other else "")
+        bank = re.search(r"\bbank (\d)\b", r["name"])
+        m = new_measure(0, 0, name, r["unit"], int(r["tid"], 16))
+        m.update(id=f"mode06:tid{r['tid']}:cid{r['cid']}" + (f":{other}" if other else ""), mid=None, index=None)
+        m.update(cid=int(r["cid"], 16), bank=int(bank[1]) if bank else None, indexes=None)
+        lo, hi = (r["limit"], None) if r["limit_type"] == "min" else (None, r["limit"])
+        out.append((m, r["value"], lo, hi, r["status"].lower()))
+    return out
+
+
 def add_point(measures, m, pt):
     """Keep one point per date: the best source wins (scan/log over history over scorecard)."""
     cur = measures.setdefault(m["id"], m)
@@ -505,6 +530,12 @@ def collect_scans(vdir, measures, sources):
                 "_signed": r.get("signed"),
             }
             latest[(m["id"], date)] = (m, pt, idx if t.get("split") else None)
+        class2 = class2_points(rec)
+        for m, value, lo, hi, status in class2:
+            pt = {"date": date, "value": value, "min": lo, "max": hi, "source": "scan", "file": rec.get("file")}
+            latest[(m["id"], date)] = (m, {**pt, "samples": None, "note": None, "status": status}, None)
+        if not class2 and isinstance(rec.get("mode06_class2"), dict):
+            sources.setdefault("no_verdict", {})[rec.get("file")] = class2_mode06.summary(rec)
     used = {}
     for (_, date), (m, pt, split_idx) in sorted(latest.items(), key=lambda kv: (kv[0][1], kv[0][0])):
         add_point(measures, m, pt)
@@ -754,6 +785,8 @@ def finish(m):
 def order_key(m):
     if m["kind"] == "log":
         return (1, list(LOG_MEASURES).index(m["id"]), 0)
+    if m["mid"] is None:  # a Class 2 test, by its test ID
+        return (0, m["tid"], m["cid"])
     return (0, m["mid"], m["index"])
 
 
@@ -820,6 +853,8 @@ def interesting(m):
 
 
 def label(m):
+    if m["kind"] == "mode06" and m["mid"] is None:
+        return f"{m['name']} (Mode 06 TID {m['tid']:02X} CID {m['cid']:02X}, {m['units']})"
     if m["kind"] == "mode06":
         res = (
             "results " + "+".join(str(i) for i in m["indexes"]) + ", one test"
@@ -855,6 +890,8 @@ def render_text(res, show_all=False):
             else "it couldn't read Mode 06 (adapter/read failure)"
         )
         out.append(f"Skipped {f}: {cause}, so its readings are missing, not unchanged. Re-scan with the key on.")
+    for f, counts in (res["sources"].get("no_verdict") or {}).items():
+        out.append(f"No Mode 06 readings from {f}: none of its results has a pass or fail to trend ({counts}).")
     hidden = 0
     for m in res["measures"]:
         if not show_all and not interesting(m):
@@ -923,7 +960,7 @@ def panels(res):
         seen.update(m["id"] for m in cat)
     for m in res["measures"]:
         if m["kind"] == "mode06" and m["flag"] and m["id"] not in seen:
-            out.append((f"{m['name']} [{m['index']}]", m["units"], [m]))
+            out.append((m["name"] if m["mid"] is None else f"{m['name']} [{m['index']}]", m["units"], [m]))
     for title, ids in (
         ("Warm-idle fuel trim (%)", ("idle_trim_b1", "idle_trim_b2")),
         ("Cruise fuel trim (%)", ("cruise_trim_b1", "cruise_trim_b2")),
