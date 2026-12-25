@@ -979,7 +979,7 @@ class Watcher:
         elif now >= self.next_charger_check:
             self.next_charger_check = now + s["charger_check_s"]
             self.chg_dip = None
-            if self._confirm(g, v, paced=True, room=1):  # one 0100, so the reserve for a start isn't used up
+            if self._confirm(g, v, paced=True, room=1):  # one 0100 each time: a start may need the rest
                 return "car_on", (
                     f"started on the paced PCM check at {v:.1f} V (0100 answered: key on or running; "
                     f"a charger's or surface-charge level over {s['start_v']:.1f} V hid the key on)"

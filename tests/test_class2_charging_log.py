@@ -138,18 +138,22 @@ def test_a_search_that_ends_any_other_way_is_not_followed_by_protocol_2(monkeypa
     assert set(b.run(60).requests()[:-1]) == {"0100"}
 
 
-def test_a_truck_that_was_connected_is_asked_on_protocol_2_first_after_key_off(monkeypatch, tmp_path):
+@pytest.mark.parametrize("remembered", [False, True])  # False: the protocol file couldn't be kept
+def test_a_truck_that_was_connected_is_asked_on_protocol_2_first_after_key_off(remembered, monkeypatch, tmp_path):
     b = Bench(monkeypatch, tmp_path, truck(), False, key_at=0)
     real = b.hook
 
     def hook(n):  # key off from 30 s to 60 s
         real(n)
         b.hw.key = not 30 <= b.sent[-1][0] < 60
+        if not remembered:
+            session.forget_protocol(b.folder)
 
     b.hw.hook = hook
     b.run(90)
-    off = [n for t, n in b.sent if 30 <= t < 60 and (n == "0100" or n[:4] == "ATSP")]
-    assert off[:3] == ["0100", "ATSP0", "0100"]  # still on protocol 2: asked there, then the search
+    off = [(t, n) for t, n in b.sent if 30 <= t < 60 and (n == "0100" or n[:4] == "ATSP")]
+    assert [n for _t, n in off[:3]] == ["0100", "ATSP0", "0100"]  # still on protocol 2: asked there, then the search
+    assert off[2][0] - off[1][0] < 1  # which doesn't wait for the next try
     got = [float(r["t_s"]) for r in b.rows if r["rpm"]]
     assert any(t < 30 for t in got) and any(60 <= t <= 60 + PERIOD + 1 for t in got)
 

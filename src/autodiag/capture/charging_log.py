@@ -46,7 +46,8 @@ def run(e, vehicle_dir, secs=600):
 
     # Key off: the search and protocol 2 are asked one per row, so battery volts are read between them. The one asked
     # second goes right after that reading; the next pair starts RETRY_S later, less the time the reading took, so
-    # neither is asked any less often than when one connect() did both (the second one is a voltage reading later).
+    # neither is asked any less often than when one connect() did both. The second one is a voltage reading
+    # later, and a log shorter than one search can end before it.
     second, class2, first_done = False, False, 0.0  # is the pair's second due, which one is asked, when the first ended
     t0, n, online, next_try, warned = time.time(), 0, False, 0.0, False
     with f:
