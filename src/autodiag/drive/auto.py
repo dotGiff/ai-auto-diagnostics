@@ -22,8 +22,8 @@ Start, whichever comes first:
     (a cycling maintainer climbs back to the same level; its usual time under `start_v` is learned, and a
     return after a much longer or shorter time is asked about once). At most `confirm_cap_per_h` (6) silent
     checks an hour, and a charger climbing level after level may use only 4 of them (START_RESERVE keeps 2 for
-    the next start). The backup for a missed key on. On the first reading after the Pi boots it means
-    "Pi booted after engine start".
+    the next start and the paced checks under a charger, which can use both). The backup for a missed key on.
+    On the first reading after the Pi boots it means "Pi booted after engine start".
   - the crank: a poll that lands under CRANK_V (11 V) asks 0100 once (silent = a flat battery, not a crank).
   - a drop under a charger's level that the PCM answers is labelled `car_on` (key on or running: can't tell);
     so is an answer to the periodic probe.
@@ -70,7 +70,7 @@ import statistics
 import subprocess
 import sys
 import time
-from collections import deque
+from collections import Counter, deque
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -318,7 +318,7 @@ class Watcher:
         self.low_point = None  # lowest reading in a charger's usual off phases
         self.away = None  # [since, lowest reading] while away from a known charger level
         self.confirms = []  # times of 0100s confirming >= start_v (hourly cap)
-        self.paced = []  # times of the silent paced checks under a charger (part of confirms)
+        self.paced = []  # the entries of confirms that came from paced checks under a charger (the same values)
         self.saved_answer = self.saved_off = None  # a running drive's timers, from before a service restart
         self.last_probe = NEVER
         self.probes = []  # times of 0100 requests made on voltage drops (for the hourly cap)
@@ -598,27 +598,33 @@ class Watcher:
         self.heard = self.heard or on
         return on
 
-    def _confirm(self, g, v, mark=True, room=None):
+    def _confirm(self, g, v, paced=False, room=None):
         """Ask the PCM whether the car is on. A silent answer (key off) counts toward confirm_cap_per_h, once per 0100
         sent (`room`: fewer may be spent than the hour has left);
-        silent at or above start_v also marks that level as a charger / surface charge (unless not `mark`: the
-        paced check under a known charger, which must not keep an unplugged charger's levels alive)."""
+        silent at or above start_v also marks that level as a charger / surface charge (unless `paced`: the
+        paced check under a known charger, which must not keep an unplugged charger's levels alive, and whose
+        silent 0100s are recorded in self.paced too)."""
         left = self.s["confirm_cap_per_h"] - len(self.confirms)
         try:
             on = self._key_on(g, left if room is None else min(left, room))
         except OSError:  # unplugged during the second 0100: the first one was silent
-            self.confirms += [self.now()] * (g.asked - 1)
+            self._count_silent(self.now(), g.asked - 1, paced)
             raise
         if on:  # an awake PCM: no key-off exposure, so not counted (answered checks are paced elsewhere)
             self.blocked_v = None
             return True
         now = self.now()
         self.asked_silent = True
-        self.confirms = [t for t in self.confirms if now - t < 3600] + [now] * g.asked
-        if v >= self.s["start_v"] and mark:
+        self._count_silent(now, g.asked, paced)
+        if v >= self.s["start_v"] and not paced:
             self.blocked_v = v if self.blocked_v is None else max(self.blocked_v, v)
             self.silent.append((now, v))
         return False
+
+    def _count_silent(self, now, n, paced):
+        """`n` silent 0100s sent now go toward the hourly cap; the paced ones are recorded as such."""
+        self.confirms = [t for t in self.confirms if now - t < 3600] + [now] * n
+        self.paced = [t for t in self.paced if now - t < 3600] + [now] * (n if paced else 0)
 
     def _missed(self, key, why, v=None):
         """A possible start held back (a cap, a charger's level, disarmed with the PCM answering): never silent.
@@ -694,9 +700,10 @@ class Watcher:
     def _charger_checks(self):
         """Silent checks this hour that count against the charger budget: the paced ones come first (their own
         3 an hour), so they don't use up what a charger's new levels may spend."""
-        now = self.now()
-        paced = {t for t in self.paced if now - t < 3600}
-        return len([t for t in self.confirms if t not in paced])
+        return (Counter(self.confirms) - Counter(self.paced)).total()
+
+    def _checks_left(self):
+        return max(0, self.s["confirm_cap_per_h"] - len(self.confirms))
 
     def _wall_at(self, t):
         return (self.wall() + timedelta(seconds=t - self.now())).strftime("%H:%M") if t != NEVER else "?"
@@ -813,7 +820,7 @@ class Watcher:
                     f"chg-back{v:.1f}",
                     f"{v:.1f} V, back at a charger's level after {off:.0f} s away, "
                     f"and {len(self.confirms)} PCM checks this hour are used: taken as "
-                    f"the charger, keeping {START_RESERVE} for the next start",
+                    f"the charger, leaving {self._checks_left()} for the next start",
                 )
             else:
                 charger, reentry = False, off
@@ -972,8 +979,7 @@ class Watcher:
         elif now >= self.next_charger_check:
             self.next_charger_check = now + s["charger_check_s"]
             self.chg_dip = None
-            self.paced = [t for t in self.paced if now - t < 3600] + [now]  # (only counted if silent)
-            if self._confirm(g, v, mark=False, room=1):  # one 0100, so the reserve for a start isn't used up
+            if self._confirm(g, v, paced=True, room=1):  # one 0100 each time: a start may need the rest
                 return "car_on", (
                     f"started on the paced PCM check at {v:.1f} V (0100 answered: key on or running; "
                     f"a charger's or surface-charge level over {s['start_v']:.1f} V hid the key on)"
@@ -991,8 +997,8 @@ class Watcher:
                     f"chg-budget{v:.1f}",
                     f"{v:.1f} V, a new level straight up from a charger's, "
                     f"and {len(self.confirms)} PCM checks this hour are used: "
-                    f"taken as the charger, keeping {START_RESERVE} for the "
-                    "next start",
+                    f"taken as the charger, leaving {self._checks_left()} "
+                    "for the next start",
                 )
             if len(self.confirms) >= s["confirm_cap_per_h"]:
                 return self._missed(
@@ -1062,7 +1068,7 @@ class Watcher:
                 return self._missed(
                     "crank-cap",
                     f"{v:.1f} V (a crank?), and {len(self.confirms)} PCM checks this "
-                    f"hour are used ({START_RESERVE} kept for >= {s['start_v']:.1f} V): "
+                    f"hour are used ({self._checks_left()} left for >= {s['start_v']:.1f} V): "
                     "not asked",
                 )
             if self._confirm(g, v, room=s["confirm_cap_per_h"] - START_RESERVE - len(self.confirms)):
