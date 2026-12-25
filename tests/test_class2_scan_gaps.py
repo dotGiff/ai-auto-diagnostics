@@ -111,6 +111,19 @@ def test_wrong_folder_is_refused_and_saves_nothing(name, plug, folder, capsys):
     assert "04" not in hw.log and not any(c.startswith(("19", "22")) for c in hw.log)
 
 
+@pytest.mark.parametrize("resets", [True, False])
+@pytest.mark.parametrize("name", ["scan", "module read"])
+def test_the_wrong_folder_is_named_and_the_adapter_reset_when_its_header_stays_set(name, resets, plug, folder, capsys):
+    ending(folder, OTHER)
+    hw = plug(vin_truck())
+    stuck = ("ATSH686AF1",) if resets else ("ATSH686AF1", "ATD")
+    hw.hook = lambda c: ["?"] if c in stuck and "3C03" in hw.log else None
+    assert go(*COMMANDS[name], "--json") == 5
+    out = capsys.readouterr()
+    assert "vin_mismatch" in out.out + out.err
+    assert "ATD" in hw.log[hw.log.index("3C03") :]
+
+
 def test_clear_goes_to_the_car_after_the_vin_blocks_were_read(plug, folder, capsys):
     hw = plug(vin_truck())
     assert go("clear", "--yes") == 0, capsys.readouterr().err

@@ -15,12 +15,13 @@ from tests.test_class2_connect import NAME, truck
 
 from autodiag import readers
 from autodiag.adapter import session
-from autodiag.analysis import cat_check, cooling_check, lean_check
+from autodiag.analysis import cat_check, cooling_check, evap_check, lean_check, trend
 from autodiag.capture import log as log_mod
 from autodiag.capture import triggers
 from autodiag.cli import main
 from autodiag.drive import control, watch
 from autodiag.makes import gm
+from autodiag.purchase import scorecard
 
 PIDS = {
     0x01: "00 07 65 00",
@@ -120,7 +121,7 @@ def test_every_pid_still_comes_round(log):
     for p in PIDS:
         if p != 0x01:  # only when the code watch needs it
             assert r.sent.count(f"01{p:02X}") >= SECS / 20, f"PID {p:02X}"
-    assert all(row["stft1_pct"] and row["ltft1_pct"] and row["fuel_sys"] for row in r.rows)
+    assert all(row["maf_gps"] and row["fuel_sys"] for row in r.rows)
 
 
 def test_the_log_has_the_voltage_at_the_port(log, capsys):
@@ -151,7 +152,7 @@ def test_a_pid_that_stops_answering_goes_blank(log):
     for col in ("stft1_pct", "coolant_C", "module_V"):
         assert any(row[col] for row in r.rows if float(row["t_s"]) < 100)
         assert not any(row[col] for row in r.rows if float(row["t_s"]) > 110), col
-    assert r.rows[-1]["stft2_pct"] and r.rows[-1]["rpm"]
+    assert any(row["stft2_pct"] for row in r.rows[-8:]) and r.rows[-1]["rpm"]
 
 
 def test_a_truck_that_stops_answering_leaves_no_old_values(log):
@@ -189,7 +190,60 @@ def test_the_analysis_counts_each_coolant_and_voltage_reading_once(log):
     assert sum("coolant_C" in x for x in reads) == r.sent.count("0105")
     assert sum("module_V" in x for x in reads) == r.sent.count("ATRV")
     assert all(row["coolant_C"] is not None and row["module_V"] == 14.1 for row in rows)
-    assert lean_check.load_rows(r.path, no_fill=("stft1_pct",))[1][-1]["stft1_pct"] is not None
+    trims = [row for row in lean_check.load(r.path)[1] if row["stft1"] is not None]
+    assert len(trims) == r.sent.count("0106") < len(rows) and all(row["ltft1"] is not None for row in trims)
+
+
+def test_values_judged_together_are_read_on_the_same_row(log):
+    r = log(pid_truck(x2E="00", x32="00 00"))
+    i = [k for k, c in enumerate(r.sent) if c in ("0106", "0108", "012E")][3:]
+    pair = {"0106": "0107", "0108": "0109", "012E": "0132"}
+    assert len(i) > 60 and all(r.sent[k + 1] == pair[r.sent[k]] for k in i)
+    assert r.sent.count("010C") >= 2 * BEFORE
+
+
+def test_a_purge_that_pulls_a_vacuum_is_not_a_stuck_valve(log, folder):
+    """Purge on and off every 20 s, with a vacuum only while it is on."""
+
+    def hook(c, t):
+        on = int(t / 20) % 2
+        if c == "012E":
+            return [f"48 6B 10 41 2E {'80' if on else '00'} 00"]
+        return [f"48 6B 10 41 32 {'F8 30' if on else '00 00'} 00"] if c == "0132" else None
+
+    r = log(pid_truck(x2E="00", x32="00 00"), hook=hook)
+    rep = evap_check.log_report(folder, r.path)
+    assert rep["pattern"] == "pulls_vacuum" and rep["pressure_purge_off_Pa"]["min"] == 0
+
+
+def test_a_carried_trim_or_lambda_is_not_another_reading(tmp_path):
+    """45 rows of warm idle and 45 of cruise with a trim and λ on every fifth: 9 readings each, too few to judge."""
+
+    def run(every):
+        p = tmp_path / f"2026-01-05_every_{every}.csv"
+        lines = ["t_s,wall,rpm,speed_kph,coolant_C,throttle_pct,stft1_pct,ltft1_pct,b1s1_lambda"]
+        for i in range(90):
+            cells = "3,4,1.0" if i % every == 0 else ",,"
+            lines.append(f"{i * 1.4:.1f},10:00:00,{'700,0' if i < 45 else '2000,90'},90,20,{cells}")
+        p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return trend.window_stats([p]), scorecard.analyze_log(p)[0], lean_check.analyse_trims(p)
+
+    stats, card, lean = run(1)
+    assert {"idle_trim_b1", "cruise_trim_b1", "cruise_lambda_b1"} <= set(stats)
+    assert card["trims"]["idle"]["b1"] == 7.0 and card["lambda_cruise"][0] == 1.0
+    assert "Not enough" not in lean["verdict"]["summary"]
+    stats, card, lean = run(5)
+    assert not {"idle_trim_b1", "cruise_trim_b1", "cruise_lambda_b1"} & set(stats)
+    assert card["trims"]["idle"]["b1"] is None and card["lambda_cruise"][0] is None
+    assert "Not enough warm idle in this log (9 trim readings" in lean["verdict"]["summary"]
+
+
+def test_a_lean_bank_at_speed_still_raises_its_alert(capsys):
+    w = watch.Watch(dict(watch.DEFAULTS))
+    for i in range(60):
+        lam = "1.2" if i % 4 == 0 else ""
+        w.add({"t_s": str(i * 1.4), "wall": "10:00:00", "rpm": "2000", "speed_kph": "100", "b1s1_lambda": lam})
+    assert "B1 lean" in capsys.readouterr().out
 
 
 def drive_csv(tmp_path, cool):

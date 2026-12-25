@@ -126,7 +126,7 @@ import sys
 from pathlib import Path
 
 from autodiag import class2_mode06
-from autodiag.readers import is_cruise, is_warm_idle, load_log
+from autodiag.readers import is_cruise, is_warm_idle, load_log_reads
 from autodiag.scan_data import MID_NAMES, STOPPED_CTRL_C, UnreadableFile, load_scans, mode06_tests, not_read
 
 SCHEMA = 1
@@ -562,11 +562,14 @@ def window_stats(paths):
     used = {"idle": set(), "cruise": set(), "run": set()}
     for p in paths:
         try:
-            cols, rows = load_log(p)  # slow PIDs forward-filled
+            cols, rows, reads = load_log_reads(p)  # slow PIDs forward-filled
         except (OSError, csv.Error, UnicodeDecodeError, UnreadableFile):
             continue
-        for r in rows:
+        for r, read in zip(rows, reads, strict=True):
             r = {k: (v if v is None or math.isfinite(v) else None) for k, v in r.items()}
+            for b in (1, 2):  # a trim or λ carried from an earlier row is not another reading
+                for c in (f"stft{b}_pct", f"b{b}s1_lambda"):
+                    r[c] = r.get(c) if c in read else None
             if is_warm_idle(r):
                 idle.append(r)
                 used["idle"].add(p.name)

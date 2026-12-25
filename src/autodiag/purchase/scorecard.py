@@ -380,6 +380,7 @@ def analyze_log(path):
         return s + l if s is not None and l is not None else None
 
     b2_trims = has("stft2_pct") and has("ltft2_pct")
+    read_in = {id(r): rd for r, rd in zip(rows, reads, strict=True)}  # a carried trim or λ is not another reading
     idle = [r for r in rows if is_warm_idle(r)]
     cruise_mask = [is_cruise(r) for r in rows]
     cruise = [r for r, m in zip(rows, cruise_mask, strict=False) if m]
@@ -389,12 +390,13 @@ def analyze_log(path):
             return None
         res = {}
         for b in (1, 2):
-            vals = [t for t in (total(r, b) for r in win) if t is not None]
+            vals = [total(r, b) for r in win if f"stft{b}_pct" in read_in[id(r)]]
+            vals = [t for t in vals if t is not None]
             res[f"b{b}"] = round(statistics.fmean(vals), 1) if len(vals) >= 30 else None
         return res
 
     def lam(c):
-        vals = [r[c] for r in cruise if r.get(c) is not None and 0.5 <= r[c] <= 1.9]
+        vals = [r[c] for r in cruise if c in read_in[id(r)] and 0.5 <= r[c] <= 1.9]
         return round(statistics.median(vals), 3) if len(vals) >= 30 else None
 
     def crossings(c):

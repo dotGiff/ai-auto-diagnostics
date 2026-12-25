@@ -32,8 +32,10 @@ rides in a request that has room, else it is sent on its own only when the code 
 One PID per request (J1850, ISO 9141-2 and KWP cars, not CAN): a drive log reads only rpm, speed and throttle every
 row, and takes turns with the rest, 3 a row (class Turns): MAF, trims, O2, coolant and MAP come round often, the
 others less often. The first row reads everything. Between turns a column carries the last value read, as secondary
-PIDs do on CAN, and a PID that was asked and didn't answer is blank. coolant_C, module_V and the O2 voltages are left
-blank between reads instead: their alerts and verdicts count readings, and one reading must not look like several.
+PIDs do on CAN, and a PID that was asked and didn't answer is blank. coolant_C, module_V, the trims, wideband λ and the
+O2 voltages are left blank between reads instead: their alerts and verdicts count readings, and one reading must not
+look like several. PIDs that are judged against each other (a bank's two trims, purge and tank pressure) are read on the
+same row.
 If such a car doesn't support PID 0x42, module_V is the adapter's own reading (ATRV, every 4th row, blank in
 between): the voltage at the OBD port, not the one the engine computer measures.
 
@@ -345,33 +347,42 @@ SECONDARY = [0x03, 0x1F, 0x04, 0x0D, 0x0E, 0x0F, 0x11, 0x2E, 0x2F, 0x32, 0x33, 0
 
 EVERY_ROW = [0x0C, 0x0D, 0x11]  # rpm, speed, throttle: what a drive log reads each row at one PID per request
 TURNS_PER_ROW = 3  # and how many of the other PIDs it reads each row
+# judged against each other, so read on the same row: a bank's two trims; purge and tank pressure
+TOGETHER = ((0x06, 0x07), (0x08, 0x09), (0x2E, 0x32, 0x53, 0x54))
 # readers count single readings of these (O2: the switches): blank between reads, never a copy
-SINGLE_READS = ("coolant_C", "module_V", "o2_b1s1_V", "o2_b1s2_V", "o2_b2s1_V", "o2_b2s2_V")
+SINGLE_READS = (
+    *("coolant_C", "module_V", "o2_b1s1_V", "o2_b1s2_V", "o2_b2s1_V", "o2_b2s2_V"),
+    *("stft1_pct", "ltft1_pct", "stft2_pct", "ltft2_pct", "b1s1_lambda", "b2s1_lambda"),
+)
 
 
 class Turns:
     """Which PIDs a drive log asks on each row when the car takes one PID per request: EVERY_ROW each time, plus
-    TURNS_PER_ROW of the others in turn. Every second row one of those is from `slow`, the rest are from `often`."""
+    TURNS_PER_ROW of the others in turn. Every second row starts with a turn from `slow`; the rest are from `often`.
+    A turn is one PID or a TOGETHER group."""
 
     def __init__(self, pri, sec):
         self.every = [p for p in EVERY_ROW if p in pri + sec]
-        self.often = [p for p in pri if p not in self.every]
-        self.slow = [p for p in sec if p not in self.every]
+        self.others = [p for p in pri + sec if p not in self.every]
+        self.often, self.slow = self._turns(pri), self._turns(sec)
 
-    @staticmethod
-    def _take(group, k):
-        """The next k of the group, which go to its end."""
-        out = group[:k]
-        group[:k] = []
-        group += out
-        return out
+    def _turns(self, pids):
+        groups = [next((g for g in TOGETHER if p in g), (p,)) for p in pids if p in self.others]
+        return [[p for p in g if p in self.others] for g in dict.fromkeys(groups)]
 
     def row(self, n):
         if n == 0:
-            return self.every + self.often + self.slow
-        k = 1 if n % 2 == 0 or not self.often else 0
-        slow = self._take(self.slow, k)
-        return self.every + self._take(self.often, TURNS_PER_ROW - len(slow)) + slow
+            return self.every + self.others
+        out = []
+        if self.slow and (n % 2 == 0 or not self.often):
+            self.slow.append(self.slow.pop(0))
+            out += self.slow[-1]
+        for turn in list(self.often):  # one that doesn't fit stays first in line for the next row
+            if len(out) + len(turn) <= TURNS_PER_ROW:
+                self.often.remove(turn)
+                self.often.append(turn)
+                out += turn
+        return self.every + out
 
 
 def supported(e):
@@ -491,7 +502,7 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
     sec_cols, last_sec = set(columns(sec)), {}
     gaps = set(SINGLE_READS) if turns else set()  # columns left blank in the file between reads
     if turns:
-        sec_cols |= set(columns(turns.often))
+        sec_cols |= set(columns(turns.others))
     if port_volts:
         sec_cols |= set(columns([0x42]))
         gaps |= set(columns([0x42]))
@@ -664,7 +675,7 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
                     time.sleep(0.5)
                 row = flatten(vals)
                 if turns:  # asked and not answered is blank, never the last value; no answer at all blanks them all
-                    for col in columns(asked if vals else turns.often + turns.slow):
+                    for col in columns(asked if vals else turns.others):
                         last_sec.pop(col, None)
                 if port_volts and n % 4 == 0:
                     last_sec.pop("module_V", None)

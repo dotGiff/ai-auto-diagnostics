@@ -83,9 +83,11 @@ def check_car(e, vdir) -> str:
     back = None
     if not vin:
         vin, back = vin_read.from_engine_computer(e, vdir)
-    note = vin_check.check(vdir, vin)
-    if back is False:
-        known_state(e)  # AdapterError when even a reset isn't confirmed: nothing more can be asked
+    try:
+        if back is False:
+            known_state(e)  # AdapterError when even a reset isn't confirmed: nothing more can be asked
+    finally:  # the wrong car is named whatever the adapter answers
+        note = vin_check.check(vdir, vin)
     return note
 
 

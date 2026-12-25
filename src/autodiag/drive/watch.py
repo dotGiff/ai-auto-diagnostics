@@ -358,7 +358,7 @@ class Watch:
         for bank, _, _, lam_k, _ in BANKS:
             lam = r.get(lam_k)
             lean = fast and stoich and lam is not None and th["lambda_max"] < lam < 1.9
-            if self.ep["lean" + bank].update(lean, t):
+            if self.held("lean" + bank, lam_k, lean, t):
                 self.alert(
                     f"{r['wall']} {bank} lean: wideband λ {lam:.2f} for {th['lambda_secs']:.0f}s at "
                     f"{r['mph']:.0f} mph (closed loop wants 0.97-1.03)",

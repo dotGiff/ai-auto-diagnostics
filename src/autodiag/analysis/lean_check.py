@@ -83,7 +83,7 @@ IDLE_RPM = (450, 1100)
 HOLD_RPM = (1900, 3300)
 CRUISE_KPH = 60  # km/h (37 mph): steady driving counts as the load phase when there's no parked hold
 EDGE_S = 5.0  # s trimmed from each phase edge (throttle transitions)
-MIN_IDLE = 20  # rows an idle side (before / after the load phase) needs to be pooled or compared
+MIN_IDLE = 20  # rows with a trim reading an idle side (before / after the load phase) needs to be pooled or compared
 
 # spray
 LDROP = 0.035  # λ drop below baseline (leak-hunt's threshold)
@@ -184,8 +184,8 @@ def normalize(cols, rows):
 
 
 def load(path):
-    # a blank trim or λ cell is a failed read, not a slow PID to carry forward (the logger itself repeats the last
-    # reading where a car is read one PID at a time)
+    # a blank trim or λ cell is a row that didn't read it (a failed read, or a car read one PID at a time), never a
+    # value to carry forward: it would count as another reading
     cols, rows = load_rows(
         path, no_fill={c for k in ("stft1", "stft2", "ltft1", "ltft2", "lam1", "lam2") for c in ALIASES[k]}
     )
@@ -231,6 +231,11 @@ def pick_log(paths, words, hint):
 
 
 # ------------------------------------------------------------------------------------- trims (test B)
+def trim_rows(rows):
+    """How many of these rows read a short-term trim."""
+    return sum(1 for r in rows if r["stft1"] is not None or r["stft2"] is not None)
+
+
 def bank(rows, b):
     s = [r[f"stft{b}"] for r in rows]
     lt = [r[f"ltft{b}"] for r in rows]
@@ -330,12 +335,12 @@ def _analyse_trims(path):
     dropped = 0
     if has_cool:
         warm = [[x for x in s if x["coolant"] is not None and x["coolant"] >= WARM_C] for s in (before, after)]
-        if any(len(w) >= MIN_IDLE for w in warm):  # else the log is cold: keep it all and say so below
+        if any(trim_rows(w) >= MIN_IDLE for w in warm):  # else the log is cold: keep it all and say so below
             dropped = len(before) + len(after) - len(warm[0]) - len(warm[1])
             before, after = warm
     # a few idle rows at the very end (a cruise log that stops in the driveway) aren't a stable idle: pool or
     # compare only sides with MIN_IDLE rows, unless no side has that many
-    full = [s for s in (before, after) if len(s) >= MIN_IDLE]
+    full = [s for s in (before, after) if trim_rows(s) >= MIN_IDLE]
     idle_all = [x for s in full for x in s] if full else before + after
     if dropped:
         r["notes"].append(f"Left out {dropped} idle rows below {WARM_C} °C (engine still warming up).")
@@ -366,8 +371,9 @@ def _analyse_trims(path):
             f"Coolant only {cool:.0f} °C at idle (test B wants ≥ 85 °C): cold enrichment may hide "
             "a lean condition. Warm it up and run it again."
         )
-    if len(idle_all) < MIN_IDLE:
-        v["summary"] = f"Not enough warm idle in this log ({len(idle_all)} rows at {IDLE_RPM[0]}–{IDLE_RPM[1]} RPM)."
+    if trim_rows(idle_all) < MIN_IDLE:
+        got = f"{trim_rows(idle_all)} trim readings at {IDLE_RPM[0]}–{IDLE_RPM[1]} RPM"
+        v["summary"] = f"Not enough warm idle in this log ({got})."
         L.append(v["summary"])
         return r
     if any(x["closed"] is not None for x in rows):
@@ -657,7 +663,7 @@ def _analyse_trims(path):
         elif v["confidence"] == "high":
             v["confidence"] = "medium"
         v["summary"] += " (No coolant reading: warmth not confirmed.)"
-    if ph["idle_before"]["rows"] >= MIN_IDLE and ph["idle_after"]["rows"] >= MIN_IDLE:
+    if trim_rows(before) >= MIN_IDLE and trim_rows(after) >= MIN_IDLE:
         for b in banks:
             a, c = ((ph[k][f"B{b}"] or {}).get("total_pct") for k in ("idle_before", "idle_after"))
             if a is not None and c is not None and abs(a - c) >= 8:

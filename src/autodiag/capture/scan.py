@@ -418,9 +418,11 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
         e.cmd("ATH1")
         vin = vin_text(rd.cmd("0902", wait=5))
         blocks_vin, back = (None, None) if vin else vin_read.from_engine_computer(e, vehicle_dir)
-        vin_note = vin_check.check(
-            vehicle_dir, vin or blocks_vin
-        )  # the wrong car stops here, before anything is saved (C-3)
+        try:
+            if back is False:
+                known_state(e)  # AdapterError when even a reset isn't confirmed: the scan stops here
+        finally:  # the wrong car stops here, before anything is saved (C-3), whatever the adapter answers
+            vin_note = vin_check.check(vehicle_dir, vin or blocks_vin)
         sd.set_vin(rec, vin[-17:] if vin else None)
         # printed with the last 6 only (audit B-4); this line of the saved .md and the .json keep it whole (readers and
         # the scorecard's vin_match read it back from the .md). The decoded 09 02 row shows the last 6 everywhere.
@@ -430,8 +432,6 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
         said.add(at[0])
         print(vin_note)  # printed, not saved: the .md keeps the car's own replies
         shown.add("vin")
-        if back is False:
-            known_state(e)  # AdapterError when even a reset isn't confirmed: the scan stops here
         if back is not None:
             e.cmd("ATH1")  # reading the blocks leaves headers off
         cal = {h: [t for t in calid_text(r) if t] for h, r in mode09_records(rd.cmd("0904", wait=5), 0x04, 16).items()}
