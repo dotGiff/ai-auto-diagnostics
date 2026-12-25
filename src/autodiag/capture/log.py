@@ -679,7 +679,9 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
                         last_sec.pop(col, None)
                 if port_volts and n % 4 == 0:
                     last_sec.pop("module_V", None)
-                    volts = parse_volts(e.cmd("ATRV", wait=1.0))
+                    # only beside an rpm reading: with the key off the adapter still has the resting battery, and next
+                    # to the last rpm that reads as an engine running without its alternator
+                    volts = parse_volts(e.cmd("ATRV", wait=1.0)) if 0x0C in vals else None
                     if volts is not None:
                         row["module_V"] = volts
                 stop_enh = False

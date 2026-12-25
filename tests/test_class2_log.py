@@ -158,7 +158,28 @@ def test_a_pid_that_stops_answering_goes_blank(log):
 def test_a_truck_that_stops_answering_leaves_no_old_values(log):
     r = log(pid_truck(), hook=lambda c, t: ["NO DATA"] if t > 100 and c[:2] in ("01", "03", "07") else None)
     last = {k for k, v in r.rows[-1].items() if v}
-    assert last <= {"t_s", "wall", "module_V", "dtc_mil", "dtc_count"}
+    assert last <= {"t_s", "wall", "dtc_mil", "dtc_count"}
+
+
+@pytest.mark.parametrize("rpm", ["0A F0", "1F 40"])  # 700 and 2,000
+def test_a_key_turned_off_is_not_a_dead_alternator(log, capsys, rpm):
+    """The computer goes silent with the key while the adapter still has the resting battery: 12.4 V, engine off."""
+    car = pid_truck(x0C=rpm)
+
+    def hook(c, t):
+        if t > 100:
+            car["volts"] = "12.4V"
+            return ["NO DATA"] if c[:2] in ("01", "03", "07") else None
+        return None
+
+    r = log(car, hook=hook)
+    assert {row["module_V"] for row in r.rows} == {"14.1", ""} and float(r.rows[-1]["t_s"]) > 200
+    w = watch.Watch(dict(watch.DEFAULTS))
+    capsys.readouterr()
+    for row in r.rows:
+        w.add(row)
+    assert "alternator" not in capsys.readouterr().out
+    assert scorecard.analyze_log(r.path)[0]["volts"] == [14.1, 14.1]
 
 
 def test_a_can_car_logs_as_before(monkeypatch, tmp_path):
@@ -217,7 +238,8 @@ def test_a_purge_that_pulls_a_vacuum_is_not_a_stuck_valve(log, folder):
 
 
 def test_a_carried_trim_or_lambda_is_not_another_reading(tmp_path):
-    """45 rows of warm idle and 45 of cruise with a trim and λ on every fifth: 9 readings each, too few to judge."""
+    """45 rows of warm idle and 45 of cruise with a trim and λ on every fifth: 9 readings each, 8 once settled, too few
+    to judge."""
 
     def run(every):
         p = tmp_path / f"2026-01-05_every_{every}.csv"
@@ -235,7 +257,7 @@ def test_a_carried_trim_or_lambda_is_not_another_reading(tmp_path):
     stats, card, lean = run(5)
     assert not {"idle_trim_b1", "cruise_trim_b1", "cruise_lambda_b1"} & set(stats)
     assert card["trims"]["idle"]["b1"] is None and card["lambda_cruise"][0] is None
-    assert "Not enough warm idle in this log (9 trim readings" in lean["verdict"]["summary"]
+    assert "Not enough warm idle in this log (8 trim readings" in lean["verdict"]["summary"]
 
 
 def test_a_lean_bank_at_speed_still_raises_its_alert(capsys):

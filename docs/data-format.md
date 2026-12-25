@@ -110,7 +110,7 @@ In a log, an empty cell means the car gave no reading for that row. On cars that
 ISO 9141-2, KWP) a drive log reads RPM, speed and throttle every row and the rest in turn: most columns repeat the last
 reading until the next one, but `coolant_C`, `module_V`, the fuel trims, wideband λ and the O2 voltages (`o2_...`) are
 filled only on the rows that read them. When such a car doesn't report PID 42, `module_V` is the voltage the adapter
-measures at the OBD port.
+measures at the OBD port, read only while the car answers.
 
 Logs keep car-diag's names, date first, so logs moved by `autodiag migrate` sort with new ones and the analysis
 commands find both.
