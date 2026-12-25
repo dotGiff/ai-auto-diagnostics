@@ -103,10 +103,12 @@ def default_log(d):
 
 
 # ------------------------------------------------------------------------------------------- sensor
-def sensor_check(rows, run, soak_hours=None, ambient=None):
-    """Is the coolant reading believable? verdict ok / check / implausible, with reasons."""
+def sensor_check(rows, run, soak_hours=None, ambient=None, reads=None):
+    """Is the coolant reading believable? verdict ok / check / implausible, with reasons. reads: (time, value) of
+    the rows with a coolant reading of their own, for the time between two readings (a carried value shortens it)."""
     s = {"verdict": "ok", "reasons": [], "notes": []}
     cool = [(x["t_s"], x["coolant_C"]) for x in rows if x.get("coolant_C") is not None]
+    read = cool if reads is None else reads
     lo, hi = min(c for _, c in cool), max(c for _, c in cool)
     s["min_C"], s["max_C"] = lo, hi
     if lo <= SENSOR_MIN:
@@ -121,7 +123,7 @@ def sensor_check(rows, run, soak_hours=None, ambient=None):
         )
     jumps = [
         (t0, c0, t1, c1)
-        for (t0, c0), (t1, c1) in zip(cool, cool[1:], strict=False)
+        for (t0, c0), (t1, c1) in zip(read, read[1:], strict=False)
         if abs(c1 - c0) >= JUMP_C and t1 - t0 <= JUMP_S
     ]
     if jumps:
@@ -744,12 +746,17 @@ def analyse(path, soak_hours=None, ambient=None):
     if len(run) < 3:
         r["verdict"].append("The engine never ran in this log: nothing to judge yet.")
         return r
+    reads = [
+        (x["t_s"], x["coolant_C"])
+        for x in load_rows(path, no_fill=("coolant_C",))[1]
+        if x.get("t_s") is not None and x.get("coolant_C") is not None
+    ]
     has_speed = any(x.get("speed_kph") is not None for x in rows)
     r["has_speed"] = has_speed
     if not has_speed:
         r["notes"].append("No speed column: every idle row is treated as parked.")
     r["running_s"] = round(run[-1]["t_s"] - run[0]["t_s"], 1)
-    r["sensor"] = sensor_check(rows, run, soak_hours, ambient)
+    r["sensor"] = sensor_check(rows, run, soak_hours, ambient, reads)
     r["thermostat"] = thermostat_check(base.get("coolant"), (base.get("start") or {}).get("kind"), run, has_speed)
     if r["sensor"]["verdict"] == "implausible":
         r["thermostat"] = {

@@ -22,7 +22,9 @@ joins once its bytes have a source; see [Active tests](#active-tests).
    (`autodiag leak-hunt`), use short bursts, away from exhaust manifolds and belts.
 3. **The VIN is checked in code.** `scan`, `module`, `clear` and `active-test` read the car's VIN and stop, saving and sending
    nothing, when it doesn't match the VIN ending in the vehicle's `profile.md`; a car with no ending on file is
-   not checked, so add one. Take the odometer from the owner or the dash when the car doesn't report it, and
+   not checked, so add one. A GM Class 2 truck that refuses the usual VIN request (Mode 09) is checked by the VIN
+   blocks in its engine computer (`3C 01` to `03`). A car that gives no VIN either way is not checked, and the
+   output says so. Take the odometer from the owner or the dash when the car doesn't report it, and
    never guess it.
 
 ## How the guard works
@@ -112,8 +114,8 @@ core rules:
   the functional OBD header (`ATCP 18`, `ATSH DB 33 F1`).
 - GM Class 2 (J1850 VPW, older GM trucks): a profile names one-byte module addresses (00 to EF, not 6A/6B) and only
   the reads in `guard.CLASS2_ENABLEABLE`: `19 <mask> FF 00` (codes), `22 <hi> <lo> 01` (one named parameter),
-  `3C <block>` (one block the profile names; the GM profile names the VIN blocks `3C 01` to `03`, which stay in your
-  own data folder) and `20` (return to normal). Clearing (04, 14), `28`, `A0` to `A5`, `23`, `2A`,
+  `3C <block>` (one block the profile names; the GM profile names the VIN blocks `3C 01` to `03`, which show
+  only the last 6 characters on screen; the saved .json in your own data folder keeps them whole) and `20` (return to normal). Clearing (04, 14), `28`, `A0` to `A5`, `23`, `2A`,
   `2C`, `10`, `27`, `3B`, `34` to `37`, `11` and `AE` (device control) are refused. The link sets `AT AL`,
   `AT SR F1` and `AT SH 6C <address> F1`, and on every exit puts back `AT AR`, `AT NL`, `AT SH 68 6A F1` and
   headers off. When the protocol check fails it set none of those, so it only turns headers off.

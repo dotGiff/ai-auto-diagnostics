@@ -10,8 +10,8 @@ import time
 
 from autodiag import makes, vin_check
 from autodiag.adapter import add_port_argument, port_setting
-from autodiag.adapter.session import connect, open_adapter
-from autodiag.capture import class2_probe, discover, module_read
+from autodiag.adapter.session import connect, known_state, open_adapter
+from autodiag.capture import class2_probe, discover, module_read, vin_read
 from autodiag.capture.scan import vin_text as scan_vin_text
 from autodiag.commands._common import ADAPTER_FIX, add_vehicle_argument, live_output, old_exits, text_of, vehicle_dir
 from autodiag.contract import Command, DataError, ExitCode, Result, UsageError
@@ -72,14 +72,23 @@ def _info_data(profile, how, vdir) -> dict:
 
 
 def check_car(e, vdir) -> str:
-    """Read the car's VIN (Mode 09, headers on) and check it against the folder's profile.md: the note for the output,
-    or VinMismatch before any module is addressed."""
+    """Read the car's VIN (Mode 09, headers on; a GM Class 2 truck that gives none there: its engine computer's VIN
+    blocks) and check it against the folder's profile.md: the note for the output, or VinMismatch before any module is
+    asked for anything else."""
     e.cmd("ATH1")
     try:
         vin = scan_vin_text(connect(e, "0902", vehicle_dir=vdir))
     finally:
         e.cmd("ATH0")
-    return vin_check.check(vdir, vin)
+    back = None
+    if not vin:
+        vin, back = vin_read.from_engine_computer(e, vdir)
+    try:
+        if back is False:
+            known_state(e)  # AdapterError when even a reset isn't confirmed: nothing more can be asked
+    finally:  # the wrong car is named whatever the adapter answers
+        note = vin_check.check(vdir, vin)
+    return note
 
 
 def _run(ns: argparse.Namespace) -> Result:
@@ -129,7 +138,7 @@ def _run(ns: argparse.Namespace) -> Result:
             state = vdir / (discover.INVENTORY_FILE if ns.action == "discover" else module_read.ml.SUPPORT_FILE)
             if state.is_file() and state.stat().st_mtime >= started:
                 files.append(str(state))
-            details = json.loads(js.read_text(encoding="utf-8"))
+            details = vin_check.masked_modules(json.loads(js.read_text(encoding="utf-8")))
             restored = details.get("adapter_restored", details.get("restored"))
     return Result(
         data={

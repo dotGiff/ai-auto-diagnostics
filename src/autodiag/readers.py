@@ -277,6 +277,17 @@ def fnum(x):
     return v if math.isfinite(v) else None
 
 
+def newest_row(cols, rows):
+    """The newest of a log's raw rows (lists of cells) as {column: cell}. coolant_C and module_V are blank between
+    reads on a car read one PID at a time (capture/log.py): then their last reading, from up to 40 rows back."""
+    last = dict(zip(cols, rows[-1], strict=False))
+    for col in ("coolant_C", "module_V"):
+        if last.get(col) == "":
+            i = cols.index(col)
+            last[col] = next((r[i] for r in reversed(rows[-40:]) if len(r) > i and r[i]), "")
+    return last
+
+
 def load_log(path):
     """Read an `autodiag log` CSV, forward-filling slow PIDs (read every ~4th row)."""
     cols, rows, _ = load_log_reads(path)

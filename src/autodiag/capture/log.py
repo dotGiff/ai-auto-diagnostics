@@ -29,6 +29,16 @@ Drive logs also read PID 0x01 (check engine light and stored code count: dtc_mil
 triggers (autodiag/capture/triggers.py, autodiag/data/triggers.json), without adding a request to the row: it
 rides in a request that has room, else it is sent on its own only when the code watch needs it (start, every
 30 s, retries).
+One PID per request (J1850, ISO 9141-2 and KWP cars, not CAN): a drive log reads only rpm, speed and throttle every
+row, and takes turns with the rest, 3 a row (class Turns): MAF, trims, O2, coolant and MAP come round often, the
+others less often. The first row reads everything. Between turns a column carries the last value read, as secondary
+PIDs do on CAN, and a PID that was asked and didn't answer is blank. coolant_C, module_V, the trims, wideband λ and the
+O2 voltages are left blank between reads instead: their alerts and verdicts count readings, and one reading must not
+look like several. PIDs that are judged against each other (a bank's two trims, purge and tank pressure) are read on the
+same row.
+If such a car doesn't support PID 0x42, module_V is the adapter's own reading (ATRV, every 4th row, blank in
+between): the voltage at the OBD port, not the one the engine computer measures.
+
 Modes 07 and 03 are read at the start, when the light or the count changes, and every 30 s; a new code saves
 logs/<log stem>_capture_<HHMMSS>_<trigger>.json with the rows 60 s before and after. Other logs are unchanged.
 
@@ -71,7 +81,7 @@ from serial import SerialException
 from autodiag import home, makes
 from autodiag.adapter import guard
 from autodiag.adapter import link as ml
-from autodiag.adapter.session import connect, no_ecu_text
+from autodiag.adapter.session import connect, no_ecu_text, parse_volts
 from autodiag.capture import triggers as capture
 from autodiag.j1979 import PIDS, supported_bits  # the Mode 01 table: shared with `autodiag scan`
 from autodiag.scan_data import ecu_messages, header_kind, pcm_payload
@@ -335,6 +345,46 @@ PRIORITY = [0x0C, 0x10, 0x06, 0x07, 0x08, 0x09, 0x34, 0x38, 0x14, 0x18, 0x15, 0x
 SECONDARY = [0x03, 0x1F, 0x04, 0x0D, 0x0E, 0x0F, 0x11, 0x2E, 0x2F, 0x32, 0x33, 0x3C, 0x3D, 0x42, 0x44, 0x53, 0x54]
 
 
+EVERY_ROW = [0x0C, 0x0D, 0x11]  # rpm, speed, throttle: what a drive log reads each row at one PID per request
+TURNS_PER_ROW = 3  # and how many of the other PIDs it reads each row
+# judged against each other, so read on the same row: a bank's two trims; purge and tank pressure
+TOGETHER = ((0x06, 0x07), (0x08, 0x09), (0x2E, 0x32, 0x53, 0x54))
+# readers count single readings of these (O2: the switches): blank between reads, never a copy
+SINGLE_READS = (
+    *("coolant_C", "module_V", "o2_b1s1_V", "o2_b1s2_V", "o2_b2s1_V", "o2_b2s2_V"),
+    *("stft1_pct", "ltft1_pct", "stft2_pct", "ltft2_pct", "b1s1_lambda", "b2s1_lambda"),
+)
+
+
+class Turns:
+    """Which PIDs a drive log asks on each row when the car takes one PID per request: EVERY_ROW each time, plus
+    TURNS_PER_ROW of the others in turn. Every second row starts with a turn from `slow`; the rest are from `often`.
+    A turn is one PID or a TOGETHER group."""
+
+    def __init__(self, pri, sec):
+        self.every = [p for p in EVERY_ROW if p in pri + sec]
+        self.others = [p for p in pri + sec if p not in self.every]
+        self.often, self.slow = self._turns(pri), self._turns(sec)
+
+    def _turns(self, pids):
+        groups = [next((g for g in TOGETHER if p in g), (p,)) for p in pids if p in self.others]
+        return [[p for p in g if p in self.others] for g in dict.fromkeys(groups)]
+
+    def row(self, n):
+        if n == 0:
+            return self.every + self.others
+        out = []
+        if self.slow and (n % 2 == 0 or not self.often):
+            self.slow.append(self.slow.pop(0))
+            out += self.slow[-1]
+        for turn in list(self.often):  # one that doesn't fit stays first in line for the next row
+            if len(out) + len(turn) <= TURNS_PER_ROW:
+                self.often.remove(turn)
+                self.often.append(turn)
+                out += turn
+        return self.every + out
+
+
 def supported(e):
     """PIDs the engine ECU supports (any protocol: CAN 11/29-bit or non-CAN; ATH1 replies)."""
     sup = set()
@@ -442,9 +492,20 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
 
     f, path = log_path(vehicle_dir, test, out)  # never overwrites an earlier run
     cols = ["t_s", "wall"] + columns(pri) + columns(sec)
+    turns = Turns(pri, sec) if per == 1 and "drive" in test else None
+    port_volts = per == 1 and 0x42 not in sup  # module_V from the adapter (ATRV)
+    if port_volts:
+        cols += columns([0x42])
+        print("module_V in this log is the voltage at the OBD port, measured by the adapter (no PID 42 on this car).")
     print(f"Logging {len(pri) + len(sec)} PIDs to {path} for {secs:.0f}s (Ctrl-C stops)")
     t0, n = time.monotonic(), 0  # monotonic: an NTP clock step (a Pi has no RTC) can't end the log early
     sec_cols, last_sec = set(columns(sec)), {}
+    gaps = set(SINGLE_READS) if turns else set()  # columns left blank in the file between reads
+    if turns:
+        sec_cols |= set(columns(turns.others))
+    if port_volts:
+        sec_cols |= set(columns([0x42]))
+        gaps |= set(columns([0x42]))
     drive = "drive" in test
     codes = rec = None
     alone = False  # PID 01 sent on its own request (only when the code watch needs it)
@@ -579,10 +640,11 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
                     print("\nadapter back to the logger's state: Mode 01 columns are logged again.", flush=True)
                     if paused:
                         back = codes_resume(paused[1])
-                for c in chunks(pri, per):
+                asked = turns.row(n) if turns else pri
+                for c in chunks(asked, per):
                     vals.update(query(e, c))
                 if n % 4 == 0:  # secondary PIDs every 4th row to keep priority rate up
-                    for c in chunks(sec, per):
+                    for c in chunks([] if turns else sec, per):
                         vals.update(query(e, c))
                     if alone and codes and codes.due(time.monotonic() - t0):
                         vals.update(query(e, [0x01]))
@@ -612,6 +674,16 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
                 if not vals:  # no answer this row (engine just shut off, bus busy): never a tight loop
                     time.sleep(0.5)
                 row = flatten(vals)
+                if turns:  # asked and not answered is blank, never the last value; no answer at all blanks them all
+                    for col in columns(asked if vals else turns.others):
+                        last_sec.pop(col, None)
+                if port_volts and n % 4 == 0:
+                    last_sec.pop("module_V", None)
+                    # only beside an rpm reading: with the key off the adapter still has the resting battery, and next
+                    # to the last rpm that reads as an engine running without its alternator
+                    volts = parse_volts(e.cmd("ATRV", wait=1.0)) if 0x0C in vals else None
+                    if volts is not None:
+                        row["module_V"] = volts
                 stop_enh = False
                 if enh and not enh.broken and n % 4 == 0:  # slow rows, after the Mode 01 and code reads
                     for col, v in enh.read().items():
@@ -637,19 +709,20 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
                                 flush=True,
                             )
                 last_sec.update({k: v for k, v in row.items() if k in sec_cols})
+                old = set(last_sec) - set(row) if turns or port_volts else set()  # carried from an earlier row
                 row = {**last_sec, **row}  # forward-fill secondary PIDs between reads
                 if stop_enh:  # later rows are blank, never the last value
                     for col in enh.columns:
                         last_sec.pop(col, None)
                 row.update(t_s=round(time.monotonic() - t0, 2), wall=wall_at(time.monotonic() - t0))
-                w.writerow(row)
+                w.writerow({k: v for k, v in row.items() if k not in old & gaps})
                 f.flush()
                 for ev in evs:
                     if ev.get("action") in ("new", "followup") and ev.get("reasons"):
                         later = "" if ev["action"] == "new" else " (later step of an earlier capture)"
                         print(f"\nCAPTURE {row['wall']} {'; '.join(ev['reasons'])}{later}", flush=True)
                     guarded(lambda: rec.code_event(ev, row))  # noqa: B023 (called at once)
-                guarded(lambda: rec.row(row))  # noqa: B023 (called at once)
+                guarded(lambda: rec.row(row, old))  # noqa: B023 (called at once)
                 n += 1
                 if n == 1:
                     print(f"\nFirst row saved {row['wall']}.", flush=True)

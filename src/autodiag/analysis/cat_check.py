@@ -28,6 +28,8 @@ saved files, so it's safe while a logger runs. Five parts:
      ratio < RATIO_WEAK (0.40)   "ok"          storing oxygen
      0.40 .. RATIO_FAIL (0.75)   "weak"
      >= 0.75                     "not_storing" downstream switches about as often as upstream
+   A log that reads the O2 sensors only on some rows (a drive log on a car that takes one PID per request) misses
+   switches, the upstream sensor's most, so there is no ratio: verdict "too_slow".
    No upstream column (a narrowband car logged before the logger read PIDs 14/18): verdict "no_upstream",
    only the banks are compared. Banks compared: one bank's downstream switching >= 2x the other's (and
    >= 5 per minute) is named. Downstream stuck under 0.1 V for most of the cruise = "stuck_low" (sensor or
@@ -99,7 +101,7 @@ from pathlib import Path
 from autodiag.analysis import converter_gate
 from autodiag.analysis.converter_gate import CAT_FAILS
 from autodiag.home import home_dir, vehicles_dir
-from autodiag.readers import is_cruise, load_log
+from autodiag.readers import is_cruise, load_log, load_log_reads
 from autodiag.scan_data import UnreadableFile, code_gaps, load_scan, not_read, scan_files, unreadable, unreadable_text
 
 SCHEMA = 1
@@ -107,6 +109,7 @@ SCHEMA = 1
 CAT_MIDS = {0x21: 1, 0x22: 2, 0x23: 3, 0x24: 4}
 NB_MID, NB_BAND = 0.45, 0.05  # narrowband switch point and dead band (V)
 WB_MID, WB_BAND = 1.00, 0.01  # wideband lambda switch point and dead band
+O2_READ_SHARE = 0.75  # share of the cruise rows that must hold their own O2 reading for a ratio
 RATIO_WEAK, RATIO_FAIL = 0.40, 0.75
 MIN_UP = 10  # upstream crossings needed before a ratio means anything
 MIN_SEG_S = 20.0  # s: a steady-cruise segment shorter than this is dropped
@@ -357,11 +360,13 @@ def segments(rows, cols):
 
 
 def o2_switching(path):
-    cols, rows = load_log(path)
+    cols, rows, reads = load_log_reads(path)
     have = lambda c: c in cols and any(r.get(c) is not None for r in rows)  # noqa: E731
     segs = segments(rows, cols)
     secs = sum(s[-1]["t_s"] - s[0]["t_s"] for s in segs)
     mins = secs / 60 if secs else 0
+    cruise = {id(r) for s in segs for r in s}
+    cruise_reads = [rd for r, rd in zip(rows, reads, strict=True) if id(r) in cruise]
     res = {
         "log": Path(path).name,
         "cruise_s": round(secs, 1),
@@ -406,6 +411,8 @@ def o2_switching(path):
                 verdict = "no_upstream"
             elif up["crossings"] < MIN_UP:
                 verdict = "upstream_quiet"
+            elif sum(dcol in rd for rd in cruise_reads) < O2_READ_SHARE * len(cruise_reads):
+                verdict = "too_slow"
             else:
                 ratio = round(dn / up["crossings"], 2)
                 verdict = "not_storing" if ratio >= RATIO_FAIL else ("weak" if ratio >= RATIO_WEAK else "ok")
@@ -827,6 +834,7 @@ def render(r):
             "upstream_quiet": "upstream hardly switched",
             "stuck_low": "downstream stuck low: sensor or an exhaust leak ahead of it",
             "too_short": "too short",
+            "too_slow": "the sensors were read too seldom to compare their switching",
         }
         for x in o2["banks"]:
             up, dn = x["upstream"], x["downstream"]

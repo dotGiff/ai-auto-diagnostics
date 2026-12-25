@@ -14,8 +14,10 @@ import time
 
 from autodiag import scan_data as sd
 from autodiag.adapter import guard
+from autodiag.adapter.session import known_state
 from autodiag.capture import scan as scan_mod
 from autodiag.capture.scan import dtc_text
+from autodiag.contract import AdapterError, GuardRefusal
 from autodiag.scan_data import decode_dtcs, ecu_messages, ecu_name
 
 LATE_REPLY_S = 10.0  # after 7F 04 78 ("busy, wait"), how long to listen for the ECU's late 44
@@ -43,6 +45,19 @@ def mil_status(lines):
     return None
 
 
+def _own_header(e, scan):
+    """Put the adapter back on its defaults (its own header, no receive filter) before 04, as a fresh session has it:
+    the scan addressed the engine computer for its VIN blocks. A step it doesn't confirm refuses the clear."""
+    try:
+        known_state(e)
+    except AdapterError as ex:
+        raise GuardRefusal(
+            "clear_header_set",
+            f"The adapter didn't confirm it is back on its own header after the VIN read ({ex}). Nothing was cleared.",
+            f"The scan is saved ({scan}). Unplug the adapter, plug it back in and run clear again.",
+        ) from ex
+
+
 def run(e, confirmed, vehicle_dir):
     """Save a scan, clear on an open adapter and verify. Returns a dict: permit readings, the saved scan (.md path;
     its .json twin sits next to it), per-ECU result, what is left. Raises GuardRefusal (from Elm.clear_codes) when
@@ -58,6 +73,8 @@ def run(e, confirmed, vehicle_dir):
             raw = rec.get("raw_dtc") or {}
             unanswered = [m for m in guard.CODE_MODES if not decode_dtcs(raw.get(m) or [])]
             guard.clear_codes_known(rec.get("dtc_undecoded"), unanswered, str(saved[0]))
+            if s.header is not None:  # the VIN blocks were read: the adapter still holds the car's header by name
+                _own_header(s, str(saved[0]))
         return saved
 
     permit, (md, _js), lines = e.clear_codes(confirmed, save, vehicle_dir=vehicle_dir)
@@ -76,7 +93,9 @@ def run(e, confirmed, vehicle_dir):
         reply = e.cmd(mode, wait=5)
         per_ecu = decode_dtcs(reply)
         left[name] = sorted({c for codes in per_ecu.values() for c in codes})
-        print(f"  {name.capitalize():20s} {dtc_text(reply, per_ecu, mode)}")
+        # after a clear, an older car's ECU may not answer 03 at all: its own count says whether that means none
+        counted = sd.none_by_count(reply, e.cmd("0101", wait=5)) if mode == "03" and not per_ecu else ()
+        print(f"  {name.capitalize():20s} {dtc_text(reply, per_ecu, mode, counted=counted)}")
     ms = mil_status(e.cmd("0101", wait=5))
     print(
         f"  MIL (check engine light): {'n/a' if ms is None else ('ON' if ms[0] else 'off')}"

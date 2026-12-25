@@ -54,7 +54,9 @@ Schema (SCHEMA = 1). Bump it on any change a reader must know about; add fields 
   raw_dtc       {"03": [line], "07": [...], "0A": [...]}  ATH1 reply lines as received
   dtc_undecoded ["03" | "07" | "0A"]  modes whose code list is unknown: the reply carried data that no ECU's
                 codes could be read from, or (03 / 07 only) an ECU that answered 0100 sent no code list (NO DATA, an
-                empty reply, only a refusal), since an ECU with no codes still answers 43 00 / 47 00, or (any of
+                empty reply, only a refusal), since an ECU with no codes still answers 43 00 / 47 00 (on J1850 and
+                ISO 9141-2 it may stay silent to 03: listed unless its own 01 01 has the lamp off and counts 0 codes,
+                see none_by_count), or (any of
                 the three) a scan that stopped part-way didn't read it (optional; absent = none). Their code lists
                 are unknown, not empty: never read them as "no codes". Mode 0A nobody answered is not listed: it
                 means not supported (cars before about 2010)
@@ -457,6 +459,27 @@ def dtc_undecoded(lines, per_ecu=None):
     return not (msgs and all(m[:1] == [0x7F] for m in msgs))  # (only 7F 11/12/31 get here: checked above)
 
 
+MAY_STAY_SILENT = ("486B", "416B")  # reply headers of SAE J1850 (VPW, PWM) and ISO 9141-2
+
+
+def none_by_count(lines, lines0101):
+    """ECU headers that sent nothing to Mode 03 and report no codes themselves: their own 01 01 says 0 codes and
+    lamp off. SAE J1979 (APR2002, 5.3.4, the note under Table 48) makes the 03 reply optional on SAE J1850 and ISO
+    9141-2 for an ECU with no codes, so this silence plus that count reads as none. Never on CAN or ISO 14230-4,
+    where an ECU must answer, never without the count, and never for Mode 07 (01 01 counts stored codes only)."""
+    if dtc_undecoded(lines):
+        return set()
+    spoke = {h for h, ms in ecu_messages(lines).items() if any(ms)}
+    return {
+        h
+        for h, ms in ecu_messages(lines0101 or []).items()
+        if h.startswith(MAY_STAY_SILENT)
+        and h not in spoke
+        and (st := [m for m in ms if m[:2] == [0x41, 0x01] and len(m) >= 6])
+        and all(m[2] == 0 for m in st)
+    }
+
+
 def unreadable(rec):
     """{"stored", "pending", "permanent"} kinds whose code list is unknown in this scan record (dtc_undecoded).
     Readers must treat those lists as unknown, never as "no codes"."""
@@ -499,7 +522,9 @@ def silent_ecus(rec, kind):
     if mode not in ("03", "07") or roster is None or lines is None:
         return []
     asked = {h for h, ms in ecu_messages(roster).items() if any(p[:2] == [0x41, 0x00] for p in ms)}
-    return sorted(ecu_name(h) for h in asked - set(decode_dtcs(lines)))
+    gone = asked - set(decode_dtcs(lines))
+    counted = none_by_count(lines, _raw_lines(rec, "raw_replies", "0101")) if mode == "03" else set()
+    return sorted(ecu_name(h) for h in gone - counted or gone)
 
 
 NO_ANSWER_GAP = "no answer from "  # code_gaps' cause when ECUs on the roster sent no code list
@@ -895,6 +920,7 @@ DTC_LINE = re.compile(r"(Stored \(confirmed\)|Pending|Permanent)\s+(.*)$")
 DTC_LABEL_MODE = {"Stored (confirmed)": "03", "Pending": "07", "Permanent": "0A"}
 UNDECODED = "couldn't decode"  # the scan prints this instead of "none" when dtc_undecoded
 UNANSWERED = "no ECU answered (codes unknown)"  # ...and this when no ECU answered 03 / 07 (also dtc_undecoded)
+NONE_BY_COUNT = "none (no reply to 03, and its own 01 01 counts 0 codes)"  # an ECU in none_by_count
 NO_ANSWER_FROM = "no answer from"  # ...and "no answer from TCM (codes unknown)" when an ECU that answered 0100 didn't
 NOT_READ = "not read (the scan stopped before it was read)"  # any value or section a stopped scan left unread
 NOT_READ_MARK = "not read ("  # how every not-read line starts: never "none", never "not supported"
@@ -918,7 +944,9 @@ def _per_ecu(text):
             continue
         name, vals = part.split(":", 1)
         vals = vals.strip()
-        out[name.strip()] = [] if vals in ("none", "") else [v.strip() for v in vals.split(",") if v.strip()]
+        out[name.strip()] = (
+            [] if vals in ("none", "", NONE_BY_COUNT) else [v.strip() for v in vals.split(",") if v.strip()]
+        )
     return out
 
 
@@ -1195,6 +1223,8 @@ def load_scan(path):
         rec = from_markdown(md.read_text(encoding="utf-8", errors="replace"), md.name)
     if isinstance(rec, dict):
         rec.setdefault("not_read", [])
+        if rec.get("file") and p.stem.startswith(f"{rec['file']}_"):
+            rec["file"] = p.stem  # a second scan in the same minute is saved as <name>_2: not the first one's name
     return rec
 
 

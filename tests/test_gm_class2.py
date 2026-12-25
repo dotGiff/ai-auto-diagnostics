@@ -162,8 +162,8 @@ class TestScanModules:
         with contextlib.redirect_stdout(out):
             md, js = module_read.run(Elm(fake, fake.port, 38400), GM, tmp_path, "read", dids=["1940", "02", "6D"])
         text = out.getvalue()
-        assert "7A (hex)" in text and "INOQ00" in text and "header 68 6A F1" in text
-        assert "INOQ00 (hex)" not in text  # text reads stay plain
+        assert "7A (hex)" in text and "****** (hex)" not in text and "******" in text and "header 68 6A F1" in text
+        assert "INOQ00" not in text  # a VIN block shows no more than the VIN's last 6
         assert "7DF" not in text and md.exists() and js.exists()
 
     def test_module_read_wrong_protocol_names_class2(self, tmp_path):
