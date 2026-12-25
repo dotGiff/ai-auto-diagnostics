@@ -44,3 +44,10 @@ Leave all three raw until a scan tool agrees.
 3. Not in GM's document, seen here: TID 02 CID 84, 90, 91, B0, C0, C6. TID 07 CID 0C and 0D: listed both as a maximum and
    as a minimum. Leave all without a verdict.
 4. Not compared with another tool, and not checked after a clear.
+
+## Left to do, one reading at a time
+Each is done when its value is shown in real units, with the source or the comparison behind it named.
+- [ ] **Transmission temperature (`22 1940`).** Read it cold and warm next to a scan tool. Raw minus 40 in C is the
+  likely formula. Proposed until then, not decided: show that as an estimate beside the raw number.
+- [ ] **Converter clutch (`22 1110`).** Read it at steady highway speed, clutch locked and unlocked, next to a scan tool.
+- [ ] **Oil life (`3C 6D`).** Compare with a scan tool, or read it before and after an oil life reset.
