@@ -19,7 +19,7 @@ from autodiag.capture import scan as scan_mod
 from autodiag.cli import main
 from autodiag.contract import GuardRefusal
 from fake_adapter import REPLIES, FakeSerial, install
-from test_scan import can29, j1850
+from test_scan import can29, iso9141, j1850
 
 CAR_OFF = {
     **REPLIES,
@@ -180,7 +180,8 @@ NO_ANSWER_REPLIES = {
 @pytest.mark.parametrize("mode", ["03", "07"])
 @pytest.mark.parametrize("reply", list(NO_ANSWER_REPLIES))
 def test_run_refuses_when_no_ecu_answered_stored_or_pending(tmp_path, no_sleep, mode, reply):
-    """Every ECU with no codes still answers 43 00 / 47 00, so NO DATA, nothing or no code frame is no record."""
+    """On CAN an ECU with no codes still answers 43 00 / 47 00, so NO DATA, nothing or no code frame is no record,
+    whatever its 01 01 counts (0 here)."""
     lines = [ln.format(mode=mode) for ln in NO_ANSWER_REPLIES[reply]]
     s = FakeSerial({**CAR_OFF, mode: lines}, can_headers=True)
     with pytest.raises(GuardRefusal) as cm:
@@ -203,6 +204,37 @@ def test_run_clears_when_ecus_answer_none_on_other_protocols(tmp_path, no_sleep,
     s = FakeSerial({**CAR_OFF, **replies, "0A": ["NO DATA"]})
     clear.run(Elm(s, "fake", 38400), True, tmp_path)
     assert "04" in s.written
+
+
+def older_car(wrap):
+    """CAR_OFF on a bus with no CAN frames: silent to 03, no pending codes, its own 01 01 counts 0 with the lamp off."""
+    own = {
+        "0100": [wrap([0x41, 0x00, 0xBE, 0x3F, 0xA8, 0x13])],
+        "0101": [wrap([0x41, 0x01, 0x00, 0x07, 0x65, 0x00])],
+        "07": [wrap([0x47, 0, 0, 0, 0, 0, 0])],
+        "04": [wrap([0x44])],
+    }
+    return FakeSerial({**CAR_OFF, **own, "03": ["NO DATA"], "0A": ["NO DATA"]})
+
+
+def iso14230(data):
+    b = [0x80 | len(data), 0xF1, 0x10, *data]
+    return " ".join(f"{x:02X}" for x in [*b, sum(b) & 0xFF])
+
+
+def test_run_clears_a_silent_iso_9141_car_that_counts_0(tmp_path, no_sleep):
+    s = older_car(lambda d: iso9141(0x10, d))
+    clear.run(Elm(s, "fake", 38400), True, tmp_path)
+    assert s.written.count("04") == 1
+
+
+def test_run_refuses_a_silent_iso_14230_car_that_counts_0(tmp_path, no_sleep):
+    """ISO 14230-4, like CAN, makes an ECU with no codes answer 03."""
+    s = older_car(iso14230)
+    with pytest.raises(GuardRefusal) as cm:
+        clear.run(Elm(s, "fake", 38400), True, tmp_path)
+    assert cm.value.error == "clear_codes_unknown" and "mode 03" in cm.value.cause and "mode 07" not in cm.value.cause
+    assert "04" not in s.written
 
 
 @pytest.mark.parametrize("reply", [["NO DATA"], []])

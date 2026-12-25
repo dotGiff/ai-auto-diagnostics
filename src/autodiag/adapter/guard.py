@@ -1242,19 +1242,22 @@ def active_blocked(profile: MakeProfile | None, target: str, os_id: str, request
 
 
 CODE_MODES = MappingProxyType({"03": "stored", "07": "pending", "0A": "permanent"})
-# Modes some ECU must answer with a code list (43 / 47, "none" included) before a clear: every ECU with no codes still
-# answers 43 00 / 47 00 (CAN), and a car that really says NO DATA there has nothing to clear. Not 0A: cars before
-# about 2010 don't support Mode 0A, so no answer there means "not supported".
+# Modes some ECU must answer with a code list (43 / 47, "none" included) before a clear. On CAN and ISO 14230-4 an ECU
+# with no codes still answers. On older cars (SAE J1850, ISO 9141-2) it may stay silent to 03: the caller leaves 03 out
+# of `unanswered` when every ECU's own 01 01 counts 0 codes with the lamp off (`scan_data.silent_03_is_none`). Never
+# for 07: 01 01 counts stored codes only. Not 0A: cars before about 2010 don't support Mode 0A, so no answer there
+# means "not supported".
 MUST_ANSWER = ("03", "07")
 
 
 def clear_codes_known(undecoded: list[str] | None, unanswered: list[str] | None, scan: str) -> None:
     """The scan clear saved is its record of what the clear erases, so its stored, pending and permanent codes must
     have been read. `undecoded`: the scan's `dtc_undecoded` modes (a reply no codes could be read from).
-    `unanswered`: modes no ECU answered with a code list (NO DATA, an empty reply, no frame, only a refusal); only
-    MUST_ANSWER counts. Raises a GuardRefusal naming them, else None. Readiness, PIDs, freeze frame and Mode 06 a
-    scan that finished couldn't read don't count: the scan says so itself. A scan that stopped part-way never gets
-    here: it refuses with clear_scan_stopped."""
+    `unanswered`: modes no ECU answered with a code list (NO DATA, an empty reply, no frame, only a refusal),
+    without a 03 whose silence is known to mean no codes; only MUST_ANSWER counts. Raises a
+    GuardRefusal naming them, else None. Readiness, PIDs, freeze frame and Mode 06 a scan that finished couldn't read
+    don't count: the scan says so itself. A scan that stopped part-way never gets here: it refuses with
+    clear_scan_stopped."""
     unread = [m for m in CODE_MODES if m in (undecoded or [])]
     silent = [m for m in MUST_ANSWER if m in (unanswered or []) and m not in unread]
     if not (unread or silent):
@@ -1266,14 +1269,18 @@ def clear_codes_known(undecoded: list[str] | None, unanswered: list[str] | None,
         parts.append(
             "got no code list from any ECU for the "
             + ", ".join(f"{CODE_MODES[m]} (mode {m})" for m in silent)
-            + " codes (NO DATA, no reply or a refusal; an ECU with no codes still answers)"
+            + " codes (NO DATA, no reply or a refusal)"
         )
+    rule = (
+        " Only an older car (J1850 or ISO 9141-2) may stay silent to mode 03, and only when each of its computers "
+        "counts 0 codes with the check-engine light off (01 01)."
+    )
     raise GuardRefusal(
         "clear_codes_unknown",
         f"The scan taken before clearing {' and '.join(parts)}, so there is no record of what a clear would erase. "
-        "Nothing was cleared.",
+        "Nothing was cleared." + (rule if "03" in (unanswered or []) else ""),
         f"The scan is saved ({scan}). Check the adapter is seated, key on and engine off, then retry; "
-        "`autodiag raw 03 07 0A` shows the replies.",
+        "`autodiag raw 03 07 0A 0101` shows the replies.",
     )
 
 

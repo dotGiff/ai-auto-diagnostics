@@ -7,7 +7,9 @@ under 13 V); it saves a new scan of the car (stored, pending and permanent codes
 <vehicle>/scans/scan_<stamp>.md + .json, marked taken by clear, never replacing a file; it checks engine off again
 and sends 04 only if that scan was saved, an ECU answered the stored and pending code reads, and every code reply
 could be read (otherwise it refuses with `clear_codes_unknown` and keeps the scan; Mode 0A may be unsupported, and
-readiness, freeze frame and Mode 06 may be missing). A scan that stopped part-way (the adapter went away), before or
+readiness, freeze frame and Mode 06 may be missing). An older car (J1850 or ISO 9141-2) with no codes may stay silent
+to the stored code read: that counts as an answer when each computer's own count (01 01) is 0 codes with the
+check-engine light off. A scan that stopped part-way (the adapter went away), before or
 after the codes, refuses with `clear_scan_stopped` and keeps what it read; Ctrl-C stops it without clearing.
 Afterwards it reads stored, pending and permanent codes and the check-engine light. No earlier scan is needed."""
 

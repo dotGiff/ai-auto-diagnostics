@@ -4,7 +4,9 @@ Mode 04 goes out here and nowhere else. `Elm.clear_codes` refuses without the ow
 anything), reads key on, RPM 0 and battery voltage itself, has this module save a new scan of the car (codes and
 freeze frame, `capture.scan` with taken_by "clear", never replacing a file), reads the engine-off checks again and
 sends 04 only when `guard.clear_permit` passes and the scan was saved with its stored, pending and permanent codes
-read (`guard.clear_codes_known`; readiness, freeze frame and Mode 06 may be missing when the scan says so itself).
+read (`guard.clear_codes_known`; an older car silent to 03 whose own 01 01 counts 0 codes with the lamp off counts as
+read, see `scan_data.silent_03_is_none`; readiness, freeze frame and Mode 06 may be missing when the scan
+says so itself).
 A scan that stops at any request (Ctrl-C, the adapter going away), before or after its codes, is saved with what it
 read and refuses the clear (`guard.clear_scan_stopped`; Ctrl-C stops the command). After the clear this module
 reads stored, pending and permanent codes and the MIL, all plain mode 01/03/07/0A reads.
@@ -72,6 +74,8 @@ def run(e, confirmed, vehicle_dir):
             rec = sd.load_scan(saved[1])
             raw = rec.get("raw_dtc") or {}
             unanswered = [m for m in guard.CODE_MODES if not decode_dtcs(raw.get(m) or [])]
+            if "03" in unanswered and sd.silent_03_is_none(rec):  # an older car's silence, and its own count of 0
+                unanswered.remove("03")
             guard.clear_codes_known(rec.get("dtc_undecoded"), unanswered, str(saved[0]))
             if s.header is not None:  # the VIN blocks were read: the adapter still holds the car's header by name
                 _own_header(s, str(saved[0]))
