@@ -1307,3 +1307,9 @@ def convert(args, force=False, stdout=False):
             f"wrote  {j}  (codes {len(c['stored'])} stored / {len(c['pending'])} pending / "
             f"{len(c['permanent'])} permanent, {len(rec['readiness'])} monitors, {len(rec['mode06'])} Mode 06 rows)"
         )
+
+
+def number(v):
+    """A scaled reading for people: one decimal from 10 up, three below (50.196 -> 50.2, 82.0 -> 82). The saved
+    record keeps the whole value."""
+    return f"{round(v, 1 if abs(v) >= 10 else 3):.10g}" if isinstance(v, float) else f"{v}"

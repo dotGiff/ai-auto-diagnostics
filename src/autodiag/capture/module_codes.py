@@ -329,7 +329,7 @@ def read_text(r):
     if r["status"] == "ok":
         if r["unit"] == "raw":
             return f"{r['value']} (hex)"
-        return f"{r['value']}" + ("" if r["unit"] == "text" else f" {r['unit']}")
+        return f"{r['value']}" if r["unit"] == "text" else f"{sd.number(r['value'])} {r['unit']}"
     if r["status"] == "not_asked":
         return "not asked (the module didn't answer)"
     if r["status"] == "stopped":

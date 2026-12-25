@@ -4,6 +4,11 @@
 
 Fixes from the first real GM Class 2 truck run. Tested on a fake truck only so far.
 
+- **Transmission temperature and oil life on GM Class 2 trucks.** `scan --modules`, `module read` and the scorecard show
+  them in C and percent instead of raw bytes, using published formulas (ScanGauge's GM list, OBD2 Australia, a Torque
+  forum post). They are marked "not yet checked against a scan tool". The temperature formula is not for the Allison
+  transmission. Converter clutch and data block 6D stay raw.
+- **Module read values.** Long decimals are shortened on screen and in the .md. The .json keeps the whole value.
 - **Connecting to GM Class 2 trucks.** When the adapter's automatic search finds no car, autodiag tries protocol 2 (GM
   Class 2) once, then remembers it for that car if it worked. Every command that reads the car does this, and
   automatic search is put back at the end. An error now says which protocols were tried and what else to check.

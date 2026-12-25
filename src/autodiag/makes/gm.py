@@ -9,10 +9,15 @@ Sources (research notes 2026-12-16, which name each one; facts only, no table co
   EBCM 28 and HVAC 99 did not answer there, which doesn't rule them out on another truck: still asked, "reported".
 - Services: 19 <mask> FF 00 (codes by status, one frame per code, ends with code 00 00, any status; D2 includes
   pending), 22 <hi> <lo> 01 (a parameter by ID, trailing 01 reported on two sites), 3C <block> (01-03 VIN pieces,
-  04 hardware number, 08 calibration ID, 0A operating system ID, 6D oil life). The PCM answered 01-04, 08 and 0A
-  on that truck ("confirmed"); 6D stays "reported".
-- Parameters: trans temp 22 1940 answers on GM VPW trucks (reported); TCC 22 1110 (reported). Neither source gives
-  a length or a formula, so both are read raw (nbytes 0): the bytes as sent, no value made up.
+  04 hardware number, 08 calibration ID, 0A operating system ID, 6D reported as oil life). The PCM answered 01-04,
+  08 and 0A on that truck ("confirmed"); 6D stays "reported".
+- Parameters with a published formula, one byte each, not yet compared with a scan tool on a truck (ticket 42):
+  trans temp 22 1940 = raw - 40 C (ScanGauge's GM VPW page, which leaves out the Allison transmission; OBD2 Australia
+  gives the same). Oil life 22 119F = raw * 100 / 255 % (ScanGauge's GM VPW page; a Torque forum post gives the same).
+  Pages: scangauge.com/x-gauge-commands/gm-specific-vpw/, obd2australia.com.au/auto-transmission-temperature-pids/,
+  torque-bhp.com/community/main-forum/scangauge-2-pid-input-for-olm/ (read 2026-12-24).
+- TCC 22 1110 and block 6D: no length or formula found, so both are read raw (nbytes 0): the bytes as sent, no value
+  made up.
 - Active tests (AE): none ships. The IPC gauge sweep AE 20 FF FF 00 00 00 00 is reported on a 2006 H2 cluster, but no
   source gives that cluster's OS ID; the PCM fuel pump test is reported with no bytes. How to add one: CONTRIBUTING.md.
 
@@ -68,10 +73,31 @@ def _raw(did, name, source, service="22", text=False, confidence="reported"):
     )
 
 
+def _scaled(did, name, unit, source, mul=1, div=1, add=0):
+    """One byte with a published formula that no scan tool has been compared with yet: the name says so."""
+    return Did(
+        did=did,
+        name=f"{name} ({UNCHECKED})",
+        module="PCM",
+        nbytes=1,
+        unit=unit,
+        confidence="reported",
+        source=source,
+        mul=mul,
+        div=div,
+        add=add,
+    )
+
+
+UNCHECKED = "not yet checked against a scan tool"
+TEMP_SOURCE = "raw - 40, from ScanGauge's GM VPW page and OBD2 Australia; not for the Allison transmission"
+OIL_SOURCE = "raw * 100 / 255, from ScanGauge's GM VPW page and a Torque forum post"
+
 DIDS = (
-    _raw("1940", "Transmission fluid temp (raw, scaling not confirmed)", f"{RESEARCH}: reported on GM VPW trucks"),
+    _scaled("1940", "Transmission fluid temp", "C", TEMP_SOURCE, add=-40),
+    _scaled("119F", "Oil life", "%", OIL_SOURCE, mul=100, div=255),
     _raw("1110", "Torque converter clutch (raw, meaning not confirmed)", f"{RESEARCH}: reported"),
-    _raw("6D", "Oil life (raw, scaling not confirmed)", f"{RESEARCH}: reported", service="3C"),
+    _raw("6D", "Data block 6D (raw, reported as oil life, not confirmed)", f"{RESEARCH}: reported", service="3C"),
     _raw("01", "VIN, part 1", f"{TRUCK}; {RESEARCH}: 3C 01-03 VIN", service="3C", text=True, confidence="confirmed"),
     _raw("02", "VIN, part 2", f"{TRUCK}; {RESEARCH}: 3C 01-03 VIN", service="3C", text=True, confidence="confirmed"),
     _raw("03", "VIN, part 3", f"{TRUCK}; {RESEARCH}: 3C 01-03 VIN", service="3C", text=True, confidence="confirmed"),
@@ -83,15 +109,16 @@ DIDS = (
 # Ticket 40: the opt-in parameter sweep on the PCM (`autodiag module discover --sweep`). Named first, then the range.
 # Misfire counts: a community PID list (gmtnation.com forum, "More PIDs for Torque app" thread, page 15, read
 # 2026-12-17) names 22 1205-1208 (cylinders 1-4) and 22 11EA-11ED (cylinders 5-8) as current misfire counts; one poster
-# there found current and history swapped. Run time, oil life by 22 and odometer: no public number found (research
-# notes "Unknown"), so the range is how a real truck shows them.
+# there found current and history swapped. Run time and odometer: no public number found (research notes "Unknown"),
+# so the range is how a real truck shows them. The sweep prints raw bytes; DIDS above has the formulas.
 MISFIRE_SOURCE = (
     "gmtnation.com forum, More PIDs for Torque app thread (p. 15): reported, current/history may be swapped"
 )
 SWEEP_PIDS = (
     *((f"{0x1205 + i:04X}", f"Misfire count, cylinder {i + 1} (reported)", MISFIRE_SOURCE) for i in range(4)),
     *((f"{0x11EA + i:04X}", f"Misfire count, cylinder {i + 5} (reported)", MISFIRE_SOURCE) for i in range(4)),
-    ("1940", "Transmission fluid temp (reported)", f"{RESEARCH}: reported on GM VPW trucks"),
+    ("1940", "Transmission fluid temp (reported)", TEMP_SOURCE),
+    ("119F", "Oil life (reported)", OIL_SOURCE),
     ("1110", "Torque converter clutch (reported)", f"{RESEARCH}: reported"),
     ("1954", "Transmission bits (reported)", f"{RESEARCH}: reported"),
 )
