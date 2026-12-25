@@ -131,7 +131,7 @@ def dtc_text(lines, per_ecu, mode=None, roster=None, counted=()):
         return f"{sd.UNDECODED} (reply under Raw DTC replies; codes unknown, NOT none)"
     if not txt and mode == "0A":
         return NOT_SUPPORTED_0A
-    if not txt and mode in UNANSWERED_MODES:  # an ECU with no codes still answers 43 00 / 47 00: never "none"
+    if not txt and mode in UNANSWERED_MODES:  # silence is never "none" here (see none_by_count for 03)
         return sd.UNANSWERED
     return txt or "none"
 

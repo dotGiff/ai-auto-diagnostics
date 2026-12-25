@@ -1103,7 +1103,9 @@ class Recorder:
             rec["codes_note"] = _join(rec.get("codes_note"), f"Later step at {row.get('wall') or '?'}: {ev['note']}")
         _write(path, rec)
 
-    def row(self, row):
+    def row(self, row, old=()):
+        """One log row. `old`: columns that carry an earlier row's reading (a car read one PID at a time): a held
+        condition on one of them neither starts nor fires until it is read again, so one reading can't fill for_s."""
         t = _num(row.get("t_s"))
         if t is None:
             return
@@ -1114,6 +1116,8 @@ class Recorder:
                 continue
             ok = all(_test(row.get(cl["column"]), cl) for cl in c["all"])
             h = self.held.get(trig["name"])
+            if ok and any(cl["column"] in old for cl in c["all"]):
+                continue
             if not ok:
                 self.held.pop(trig["name"], None)
             elif h is None:

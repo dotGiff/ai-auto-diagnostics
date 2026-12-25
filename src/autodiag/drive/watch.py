@@ -215,6 +215,7 @@ class Watch:
         self.side = side or emit
         self.drive_cue, self.cue_said = drive_cue, False  # minutes of drive time for the one "park" cue
         self.last = {}  # forward-fill state
+        self.unread = set()  # columns blank in the newest row: their value is an earlier row's
         self.win = []  # rows since last summary (numeric, filled)
         self.n_all, self.first_wall, self.last_wall = 0, None, None
         self.tot = {"mph": 0.0, "rpm": 0.0, "cool": None, "vmin": None, "vmax": None}
@@ -276,6 +277,7 @@ class Watch:
         self.alert(rec.get("line", "code watch off"), rec.get("say") or "Code watch off.")
 
     def add(self, raw):
+        self.unread = {k for k, v in raw.items() if v in ("", None)}
         for k, v in raw.items():
             if v not in ("", None):
                 self.last[k] = v
@@ -306,6 +308,13 @@ class Watch:
             T["vmin"] = v if T["vmin"] is None else min(T["vmin"], v)
             T["vmax"] = v if T["vmax"] is None else max(T["vmax"], v)
 
+    def held(self, name, col, cond, t):
+        """Episode.update for a value that isn't read every row: a row without a reading of its own never adds to
+        how long the condition has held, so one bad reading can't raise an alert."""
+        if cond and col in self.unread:
+            return False
+        return self.ep[name].update(cond, t)
+
     def check(self, r):
         th, t = self.th, r.get("t_s")
         if t is None:
@@ -318,19 +327,19 @@ class Watch:
         running = self.running_since is not None and t - self.running_since >= 5
 
         c = r.get("coolant_C")
-        if self.ep["hot"].update(c is not None and c > th["coolant_max"], t):
+        if self.held("hot", "coolant_C", c is not None and c > th["coolant_max"], t):
             self.alert(
                 f"{r['wall']} coolant {c:.0f} °C (> {th['coolant_max']:.0f}). Overheating: "
                 f"pull over safely, idle 1 min with heater on full, then shut off",
                 f"Engine overheating, {c:.0f} degrees. Pull over safely.",
             )
         v = r.get("module_V")
-        if self.ep["vlow"].update(running and v is not None and v < th["volts_min"], t):
+        if self.held("vlow", "module_V", running and v is not None and v < th["volts_min"], t):
             self.alert(
                 f"{r['wall']} charging voltage {v:.2f} V while running (< {th['volts_min']}): alternator not charging",
                 "Battery not charging. Alternator problem.",
             )
-        if self.ep["vhigh"].update(running and v is not None and v > th["volts_max"], t):
+        if self.held("vhigh", "module_V", running and v is not None and v > th["volts_max"], t):
             self.alert(
                 f"{r['wall']} charging voltage {v:.2f} V while running (> {th['volts_max']}): overcharging (regulator)",
                 "Charging voltage too high.",

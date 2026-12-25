@@ -35,6 +35,7 @@ from autodiag.capture import triggers as capture
 from autodiag.contract import AdapterError, DataError, UsageError
 from autodiag.drive import clock as drive_clock
 from autodiag.drive import watch as drive_watch
+from autodiag.readers import newest_row
 from autodiag.voice import say_cue
 
 IS_MAC = sys.platform == "darwin"
@@ -478,7 +479,7 @@ def csv_stats(path):
         "rows": len(lines) - 1,
         "from": g(first, "wall"),
         "to": g(last, "wall"),
-        "last": dict(zip(hdr, last, strict=False)),
+        "last": newest_row(hdr, [ln.split(",") for ln in lines[-40:] if ln != lines[0]]),
     }
 
 

@@ -30,10 +30,11 @@ def whole_vin(text):
 
 def hide_vin(result, did, vehicle_dir):
     """Drop a raw CAN block (service 21, or one with parts) that reads as VIN text from a read result, in place,
-    before anything prints or saves it. GM Class 2 reads are left alone: that profile names its VIN blocks, and the
-    owner asked for them. A block of numbers (parts, or Did.numbers) can look like text, so there only this car's own
-    VIN or a whole VIN counts, not any few letters. In numbers it takes KNOWN_RUN characters of this car's VIN: a VIN
-    ending 2222 must not hide a row of equal readings."""
+    before anything prints or saves it. GM Class 2 reads are left alone: that profile names its VIN blocks, which
+    the saved .json keeps and every printed line cuts to the last 6 (vin_check.masked_read). A block of numbers
+    (parts, or Did.numbers) can look like text, so there only this car's own VIN or a whole VIN counts, not any few
+    letters. In numbers it takes KNOWN_RUN characters of this car's VIN: a VIN ending 2222 must not hide a row of
+    equal readings."""
     if did.nbytes or result["value"] is None or not (did.parts or did.service == "21"):
         return
     from autodiag.capture.class2_probe import _vin_bits, scrub  # here: that module imports module_read

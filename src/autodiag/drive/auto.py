@@ -80,6 +80,7 @@ from autodiag.adapter.ports import IS_LINUX, IS_WIN, find_ports
 from autodiag.capture.log import ECU_OK
 from autodiag.contract import AdapterError, DataError, UsageError
 from autodiag.drive import control
+from autodiag.readers import newest_row
 
 # Thresholds (issue #85). 13.2 / 12.8 V fit the repo: the clear guard treats >= 13.0 V as running and
 # drive_watch's charging check expects 12.8-15.0 V with the engine running.
@@ -1339,7 +1340,7 @@ class DriveControl:
             return None
         if not lines or lines[-1].strip().split(",") == header:
             return None
-        return dict(zip(header, lines[-1].strip().split(","), strict=False))
+        return newest_row(header, [ln.strip().split(",") for ln in lines[-40:] if ln.strip().split(",") != header])
 
 
 # ---------------------------------------------------------------------------------------- settings in config.toml
