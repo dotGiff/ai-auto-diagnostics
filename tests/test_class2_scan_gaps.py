@@ -383,12 +383,18 @@ def test_clear_still_refuses_a_silent_03_that_is_not_known_to_be_none(why, plug,
     assert record(folder)["taken_by"] == "clear"  # the scan is kept
 
 
-@pytest.mark.parametrize("request_", ["0100", "0101"])
-@pytest.mark.parametrize("bad", ["48 6B 18 41 01 82 07 65 00 AA <DATA ERROR", "BUS ERROR", "BUFFER FULL"])
-def test_clear_refuses_a_silent_03_when_the_roster_or_the_count_came_in_damaged(request_, bad, plug, folder, capsys):
+@pytest.mark.parametrize("request_", ["0100", "0101", "07"])
+@pytest.mark.parametrize(
+    "bad", ["48 6B 18 41 01 82 <DATA ERROR", "BUS ERROR", "BUFFER FULL", "48 6B 18 41", "48 6B 18 41 0"]
+)
+def test_clear_refuses_a_silent_03_when_another_reply_came_in_damaged(request_, bad, plug, folder, capsys):
     """The damaged line may be a second computer's: its codes would be unknown."""
     hw = plug(silent_truck(0))
-    good = {"0100": "48 6B 10 41 00 BE 3E B8 11 AA", "0101": "48 6B 10 41 01 00 07 65 00 AA"}[request_]
+    good = {
+        "0100": "48 6B 10 41 00 BE 3E B8 11 AA",
+        "0101": "48 6B 10 41 01 00 07 65 00 AA",
+        "07": "48 6B 10 47 00 00 00 00 00 00 AA",
+    }[request_]
     hw.hook = lambda c: [good, bad] if c == request_ and "0902" in hw.log else None
     assert go("clear", "--yes", "--json") == 5
     assert "clear_codes_unknown" in capsys.readouterr().out and "04" not in hw.log
