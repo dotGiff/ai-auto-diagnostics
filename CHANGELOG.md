@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-24)
 
-Fixes from the first real GM Class 2 truck run. Tested on a fake truck only so far.
+Transmission temperature and oil life on GM Class 2 trucks, and fixes from the first real run on one. Tested on a
+fake truck only so far.
 
 - **Transmission temperature and oil life on GM Class 2 trucks.** `scan --modules`, `module read` and the scorecard show
   them in C and percent instead of raw bytes, using published formulas (ScanGauge's GM list, OBD2 Australia, a Torque
