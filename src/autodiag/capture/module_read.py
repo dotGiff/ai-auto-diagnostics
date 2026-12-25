@@ -22,6 +22,7 @@ import json
 import sys
 from pathlib import Path
 
+from autodiag import scan_data as sd
 from autodiag import vin_check
 from autodiag.adapter import guard
 from autodiag.adapter import link as ml
@@ -87,7 +88,7 @@ def show(value, unit):
     """A read value for the report: a number with its unit, or raw hex / text (Class 2 reads, ticket 39) as is."""
     if isinstance(value, str):
         return f"{value} (hex)" if unit == "raw" else value
-    return f"{value:g} {unit}".rstrip()
+    return f"{sd.number(value)} {unit}".rstrip()
 
 
 def run(elm, profile, vehicle_dir, kind, dids=None, today=None, stamp=None, chosen_by="", all_=False):
@@ -163,8 +164,10 @@ def status_text(res):
 
 
 def _source(res, did, before):
-    if did.parts or (not did.nbytes and did.service == "21"):  # an answer doesn't prove what the bytes mean
-        return ("answered on this car; meaning " if res["status"] == "ok" else "") + did.source
+    # An answer doesn't prove what the bytes mean, or that a formula nobody has checked is right.
+    if did.parts or did.confidence == "reported" or (not did.nbytes and did.service == "21"):
+        what = "formula" if did.nbytes else "meaning"
+        return (f"answered on this car; {what} " if res["status"] == "ok" else "") + did.source
     if res["status"] == "ok":
         return "checked on this car"
     prev = before.get("modules", {}).get(did.module, {}).get("dids", {}).get(did.did, {})

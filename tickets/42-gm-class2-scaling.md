@@ -2,7 +2,7 @@
 id: 42
 title: GM Class 2 scaling: named reads and Mode 06 pass/fail
 release: 0.3
-status: desk part built 2026-12-24; scan-tool comparison on a real truck still to do
+status: Mode 06 and two published formulas built 2026-12-24; scan-tool comparison on a real truck still to do
 depends_on: 39, 40
 ---
 ## Why
@@ -31,7 +31,7 @@ As ticket 38. Fixtures made up.
 
 `22 1940` rises with engine heat, and raw minus 40 in C is plausible but not confirmed. `22 1110` was only read parked, so
 it still needs a read at steady highway speed. `$3C 6D` barely moved. The truck's own frames, codes and readings stay out of this public repo.
-Leave all three raw until a scan tool agrees.
+Superseded the same day by the published formulas below: only the converter clutch and `$3C 6D` stay raw.
 
 **Mode 06 (item 2).** Decoded on a real truck; some records got no verdict.
 1. **TID 02 CID 31 (purge leak, vacuum) looks wrongly scaled.** A small positive raw value and limit are shown as
@@ -47,7 +47,14 @@ Leave all three raw until a scan tool agrees.
 
 ## Left to do, one reading at a time
 Each is done when its value is shown in real units, with the source or the comparison behind it named.
-- [ ] **Transmission temperature (`22 1940`).** Read it cold and warm next to a scan tool. Raw minus 40 in C is the
-  likely formula. Proposed until then, not decided: show that as an estimate beside the raw number.
+- [x] **Transmission temperature (`22 1940`), formula.** Raw minus 40 in C, one byte. ScanGauge's GM VPW page
+  (scangauge.com/x-gauge-commands/gm-specific-vpw/) lists the request and the Fahrenheit form of it, and leaves out the
+  Allison transmission. OBD2 Australia (obd2australia.com.au/auto-transmission-temperature-pids/) gives A-40.
+- [x] **Oil life (`22 119F`), formula.** Raw x 100 / 255 in percent, one byte. ScanGauge's GM VPW page lists the request and
+  a scale that works out to the same; a Torque forum post (torque-bhp.com, "ScanGauge 2 PID input for OLM") gives it directly.
+- [ ] **Both, compared with a scan tool.** Transmission temperature cold and warm, oil life once. Until then the name
+  says "not yet checked against a scan tool" everywhere the value is shown.
 - [ ] **Converter clutch (`22 1110`).** Read it at steady highway speed, clutch locked and unlocked, next to a scan tool.
-- [ ] **Oil life (`3C 6D`).** Compare with a scan tool, or read it before and after an oil life reset.
+  No published length or formula found, so it stays raw.
+- [ ] **Data block `3C 6D`.** Reported as oil life, but no source explains its number, and oil life is read by `22 119F`.
+  Stays raw. Compare with a scan tool, or read it before and after an oil life reset.

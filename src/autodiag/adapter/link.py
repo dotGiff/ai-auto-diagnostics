@@ -539,6 +539,10 @@ def read_did(link, did):
         value = did.decode(rep.data)
         if value is None:
             status = "unreadable"
+    # A number of an unexpected length keeps its bytes too (at most 8, too few to spell a VIN): they show what the
+    # formula got wrong.
+    keep = status == "ok" or (rep.status == "ok" and 0 < len(rep.data) <= 8 and not did.text)
+    raw = " ".join(f"{b:02X}" for b in rep.data) if keep else None
     return {
         "did": did.did,
         "name": did.name,
@@ -546,7 +550,7 @@ def read_did(link, did):
         "status": status,
         "value": value,
         "unit": did.unit,
-        "raw": " ".join(f"{b:02X}" for b in rep.data) if status == "ok" else None,
+        "raw": raw,
         "nrc": rep.nrc,
     }
 

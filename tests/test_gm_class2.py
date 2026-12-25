@@ -49,9 +49,22 @@ class TestProfile:
         assert {k for k, c in by_read.items() if c == "confirmed"} == {
             ("3C", b) for b in ("01", "02", "03", "04", "08", "0A")
         }
-        for key in (("22", "1940"), ("22", "1110"), ("3C", "6D")):
+        for key in (("22", "1110"), ("3C", "6D")):
             did = next(d for d in GM.dids if (d.service, d.did) == key)
             assert (did.confidence, did.unit, did.nbytes) == ("reported", "raw", 0), key
+
+    @pytest.mark.parametrize(
+        ("pid", "unit", "raw", "value"),
+        [("1940", "C", 0x00, -40), ("1940", "C", 0x7A, 82), ("1940", "C", 0xFF, 215)]
+        + [("119F", "%", 0x00, 0), ("119F", "%", 0x80, 50.196), ("119F", "%", 0xFF, 100)],
+    )
+    def test_published_formulas(self, pid, unit, raw, value):
+        d = GM.did(pid, "PCM")
+        assert d.unit == unit and d.decode(bytes([raw])) == pytest.approx(value, abs=0.001)
+        assert d.decode(b"") is None and d.decode(bytes([raw, 0])) is None  # one byte only: no made-up number
+        assert d.confidence == "reported" and "ScanGauge" in d.source
+        assert "not yet checked against a scan tool" in d.name
+        assert pid in [p for p, _, _ in GM.sweep_pids]
 
     @pytest.mark.parametrize("make", ["Chevrolet", "GMC", "chevy", "GM"])
     def test_picked_by_make(self, make):
@@ -70,7 +83,7 @@ class TestProfile:
             "purchase/make_patterns.py",
         ):
             src = (SRC / f).read_text(encoding="utf-8")
-            for x in ("1940", "1110", "EBCM", "SDM", "PCM", "BCM", "05V-379", "gm_[a-z_]+"):
+            for x in ("1940", "119F", "1110", "EBCM", "SDM", "PCM", "BCM", "05V-379", "gm_[a-z_]+"):
                 assert re.search(rf"\b{x}\b", src) is None, (f, x)
 
     def test_reads_are_named_and_writes_refused(self):
@@ -101,11 +114,21 @@ class TestScanModules:
     def test_named_reads(self, tmp_path):
         _, _, rec = truck_scan(tmp_path)
         reads = {r["did"]: r for r in rec["module_codes"]["reads"]}
-        assert reads["1940"]["value"] == "7A" and reads["1940"]["confidence"] == "reported"
+        assert (reads["1940"]["value"], reads["1940"]["unit"]) == (82, "C")
+        assert reads["1940"]["confidence"] == "reported" and reads["1940"]["raw"]
+        assert reads["119F"]["value"] == pytest.approx(50.196, abs=0.001) and reads["119F"]["unit"] == "%"
         assert reads["1110"]["value"] == "00 3C"
         assert reads["6D"]["value"] == "50" and reads["6D"]["service"] == "3C"
         assert reads["0A"]["value"] == "00 BC 61 50"
         assert reads["02"]["value"] == "INOQ00"
+
+    def test_wrong_length_reply_is_not_a_number(self, tmp_path):
+        car = copy.deepcopy(GMT800)
+        car["modules"]["10"]["22194001"] = "62 19 40 7A 01"
+        _, md, rec = truck_scan(tmp_path, car)
+        r = next(r for r in rec["module_codes"]["reads"] if r["did"] == "1940")
+        assert r["status"] == "unreadable" and r["value"] is None and r["raw"] == "7A 01"
+        assert "82 C" not in md.read_text(encoding="utf-8")
 
     def test_mode06_raw(self, tmp_path):
         _, md, rec = truck_scan(tmp_path)
@@ -135,7 +158,12 @@ class TestScanModules:
         _, md, _ = truck_scan(tmp_path)
         text = md.read_text(encoding="utf-8")
         assert "GM Class 2 19 (codes by status, all groups)" in text
-        assert "### Module reads" in text and "Transmission fluid temp" in text
+        assert "### Module reads" in text
+        temp = next(x for x in text.splitlines() if "Transmission fluid temp" in x)
+        oil = next(x for x in text.splitlines() if "Oil life" in x)
+        assert "| 82 C |" in temp and "| 50.2 % |" in oil
+        for line in (temp, oil):
+            assert "not yet checked against a scan tool" in line and "ScanGauge" in line
         assert "| CLASS2 | EBCM | C0265 |" in text
 
     def test_link_writes_only_what_the_guard_allows_and_restores(self, tmp_path):
@@ -156,13 +184,18 @@ class TestScanModules:
         assert "mode06_class2" not in rec and "module_codes" in rec
         assert not [c for c in fake.written if c.replace(" ", "").startswith("0602")]
 
-    def test_module_read_prints_raw_values(self, tmp_path):
+    def test_module_read_prints_values(self, tmp_path):
         fake = FakeCar(GMT800, GM)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            md, js = module_read.run(Elm(fake, fake.port, 38400), GM, tmp_path, "read", dids=["1940", "02", "6D"])
+            md, js = module_read.run(
+                Elm(fake, fake.port, 38400), GM, tmp_path, "read", dids=["1940", "119F", "02", "6D"]
+            )
         text = out.getvalue()
-        assert "7A (hex)" in text and "****** (hex)" not in text and "******" in text and "header 68 6A F1" in text
+        assert "82 C" in text and "50.2 %" in text and text.count("not yet checked against a scan tool") == 2
+        dids = json.loads(js.read_text(encoding="utf-8"))["modules"]["PCM"]["dids"]
+        assert dids["1940"]["source"].startswith("answered on this car; formula raw - 40")  # not "checked"
+        assert "50 (hex)" in text and "****** (hex)" not in text and "******" in text and "header 68 6A F1" in text
         assert "INOQ00" not in text  # a VIN block shows no more than the VIN's last 6
         assert "7DF" not in text and md.exists() and js.exists()
 
@@ -228,7 +261,17 @@ class TestScorecardRows:
         assert r["gm_knock"]["status"] == "pass"
         assert r["gm_evap"]["status"] == "fail"  # P0455 stored in the engine
         assert r["module_reads"]["status"] == "na" and "INOQ00" not in r["module_reads"]["detail"]
+        detail = r["module_reads"]["detail"]
+        assert "scan tool): 82 C;" in detail and "scan tool): 50.2 %;" in detail and "00 3C raw;" in detail
+        assert detail.endswith("what those numbers mean is not confirmed")
         assert r["mode06_class2"]["status"] == "na" and "1 pass" in r["mode06_class2"]["value"]
+
+    def test_scan_from_before_the_formulas_still_shows_raw(self, tmp_path):
+        _, _, rec = truck_scan(tmp_path)
+        old = next(r for r in rec["module_codes"]["reads"] if r["did"] == "1940")
+        old.update(name="Transmission fluid temp (raw, scaling not confirmed)", unit="raw", value="7A")
+        r = {x["id"]: x for x in make_patterns.rows(rec, "GM")}
+        assert "(raw, scaling not confirmed): 7A raw;" in r["module_reads"]["detail"]
 
     def test_transfer_case_never_passes_on_silence(self, tmp_path):
         _, _, rec = truck_scan(tmp_path)

@@ -198,7 +198,7 @@ CLASS2_REPLY_PREFIX = "6CF1"  # reply header key before the sender byte (scan_da
 # Reads a Class 2 profile may enable, with the exact request length (hex digits):
 #   19 <status mask> FF 00  trouble codes by status, all groups (one frame per code, ends 00 00 and any status)
 #   22 <hi> <lo> 01         one parameter by ID; GM requests carry a trailing 01 (research: reported, two sites)
-#   3C <block>              read a data block (VIN pieces, part numbers, oil life)
+#   3C <block>              read a data block (VIN pieces, part numbers)
 #   20                      return to normal mode (ends any diagnostic state; sends nothing to the car's outputs)
 # Not here on purpose: $12 (freeze frame): its request form is not in the research. $3F (tester present to all
 # nodes, FE) is the probe's only (CLASS2_PROBE), never a profile's.

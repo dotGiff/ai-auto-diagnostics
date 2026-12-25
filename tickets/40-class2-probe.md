@@ -40,6 +40,7 @@ Read only. Same guard as 38. Never `$23`, `$28` or 4x.
   `Elm.cmd` refuses generic reads while it is set. No profile can enable `3F`.
 - Run time, oil life by `22` and odometer: no public PID found, so no named entry; the range is how a truck shows
   them. Probe file holds no VIN: VIN blocks never read, sweep replies that read as VIN text redacted (ID blocks only when they match the car's known VIN), raw adapter lines not saved.
+- 2026-12-24: oil life by `22` does have a published PID, `119F` (ticket 42). It is now a named entry.
 - Real truck only: whether modules answer `3F` with header `6C` (some tools use priority `8C`); which addresses
   answer; which PIDs answer and what the bytes mean; real timing per request.
 - Doc page: `docs/class2-probe.md`.

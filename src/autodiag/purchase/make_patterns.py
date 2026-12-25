@@ -10,9 +10,9 @@ record. Codes are looked for in the engine codes (Mode 03 / 07 / 0A) and in ever
 A module list that may be incomplete (module_codes result "incomplete") counts for the codes it has, never for a pass:
 the row says so, and it never replaces a worse earlier result.
 
-Two more rows carry what a Class 2 read found: the named module reads (raw values, labelled with their source, never
-graded) and GM's Class 2 Mode 06, graded only where class2_mode06 gives a verdict. Text reads (VIN pieces) are not
-copied into the scorecard.
+Two more rows carry what a Class 2 read found: the named module reads (with their unit, or raw, never graded) and GM's
+Class 2 Mode 06, graded only where class2_mode06 gives a verdict. Text reads (VIN pieces) are not copied into the
+scorecard.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ import importlib
 import re
 
 from autodiag import class2_mode06
+from autodiag import scan_data as sd
 
 MAYBE_MORE_NOTE = "has a module code list that may be incomplete"  # scan_note words, read by scorecard
 
@@ -119,6 +120,18 @@ def rows(rec, make, year=None):
     return out
 
 
+RAW_NOTE = ". Raw values are in hex: what those numbers mean is not confirmed"
+
+
+def read_value(r):
+    """One module read for the scorecard: a scaled value with its unit, raw bytes marked raw, or why there is none."""
+    if r.get("status") != "ok":
+        return r["status"]
+    if r.get("unit") == "raw":
+        return f"{r['value']} raw"
+    return f"{sd.number(r['value'])} {r.get('unit') or ''}".rstrip()
+
+
 def info_rows(rec):
     """Named module reads (never graded) and Class 2 Mode 06, when the scan has them. Mode 06 fails on any failed
     test, passes only when every record passed and no reply was lost, and is na otherwise: a raw or not-run record
@@ -137,10 +150,8 @@ def info_rows(rec):
                 "dealbreaker": False,
                 "status": "na",
                 "value": f"{len(ok)} of {len(reads)} answered",
-                "detail": "; ".join(
-                    f"{r['name']}: {r['value'] if r.get('status') == 'ok' else r['status']}" for r in reads
-                )
-                + ". Raw values: what the numbers mean is not confirmed",
+                "detail": "; ".join(f"{r['name']}: {read_value(r)}" for r in reads)
+                + (RAW_NOTE if any(r.get("unit") == "raw" for r in ok) else ""),
             }
         )
     m6 = rec.get("mode06_class2")
