@@ -1278,7 +1278,7 @@ def clear_codes_known(undecoded: list[str] | None, unanswered: list[str] | None,
     raise GuardRefusal(
         "clear_codes_unknown",
         f"The scan taken before clearing {' and '.join(parts)}, so there is no record of what a clear would erase. "
-        "Nothing was cleared." + (rule if "03" in silent else ""),
+        "Nothing was cleared." + (rule if "03" in (unanswered or []) else ""),
         f"The scan is saved ({scan}). Check the adapter is seated, key on and engine off, then retry; "
         "`autodiag raw 03 07 0A 0101` shows the replies.",
     )

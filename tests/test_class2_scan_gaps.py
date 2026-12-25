@@ -325,6 +325,7 @@ def test_clear_goes_on_when_03_is_silent_and_every_count_is_0(plug, folder, caps
     assert record(folder)["taken_by"] == "clear"
 
 
+NO_PENDING = {"10": "47 00 00 00 00 00 00"}
 TWO = {"10": "41 00 BE 3E B8 11", "18": "41 00 80 00 00 00"}  # engine and transmission computers answer 0100
 
 
@@ -359,6 +360,8 @@ NO_CLEAR = {
     "two silent, one counts 2": two_silent("41 01 02 07 65 00"),
     "two silent, one gives no count": two_silent(None),
     "two silent, the one that counts 2 did not answer 0100": two_silent("41 01 02 07 65 00", roster=False),
+    "a second computer heard only on 07": changed(m07={**NO_PENDING, "18": "47 07 00 00 00 00 00"}),
+    "a second computer heard only on 0A": changed(m0A={"18": "4A 07 00 00 00 00 00"}),
     "CAN ERROR on 03": changed(m03="CAN ERROR"),
     "BUS ERROR on 03": changed(m03="BUS ERROR"),
     "03 refused, not supported": changed(m03={"10": "7F 03 00 00 00 11"}),
@@ -373,8 +376,22 @@ NO_CLEAR = {
 def test_clear_still_refuses_a_silent_03_that_is_not_known_to_be_none(why, plug, folder, capsys):
     hw = plug(NO_CLEAR[why])
     assert go("clear", "--yes", "--json") == 5
-    assert "clear_codes_unknown" in capsys.readouterr().out and "04" not in hw.log
+    out = json.loads(capsys.readouterr().out)
+    assert out["error"] == "clear_codes_unknown" and "04" not in hw.log
+    assert ("mode 07" if "silent 07" in why else "mode 03") in out["cause"]
+    assert ("counts 0 codes" in out["cause"]) is ("silent 07" not in why)
     assert record(folder)["taken_by"] == "clear"  # the scan is kept
+
+
+@pytest.mark.parametrize("request_", ["0100", "0101"])
+@pytest.mark.parametrize("bad", ["48 6B 18 41 01 82 07 65 00 AA <DATA ERROR", "BUS ERROR", "BUFFER FULL"])
+def test_clear_refuses_a_silent_03_when_the_roster_or_the_count_came_in_damaged(request_, bad, plug, folder, capsys):
+    """The damaged line may be a second computer's: its codes would be unknown."""
+    hw = plug(silent_truck(0))
+    good = {"0100": "48 6B 10 41 00 BE 3E B8 11 AA", "0101": "48 6B 10 41 01 00 07 65 00 AA"}[request_]
+    hw.hook = lambda c: [good, bad] if c == request_ and "0902" in hw.log else None
+    assert go("clear", "--yes", "--json") == 5
+    assert "clear_codes_unknown" in capsys.readouterr().out and "04" not in hw.log
 
 
 def test_the_check_after_a_clear_reads_a_silent_03_by_the_count(plug, folder, capsys):
