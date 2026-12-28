@@ -29,7 +29,9 @@ ACTIONS = ("install", "uninstall", "status", "boot", "update", "off", "reboot", 
 def _add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("action", choices=ACTIONS, help="what to do; `autodiag pi --help` describes each")
     parser.add_argument(
-        "--vehicle", metavar="NAME", help="install: the car the key-on watcher logs (default: [defaults] vehicle)"
+        "--vehicle",
+        metavar="NAME",
+        help="install: the car or listing the key-on watcher logs (default: [defaults] vehicle)",
     )
     parser.add_argument("--no-drive", action="store_true", help="install: no key-on watcher, only the agent session")
 
@@ -46,7 +48,7 @@ def _vehicle(ns: argparse.Namespace, h) -> str | None:
             "No vehicle for the key-on watcher, and config.toml sets no default vehicle.",
             "Pass --vehicle NAME (or set [defaults] vehicle), or --no-drive to install the agent session only.",
         )
-    return home.resolve_vehicle(h, name).name
+    return home.resolve_vehicle(h, name, listings=True).name  # `drive auto run` takes a listing too
 
 
 def _stop_drives() -> list[str]:

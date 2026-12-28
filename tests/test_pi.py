@@ -284,6 +284,19 @@ def test_install_with_no_vehicle_names_the_fix(box, capsys):
     assert not box.units.exists()
 
 
+@pytest.mark.parametrize("from_config", [False, True])
+def test_a_listing_can_be_the_watched_car(box, capsys, from_config):
+    (box.data / "listings" / "listed-truck").mkdir(parents=True)
+    if from_config:
+        set_config(box, '[defaults]\nvehicle = "listed-truck"\n')
+    rc, out = run(capsys, "install", *([] if from_config else ["--vehicle", "listed-truck"]))
+    assert rc == 0 and out["details"]["vehicle"] == "listed-truck"
+    assert " drive auto run --vehicle listed-truck\n" in (box.units / pi.DRIVE_UNIT).read_text()
+    assert pi.drive_vehicle() == "listed-truck"
+    # what the unit runs finds the same folder
+    assert main(["drive", "auto", "status", "--vehicle", "listed-truck"]) == 0
+
+
 def test_unknown_vehicle_writes_nothing(box, capsys):
     rc = main(["pi", "install", "--vehicle", "no-such-car"])
     assert rc == 4
