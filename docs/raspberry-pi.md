@@ -73,7 +73,7 @@ Reboot. About a minute later the agent session shows up in your phone's agent ap
 | Upgrade autodiag now | `autodiag pi update`, then the restart it prints (`systemctl --user restart autodiag-agent.service autodiag-drive.service`; the watcher runs the old version until it restarts) |
 | Power off | `autodiag pi off` (unplug when the green light stops blinking) |
 | Reboot | `autodiag pi reboot` |
-| Change the car | `autodiag pi install --vehicle other-car` |
+| Change the car (one you own, or a listing) | `autodiag pi install --vehicle other-car` |
 | Boot log | `~/.cache/autodiag/pi-boot.log` (the last line is in `autodiag pi status`) |
 | Watcher log | `journalctl --user -u autodiag-drive.service` |
 

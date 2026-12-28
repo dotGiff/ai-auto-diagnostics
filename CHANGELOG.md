@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Pi: log a car you are looking at.** `autodiag pi install --vehicle` takes a listing's name, not only a car you own.
+
 ## 0.5.0 (2026-12-24)
 
 Transmission temperature and oil life on GM Class 2 trucks, and fixes from the first real run on one. Tested on a
