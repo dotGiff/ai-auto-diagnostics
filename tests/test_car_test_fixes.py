@@ -12,7 +12,10 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 from autodiag import obd_values as ov
+from autodiag import scan_data
 from autodiag.adapter import session
 from autodiag.capture import scan as scan_mod
 from autodiag.cli import build_parser, main
@@ -177,6 +180,82 @@ def test_a_bank_2_code_counts_bank_2_when_mode06_was_not_read(data_home, capsys)
     write_scan(d, [stopped], permanent="P0430")
     c = fill(capsys, d)
     assert c["catalyst_b2"]["status"] == "fail" and "P0430" in c["catalyst_b2"]["value"]
+
+
+# ----------------------------------------------------------------------------- bank count (a V8 taken for one bank)
+O2_ROW = {"request": "0113", "mode": "01", "id": "13", "ecu": "PCM", "name": "Oxygen sensors present (2 banks)"}
+
+
+def write_values(d, sensors):
+    """The scan's .json twin with its Oxygen sensors present row (PID 13)."""
+    f = d / "scans" / "scan_2026-12-10_1000.json"
+    rec = scan_data.load_scan(f.with_suffix(".md"))
+    rec["values"] = [{**O2_ROW, "decoded": True, "value": sensors, "units": None, "raw": ["00"]}]
+    f.write_text(json.dumps(rec), encoding="utf-8")
+
+
+def write_log(d, bank2):
+    """A made-up steady 60 mph drive, with bank 2 columns or without."""
+    cols = ["t_s", "rpm", "speed_kph", "coolant_C", "stft1_pct", "ltft1_pct", *bank2]
+    rows = [[i, 1800, 97, 90, 1.0, 2.0, *bank2.values()] for i in range(60)]
+    text = "\n".join(",".join(map(str, r)) for r in [cols, *rows]) + "\n"
+    (d / "logs" / "2026-12-10_test_drive_1100.csv").write_text(text, encoding="utf-8")
+
+
+def saved(d):
+    return json.loads((d / "scorecard.json").read_text(encoding="utf-8"))
+
+
+def test_a_scan_with_no_bank_data_saves_no_count_and_never_says_single_bank(data_home, capsys):
+    d = car(data_home, capsys)
+    write_scan(d, [])  # Mode 06 was read and is empty, as on a pre-CAN car
+    c = fill(capsys, d)["catalyst_b2"]
+    assert c["status"] == "pending" and "Single-bank" not in (c["detail"] or "")
+    assert "banks" not in saved(d)["vehicle"]
+
+
+def test_an_unread_mode06_saves_no_bank_count(data_home, capsys):
+    d = car(data_home, capsys)
+    write_scan(
+        d, ["  Mode 6 results: not read (the scan stopped before it was read)\nNot read in this scan: mode06.\n"]
+    )
+    assert fill(capsys, d)["catalyst_b2"]["status"] == "pending"
+    assert "banks" not in saved(d)["vehicle"]
+
+
+def test_the_scans_oxygen_sensor_list_gives_the_bank_count(data_home, capsys):
+    d = car(data_home, capsys)
+    for sensors, banks, status in (("B1S1 B1S2", 1, "na"), ("B1S1 B2S1", 2, "pending")):  # 2 beats the saved 1
+        write_scan(d, [])
+        write_values(d, sensors)
+        assert fill(capsys, d)["catalyst_b2"]["status"] == status
+        assert saved(d)["vehicle"]["banks"] == banks
+
+
+@pytest.mark.parametrize("bank2", [{"stft2_pct": -1.0, "ltft2_pct": -2.0}, {"o2_b2s1_V": 0.7}])
+def test_bank_2_in_the_drive_log_beats_a_one_bank_count_saved_earlier(data_home, capsys, bank2):
+    d = car(data_home, capsys)
+    card = saved(d)
+    card["vehicle"]["banks"] = 1  # as fill-obd saved it from a scan that couldn't tell
+    (d / "scorecard.json").write_text(json.dumps(card), encoding="utf-8")
+    write_scan(d, [])
+    write_log(d, bank2)
+    assert fill(capsys, d)["catalyst_b2"]["status"] == "pending"
+    assert saved(d)["vehicle"]["banks"] == 2
+    assert saved(d)["drive"]["trims"]["cruise"] == {"b1": 3.0, "b2": -3.0 if "stft2_pct" in bank2 else None}
+
+
+def test_a_log_with_bank_1_only_is_one_bank_unless_the_engine_is_a_v(data_home, capsys):
+    d = car(data_home, capsys)
+    write_scan(d, [])
+    write_log(d, {})
+    for engine, banks in (("8.0L V8", 2), ("2.0L I4", 1), (None, 1)):
+        card = saved(d)
+        card["vehicle"].pop("banks", None)
+        card["vehicle"]["engine"] = engine
+        (d / "scorecard.json").write_text(json.dumps(card), encoding="utf-8")
+        assert fill(capsys, d)["catalyst_b2"]["status"] == ("na" if banks == 1 else "pending"), engine
+        assert saved(d)["vehicle"]["banks"] == banks, engine
 
 
 # ----------------------------------------------------------------------------- 3. evap scan on a corrupt .md
