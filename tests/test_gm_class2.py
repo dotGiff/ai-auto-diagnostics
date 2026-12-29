@@ -266,6 +266,18 @@ class TestScorecardRows:
         assert detail.endswith("what those numbers mean is not confirmed")
         assert r["mode06_class2"]["status"] == "na" and "1 pass" in r["mode06_class2"]["value"]
 
+    @pytest.mark.parametrize("codes", [["C0265"], ["C0035"], ["C0265", "C0035"]])
+    def test_abs_note_fits_the_codes_seen(self, codes):
+        ebcm = {"result": "codes", "codes": [{"code": c, "dtc": c, "stored": True} for c in codes]}
+        rec = {"codes": {}, "module_codes": {"modules": {"EBCM": ebcm}}}
+        d = next(r for r in make_patterns.rows(rec, "GM") if r["id"] == "gm_abs_wheel_speed")["detail"]
+        assert ("inside the ABS module" in d) == ("C0265" in codes)
+        assert ("sensor corrosion" in d) == ("C0035" in codes)
+
+    def test_transmission_row_names_no_single_transmission(self, tmp_path):
+        row = self.rows(tmp_path)["gm_trans_4l60e"]  # the 2500 trucks have another one; the id stays for old scorecards
+        assert "4L60E" not in row["label"]
+
     def test_scan_from_before_the_formulas_still_shows_raw(self, tmp_path):
         _, _, rec = truck_scan(tmp_path)
         old = next(r for r in rec["module_codes"]["reads"] if r["did"] == "1940")

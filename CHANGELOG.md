@@ -3,6 +3,11 @@
 ## Unreleased
 
 - **Pi: log a car you are looking at.** `autodiag pi install --vehicle` takes a listing's name, not only a car you own.
+- **Scorecard: a V engine is no longer taken for a single-bank one.** `scorecard fill-obd` guessed one bank when a scan
+  had no Mode 06 results, saved the guess, and then dropped bank 2's fuel trims and converter. It now also counts banks
+  from the scan's oxygen sensor list and the drive log, saves only what it knows, and corrects a wrong saved count.
+- **GM trucks: clearer rows.** An ABS module code (C0265) is no longer explained as a wheel speed sensor, and the
+  transmission row no longer names one transmission.
 
 ## 0.5.0 (2026-12-24)
 

@@ -67,6 +67,13 @@ def _maybe(names):
     return "".join(f"{n}'s code list may be incomplete. " for n in names)
 
 
+def _note(note, codes):
+    """The pattern's note for the codes seen: one text, or a table by code with "" for the codes it doesn't name."""
+    if isinstance(note, str):
+        return note
+    return ". ".join(dict.fromkeys(note.get(c, note[""]) for c in codes))
+
+
 def rows(rec, make, year=None):
     """[check dict] for this make's patterns and info rows, from one scan record; [] when the make has none. A row
     whose modules' code lists may be incomplete has "incomplete" true, and its detail names them."""
@@ -94,7 +101,8 @@ def rows(rec, make, year=None):
             status = "fail" if hard else "warn"
             value = ", ".join(hit)
             detail = (
-                "; ".join(f"{c}: {', '.join(v)}" for c, v in hit.items()) + f". {maybe}{note}.{recall} Source: {source}"
+                "; ".join(f"{c}: {', '.join(v)}" for c, v in hit.items())
+                + f". {maybe}{_note(note, hit)}.{recall} Source: {source}"
             )
         elif engine_read and read:
             status, value, detail = "pass", "no codes", f"None of {', '.join(codes)} seen.{recall}"

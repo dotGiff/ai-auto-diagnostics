@@ -31,7 +31,7 @@ from autodiag import home
 from autodiag.analysis import charging, clear_check  # codes_not_cleared verdict and its thresholds
 from autodiag.analysis.evap_check import EVAP_CODES
 from autodiag.home import resolve_dir  # the vehicle lookup moved to autodiag.home (slice 2b)
-from autodiag.obd_values import NORTH_AMERICA, VIN_YEARS, light_vehicle, model_year  # VIN year (ticket 22)
+from autodiag.obd_values import NORTH_AMERICA, VIN_YEARS, light_vehicle, model_year, rows_for  # VIN year (ticket 22)
 from autodiag.purchase import check_info as info  # limits, range text and plain words per check (ticket 25)
 from autodiag.purchase import make_patterns
 from autodiag.readers import (  # noqa: F401  (moved here from this module in slice 2b; callers still use S.<name>)
@@ -286,32 +286,37 @@ def bank2_code(scan):
     return bool(scan and codes_from(scan, CATALYST_CODES[2]))
 
 
+def bank_evidence(scan, log_cols):
+    """2 when the scan or the drive log shows a bank 2 (a Mode 06 catalyst or O2 test, an oxygen sensor in PID 13 or
+    1D, a logged bank 2 reading); 1 when the scan names bank 1 and no other; None when the scan can't tell."""
+    names = [m["name"] for m in (scan or {}).get("mode06") or [] if re.search(r"Catalyst|O2", m["name"])]
+    seen = {int(b) for n in names for b in re.findall(r"Bank (\d)", n)}
+    for pid in ("13", "1D"):
+        for r in rows_for((scan or {}).get("record"), "01", pid):
+            seen |= {int(b) for b in re.findall(r"\bB(\d)S\d", str(r.get("value") or ""))}
+    if any(b > 1 for b in seen) or (log_cols and log_cols.get("b2_data")):
+        return 2
+    return 1 if seen else None
+
+
 def bank_count(sc, scan=None, log_cols=None):
-    """A listed bank 2 catalyst code wins; then vehicle.banks; then the data
-    (any bank-2 line/column → 2, data without any → 1); then the engine text."""
+    """1 or 2, or None when nothing tells. A sign of bank 2 wins, over a saved count too: a listed bank 2 catalyst
+    code (ticket 43), then bank_evidence. Then vehicle.banks, a scan that names bank 1 only, the engine text, and
+    last a drive log that has bank 1 trims and no bank 2."""
     v = sc.get("vehicle", {})
-    if bank2_code(scan):  # the car's own bank 2 catalyst code: there is a bank 2, whatever was saved (ticket 43)
+    evidence = bank_evidence(scan, log_cols)
+    if bank2_code(scan) or evidence == 2:
         return 2
     if v.get("banks") in (1, 2):
         return v["banks"]
-    if scan is not None or log_cols is not None:
-        b2 = bool(
-            scan
-            and any(re.search(r"Bank 2", m["name"]) and re.search(r"Catalyst|O2", m["name"]) for m in scan["mode06"])
-        )
-        b2 = b2 or bool(log_cols and log_cols.get("b2_data"))
-        return 2 if b2 else 1
+    if evidence:
+        return evidence
     eng = (v.get("engine") or "").lower()
     if re.search(r"\bv-?\s?(6|8|10|12)\b|\bv(6|8|10|12)\b|flat|boxer|\bh-?4\b|\bh-?6\b|w12", eng):
         return 2
     if re.search(r"inline|\bi-?[3456]\b|\bl-?[456]\b|straight|[3456]-cyl|\b(three|four|five)[- ]cyl", eng):
         return 1
-    has_b2 = False
-    if scan and any("Bank 2" in m["name"] for m in scan["mode06"]):
-        has_b2 = True
-    if log_cols is not None and log_cols.get("b2_trims"):
-        has_b2 = True
-    return 2 if has_b2 else 1
+    return 1 if log_cols and log_cols.get("b1_data") else None
 
 
 # ----------------------------------------------------------------------------- scan parser
@@ -379,7 +384,6 @@ def analyze_log(path):
         s, l = r.get(f"stft{b}_pct"), r.get(f"ltft{b}_pct")  # noqa: E741
         return s + l if s is not None and l is not None else None
 
-    b2_trims = has("stft2_pct") and has("ltft2_pct")
     read_in = {id(r): rd for r, rd in zip(rows, reads, strict=True)}  # a carried trim or λ is not another reading
     idle = [r for r in rows if is_warm_idle(r)]
     cruise_mask = [is_cruise(r) for r in rows]
@@ -469,8 +473,10 @@ def analyze_log(path):
             else None
         ),
     }
-    b2_data = any(has(c) for c in ("stft2_pct", "b2s1_lambda", "o2_b2s2_V"))
-    extra = {"b2_trims": b2_trims, "b2_data": b2_data, "warm_min": warm_min, "has_wideband": wide}
+    b1_data, b2_data = (
+        any(has(c) for c in (f"stft{b}_pct", f"b{b}s1_lambda", f"o2_b{b}s1_V", f"o2_b{b}s2_V")) for b in (1, 2)
+    )
+    extra = {"b1_data": b1_data, "b2_data": b2_data, "warm_min": warm_min, "has_wideband": wide}
     return drive, extra
 
 
@@ -1405,13 +1411,10 @@ def cmd_fill_obd(a):
     drive = extra = None
     if log_p:
         drive, extra = analyze_log(log_p)
-    m6_unread = bool(scan) and "mode06" in not_read(scan.get("record"))
-    banks_known = sc.get("vehicle", {}).get("banks") in (1, 2) or extra is not None
-    if m6_unread and not banks_known:  # no Mode 06 rows to count banks from: an empty list isn't "one bank"
-        banks = 2 if bank2_code(scan) else bank_count(sc)
-    else:
-        banks = bank_count(sc, scan, extra)
-        sc.setdefault("vehicle", {})["banks"] = banks
+    known = bank_count(sc, scan, extra)
+    if known:  # never saved as a guess: a saved count is trusted on the next run
+        sc.setdefault("vehicle", {})["banks"] = known
+    banks = known or 2  # not known: bank 2's row stays open, never "single-bank"
     rel = lambda p: str(p.resolve().relative_to(d.resolve())) if p.resolve().is_relative_to(d.resolve()) else str(p)  # noqa: E731
     prev_scan = (sc.get("drive") or {}).get("scan")
     if scan:
@@ -1437,11 +1440,11 @@ def cmd_fill_obd(a):
         sc["drive"] = {"log": rel(log_p), "scan": rel(scan_p) if scan_p else None, **drive, **kept}
     elif scan:
         sc.setdefault("drive", {})["scan"] = rel(scan_p)
-    if banks == 1 and not (m6_unread and not banks_known):
+    if banks == 1:
         C = FillChecks(sc)
         setc(C["catalyst_b2"], "na", None, "Single-bank engine")
     save(d, sc)
-    print(f"scan: {scan_p or 'none'}\nlog:  {log_p or 'none'}\nbanks: {banks}")
+    print(f"scan: {scan_p or 'none'}\nlog:  {log_p or 'none'}\nbanks: {known or 'not known yet'}")
     changed = 0
     for c in sc["checks"]:
         if (c["status"], c["value"]) != before.get(c["id"]):

@@ -191,7 +191,8 @@ class NotReadReaders(unittest.TestCase):
             self.assertIn("Mode 06", C["catalyst_b2"]["scan_note"])
             self.assertEqual(C["stored_codes"]["status"], "fail")  # engine codes were read: still used
             self.assertIn("kept:", out)
-            self.assertNotIn("banks", json.loads((d / "scorecard.json").read_text())["vehicle"])
+            # the scan's own bank 2 catalyst code (P0430) says two banks; an unread Mode 06 alone saves no count
+            self.assertEqual(json.loads((d / "scorecard.json").read_text())["vehicle"]["banks"], 2)
 
     def test_fill_obd_mid_crash_keeps_mode06_checks_only(self):
         with tempfile.TemporaryDirectory() as t:

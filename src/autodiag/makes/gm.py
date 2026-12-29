@@ -146,14 +146,15 @@ PROFILE = MakeProfile(
 )
 
 # GMT800 patterns for the scorecard (purchase/make_patterns.py): codes that point at a known weak spot. Each row:
-# id, scorecard group, label, codes, note, source. A code is matched in the engine codes and every module's codes.
+# id, scorecard group, label, codes, note, source. The note is one text, or a table by code
+# ("" for the rest). A code is matched in the engine codes and every module's codes.
 PATTERNS = (
     (
         "gm_trans_4l60e",
         "drivetrain",
-        "4L60E transmission codes (TCC, pressure control)",
+        "Transmission slip and shift codes (converter clutch, shift solenoid B)",
         ("P1870", "P0757"),
-        "P1870 often means a worn TCC valve bore in the 4L60E; P0757 is shift solenoid B",
+        "P1870 is converter clutch slip, on a 4L60E often a worn TCC valve bore; P0757 is shift solenoid B",
         f"{RESEARCH}: P1870 reported (go-parts), P0757 confirmed (GM 2004/2005 4L60E DTC PDFs)",
     ),
     (
@@ -161,8 +162,13 @@ PATTERNS = (
         "drivetrain",
         "ABS module and wheel speed sensor codes",
         ("C0265", "C0035", "C0040", "C0045", "C0050"),
-        "wheel speed sensor corrosion is common",
-        f"{RESEARCH}: C0265 reported; C0035-C0050 are GM's wheel speed sensor codes",
+        {
+            "C0265": "C0265 is a fault inside the ABS module (its relay circuit), not a wheel speed sensor; check the "
+            "module's power and ground before replacing it",
+            "": "wheel speed sensor corrosion is common",
+        },
+        f"{RESEARCH}: C0265 reported (owner and repair forums, no GM manual); C0035-C0050 are GM's wheel speed "
+        "sensor codes",
     ),
     (
         "gm_transfer_case",
