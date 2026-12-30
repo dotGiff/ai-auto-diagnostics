@@ -87,6 +87,8 @@ def _serve(port: int, follower: gauges.Follower, demo: gauge_demo.Demo | None = 
         follower.tick()
 
     server = gauge_server.GaugeServer(port, follower, muted=demo.muted if demo else lambda: False)
+    if demo:  # the address on every line: a terminal shows only the last few
+        demo.say = lambda line: _say(f"{server.address}  {line}")
     try:
         with gauge_server.reading(step):
             print(f"Answering {server.address}/v1/live and {server.address}/v1/gauges. Ctrl-C stops it.", flush=True)
@@ -106,7 +108,7 @@ def _run(ns: argparse.Namespace) -> Result:
         h = home.home_dir()
         port = config.get("serve.port", ns.port, h if h.is_dir() else None)
         with live_output() as tee, tempfile.TemporaryDirectory(prefix="autodiag-demo-") as folder:
-            demo = gauge_demo.Demo(folder, clock=CLOCK, scene=ns.scene, say=_say)
+            demo = gauge_demo.Demo(folder, clock=CLOCK, scene=ns.scene)
             address = _serve(port, gauges.Follower(demo.home, clock=CLOCK, running=demo.running), demo)
     else:
         h = home.require_home()

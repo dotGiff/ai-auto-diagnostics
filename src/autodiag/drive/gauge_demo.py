@@ -6,6 +6,7 @@ after another, over and over. Every number is invented, and no adapter or car is
 from __future__ import annotations
 
 import math
+import secrets
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -122,6 +123,7 @@ class Demo:
         self.t0 = clock()
         self.playing = None  # (round, scene name, part number)
         self.log, self.logs = None, 0
+        self.run = secrets.token_hex(4)  # in the log's name: a restarted demo is a new drive to the app
         self.part, self.t = Part(car=None), 0.0
 
     def running(self, st):
@@ -167,7 +169,7 @@ class Demo:
         if self.part.car:
             self.logs += 1
             vdir = home_mod.vehicle_dir(self.home, self.part.car)
-            self.log = vdir / "logs" / f"demo_drive_{self.logs}.csv"
+            self.log = vdir / "logs" / f"demo_drive_{self.run}_{self.logs}.csv"
             self.fast, self.slow = FAST[self.part.car], SLOW[self.part.car]
             if self.part.rows_from == 0:
                 cols = ["t_s", "wall", *self.fast, *self.slow, *(["read"] if self.part.marks else [])]

@@ -911,3 +911,55 @@ def test_a_post_with_a_body_still_gets_its_405(data_home, clock):
             r = c.getresponse()
             assert r.status == 405 and json.loads(r.read())["error"] == "not_a_get"
             c.close()
+
+
+def test_a_first_row_with_nothing_read_is_still_starting(data_home, clock):
+    car, f = started(data_home, clock)
+    car.row(1, read=())
+    f.tick()
+    assert f.live()["state"] == "starting"
+    clock.tick(1)
+    car.row(2, rpm=800)
+    f.tick()
+    assert f.live()["state"] == "live"
+
+
+def test_a_log_replaced_by_a_longer_one_is_read_from_its_start(data_home, clock):
+    car, f = started(data_home, clock)
+    car.row(1, rpm=800, coolant_C=90)
+    f.tick()
+    new = car.log.with_suffix(".new")
+    new.write_text("t_s,wall,rpm,map_kPa,read\r\n" + "".join(f"{t}.00,08:00:00,700,35,x3\r\n" for t in range(1, 30)))
+    os.replace(new, car.log)
+    clock.tick(1)
+    f.tick()
+    a = f.live()
+    assert a["state"] == "starting" and set(a["values"]) == {"rpm", "map_kPa"}
+    clock.tick(1)
+    car.raw("30.00,08:00:01,710,36,x3\r\n")
+    f.tick()
+    assert f.live()["values"]["map_kPa"] == {"value": 36, "age_s": 0, "seen": True}
+
+
+def test_a_restarted_demo_is_a_new_drive(tmp_path, clock):
+    ids = set()
+    for name in ("one", "two"):
+        demo = gauge_demo.Demo(tmp_path / name, clock=clock, scene="drive")
+        demo.step()
+        f = gauges.Follower(demo.home, clock=clock, running=demo.running)
+        f.tick()
+        ids.add(f.live()["drive"]["id"])
+    assert len(ids) == 2
+
+
+def test_every_demo_scene_line_names_the_address(temp_home, capsys, monkeypatch):
+    got = []
+
+    def stop(self, *a, **k):
+        got.append(self.address)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(gauge_server.GaugeServer, "serve_forever", stop)
+    assert main(["serve", "--demo", "--port", "0"]) == 0
+    line = next(x for x in capsys.readouterr().err.splitlines() if "Scene waiting" in x)
+    assert got[0] in line

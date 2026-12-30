@@ -119,8 +119,8 @@ class _Drive:
         self.car = vehicle_dir.name
         # salted: without it the date and time in the file name could be found by trying them all
         self.id = _short_hash("d", salt, self.car, log.name)
-        self.tail = Tail(str(log))
-        self.tail.from_end = False  # the whole log: what this drive has already given
+        self.tail = None
+        self.file = None  # which file `tail` reads
         self.started = False  # the first look at the log is done
         self.header, self.gauges, self.gauges_id = None, [], None
         self._reset(now)
@@ -135,12 +135,17 @@ class _Drive:
 
     def read(self, now):
         try:
+            s = self.log.stat()
+            if self.file != (s.st_dev, s.st_ino):  # the first look, or another file under the same name
+                self.file = (s.st_dev, s.st_ino)
+                self.tail = Tail(str(self.log))
+                self.tail.from_end = False  # the whole log: what this drive has already given
             rows = self.tail.rows()
         except FileNotFoundError:  # not written yet (or gone: then no new rows, and the drive reads as stalled)
             rows = []
         arriving = self.started  # rows already there at the first look have an unknown age
         self.started = True
-        if self.tail.header is not None and self.tail.header is not self.header:
+        if self.tail and self.tail.header is not None and self.tail.header is not self.header:
             if self.header is not None:  # the file was replaced
                 self._reset(now)
                 arriving = False
@@ -366,6 +371,8 @@ class Follower:
             return "starting", JOINING
         if now - s.zero - s.answered > NO_ANSWER_S:
             return "no_answer", MESSAGES["no_answer"]
+        if not s.cells:
+            return "starting", MESSAGES["starting"]
         return "live", MESSAGES["live"]
 
     @staticmethod
