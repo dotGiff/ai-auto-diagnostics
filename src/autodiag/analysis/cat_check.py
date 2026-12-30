@@ -20,6 +20,8 @@ saved files, so it's safe while a logger runs. Five parts:
      steady cruise = 45-75 mph (scorecard.is_cruise), coolant >= 70 C when logged, closed loop when
      fuel_sys (PID 03) is logged, no fuel cut (wideband lambda > 1.3) and no enrichment (cmd_lambda < 0.98).
      Runs of such rows with no gap over 5 s form segments; segments shorter than MIN_SEG_S are dropped.
+     A drive passed over for the default log (it moved, but has no downstream O2 or too little steady cruise) is
+     named with what kept it out.
    Crossings are counted inside each segment, with a dead band so sensor noise isn't a switch:
      narrowband (o2_bNs1_V upstream, o2_bNs2_V downstream): 0.45 V +/- 0.05 V (below 0.40 -> above 0.50)
      wideband upstream (bNs1_lambda): lambda 1.00 +/- 0.01 (the swing a narrowband sensor would switch on)
@@ -76,6 +78,8 @@ below that and no worse O2 evidence), "unknown".
    "o2": {"log", "cruise_s", "segments", "banks": [{"bank", "upstream": {"col", "kind", "crossings",
           "per_min"} | null, "downstream": {"col", "crossings", "per_min", "median_V", "low_share"} | null,
           "ratio", "verdict"}], "compare", "note"} | null,
+   "passed_over": [{"log", "why"}] (newest first; only when a drive newer than the O2 log, or every drive when there is
+                  no O2 log, couldn't be used),
    "cat_temp": {"shared": true | null | false, "source": "profile" | "conflict" | "log", "profile_line", "checked", "note"}
                | null,
    "banks": [{"bank", "position", "verdict", "evidence": [str]}],
@@ -96,12 +100,13 @@ import re
 import statistics
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 from autodiag.analysis import converter_gate
 from autodiag.analysis.converter_gate import CAT_FAILS
 from autodiag.home import home_dir, vehicles_dir
-from autodiag.readers import is_cruise, load_log, load_log_reads
+from autodiag.readers import is_cruise, load_log, load_log_reads, mph
 from autodiag.scan_data import UnreadableFile, code_gaps, load_scan, not_read, scan_files, unreadable, unreadable_text
 
 SCHEMA = 1
@@ -115,6 +120,9 @@ MIN_UP = 10  # upstream crossings needed before a ratio means anything
 MIN_SEG_S = 20.0  # s: a steady-cruise segment shorter than this is dropped
 MIN_CRUISE_S = 120.0  # s of steady cruise needed for an O2 verdict
 GAP_S = 5.0  # s between rows that splits a segment
+DRIVE_MPH = 10  # a log that got this fast has driving in it
+BLOCK_SHARE = 0.25  # a condition that ruled out this share of the rows at cruise speed is named
+SHOW_PASSED = 3  # passed-over drives named in the text; --json has them all
 WARM_C = 70  # C coolant for the cruise window
 FUEL_CUT_LAMBDA = 1.3
 ENRICH_CMD = 0.98
@@ -326,25 +334,30 @@ def crossings(vals, mid, band):
     return n
 
 
-def steady(r, cols):
+def not_steady(r, cols):
+    """What keeps a row out of steady cruise ("speed", "coolant", "fuel_sys", "fuel_cut" or "enriched"), else None."""
     if not is_cruise(r):
-        return False
+        return "speed"
     if "coolant_C" in cols and r.get("coolant_C") is not None and r["coolant_C"] < WARM_C:
-        return False
+        return "coolant"
     if "fuel_sys" in cols and r.get("fuel_sys") is not None and int(r["fuel_sys"]) != 2:
-        return False
+        return "fuel_sys"
     if any((r.get(f"b{b}s1_lambda") or 0) > FUEL_CUT_LAMBDA for b in (1, 2)):
-        return False
+        return "fuel_cut"
     if r.get("cmd_lambda") is not None and r["cmd_lambda"] < ENRICH_CMD:
-        return False
-    return True
+        return "enriched"
+    return None
 
 
-def segments(rows, cols):
+def steady(r, cols):
+    return not_steady(r, cols) is None
+
+
+def segments(rows, cols, keep=steady):
     segs, cur, prev_t = [], [], None
     for r in rows:
         t = r.get("t_s")
-        ok = steady(r, cols) and t is not None
+        ok = keep(r, cols) and t is not None
         if ok and cur and prev_t is not None and t - prev_t > GAP_S:
             segs.append(cur)
             cur = []
@@ -431,18 +444,79 @@ def o2_switching(path):
     return res
 
 
-def has_cruise_o2(path):
-    try:
-        cols, rows = load_log(path)
-    except (OSError, UnicodeDecodeError, UnreadableFile):  # one bad log is skipped, as before
-        return False
+def seconds(segs):
+    return sum(s[-1]["t_s"] - s[0]["t_s"] for s in segs)
+
+
+def cruise_o2(cols, rows):
+    """True when a loaded log can judge O2 switching: downstream O2, speed and enough steady cruise."""
     if not any(c.startswith("o2_b") and c.endswith("s2_V") for c in cols) or "speed_kph" not in cols:
         return False
-    segs = segments(rows, cols)
-    return sum(s[-1]["t_s"] - s[0]["t_s"] for s in segs) >= MIN_CRUISE_S
+    return seconds(segments(rows, cols)) >= MIN_CRUISE_S
 
 
-def pick_cruise_log(d):
+def load_or_skip(path):
+    try:
+        return load_log(path)
+    except (OSError, UnicodeDecodeError, UnreadableFile):  # one bad log is skipped, as before
+        return None
+
+
+def has_cruise_o2(path):
+    log = load_or_skip(path)
+    return log is not None and cruise_o2(*log)
+
+
+FUEL_SYS = {
+    1: "open loop, engine cold",
+    2: "closed loop",
+    4: "open loop, hard throttle or coasting",
+    8: "open loop because of a fault",
+    16: "closed loop with a fault in the feedback",
+}
+
+
+def why_passed_over(cols, rows):
+    """Why a drive that cruise_o2 turned down can't be used, in words. None when the log has no driving in it."""
+    top = max((mph(r) or 0 for r in rows), default=0)
+    if top < DRIVE_MPH:
+        return None
+    if not any(c.startswith("o2_b") and c.endswith("s2_V") for c in cols):
+        return "it has no downstream O2 sensor readings"
+    fast = [r for r in rows if is_cruise(r) and r.get("t_s") is not None]
+    if not fast:
+        return "it never reached 45 mph" if top < 45 else "it has no driving at 45–75 mph"
+    why = []
+    gaps = [b["t_s"] - a["t_s"] for a, b in zip(fast, fast[1:], strict=False)]
+    at_speed = seconds(segments(rows, cols, lambda r, _: is_cruise(r)))
+    if gaps and statistics.median(gaps) > GAP_S:
+        why.append(
+            f"its rows are about {statistics.median(gaps):.0f} s apart (over {GAP_S:.0f} s breaks up the cruise)"
+        )
+    elif at_speed < MIN_CRUISE_S:
+        why.append(f"only {at_speed / 60:.1f} min of steady driving at 45–75 mph (needs {MIN_CRUISE_S / 60:.0f}+)")
+    blocks = Counter(k for r in fast if (k := not_steady(r, cols)))
+    for k, n in blocks.most_common():
+        if n < BLOCK_SHARE * len(fast):
+            break
+        if k == "fuel_sys":
+            code = Counter(int(r["fuel_sys"]) for r in fast if not_steady(r, cols) == k).most_common(1)[0][0]
+            what = f"the fuel system read {code} ({FUEL_SYS.get(code, 'not plain closed loop')}), not 2 (closed loop),"
+        else:
+            what = {
+                "coolant": f"coolant was under {WARM_C} °C",
+                "fuel_cut": "fuel was cut (coasting)",
+                "enriched": "the engine ran on extra fuel (hard throttle)",
+            }[k]
+        why.append(f"{what} in {100 * n / len(fast):.0f}% of its rows at 45–75 mph")
+    if not why:
+        got = seconds(segments(rows, cols))
+        why.append(f"only {got / 60:.1f} min of steady cruise (needs {MIN_CRUISE_S / 60:.0f}+)")
+    return "; ".join(why)
+
+
+def choose_cruise_log(d):
+    """(the newest log that can judge O2 switching or None, [{"log", "why"}] of the drives it passed over)."""
     logs = (
         sorted(
             (p for p in (d / "logs").glob("*.csv") if not p.name.endswith("_annotated.csv")),
@@ -452,7 +526,21 @@ def pick_cruise_log(d):
         if (d / "logs").is_dir()
         else []
     )
-    return next((p for p in logs if has_cruise_o2(p)), None)
+    passed = []
+    for p in logs:
+        log = load_or_skip(p)
+        if log is None:
+            continue
+        if cruise_o2(*log):
+            return p, passed
+        why = why_passed_over(*log)
+        if why:
+            passed.append({"log": p.name, "why": why})
+    return None, passed
+
+
+def pick_cruise_log(d):
+    return choose_cruise_log(d)[0]
 
 
 # ----------------------------------------------------------------------------- scan, Mode 06, trend
@@ -673,7 +761,7 @@ def analyse(d, log=None, test_b=None):
     positions = bank_positions(text)
     scan = scan_part(d)
     trend = trend_part(d, scan)
-    log = Path(log) if log else pick_cruise_log(d)
+    log, passed = (Path(log), []) if log else choose_cruise_log(d)
     if log and not log.exists() and (d / "logs" / log.name).exists():
         log = d / "logs" / log.name
     o2 = o2_switching(log) if log else None
@@ -742,6 +830,7 @@ def analyse(d, log=None, test_b=None):
         "mode06_not_read": "mode06" in not_read(rec),
         "readiness_not_read": "readiness" in not_read(rec),
         "o2": o2,
+        **({"passed_over": passed} if passed else {}),
         "cat_temp": cat_temp,
         "banks": banks,
         "gate": g,
@@ -848,6 +937,11 @@ def render(r):
             out.append(s)
         if o2.get("compare"):
             out.append("  " + o2["compare"]["text"])
+    passed = r.get("passed_over") or []
+    out += [f"  Passed over {x['log']}: {x['why']}." for x in passed[:SHOW_PASSED]]
+    if len(passed) > SHOW_PASSED:
+        n = len(passed) - SHOW_PASSED
+        out.append(f"  ... and {n} older drive{'' if n == 1 else 's'} (all in --json).")
     out.append("")
     if (r.get("cat_temp") or {}).get("note"):
         out += ["Catalyst temp: " + r["cat_temp"]["note"], ""]
