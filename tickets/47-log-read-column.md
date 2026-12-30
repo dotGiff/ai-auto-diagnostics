@@ -2,7 +2,7 @@
 id: 47
 title: The drive log marks which values were really read in each row
 release: next
-status: in progress
+status: built 2026-12-30 on made-up cars; not tried on a real car or the Pi
 depends_on: 45
 ---
 ## Why
