@@ -171,18 +171,16 @@ def crank_range(rpm, t_crank, t_run):
 
 
 def closed_loop_range(path, rows, t_closed, t_run, t_still, cols):
-    """(least, most) seconds from the start to closed loop, or None when the rows are close enough for one number.
-    t_still: the last reading before the start (the start is somewhere from there to `t_run`)."""
-    times = [x["t_s"] for x in rows]
-    before = [t for t in times if t < t_closed]
-    start_gap = t_run - t_still
-    if start_gap + (t_closed - before[-1] if before and t_closed > t_run else 0) <= LOOP_GAP:
-        return None
+    """(least, most) seconds from the start to closed loop, or None when the readings of `cols` are close enough for
+    one number. t_still: the last row before the start (the start is somewhere from there to `t_run`)."""
+    held = [x["t_s"] for x in rows if x["t_s"] < t_closed and any(x.get(c) is not None for c in cols)]
     reads = read_times(path, cols, marks=True)
+    known = held if reads is None else reads
+    last_open = max((t for t in known if t < t_closed), default=t_run)
+    if (t_run - t_still) + (t_closed - max(last_open, t_run)) <= LOOP_GAP:
+        return None
     if reads is None:  # the row before may hold a copy: go back to the oldest row it can come from
-        held = [x["t_s"] for x in rows if x["t_s"] < t_closed and any(x.get(c) is not None for c in cols)]
-        reads = held[-SLOW_EVERY:][:1]
-    last_open = max((t for t in reads if t < t_closed), default=t_run)
+        last_open = held[-SLOW_EVERY:][0] if held else t_run
     return max(0.0, last_open - t_run), t_closed - t_still
 
 
@@ -283,9 +281,9 @@ def dead_banks(stats):
 
 def unfit_text(stats, seen=None):
     """Sentences on why a phase's trims can't be judged ("" when they can). seen: a phase whose sentences were already
-    said; only what's new in this one is added."""
+    said: they aren't repeated in full."""
     dead = [b for b in dead_banks(stats) if b not in (dead_banks(seen) if seen else [])]
-    faults = 0 if seen and seen.get("feedback_fault_rows") else stats.get("feedback_fault_rows", 0)
+    faults = stats.get("feedback_fault_rows", 0)
     msg = ""
     if dead:
         one = len(dead) == 1
@@ -297,7 +295,9 @@ def unfit_text(stats, seen=None):
             + ". Check the sensor, its wiring and its codes"
             + (" (unless this engine has only one bank)." if dead == ["B2"] else ".")
         )
-    if faults:
+    if faults and seen and seen.get("feedback_fault_rows"):
+        msg += f" The feedback fault (PID 0x03 = 16) was there too, in {faults} of these {stats['rows']} rows."
+    elif faults:
         msg += (
             f" Not proof of a normal mixture: the car said closed loop with a fault in the feedback (PID 0x03 = 16) in "
             f"{faults} of these {stats['rows']} rows. Look for O2 sensor codes."

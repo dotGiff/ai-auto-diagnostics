@@ -221,6 +221,15 @@ class RowSpacing(Base):
         r = self.start(fn, keep=lambda i: i % 20 == 0)
         self.assertEqual(r["loop"]["closed_between_s"], [0.0, 200.0])
 
+    def test_closed_loop_goes_by_when_fuel_sys_was_read(self):
+        def fn(i, row):
+            if 20 <= i < 260:  # not answered from 10 s to 130 s; closed loop came at 36 s
+                row["fuel_sys"] = ""
+
+        r = self.start(fn)
+        self.assertEqual(r["loop"]["closed_between_s"], [3.5, 124.5])
+        self.assertIn("normal or SLOW", self.line(r, "Closed loop"))
+
     def test_joined_late_wide_rows(self):
         r = self.start(keep=lambda i: i >= 20 and i % 20 == 0)  # already running at the first row
         self.assertIn("between 0 and 30 s into the log", self.line(r, "Closed loop"))
@@ -290,6 +299,15 @@ class SensorFaults(Base):
         line = self.line(r, "Trims at")
         self.assertIn("B1 can't be judged", line)
         self.assertNotIn("other bank", line)
+
+    def test_a_fault_in_the_warm_log_is_said_when_the_cold_one_had_it_too(self):
+        cold_start(self.log, 12, 8, 2, 3, 1.0, 1.0)
+        edit(self.log, lambda i, row: row.update(fuel_sys=16) if i == 400 else None)
+        warm = cold_start(self.tmp / "warm.csv", 2, 3, 2, 3, 1.0, 1.0, closed_code=16)
+        edit(warm, lambda i, row: row.update(coolant_C=90), keep=lambda i: i > 80)
+        line = self.line(cold_check.analyse(self.log, warm), "Warm idle")
+        self.assertIn("PID 0x03 = 16", line)
+        self.assertIn("651 of these 651 rows", line)
 
     def test_both_front_sensors_dead(self):
         _, line = self.trims(2, 3, 2, 3, 0.0, 0.0)

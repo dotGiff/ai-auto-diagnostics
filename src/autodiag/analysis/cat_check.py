@@ -501,10 +501,13 @@ def why_passed_over(cols, rows):
         )
     elif at_speed < MIN_CRUISE_S:
         why.append(f"only {mins_text(at_speed)} min of steady driving at 45–75 mph (needs {MIN_CRUISE_S / 60:.0f}+)")
-    blocks = Counter(k for r in fast if (k := not_steady(r, cols)))
-    for k, n in blocks.most_common():
-        if n < BLOCK_SHARE * len(fast):
-            break
+    blocks = Counter(k for r in fast if (k := not_steady(r, cols))).most_common()
+    named = [(k, n) for k, n in blocks if n >= BLOCK_SHARE * len(fast)]
+    if not why and not named:  # few rows, spread out, can still break the cruise into pieces too short to count
+        got = mins_text(seconds(segments(rows, cols)))
+        why.append(f"only {got} min of steady cruise (needs {MIN_CRUISE_S / 60:.0f}+)")
+        named = blocks[:1]
+    for k, n in named:
         if k == "fuel_sys":
             codes = Counter(int(r["fuel_sys"]) for r in fast if not_steady(r, cols) == k).most_common()
             each = ", ".join(f"{c} ({FUEL_SYS.get(c, 'unknown')}) in {100 * m / len(fast):.0f}%" for c, m in codes)
@@ -516,9 +519,6 @@ def why_passed_over(cols, rows):
                 "enriched": "the engine ran on extra fuel (hard throttle)",
             }[k]
         why.append(f"{what} in {100 * n / len(fast):.0f}% of its rows at 45–75 mph")
-    if not why:
-        got = seconds(segments(rows, cols))
-        why.append(f"only {mins_text(got)} min of steady cruise (needs {MIN_CRUISE_S / 60:.0f}+)")
     return "; ".join(why)
 
 

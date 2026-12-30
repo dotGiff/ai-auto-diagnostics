@@ -601,6 +601,16 @@ class PassedOver(unittest.TestCase):
         self.assertIn("16 (closed loop with a fault in the feedback) in 20%", why)
         self.assertIn("4 (open loop, hard throttle or coasting) in 30%", why)
 
+    def test_a_short_fault_that_breaks_up_the_cruise_is_named(self):
+        self.newer()
+        p = self.tmp / "logs" / "2026-01-05_test_drive.csv"
+        head, *rows = p.read_text().splitlines()
+        text = [f"{x},{16 if i % 10 < 2 else 2}" for i, x in enumerate(rows)]
+        p.write_text("\n".join([head + ",fuel_sys", *text]) + "\n")
+        why = self.why()
+        self.assertIn("only 0.0 min of steady cruise", why)
+        self.assertIn("16 (closed loop with a fault in the feedback) in 20%", why)
+
     def test_rows_too_far_apart(self):
         self.newer(keep=lambda i: i % 20 == 0)
         self.assertIn("rows are about 10 s apart", self.why())
