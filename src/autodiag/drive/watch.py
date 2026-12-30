@@ -76,6 +76,7 @@ from pathlib import Path
 
 from autodiag.capture import triggers as capture
 from autodiag.drive import clock as drive_clock
+from autodiag.readers import READ_COL
 from autodiag.voice import say_cue
 
 KPH_MPH = 0.621371
@@ -281,7 +282,7 @@ class Watch:
         for k, v in raw.items():
             if v not in ("", None):
                 self.last[k] = v
-        r = {k: num(v) for k, v in self.last.items() if k != "wall"}
+        r = {k: num(v) for k, v in self.last.items() if k not in ("wall", READ_COL)}
         r["wall"] = self.last.get("wall", "")
         r["mph"] = r["speed_kph"] * KPH_MPH if r.get("speed_kph") is not None else None
         self.win.append(r)

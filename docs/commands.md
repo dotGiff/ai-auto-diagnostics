@@ -781,6 +781,23 @@ Arguments:
 
 Result keys: `command`, `format`, `files`, `action`, `car`, `grade`, `checks`.
 
+## `autodiag serve`
+
+Answer a phone app's requests for live gauges from the running drive's log (read-only).
+
+```
+autodiag serve [--port <N>] [--once <once>] [--demo] [--scene <scene>] [--json]
+```
+
+Arguments:
+
+- `--port` (option, optional): port to answer on (default: [serve] port, else 8787; 0: any free port).
+- `--once` (option, optional): print one answer and exit: `live` (the default) or `gauges`. Choices: `live`, `gauges`.
+- `--demo` (option, optional): serve a made-up car whose log grows as it runs.
+- `--scene` (option, optional): --demo: stay on this one scene. Choices: `waiting`, `starting`, `drive`, `stopped`, `gauge-stops`, `last-drive`, `no-answer`, `stalled`, `off`, `other-car`, `old-log`, `no-reply`, `error`.
+
+Result keys: `command`, `format`, `files`, `address`, `path`, `answer`.
+
 ## `autodiag trend`
 
 Trends across a car's scans and logs: Mode 06 results and fuel trims moving toward a limit.

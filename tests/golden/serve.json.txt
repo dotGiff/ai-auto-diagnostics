@@ -1,0 +1,18 @@
+exit 0
+{
+  "command": "serve",
+  "format": 1,
+  "address": null,
+  "path": "/v1/live",
+  "answer": {
+    "agreement": 1,
+    "state": "off",
+    "message": "No drive is running, and none will start by itself.",
+    "poll_s": 5,
+    "car": null,
+    "drive": null,
+    "gauges_id": null,
+    "values": {}
+  },
+  "files": []
+}

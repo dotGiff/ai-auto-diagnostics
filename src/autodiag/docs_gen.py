@@ -104,6 +104,7 @@ def render_llms_txt(commands: list[dict[str, Any]]) -> str:
         "",
         "- [Command reference](docs/commands.md): arguments, result keys and exit codes for every command",
         "- [Data format](docs/data-format.md): the data home layout and every file autodiag writes",
+        "- [Phone server](docs/phone-server.md): what `autodiag serve` answers, for building an app on it",
         "- [README](README.md): install and safety",
     ]
     return "\n".join(lines) + "\n"

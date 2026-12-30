@@ -3671,6 +3671,87 @@ exit 0
       ]
     },
     {
+      "name": "serve",
+      "summary": "Answer a phone app's requests for live gauges from the running drive's log (read-only).",
+      "usage": "autodiag serve [--port <N>] [--once <once>] [--demo] [--scene <scene>]",
+      "arguments": [
+        {
+          "name": "--port",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "N",
+          "help": "port to answer on (default: [serve] port, else 8787; 0: any free port)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--once",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "once",
+          "help": "print one answer and exit: `live` (the default) or `gauges`",
+          "default": null,
+          "choices": [
+            "live",
+            "gauges"
+          ]
+        },
+        {
+          "name": "--demo",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "demo",
+          "help": "serve a made-up car whose log grows as it runs",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--scene",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "scene",
+          "help": "--demo: stay on this one scene",
+          "default": null,
+          "choices": [
+            "waiting",
+            "starting",
+            "drive",
+            "stopped",
+            "gauge-stops",
+            "last-drive",
+            "no-answer",
+            "stalled",
+            "off",
+            "other-car",
+            "old-log",
+            "no-reply",
+            "error"
+          ]
+        }
+      ],
+      "result_keys": [
+        "command",
+        "format",
+        "files",
+        "address",
+        "path",
+        "answer"
+      ],
+      "error_keys": [
+        "error",
+        "cause",
+        "fix"
+      ]
+    },
+    {
       "name": "trend",
       "summary": "Trends across a car's scans and logs: Mode 06 results and fuel trims moving toward a limit.",
       "usage": "autodiag trend [--all] [--measure <TEXT>] [--chart <OUT>] [--vehicle <NAME>]",

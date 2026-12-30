@@ -22,7 +22,7 @@ from pathlib import Path
 
 from autodiag.analysis.cold_check import COLD_MAX, SOAK_GAP
 from autodiag.home import resolve_dir
-from autodiag.readers import PARTIAL, check_scan_md, log_text, read_scan
+from autodiag.readers import PARTIAL, check_scan_md, log_text, read_scan, readings
 from autodiag.readers import newest_log as readers_newest_log
 from autodiag.scan_data import (
     code_gaps,
@@ -552,7 +552,7 @@ def load_rows(path):
     """CSV rows with every numeric column forward-filled (slow PIDs are read about 1 row in 4)."""
     with log_text(path) as f:  # not UTF-8 or not CSV: UnreadableFile naming the file
         rdr = csv.DictReader(f)
-        cols = rdr.fieldnames or []
+        cols = readings(rdr.fieldnames or [])
         rows, last = [], {}
         for r in rdr:
             for c in cols:

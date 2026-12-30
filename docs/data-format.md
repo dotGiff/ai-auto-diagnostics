@@ -151,6 +151,14 @@ but only a new file or an earlier car file; it leaves any other file alone.
 A log CSV has one row per sample: `t_s`, `wall`, then one column per PID the car reports (names in
 `capture/log.py`, `PIDS`), forward-filled between reads, then the make profile's enhanced columns with `--enhanced`.
 
+The last column of an `autodiag log` CSV, `read`, says which of the row's values were really read from the car for
+that row. It is `x` and a hex number with one bit per column after `wall`: bit 0 (the lowest) is the first of them. In
+`x5` the first and third columns after `wall` were read. A column without its bit is blank, or holds the last value
+read in an earlier row: slower values are read every few rows and copied into the rows between. A value the car didn't
+answer has no bit, and a row where nothing was read is `x0`. `read` is not a reading: no command graphs, lists or
+averages it. Logs from before it was added don't have it and read the same everywhere. A `_capture_` file's rows are
+copied from the log, `read` included; in an `_annotated.csv`, `note` comes after it.
+
 ## Scan files
 
 `scans/scan_<stamp>.json`, written by `autodiag scan`, and by `autodiag clear` right before it clears codes. Scan
@@ -278,6 +286,9 @@ args = "--plugin-dir {plugin_dir} {prompt}"  # its arguments; env AUTODIAG_AGENT
 mic = "0"                      # the device `drive start --mic` records when given none; env AUTODIAG_DRIVE_MIC
 hours = 4                      # the longest a drive log runs; env AUTODIAG_DRIVE_HOURS
 cue_minutes = 15               # say once "15 minutes driven. Park when safe."; unset: never; env AUTODIAG_DRIVE_CUE
+
+[serve]
+port = 8787                    # the port `autodiag serve` answers on; env AUTODIAG_SERVE_PORT
 ```
 
 `[drive] mic` is a macOS AVFoundation audio index (default `0`) or a Linux ALSA device (default `default`; a USB mic

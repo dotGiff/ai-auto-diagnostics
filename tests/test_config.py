@@ -26,6 +26,7 @@ def test_init_template_parses_and_sets_nothing(data_home):
         "pi": {},
         "agent": {},
         "drive": {},
+        "serve": {},
     }
     for key, setting in config.SETTINGS.items():
         assert config.get(key, home=data_home) == setting.default

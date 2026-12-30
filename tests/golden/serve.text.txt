@@ -1,0 +1,12 @@
+exit 0
+/v1/live
+{
+  "agreement": 1,
+  "state": "off",
+  "message": "No drive is running, and none will start by itself.",
+  "poll_s": 5,
+  "car": null,
+  "drive": null,
+  "gauges_id": null,
+  "values": {}
+}
