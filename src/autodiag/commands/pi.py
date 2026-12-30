@@ -4,7 +4,8 @@
                  session `autodiag`) and the key-on watcher for one vehicle (--vehicle, else [defaults] vehicle;
                  --no-drive for none). Run again any time: it rewrites the units and picks up a new vehicle.
     uninstall    disable and remove both units, the boot log and folders install made that are now empty
-    status       units, vehicle, boot updates, agent session, linger, power rule, last boot log line
+    status       units, vehicle, why the key-on watcher can't reach the adapter (if it can't), boot updates,
+                 agent session, linger, power rule, last boot log line
     boot         what the agent unit runs at boot: wait for internet, upgrade if [pi] update is on, start the agent
     update       upgrade now: uv tool upgrade --no-cache ai-auto-diagnostics
     off, reboot  power off or reboot (say it first), without a password once power-setup has run

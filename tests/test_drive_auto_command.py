@@ -3,7 +3,9 @@
 A made-up car in a temp data home and the fake adapter (tests/fake_adapter.py); no real adapter, car or service.
 """
 
+import functools
 import json
+import os
 import sys
 import tomllib
 from pathlib import Path
@@ -12,7 +14,7 @@ import pytest
 
 from autodiag.cli import main
 from autodiag.drive import auto, control
-from fake_adapter import FAKE_PORT, install
+from fake_adapter import FAKE_PORT, REPLIES, install
 
 TESTS = Path(__file__).resolve().parent
 
@@ -99,6 +101,84 @@ def test_run_polls_the_fake_adapter_then_status_reports_it(car, capsys, monkeypa
     assert d["state"] == "parked" and d["last_volts"] == 12.4
     assert any("Watching for key on" in ln for ln in d["log_lines"])
     assert any("auto_drive stopped" in ln for ln in d["log_lines"])
+
+
+def fake_proc(tmp_path, monkeypatch, held=False):
+    """The watcher's real port check, on a made-up /proc: a process of this user whose fd folder can't be read, as
+    systemd's (sd-pam) is, and one that can (with the port open: held)."""
+    proc = tmp_path / "proc"
+    for pid in ("100", "200"):
+        (proc / pid / "fd").mkdir(parents=True)
+    if held:
+        (proc / "200" / "fd" / "3").symlink_to(FAKE_PORT)
+    (proc / "100" / "fd").chmod(0)
+    monkeypatch.setattr(auto, "port_busy", functools.partial(auto.port_busy, linux=True, windows=False, proc=proc))
+    return proc
+
+
+def ticks(monkeypatch, n):
+    """`drive auto run` polls n times, saving its state after each, then stops as on Ctrl-C."""
+
+    def run(self, state_path=None, boot=None):
+        for _ in range(n):
+            self.tick()
+            auto.write_state(Path(state_path), {**self.status(), "boot_id": boot})
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(auto.Watcher, "run", run)
+
+
+needs_modes = pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="POSIX permissions, not root")
+
+
+@needs_modes
+def test_an_unreadable_process_does_not_keep_a_drive_from_starting(car, capsys, monkeypatch, tmp_path):
+    """Ticket 49, as under systemd: the real port check, adapter open, `drive start` and logger (a fake car)."""
+    install(monkeypatch, {**REPLIES, "ATRV": ["14.2V"]})
+    proc = fake_proc(tmp_path, monkeypatch)
+    auto._baud[0] = None
+
+    def call(argv, cwd=None, **kw):
+        code = main([*argv[argv.index("drive") :], "--json"])
+        capsys.readouterr()
+        return code
+
+    monkeypatch.setattr(auto.subprocess, "call", call)
+    ticks(monkeypatch, 1)
+    try:
+        code, out = run(capsys, "auto", "run", "--vehicle", "demo-car")
+    finally:
+        (proc / "100" / "fd").chmod(0o755)
+    assert code == 0 and out["details"]["state"] == "driving", out
+    st = control.load(car)
+    assert control.ours(st, "log") and st["trigger"]["reason"] == "booted_running"
+    assert Path(st["log"]).stat().st_size > 200
+
+
+@needs_modes
+def test_status_says_why_the_adapter_cannot_be_reached(car, capsys, monkeypatch, tmp_path):
+    opened = install(monkeypatch)
+    proc = fake_proc(tmp_path, monkeypatch, held=True)
+    ticks(monkeypatch, 2)
+    try:
+        assert run(capsys, "auto", "run", "--vehicle", "demo-car")[0] == 0
+    finally:
+        (proc / "100" / "fd").chmod(0o755)
+    assert opened == []
+    code, out = run(capsys, "auto", "status", "--vehicle", "demo-car")
+    problem = out["details"]["adapter_problem"]
+    assert code == 0 and "in use by another program" in problem["why"] and problem["since"]
+    main(["drive", "auto", "status", "--vehicle", "demo-car"])
+    line = f"watcher: couldn't reach the adapter at its last check (since {problem['since']}): The adapter port is in"
+    assert line in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("saved", ["{}", "[]", "junk", '{"adapter_problem": 3}', '{"adapter_problem": {"why": 1}}'])
+def test_a_state_file_without_a_reason_reads_as_none(car, capsys, saved):
+    (car / "logs").mkdir(exist_ok=True)
+    (car / auto.STATE).write_text(saved)
+    assert auto.adapter_problem(car) is None
+    assert run(capsys, "auto", "status", "--vehicle", "demo-car")[1]["details"]["adapter_problem"] is None
 
 
 def test_run_with_a_bad_setting_exits_4(car, capsys):

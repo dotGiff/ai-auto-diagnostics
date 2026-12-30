@@ -178,6 +178,54 @@ def seg(until, state):
     return (until, *state)
 
 
+# ------------------------------------------------------------------------------------------- adapter problem
+class AdapterProblem(unittest.TestCase):
+    """status() (saved for `drive auto status`) says why the adapter can't be reached, and since when."""
+
+    def test_a_held_port_is_the_reason_until_it_is_free(self):
+        held = [True]
+        r = Rig([seg(10**6, OFF)], busy=lambda: held[0])
+        r.run_until(60)
+        self.assertEqual(
+            r.w.status()["adapter_problem"],
+            {"since": "2099-01-02 07:30:00", "why": "The adapter port is in use by another program: not touching it."},
+        )
+        self.assertEqual(sum("in use by another program" in ln for ln in r.lines), 1)
+        held[0] = False
+        r.run_until(65)
+        self.assertIsNone(r.w.status()["adapter_problem"])
+
+    def test_the_reason_follows_the_last_poll_and_keeps_its_start(self):
+        r = Rig([seg(10**6, OFF)])
+        errors = ["Another autodiag process (pid 7) is using the OBD adapter.", "Permission denied"]
+        r.w.open_adapter = mock.Mock(side_effect=[OSError(errors[0]), OSError(errors[1]), None])
+        for want in (*errors, "No answering adapter"):
+            r.clock.sleep(r.w.tick())
+            p = r.w.status()["adapter_problem"]
+            self.assertIn(want, p["why"])
+            self.assertEqual(p["since"], "2099-01-02 07:30:00")
+
+    def test_a_clock_jump_moves_the_start_with_it(self):
+        r = Rig([seg(10**6, OFF)], busy=lambda: True)
+        r.run_until(10)
+        r.w.wall = lambda: r.clock.wall() + timedelta(days=3)  # a Pi with no battery clock gets the right time
+        self.assertEqual(r.w.status()["adapter_problem"]["since"], "2099-01-05 07:30:00")
+
+    def test_an_error_after_the_voltage_is_a_problem_too(self):
+        r = Rig([seg(10**6, RUN)])
+        with mock.patch.object(FakeAdapter, "cmd", side_effect=[["14.2V"], OSError("gone")]):
+            r.w.tick()
+        self.assertIn("stopped answering mid-poll", r.w.status()["adapter_problem"]["why"])
+
+    def test_none_while_a_drive_runs(self):
+        busy = [True]
+        r = Rig([seg(10**6, RUN)], busy=lambda: busy[0])
+        r.w.tick()
+        r.running = r.manual = True  # someone starts a drive by hand
+        r.w.tick()
+        self.assertEqual((r.w.state, r.w.status()["adapter_problem"]), ("manual", None))
+
+
 # ------------------------------------------------------------------------------------------- sequences
 class Sequences(unittest.TestCase):
     def test_key_on_then_crank_starts_at_key_on_before_the_crank(self):
@@ -2295,9 +2343,13 @@ class PortSafety(unittest.TestCase):
             (proc / "100" / "fd" / "3").symlink_to(port)
             self.assertTrue(ad.port_busy(str(port), linux=True, windows=False, proc=proc))
             (proc / "100" / "fd" / "3").unlink()
-            (proc / "100" / "fd").chmod(0)  # this user's process, fd list unreadable: can't rule it out
+            (proc / "100" / "fd").chmod(0)  # this user's process, fd list unreadable (systemd's (sd-pam)): not held
+            (proc / "200" / "fd").mkdir(parents=True)
+            listed = types.SimpleNamespace(iterdir=lambda: iter([proc / "100", proc / "200"]))  # unreadable one first
             try:
-                self.assertTrue(ad.port_busy(str(port), linux=True, windows=False, proc=proc))
+                self.assertFalse(ad.port_busy(str(port), linux=True, windows=False, proc=listed))
+                (proc / "200" / "fd" / "3").symlink_to(port)
+                self.assertTrue(ad.port_busy(str(port), linux=True, windows=False, proc=listed))
             finally:
                 (proc / "100" / "fd").chmod(0o755)
             self.assertTrue(ad.port_busy(str(port), linux=True, windows=False, proc=Path(d) / "no-proc"))
