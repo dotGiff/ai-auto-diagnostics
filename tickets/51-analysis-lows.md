@@ -2,7 +2,7 @@
 id: 51
 title: "fix-check, cold and catalyst say things the data doesn't support"
 release: next
-status: in progress
+status: done 2026-12-30
 depends_on: none
 ---
 ## Why

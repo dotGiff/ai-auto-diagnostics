@@ -12,6 +12,10 @@
   since when and why.
 - **`log --enhanced`: a likely fix for slow rows.** On 11-bit CAN cars the adapter now listens only to the engine
   computers between enhanced reads, so other modules' traffic should no longer slow every row. Not yet tried on a car.
+- **`fix-check`** judges an O2 sensor or heater code by that sensor's own tests, not every O2 sensor's.
+- **`cold`** gives a range for crank and closed-loop time when the log's readings are far apart, and no longer calls
+  trims normal when the car reports a feedback fault or a bank's front O2 sensor reads nothing.
+- **`catalyst`** names a newer drive it couldn't use and why, and counts a later drive of the same day as newer.
 
 ## 0.5.1 (2026-12-29)
 
