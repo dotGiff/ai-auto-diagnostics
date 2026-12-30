@@ -7,13 +7,13 @@ from __future__ import annotations
 
 import math
 import secrets
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from autodiag import home as home_mod
 from autodiag.capture.log import read_mark
 from autodiag.drive import auto, control
+from autodiag.drive.gauges import steady
 from autodiag.readers import READ_COL
 
 WAGON, HATCH = "2015-example-wagon", "2012-sample-hatch"
@@ -51,27 +51,29 @@ class Part:
 class Scene:
     what: str
     seconds: float  # how long it plays when the scenes run one after another
+    shows: float  # seconds into the scene when it shows what it is for (`--once`)
     parts: tuple
 
 
 SCENES = {
-    "waiting": Scene("no drive, and one starts at key on", 12, (Part(car=None, watcher=True),)),
-    "starting": Scene("a drive just started, no reading yet", 12, (Part(rows_from=math.inf),)),
-    "drive": Scene("a normal drive; intake air temperature never reports", 60, (Part(),)),
-    "stopped": Scene("engine running, car standing still: speed is a real 0", 10, (Part(parked=True),)),
-    "gauge-stops": Scene("system voltage stops partway, the rest carries on", 85, (Part(stops={"module_V": 10}),)),
+    "waiting": Scene("no drive, and one starts at key on", 12, 1, (Part(car=None, watcher=True),)),
+    "starting": Scene("a drive just started, no reading yet", 12, 5, (Part(rows_from=math.inf),)),
+    "drive": Scene("a normal drive; intake air temperature never reports", 60, 40, (Part(),)),
+    "stopped": Scene("engine running, car standing still: speed is a real 0", 10, 5, (Part(parked=True),)),
+    "gauge-stops": Scene("system voltage stops partway, the rest carries on", 85, 30, (Part(stops={"module_V": 10}),)),
     "last-drive": Scene(
         "a second drive where system voltage, which worked on the first, never reports",
         40,
+        20,
         (Part(), Part(at=12, never=(*NEVER, "module_V"))),
     ),
-    "no-answer": Scene("the car stops answering, as when the key is turned off", 75, (Part(answers_until=8),)),
-    "stalled": Scene("the log stops growing, as when the adapter has trouble", 75, (Part(rows_until=8),)),
-    "off": Scene("no drive, and nothing starts one by itself", 12, (Part(car=None),)),
-    "other-car": Scene("a new drive on another car, with other gauges", 30, (Part(), Part(at=12, car=HATCH))),
-    "old-log": Scene("a log from an older autodiag: ages unknown", 15, (Part(marks=False),)),
-    "no-reply": Scene("the server stops answering, as when the phone loses signal", 40, (Part(mute_from=10),)),
-    "error": Scene("the server can't read its files", 12, (Part(car=None, broken=True),)),
+    "no-answer": Scene("the car stops answering, as when the key is turned off", 75, 18, (Part(answers_until=8),)),
+    "stalled": Scene("the log stops growing, as when the adapter has trouble", 75, 18, (Part(rows_until=8),)),
+    "off": Scene("no drive, and nothing starts one by itself", 12, 1, (Part(car=None),)),
+    "other-car": Scene("a new drive on another car, with other gauges", 30, 20, (Part(), Part(at=12, car=HATCH))),
+    "old-log": Scene("a log from an older autodiag: ages unknown", 15, 6, (Part(marks=False),)),
+    "no-reply": Scene("the server stops answering, as when the phone loses signal", 40, 12, (Part(mute_from=10),)),
+    "error": Scene("the server can't read its files", 12, 1, (Part(car=None, broken=True),)),
 }
 
 
@@ -117,7 +119,7 @@ class Demo:
     """`step()` a few times a second plays the scenes into `home`, a data home made in `folder`. scene: stay on this
     one; None plays them all in turn. say: called with one line when a scene starts."""
 
-    def __init__(self, folder, clock=time.monotonic, scene=None, say=None):
+    def __init__(self, folder, clock=steady, scene=None, say=None):
         self.home, self.clock, self.say = Path(folder), clock, say
         self.scene = scene
         for car in (WAGON, HATCH):

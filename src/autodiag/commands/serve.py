@@ -12,7 +12,8 @@ by itself, for your cars and for listings. It never opens the adapter, sends not
 data home and answers on this computer only (127.0.0.1). The answers hold the car's folder name, but no VIN, folder
 path, user name or time of day.
 
---demo needs no data home. Without --scene it plays every scene in turn.
+--demo needs no data home. Without --scene it plays every scene in turn. With --once it prints one answer from the
+scene (without --scene: `drive`) at the point where it shows what it is for, and exits.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from autodiag.commands._common import live_output, text_of
 from autodiag.contract import Command, Result, UsageError
 from autodiag.drive import gauge_demo, gauge_server, gauges
 
-CLOCK, SLEEP = time.monotonic, time.sleep
+CLOCK, SLEEP = gauges.steady, time.sleep
 
 
 def _add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -51,12 +52,6 @@ def _check(ns: argparse.Namespace) -> None:
         raise UsageError("bad_port", f"{ns.port} is not a port number.", "Pass --port with 0 to 65535, e.g. 8787.")
     if ns.scene and not ns.demo:
         raise UsageError("bad_usage", "--scene is for --demo.", f"Run `autodiag serve --demo --scene {ns.scene}`.")
-    if ns.demo and ns.once:
-        raise UsageError(
-            "bad_usage",
-            "--once and --demo both given.",
-            "Run `autodiag serve --demo` and ask it with a browser or curl, or pass --once alone.",
-        )
 
 
 def _say(line: str) -> None:
@@ -70,12 +65,30 @@ def _once(which: str) -> Result:
     while which == "live" and follower.joining():  # the values have no age until a new row comes; 5 s at most
         SLEEP(gauge_server.READ_EVERY_S)
         follower.tick()
-    answer = follower.live() if which == "live" else follower.gauge_list()
-    path = gauge_server.PATHS[which]
-    return Result(
-        data={"address": None, "path": path, "answer": answer},
-        text=f"{path}\n{json.dumps(answer, indent=2, ensure_ascii=False)}",
-    )
+    return _answer(which, follower)
+
+
+def _once_demo(which: str, scene: str) -> Result:
+    """The answer once `scene` shows what it is for. The demo's clock is moved by hand, so nothing waits."""
+    now = 0.0
+    with tempfile.TemporaryDirectory(prefix="autodiag-demo-") as folder:
+        demo = gauge_demo.Demo(folder, clock=lambda: now, scene=scene)
+        follower = gauges.Follower(demo.home, clock=lambda: now, running=demo.running)
+        while True:
+            demo.step()
+            follower.tick()
+            if now >= gauge_demo.SCENES[scene].shows:
+                return _answer(which, None if demo.muted() else follower)
+            now += gauge_server.READ_EVERY_S
+
+
+def _answer(which: str, follower: gauges.Follower | None) -> Result:
+    """follower None: the demo's server isn't answering."""
+    path, answer = gauge_server.PATHS[which], None
+    if follower:
+        answer = follower.live() if which == "live" else follower.gauge_list()
+    shown = json.dumps(answer, indent=2, ensure_ascii=False) if follower else "No answer: the server isn't replying."
+    return Result(data={"address": None, "path": path, "answer": answer}, text=f"{path}\n{shown}")
 
 
 def _serve(port: int, follower: gauges.Follower, demo: gauge_demo.Demo | None = None) -> str:
@@ -102,6 +115,8 @@ def _serve(port: int, follower: gauges.Follower, demo: gauge_demo.Demo | None = 
 
 def _run(ns: argparse.Namespace) -> Result:
     _check(ns)
+    if ns.once and ns.demo:
+        return _once_demo(ns.once, ns.scene or "drive")
     if ns.once:
         return _once(ns.once)
     if ns.demo:

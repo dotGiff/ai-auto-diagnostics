@@ -4,10 +4,11 @@ list of gauges. docs/phone-server.md is what the app is promised.
 `Follower` finds the running drive by itself, reads its log as it grows, and answers from what it last read. It reads
 files only: it never opens the adapter or takes its lock, and writes nothing in the data home.
 
-How old a value is comes from the log's `t_s` and this computer's steady clock, never from the time of day (a Pi has no
-battery clock). The logger copies slow values into the rows between reads, so only a value the log's `read` column marks
-counts as read: "x" and a hex number, bit 0 for the first column after `wall`. A log from an older autodiag has no such
-column; its values go out with their age unknown.
+How old a value is comes from the log's `t_s` and a steady clock, never from the time of day (a Pi has no battery
+clock). A value may look older than it is for a moment (after a freeze or a sleep), never newer: see `_Span`. The
+logger copies slow values into the rows between reads, so only a value the log's `read` column marks counts as read:
+"x" and a hex number, bit 0 for the first column after `wall`. A log from an older autodiag has no such column; its
+values go out with their age unknown.
 
 Nothing personal is sent: no VIN, folder path, user name, file name, date or time of day. A problem gets this module's
 own wording, since autodiag's errors can hold full paths.
@@ -28,7 +29,6 @@ from pathlib import Path
 
 from autodiag import home as home_mod
 from autodiag import makes
-from autodiag.adapter.guard import ProfileError
 from autodiag.capture import triggers
 from autodiag.contract import DataError
 from autodiag.drive import auto, control
@@ -42,6 +42,7 @@ STALL_S = 5.0  # no new row for this long: the logger has adapter trouble
 NO_ANSWER_S = 5.0  # rows, but nothing read from the car for this long
 KEEP_S = 60.0  # a value older than this is sent as null
 WATCHER_S = 30.0  # the key-on watcher rewrites its state file at least this often
+PROMPT_S = 1.0  # a row whose moment is known this closely is taken as just written
 ENHANCED_OLD_S = 30  # the age limit of a make profile's column
 
 MESSAGES = {
@@ -60,15 +61,27 @@ POLL_S = {"waiting": 5, "off": 5, "error": 5}  # every other state: 1
 _NUMBER = re.compile(r"[+-]?(\d+)(\.\d*)?([eE][+-]?\d+)?|[+-]?\.\d+([eE][+-]?\d+)?")
 
 
+# time.monotonic stands still while a Mac or a Linux computer sleeps, so a value from before would look new after it.
+# These two count the sleep: Linux has the first, macOS the second (on Linux that name is a clock that doesn't).
+_STEADY = getattr(time, "CLOCK_BOOTTIME", None)
+if _STEADY is None and sys.platform == "darwin":
+    _STEADY = time.CLOCK_MONOTONIC_RAW
+
+
+def steady():
+    """Seconds on a clock that is never set and goes on while the computer sleeps (elsewhere: time.monotonic)."""
+    return time.monotonic() if _STEADY is None else time.clock_gettime(_STEADY)
+
+
 def number(cell):
     """A log cell as the number it holds, never rounded; None when blank or not a (finite) number."""
     m = _NUMBER.fullmatch(cell or "")
     if not m:
         return None
-    if m.group(1) and not (m.group(2) or m.group(3)):
-        return int(cell)
     value = float(cell)
-    return value if math.isfinite(value) else None
+    if not math.isfinite(value):  # also a whole number too long to be one
+        return None
+    return int(cell) if m.group(1) and not (m.group(2) or m.group(3)) else value
 
 
 def note(line):
@@ -94,7 +107,7 @@ def gauge_entries(columns, vehicle_dir):
         try:
             profile, _ = makes.for_vehicle(vehicle_dir)
             own = {d.column: d for d in profile.dids if d.column} if profile else {}
-        except (ProfileError, OSError):
+        except Exception:  # noqa: BLE001  a damaged profile or scan costs these columns their names, not the drive
             pass
     out = []
     for key in [k for k in GAUGES if k in columns] + [c for c in columns if c not in GAUGES]:
@@ -112,6 +125,34 @@ def gauge_entries(columns, vehicle_dir):
     return out
 
 
+class _Span:
+    """A stretch of the log with one answer to "when, on the server's clock, was `t_s` 0?".
+
+    A row was written after the look that didn't have it yet and before the look that did, so each look gives an
+    earliest (`lo`) and a latest (`hi`) answer. When they are close, the latest is right. When they are not (the server
+    was frozen, or its check for the running drive took long), the earliest is used, so no value looks newer than it is,
+    and the next rows start a new span. So do rows that show that `t_s` stood still for a while: the logger's clock
+    stops when the computer sleeps. Values from the span before keep their own, true age."""
+
+    def __init__(self):
+        self.lo, self.hi = -math.inf, None
+
+    def fits(self, lo):
+        return self.hi is not None and self.close and lo <= self.hi + PROMPT_S
+
+    def narrow(self, lo, hi):
+        self.lo, self.hi = max(self.lo, lo), hi if self.hi is None else min(self.hi, hi)
+
+    @property
+    def close(self):
+        return self.hi - self.lo <= PROMPT_S + 1e-6
+
+    def at(self, t):
+        """When `t_s` t was, on the server's clock. None for the rows that were there at the first look: the computer
+        may have slept since, so how old they are can't be known."""
+        return None if self.hi is None else (self.hi if self.close else self.lo) + t
+
+
 class _Drive:
     """One running drive's log, read as it grows."""
 
@@ -124,17 +165,25 @@ class _Drive:
         self.file = None  # which file `tail` reads
         self.started = False  # the first look at the log is done
         self.header, self.gauges, self.gauges_id = None, [], None
+        self.before = now  # every row not read yet was written after this
         self._reset(now)
 
     def _reset(self, now):
         self.rows = False  # the log has a row
-        self.zero = None  # this computer's steady clock at the log's t_s 0; None until a row is seen arriving
+        self.since = now  # until a row arrives, how long the log has been quiet counts from here
+        self.span = _Span()
+        self.began = None  # the first span whose moment is known closely, for the drive's length
         self.last_t = 0.0
-        self.last_row = now  # steady clock
-        self.answered = None  # t_s of the newest row with a value read
-        self.cells = {}  # column -> (value, its t_s)
+        self.answered = None  # (span, t_s) of the newest row with a value read
+        self.cells = {}  # column -> (value, span, t_s)
+
+    def last_row(self):
+        """When the newest row was written."""
+        at = self.span.at(self.last_t) if self.rows else None
+        return self.since if at is None else at
 
     def read(self, clock):
+        before = clock()
         try:
             s = self.log.stat()
             if self.file != (s.st_dev, s.st_ino):  # the first look, or another file under the same name
@@ -142,9 +191,10 @@ class _Drive:
                 self.tail = Tail(str(self.log))
                 self.tail.from_end = False  # the whole log: what this drive has already given
             rows = self.tail.rows()
+            whole = not self.tail.frag  # else the logger is in the middle of a row, which is older than this look
         except FileNotFoundError:  # not written yet (or gone: then no new rows, and the drive reads as stalled)
-            rows = []
-        now = clock()  # after the read: a time from before it could make a row look older than it is, for good
+            rows, whole = [], self.tail is None
+        now = clock()  # after the read: no row in it was written later
         arriving = self.started  # rows already there at the first look have an unknown age
         self.started = True
         if self.tail and self.tail.header is not None and self.tail.header is not self.header:
@@ -152,14 +202,20 @@ class _Drive:
                 self._reset(now)
                 arriving = False
             self._columns(self.tail.header)
-        got = False
-        for row in rows:
-            got = self._add(row) or got
-        if got:
-            self.last_row = now
-            if arriving:
-                # a row can only be noticed late, never early, so the earliest guess is the true one
-                self.zero = now - self.last_t if self.zero is None else min(self.zero, now - self.last_t)
+        timed = [(t, row) for row in rows if (t := number(row.get("t_s"))) is not None]
+        if timed and arriving:
+            lo, hi = self.before - timed[0][0], now - timed[-1][0]
+            if not self.span.fits(lo):
+                first, self.span = self.span.hi is None, _Span()
+                if first:  # from here on it can be told how long nothing was read
+                    self.answered = (self.span, timed[0][0])
+            self.span.narrow(lo, hi)
+            if self.began is None and self.span.close:
+                self.began = self.span
+        for t, row in timed:
+            self._add(t, row)
+        if whole:
+            self.before = before
 
     def _columns(self, header):
         self.header = header
@@ -170,12 +226,9 @@ class _Drive:
         self.gauges = gauge_entries(self.columns, self.vehicle_dir)
         self.gauges_id = _short_hash("g", self.car, json.dumps(self.gauges))
 
-    def _add(self, row):
-        t = number(row.get("t_s"))
-        if t is None:
-            return False
+    def _add(self, t, row):
         if not self.rows:
-            self.rows, self.answered = True, t
+            self.rows, self.answered = True, (self.span, t)
         self.last_t = t
         values = {c: number(row.get(c)) for c in self.columns}
         if self.marked:
@@ -186,9 +239,8 @@ class _Drive:
         else:  # copies can't be told from readings; rpm is read on every row and never copied
             answered = any(v is not None for c, v in values.items() if c == "rpm" or "rpm" not in values)
         if answered:
-            self.answered = t
-        self.cells.update({c: (v, t) for c, v in values.items() if v is not None})
-        return True
+            self.answered = (self.span, t)
+        self.cells.update({c: (v, self.span, t) for c, v in values.items() if v is not None})
 
 
 @dataclass(frozen=True)
@@ -200,9 +252,10 @@ class _Seen:
     drive_id: str | None = None
     gauges_id: str | None = None
     keys: tuple = ()
-    cells: dict | None = None
+    # every time below is on the server's clock; None: not known, since no row has been seen arriving
+    cells: dict | None = None  # column -> (value, when it was read)
     rows: bool = False
-    zero: float | None = None
+    began: float | None = None
     last_t: float = 0.0
     last_row: float = 0.0
     answered: float | None = None
@@ -213,10 +266,11 @@ class _Seen:
 class Follower:
     """Call `tick()` a few times a second; `live()` and `gauge_list()` answer at any time, from any thread.
 
-    clock: steady seconds. wall: the time of day, only ever compared with file times on this computer. running: is the
-    logger of this `.drive.json` alive (default: `drive.control`'s own check)."""
+    clock: steady seconds, which should count the computer's sleep. wall: the time of day, only ever compared with
+    file times on this computer. running: is the logger of this `.drive.json` alive (default: `drive.control`'s own
+    check)."""
 
-    def __init__(self, home, clock=time.monotonic, wall=time.time, running=None):
+    def __init__(self, home, clock=steady, wall=time.time, running=None):
         self.home, self.clock, self.wall = Path(home), clock, wall
         self.running = running or (lambda st: control.ours(st, "log"))
         self.salt = control.boot_id() or secrets.token_hex(8)  # a drive never outlives a boot
@@ -294,7 +348,7 @@ class Follower:
     def _follow(self, found, now):
         cur = self.drive
         current = [f for f in found if cur and f == (cur.vehicle_dir, cur.log)]
-        if current and (len(found) == 1 or now - cur.last_row < STALL_S):
+        if current and (len(found) == 1 or now - cur.last_row() < STALL_S):
             return
 
         def grew(f):
@@ -350,14 +404,14 @@ class Follower:
             drive_id=d.id,
             gauges_id=d.gauges_id,
             keys=tuple(g["key"] for g in d.gauges),
-            cells=dict(d.cells),
+            cells={c: (v, span.at(t)) for c, (v, span, t) in d.cells.items()},
             rows=d.rows,
-            zero=d.zero,
+            began=(d.began or d.span).at(0),
             last_t=d.last_t,
-            last_row=d.last_row,
-            answered=d.answered,
+            last_row=d.last_row(),
+            answered=d.answered[0].at(d.answered[1]) if d.answered else None,
             marked=d.marked if d.header else True,
-            adapter_silent=now - d.last_row >= STALL_S and triggers.logger_paused(d.log, self.wall()),
+            adapter_silent=now - d.last_row() >= STALL_S and triggers.logger_paused(d.log, self.wall()),
         )
 
     # ---------------------------------------------------------------------------------------- answering
@@ -370,20 +424,20 @@ class Follower:
             return "starting", MESSAGES["starting"]
         if now - s.last_row >= STALL_S:
             return "stalled", ADAPTER_SILENT if s.adapter_silent else MESSAGES["stalled"]
-        if s.zero is None:
+        if s.answered is None:
             return "starting", JOINING
-        if now - s.zero - s.answered > NO_ANSWER_S:
+        if now - s.answered > NO_ANSWER_S:
             return "no_answer", MESSAGES["no_answer"]
-        if not s.cells:
-            return "starting", MESSAGES["starting"]
+        if all(at is None for _, at in s.cells.values()):
+            return "starting", JOINING if s.cells else MESSAGES["starting"]
         return "live", MESSAGES["live"]
 
     @staticmethod
     def _value(s, key, now):
         if key not in s.cells:
             return {"value": None, "age_s": None, "seen": False}
-        value, t = s.cells[key]
-        age = None if s.zero is None else max(0.0, now - s.zero - t)
+        value, at = s.cells[key]
+        age = None if at is None else max(0.0, now - at)
         if age is None or age > KEEP_S:
             return {"value": None, "age_s": None, "seen": True}
         return {"value": value, "age_s": round(age, 1) if s.marked else None, "seen": True}
@@ -394,7 +448,7 @@ class Follower:
         state, message = self._state(s, now)
         drive = None
         if s.state == "drive":
-            elapsed = s.last_t if s.zero is None else max(0.0, now - s.zero)
+            elapsed = s.last_t if s.began is None else max(0.0, now - s.began)
             drive = {"id": s.drive_id, "elapsed_s": round(elapsed, 1)}
         return {
             "agreement": AGREEMENT,
@@ -416,4 +470,4 @@ class Follower:
 
     def joining(self):
         """Started mid-drive, and no new row has come yet, so no value can be given an age."""
-        return self.seen.rows and self.seen.zero is None and self._state(self.seen, self.clock())[0] == "starting"
+        return self.seen.rows and self.seen.answered is None and self._state(self.seen, self.clock())[0] == "starting"

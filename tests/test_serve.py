@@ -749,9 +749,7 @@ def test_a_taken_port_names_the_fix(data_home, capsys):
         server.server_close()
 
 
-@pytest.mark.parametrize(
-    "argv", [["--port", "99999"], ["--port", "-1"], ["--scene", "drive"], ["--demo", "--once"], ["--once", "speed"]]
-)
+@pytest.mark.parametrize("argv", [["--port", "99999"], ["--port", "-1"], ["--scene", "drive"], ["--once", "speed"]])
 def test_bad_arguments(data_home, argv, capsys):
     assert main(["serve", *argv, "--json"]) == ExitCode.USAGE
     assert json.loads(capsys.readouterr().out)["fix"]
@@ -1000,3 +998,44 @@ def test_a_slow_look_for_the_drive_never_ages_the_values(data_home, clock):
         f.tick()
     a = f.live()
     assert a["state"] == "live" and a["values"]["rpm"] == {"value": 900, "age_s": 0, "seen": True}
+
+
+def once(capsys, *argv):
+    assert main(["serve", "--demo", "--once", *argv, "--json"]) == 0
+    got = json.loads(capsys.readouterr().out)
+    assert got["address"] is None and got["files"] == []
+    return got
+
+
+SHOWS = {
+    "waiting": lambda a: a["state"] == "waiting",
+    "starting": lambda a: a["state"] == "starting",
+    "drive": lambda a: a["state"] == "live" and a["values"]["speed_kph"]["value"] > 50,
+    "stopped": lambda a: a["values"]["speed_kph"] | {"age_s": 0} == {"value": 0, "age_s": 0, "seen": True},
+    "gauge-stops": lambda a: a["state"] == "live" and a["values"]["module_V"]["age_s"] > 15,
+    "last-drive": lambda a: a["state"] == "live" and not a["values"]["module_V"]["seen"],
+    "no-answer": lambda a: a["state"] == "no_answer",
+    "stalled": lambda a: a["state"] == "stalled",
+    "off": lambda a: a["state"] == "off",
+    "other-car": lambda a: a["state"] == "live" and a["car"]["name"] == gauge_demo.HATCH,
+    "old-log": lambda a: a["values"]["rpm"]["value"] and a["values"]["rpm"]["age_s"] is None,
+    "no-reply": lambda a: a is None,
+    "error": lambda a: a["state"] == "error",
+}
+
+
+@pytest.mark.parametrize("scene", gauge_demo.SCENES)
+def test_once_prints_what_a_demo_scene_is_for(temp_home, capsys, scene):
+    got = once(capsys, "--scene", scene)
+    assert got["path"] == "/v1/live" and SHOWS[scene](got["answer"]), got
+    assert not temp_home.exists()
+
+
+def test_once_demo_gauges_and_no_scene(temp_home, capsys):
+    got = once(capsys)
+    assert SHOWS["drive"](got["answer"])
+    assert main(["serve", "--demo", "--once", "gauges", "--scene", "other-car", "--json"]) == 0
+    got = json.loads(capsys.readouterr().out)
+    assert got["path"] == "/v1/gauges" and got["answer"]["car"] == {"name": gauge_demo.HATCH}
+    assert main(["serve", "--demo", "--once", "--scene", "no-reply"]) == 0
+    assert "no answer" in capsys.readouterr().out.lower()

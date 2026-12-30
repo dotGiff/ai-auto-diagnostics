@@ -59,6 +59,9 @@ Ask once every `poll_s` seconds.
 | `off` | No drive, and nothing will start one |
 | `error` | The server can't read its files. The reason is printed where `autodiag serve` runs |
 
+A value may look older than it is for a moment, after the server or the computer was asleep or very busy, and never
+newer: the next rows put it right.
+
 If the server starts in the middle of a drive, it stays on `starting` until the next row, since it can't know how old
 the rows already in the log are. A log from an autodiag that didn't mark which values were read gives `age_s: null` for
 all of them.
@@ -105,7 +108,8 @@ is sent, so whatever you typed there shows in the app.
 ## The demo
 
 `autodiag serve --demo` plays these scenes one after another, over and over, and prints which one is on.
-`--scene NAME` stays on one. The car is made up, and nothing touches an adapter.
+`--scene NAME` stays on one. `autodiag serve --demo --once --scene NAME` prints one answer from it, at the point where
+it shows what it is for, and exits (without `--scene`: `drive`; `no-reply` has no answer to print). The car is made up, and nothing touches an adapter.
 
 | Scene | What it shows |
 | --- | --- |
