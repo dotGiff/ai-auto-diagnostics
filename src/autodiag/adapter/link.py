@@ -15,8 +15,8 @@ Ticket 50: on a real CAN 11/500 car with an OBDLink EX the filter was still open
 answered OK. So the logger's restore (headers_on=True) then sets it itself, with guard.OBD_FILTER (ATCF, ATCM): only
 the engine computers' reply IDs get in. A frame that doesn't match the CAN hardware filter is discarded before
 anything else (FRPM rev. F p. 57). It comes after ATSH, because setting the filter ends the adapter's automatic
-filtering, in which ATSH also updates the flow control filter (same page). ATCRA takes it off again (ELM327DSK p. 16,
-FRPM p. 14).
+filtering, in which ATSH also updates the flow control filter (same page). ATCRA takes it off again (ELM327DSK
+p. 15 and 48, FRPM p. 14).
 
 29-bit CAN (ticket 13; ISO 15765-4 normal fixed addressing, sources at guard.CAN29_PROTOCOLS): ATDPN first, because on
 an 11-bit bus the adapter would cut a 29-bit header down to some other CAN ID, then once per link ATH1 and AT CP 18,
@@ -204,6 +204,7 @@ class ModuleLink:
         self.left = None  # an active test's state check: a function giving the seconds left for the next commands
         self.default = profile.default_bus()
         self._bus, self._target, self._h1 = self.default, None, False
+        self._no_filter = False  # the adapter answered ? to a command of OBD_FILTER in this restore
         self.restored = None
         self.restore_problems = []
         self.entered = []  # extra buses this link switched to (restore then leaves and confirms the default)
@@ -281,9 +282,11 @@ class ModuleLink:
 
     def _step(self, cmd, want):
         """Send one adapter command; None when its reply has the expected line, else what went wrong. An adapter that
-        doesn't know OBD_FILTER (?) is fine too: requests go to the same place, its replies are only less filtered."""
+        doesn't know OBD_FILTER (?) is fine too: requests go to the same place, only its receive filter stays as it
+        was. Then restore leaves out ATCM as well: that mask on some other pattern could keep every reply out."""
         r = self._send(cmd)
         if cmd in guard.OBD_FILTER and getattr(self.elm, "trusted", True) and r == ["?"]:
+            self._no_filter = True
             return None
         if getattr(self.elm, "trusted", True) and any(ln.strip().upper() == want for ln in r):
             return None
@@ -505,8 +508,10 @@ class ModuleLink:
         return self._run_restore(steps, headers_on, before_step)
 
     def _run_restore(self, steps, headers_on, before_step):
-        stop = None
+        stop, self._no_filter = None, False
         for cmd, want in steps:
+            if self._no_filter and cmd in guard.OBD_FILTER:
+                continue
             try:
                 if before_step:
                     before_step()

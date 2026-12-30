@@ -435,7 +435,7 @@ class SwitchOn(unittest.TestCase):
 # ------------------------------------------------------------------------------------------ headers
 class HeaderHandling(unittest.TestCase):
     """Choice: switch to the PCM's physical header around each batch of Mode 22 reads and restore after it. Mode
-    01/03/07 always go out functional (7DF, no receive filter, headers on), so every ECU's codes are still heard."""
+    01/03/07 always go out functional (7DF, no module filter, headers on), so every ECU's codes are still heard."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -1091,14 +1091,15 @@ class LeakyCar(PcmCar):
     """Ticket 50, as seen on a CAN 11/500 car with an OBDLink EX: after ATCRA and ATTP 6 (both OK) the CAN filter is
     still open. A request then gets its replies mixed with other modules' frames and no prompt, so it costs the
     host's whole wait and a resync before the next command. ATCF + ATCM and ATCRA <id> set the filter (ELM327DSK
-    p. 16 and 48); every line of a reply goes through it."""
+    p. 16 and 48); every line of a reply goes through it. missing: commands this adapter answers with ?."""
 
     RESYNC = 1.5
 
-    def __init__(self, *a, **kw):
+    def __init__(self, *a, missing=(), **kw):
         super().__init__(*a, **kw)
+        self.missing = tuple(missing)
         self.passes = (0x7E8, 0x7F8)  # set by the protocol search at the start; None = open
-        self.pattern = None
+        self.pattern = 0  # what ATCRA leaves; a mask alone then lets in only 000 to 007
         self.flooded, self.heard = [], []  # heard: (index in sent, request, the IDs whose frames got in)
 
     def lets_in(self, line):
@@ -1106,8 +1107,10 @@ class LeakyCar(PcmCar):
 
     def cmd(self, c, wait=5.0):
         r = super().cmd(c, wait)
+        if self.missing and c.startswith(self.missing):
+            return ["?"]
         if c == "ATCRA":
-            self.passes = None
+            self.passes, self.pattern = None, 0
         elif c.startswith("ATCRA "):
             self.passes = (int(c[6:], 16), 0x7FF)
         elif c.startswith("ATCF "):
@@ -1197,18 +1200,14 @@ class Issue101BroadcastFlood(unittest.TestCase):
         for missing in (("ATCF",), ("ATCM",), ("ATCF", "ATCM")):
             with self.subTest(missing):
                 d = ford_dir(tempfile.mkdtemp(dir=self.d), supported=FORD.log_dids)
-                car = PcmCar(tc.Clock(), lambda t: {}, tc.SEDAN)
-                orig = car.cmd
-
-                def cmd(c, wait=5.0, orig=orig, missing=missing):
-                    r = orig(c, wait)
-                    return ["?"] if c.startswith(missing) else r
-
-                car.cmd = cmd
-                log, car, out, err = run(d, secs=40, car=car)
+                car = LeakyCar(tc.Clock(), lambda t: {}, tc.SEDAN, missing=missing)
+                log, car, out, err = run(d, secs=60, car=car)
                 self.assertIsNone(err)
                 self.assertNotIn("enhanced reads off", out)
-                self.assertNotEqual(rows(log)[-1]["misf_c1"], "")
+                rs = rows(log)
+                self.assertGreater(len(batches(car.sent)), 1)
+                self.assertTrue(all(r["rpm"] == "800.0" for r in rs), rs)
+                self.assertNotEqual(rs[-1]["misf_c1"], "")
 
     def test_a_lost_reply_to_the_filter_commands_is_not_taken_as_done(self):
         for step in ("ATCF 7E8", "ATCM 7F8"):
