@@ -17,7 +17,7 @@ import pytest
 
 import test_enhanced_log as te
 import test_golden_output as tg
-from autodiag import readers
+from autodiag import cue, readers
 from autodiag.analysis import charging, cold_check, evap_check, lean_check
 from autodiag.capture import log as log_mod
 from autodiag.capture import triggers
@@ -401,6 +401,14 @@ def test_the_watcher_says_the_same(tmp_path, capsys):
         w.summary(300)
         said.append((capsys.readouterr().out, w.ended(0, stopped=True), w.tot, w.alerts))
     assert said[0] == said[1] and said[0][3]
+
+
+def test_a_cue_condition_reads_the_same_newest_row(car):
+    name = "logs/2026-11-05_test_drive_0800.csv"
+    for _ in range(2):
+        for cond, met in (("rpm<900", True), ("rpm>2000", False), ("module_V>12", True), ("speed_kph>5", False)):
+            assert bool(cue.newest_ok(car, name, [cue.parse_cond(cond)])) is met, cond
+        add_read(car / name)
 
 
 def test_the_auto_drive_watcher_reads_the_same(car):
