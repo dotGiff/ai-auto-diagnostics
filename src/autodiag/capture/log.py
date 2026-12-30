@@ -39,6 +39,10 @@ same row.
 If such a car doesn't support PID 0x42, module_V is the adapter's own reading (ATRV, every 4th row, blank in
 between): the voltage at the OBD port, not the one the engine computer measures.
 
+The last column, `read`, marks which of the row's values were really read from the car for that row: "x" and a hex
+number, bit 0 for the first column after `wall`. A value carried from an earlier row, and one the car didn't answer,
+has no mark; a row where nothing was read is x0. It is no reading: autodiag/readers.py leaves it out of the columns.
+
 Modes 07 and 03 are read at the start, when the light or the count changes, and every 30 s; a new code saves
 logs/<log stem>_capture_<HHMMSS>_<trigger>.json with the rows 60 s before and after. Other logs are unchanged.
 
@@ -84,6 +88,7 @@ from autodiag.adapter import link as ml
 from autodiag.adapter.session import connect, no_ecu_text, parse_volts
 from autodiag.capture import triggers as capture
 from autodiag.j1979 import PIDS, supported_bits  # the Mode 01 table: shared with `autodiag scan`
+from autodiag.readers import READ_COL
 from autodiag.scan_data import ecu_messages, header_kind, pcm_payload
 from autodiag.voice import say_cue
 
@@ -248,6 +253,10 @@ class EnhancedLog:
                 g = None
             out[c] = g[0] if g else None
         return out
+
+    def fresh(self):
+        """The columns the last read() got from the car, not the ones it carried on from an earlier batch."""
+        return {c for c, (_, slow) in self.good.items() if slow == self.slow}
 
     def recover(self, beat=None):
         """While unsure: put the logger state back (ATCRA, ATTP 6, ATSH 7DF, ATH1). True once every step answered OK.
@@ -433,6 +442,12 @@ def columns(pids):
     return cols
 
 
+def read_mark(cols, got):
+    """The `read` cell of a row: "x" and a hex number, bit 0 for the first of `cols` (the columns after `wall`),
+    set for each column in `got`. The "x" keeps it from ever parsing as a reading."""
+    return f"x{sum(1 << i for i, c in enumerate(cols) if c in got):x}"
+
+
 def chunks(lst, n=6):
     return [lst[i : i + n] for i in range(0, len(lst), n)]
 
@@ -531,7 +546,7 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
     enh = None
     if enhanced:
         try:
-            enh = EnhancedLog.setup(e, Path(vehicle_dir), {"t_s", "wall"} | set(columns(list(PIDS))))
+            enh = EnhancedLog.setup(e, Path(vehicle_dir), {"t_s", "wall", READ_COL} | set(columns(list(PIDS))))
         except SerialException:
             raise
         except Exception as ex:  # noqa: BLE001  the switch is optional: a problem with it never stops the log
@@ -539,6 +554,8 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
     if enh:
         cols += enh.columns
         sec_cols |= set(enh.columns)
+    marked = cols[2:]  # what `read` has a bit for: every column after t_s and wall
+    cols = [*cols, READ_COL]
 
     paused = None  # (code watch, HH:MM:SS) while the adapter state is unconfirmed: no reads, no rows
     start_wall = dt.datetime.now() - dt.timedelta(seconds=time.monotonic() - t0)
@@ -684,13 +701,14 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
                     volts = parse_volts(e.cmd("ATRV", wait=1.0)) if 0x0C in vals else None
                     if volts is not None:
                         row["module_V"] = volts
-                stop_enh = False
+                stop_enh, copies = False, set()  # copies: enhanced values this row's batch didn't read
                 if enh and not enh.broken and n % 4 == 0:  # slow rows, after the Mode 01 and code reads
                     for col, v in enh.read().items():
                         if v is None:
                             last_sec.pop(col, None)  # a failed read is blank (unknown), not the last value
                         else:
                             row[col] = v
+                    copies = set(enh.columns) - enh.fresh()
                     if enh.broken:
                         stop_enh = True
                         print(f"\nenhanced reads off: {enh.broken}", flush=True)
@@ -708,6 +726,7 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
                                 "and unplug and replug the adapter.",
                                 flush=True,
                             )
+                got = {k for k, v in row.items() if v is not None} - copies  # really read from the car for this row
                 last_sec.update({k: v for k, v in row.items() if k in sec_cols})
                 old = set(last_sec) - set(row) if turns or port_volts else set()  # carried from an earlier row
                 row = {**last_sec, **row}  # forward-fill secondary PIDs between reads
@@ -715,7 +734,8 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
                     for col in enh.columns:
                         last_sec.pop(col, None)
                 row.update(t_s=round(time.monotonic() - t0, 2), wall=wall_at(time.monotonic() - t0))
-                w.writerow({k: v for k, v in row.items() if k not in old & gaps})
+                cells = {k: v for k, v in row.items() if k not in old & gaps}
+                w.writerow({**cells, READ_COL: read_mark(marked, got)})
                 f.flush()
                 for ev in evs:
                     if ev.get("action") in ("new", "followup") and ev.get("reasons"):

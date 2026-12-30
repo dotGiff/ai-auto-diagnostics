@@ -58,6 +58,7 @@ from pathlib import Path
 from autodiag.analysis.clock import MidnightUnwrap, nearest_day
 from autodiag.contract import DataError, UsageError
 from autodiag.purchase import scorecard as S
+from autodiag.readers import READ_COL
 
 VOICE_FIX = "Install the voice extra: pip install 'ai-auto-diagnostics[voice]' (faster-whisper and numpy), then retry."
 FFMPEG_FIX = "Install ffmpeg: macOS `brew install ffmpeg`, Linux `sudo apt install ffmpeg`, then retry."
@@ -585,7 +586,7 @@ def read_drive_log(path):
         for r in csv.DictReader(f):
             d = {"wall": r["wall"], "w": unwrap(hms_to_s(r["wall"]))}
             for k, v in r.items():
-                if k in ("wall",):
+                if k in ("wall", READ_COL):
                     continue
                 try:
                     d[k] = float(v)

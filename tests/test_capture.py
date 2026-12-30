@@ -1452,7 +1452,7 @@ class Pid01CostsNoChunk(unittest.TestCase):  # round 4, finding 3
                 head = log.read_text(encoding="utf-8").splitlines()[0].split(",")
             pri = [p for p in PRE_PRIORITY if p in sup]
             sec = [p for p in PRE_SECONDARY if p in sup]
-            self.assertEqual(head, ["t_s", "wall"] + obd_log.columns(pri) + obd_log.columns(sec))
+            self.assertEqual(head, ["t_s", "wall"] + obd_log.columns(pri) + obd_log.columns(sec) + ["read"])
             want, rows = [], 0
             fast = obd_log.chunks(pri, 6)
             slow = obd_log.chunks(sec, 6)

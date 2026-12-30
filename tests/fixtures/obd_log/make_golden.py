@@ -5,7 +5,8 @@ unchanged: the ported logger must send and write exactly this. To re-pin (only o
   AUTODIAG_VOICE=0 PYTHONPATH=src:tests python tests/fixtures/obd_log/make_golden.py
 
 Writes golden_off.json: per scenario, every command sent (AT and OBD) and the CSV with the wall column blanked
-(it is the real clock). Never run it to "fix" a failing comparison: that would hide a change.
+(it is the real clock) and without the `read` column, which ticket 47 added: the rest must stay as pinned. Never run
+it to "fix" a failing comparison: that would hide a change.
 """
 
 import json
@@ -34,6 +35,8 @@ SCENARIOS = {
 
 def blank_wall(text):
     lines = text.splitlines()
+    assert lines[0].endswith(",read"), "`read` is the last column"
+    lines = [ln.rpartition(",")[0] for ln in lines]
     head = lines[0].split(",")
     i = head.index("wall")
     out = [lines[0]]

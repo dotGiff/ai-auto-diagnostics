@@ -214,6 +214,14 @@ def read_scan(path):
 
 
 # ----------------------------------------------------------------------------- log analysis
+READ_COL = "read"  # `autodiag log`'s last column: which of the row's values were read in that row (capture/log.py)
+
+
+def readings(cols):
+    """A log's columns without `read`, which marks the others and is no reading itself."""
+    return [c for c in cols if c != READ_COL]
+
+
 @contextlib.contextmanager
 def log_text(path):
     """A log CSV opened for csv.reader; a file that isn't UTF-8 text or CSV raises UnreadableFile naming it
@@ -281,6 +289,7 @@ def newest_row(cols, rows):
     """The newest of a log's raw rows (lists of cells) as {column: cell}. coolant_C and module_V are blank between
     reads on a car read one PID at a time (capture/log.py): then their last reading, from up to 40 rows back."""
     last = dict(zip(cols, rows[-1], strict=False))
+    last.pop(READ_COL, None)
     for col in ("coolant_C", "module_V"):
         if last.get(col) == "":
             i = cols.index(col)
@@ -299,7 +308,7 @@ def load_log_reads(path):
     must not judge a stale copy (the cranking voltage carried into the first running rows) uses it."""
     with log_text(path) as f:
         rdr = csv.DictReader(f)
-        cols = rdr.fieldnames or []
+        cols = readings(rdr.fieldnames or [])
         rows, reads, last = [], [], {}
         for r in rdr:
             row, read = {}, set()
