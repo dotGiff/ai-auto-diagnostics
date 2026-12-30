@@ -63,11 +63,11 @@ reset onto 7DF): the rest are asked first on the next slow row, and a value not 
 (3) full rotations is blanked. The run carries on.
 
 If the logger's state can't be confirmed after a batch, enhanced reads stop for the rest of the run, new-code
-captures pause, and no row is written (so a watcher sees the data stop) until the adapter
-confirms those settings again, retried every LOST_RETRY_S (1 s) (said once, with "unplug and replug"). Then the codes are read
-again: a code that set meanwhile is captured with a note that its time is unknown, and if that read fails captures
-stay off (<log>_codewatch_off.json). The run ends with the adapter restored as `module` leaves it (ATCRA, ATTP 6,
-ATSH 7DF, ATH0).
+captures pause, and no row is written (so a watcher sees the data stop) until the adapter confirms those settings
+again, retried every LOST_RETRY_S (1 s) (said once, with "unplug and replug"). Then the codes are read again: a code
+that set meanwhile is captured with a note that its time is unknown, and if that read fails captures stay off
+(<log>_codewatch_off.json). The run ends with the adapter restored as `module` leaves it (ATCRA, ATTP 6, ATSH 7DF,
+ATH0).
 
 No make profile, never probed, nothing supported, or not CAN 11-bit: the switch says why and the log is exactly as
 without it.
