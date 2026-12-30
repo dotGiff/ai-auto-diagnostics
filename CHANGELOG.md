@@ -7,6 +7,9 @@
   for building an app. See docs/phone-server.md. Not yet tried on a real drive.
 - **Drive log: which values are new.** A new last column, `read`, marks which values were really read from the car in
   each row and which are copies of an earlier reading. Older logs still work everywhere.
+- **Fixed: the key-on watcher never started a drive on a Raspberry Pi.** Under systemd the adapter port always looked
+  busy. `autodiag drive auto status` and `autodiag pi status` now say when the watcher couldn't reach the adapter,
+  since when and why.
 
 ## 0.5.1 (2026-12-29)
 

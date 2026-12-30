@@ -2,7 +2,7 @@
 id: 49
 title: "The key-on watcher never starts a drive on the Pi: the port always looks busy"
 release: next
-status: in progress
+status: built 2026-12-30; not tried on the Pi yet
 depends_on: none
 ---
 ## Why
