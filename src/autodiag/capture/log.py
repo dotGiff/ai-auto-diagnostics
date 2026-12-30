@@ -63,8 +63,8 @@ reset onto 7DF): the rest are asked first on the next slow row, and a value not 
 (3) full rotations is blanked. The run carries on.
 
 If the logger's state can't be confirmed after a batch, enhanced reads stop for the rest of the run, new-code
-captures pause, and no row is written (so a watcher sees the data stop) until those commands all
-answer OK again, retried every LOST_RETRY_S (1 s) (said once, with "unplug and replug"). Then the codes are read
+captures pause, and no row is written (so a watcher sees the data stop) until the adapter
+confirms those settings again, retried every LOST_RETRY_S (1 s) (said once, with "unplug and replug"). Then the codes are read
 again: a code that set meanwhile is captured with a note that its time is unknown, and if that read fails captures
 stay off (<log>_codewatch_off.json). The run ends with the adapter restored as `module` leaves it (ATCRA, ATTP 6,
 ATSH 7DF, ATH0).
@@ -259,7 +259,7 @@ class EnhancedLog:
         return {c for c, (_, slow) in self.good.items() if slow == self.slow}
 
     def recover(self, beat=None):
-        """While unsure: put the logger state back (the same steps as after a batch). True once every step answered OK.
+        """While unsure: put the logger state back (the same steps as after a batch). True once every step is confirmed.
         beat(): called before each step (a silent adapter costs a full wait per step)."""
         ok = self.link.restore(headers_on=True, before_step=beat)  # the same steps as after every batch
         if ok:
