@@ -7,7 +7,7 @@ and it checks one of these before every write:
 - `blocked(cmd)`: generic OBD-II. Read-only modes (READ_MODES: 01, 02, 03, 05, 06, 07, 09, 0A) and informational
   adapter commands (ADAPTER_CMDS). Everything else is refused: 04, 21, 22, UDS, ATCAF0, STPX, ATSH...
 - `link_blocked(cmd, profile)`: the adapter commands a module link may write (LINK_CMDS): ATH0/1, ATSH and ATCRA
-  with a module ID from the profile, the bus switches, ATTP to re-arm the receive filter.
+  with a module ID from the profile, the bus switches, ATTP to re-arm the receive filter, OBD_FILTER.
 - `module_blocked(profile, bus, request_id, request)`: a make profile's enhanced reads. The request ID must be in
   the profile's module table on that bus, the service one the profile enables, a 22 read exactly one DID and a 21
   read exactly one local identifier the profile names for that module.
@@ -152,6 +152,10 @@ LOG_COLUMN = re.compile(r"[a-z][a-z0-9]*(?:_[A-Za-z0-9]+)*")  # log CSV style: r
 # CAN protocols a link can re-select after a read with ATTP (re-arms the receive filter): 6/7 ISO 15765-4 500k
 # 11/29-bit, 8/9 250k.
 REARM_PROTOCOLS = "6789"
+# The receive filter for the engine computers' replies on 11-bit CAN, all eight OBD_RESPONSE_IDS and nothing else: the
+# ELM327 datasheet's own example (ELM327DSK p. 48, "Using the CAN Mask and Filter"), taken by every ELM327 since v1.0
+# and by the OBDLink (FRPM rev. F p. 14). It chooses what the adapter listens to; nothing is sent to the car.
+OBD_FILTER = (f"ATCF {OBD_RESPONSE_IDS[0]:X}", f"ATCM {0x7FF & ~(len(OBD_RESPONSE_IDS) - 1):X}")
 DTC_MASK_REQUIRED = 0x0D  # ISO 14229-1 status bits 0 (testFailed), 2 (pending), 3 (confirmed): what reports show
 
 # Everything a module link may write, as sent (one space where the adapter expects it). A request passes
@@ -160,8 +164,11 @@ LINK_CMDS = re.compile(
     r"ATH[01]|ATSH [0-9A-F]{3}|ATCRA( [0-9A-F]{3})?|ATTP [6-9]|STP 33|STP 53|STPR|[0-9A-F]{2}( [0-9A-F]+)?"
     r"|ATSH 6C [0-9A-F]{2} F1|ATSH 68 6A F1|ATSR F1|ATAR|ATAL|ATNL|ATDPN"
     r"|ATCP 18|ATSH DA [0-9A-F]{2} F1|ATSH DB 33 F1|ATCRA 18 DA F1 [0-9A-F]{2}"
+    rf"|{'|'.join(OBD_FILTER)}"
 )
-CAN_LINK_ONLY = re.compile(r"ATSH [0-9A-F]{3}|ATCRA( [0-9A-F]{3})?|ATTP [6-9]|STP 33|STP 53|STPR")
+CAN_LINK_ONLY = re.compile(
+    rf"ATSH [0-9A-F]{{3}}|ATCRA( [0-9A-F]{{3}})?|ATTP [6-9]|STP 33|STP 53|STPR|{'|'.join(OBD_FILTER)}"
+)
 CAN29_LINK_ONLY = re.compile(r"ATCP 18|ATSH DA [0-9A-F]{2} F1|ATSH DB 33 F1|ATCRA 18 DA F1 [0-9A-F]{2}")
 CLASS2_LINK_ONLY = re.compile(r"ATSH 6C [0-9A-F]{2} F1|ATSH 68 6A F1|ATSR F1|ATAR|ATAL|ATNL")
 

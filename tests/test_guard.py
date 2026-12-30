@@ -334,6 +334,20 @@ class TestLinkSend:
         for c in ["ATCAF0", "STPX D:04", "STP 51", "STMA", "ATMA", "ATSH7E0", "ATSH 18DA10F1", "ATTP 1", "stp 53"]:
             assert guard.link_blocked(c, FORD) is not None, c
 
+    def test_the_only_can_filter_is_the_engine_computers_reply_ids(self):
+        """Ticket 50: 7E8 to 7EF, on an 11-bit profile only. ATCF / ATCM choose what the adapter listens to."""
+        assert guard.OBD_FILTER == ("ATCF 7E8", "ATCM 7F8")
+        for c in guard.OBD_FILTER:
+            assert guard.link_blocked(c, FORD) is None, c
+            assert guard.blocked(c) is not None, c  # never through `raw` or a generic read
+            assert guard.link_blocked(c, None) is not None, c
+        for c in [
+            "ATCF 7E0", "ATCF 7DF", "ATCF 000", "ATCF 7E", "ATCF 7E80", "ATCF 7E8 ", "ATCF7E8", "atcf 7e8", "ATCF",
+            "ATCF 18 DA F1 00", "ATCM 7FF", "ATCM 000", "ATCM 7F0", "ATCM7F8", "ATCM", "ATCM 1F FF FF 00",
+            "ATCF 7E8\r04", "ATCM 7F8\r04", "ATCF 7E8|ATCM 7F8", "ATCFC0", "ATCFC1", "ATCAF0",
+        ]:  # fmt: skip
+            assert guard.link_blocked(c, FORD) is not None, c
+
     @pytest.mark.parametrize("c", ["04", "14", "1101", "2E 1E1C 00", "27 01", "31 01 FF00", "22 1E1C", "3E00"])
     def test_link_cmd_refuses_every_request(self, c):
         """Requests go through link_request and the module guard, never link_cmd."""

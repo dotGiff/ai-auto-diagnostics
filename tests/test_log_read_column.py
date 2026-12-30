@@ -171,9 +171,9 @@ def test_an_enhanced_column_can_not_be_named_read(tmp_path, monkeypatch, capsys)
 
 def test_an_enhanced_car_that_stops_answering_marks_nothing(tmp_path):
     te.ford_dir(tmp_path, supported=FORD.log_dids)
-    rows, marks, want = can_log(tmp_path, secs=60, enhanced=True, silent=lambda t: t > 40)
+    rows, marks, want = can_log(tmp_path, secs=60, enhanced=True, silent=lambda t: t > 44)
     assert marks == want
-    dead = [(r, m) for r, m in zip(rows, marks, strict=True) if float(r["t_s"]) > 42]
+    dead = [(r, m) for r, m in zip(rows, marks, strict=True) if float(r["t_s"]) > 46]
     assert dead and not any(m for _, m in dead) and any(r["knock1"] for r, _ in dead)
 
 

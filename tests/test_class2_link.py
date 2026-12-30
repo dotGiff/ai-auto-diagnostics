@@ -205,7 +205,8 @@ class TestLinkBlocked:
     @pytest.mark.parametrize(
         "cmd",
         ["ATSH 6C 40 F1", "ATSH 6C FE F1", "ATSH 8C FE F1", "ATSR 28", "ATSR FE", "ATSH 7DF", "ATSH 7E0",
-         "ATCRA", "ATCRA 7E8", "ATTP 6", "STP 33", "STP 53", "STPR", "ATSH 6C 10 F1\r04", "ATSP2"],
+         "ATCRA", "ATCRA 7E8", "ATTP 6", "STP 33", "STP 53", "STPR", "ATSH 6C 10 F1\r04", "ATSP2",
+         "ATCF 7E8", "ATCM 7F8"],
     )  # fmt: skip
     def test_other_commands_refused(self, cmd):
         assert guard.link_blocked(cmd, C2) is not None

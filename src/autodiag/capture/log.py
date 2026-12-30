@@ -54,8 +54,8 @@ and every column is forward-filled from its last good read.
 
 Mode 22 needs the module's own address, so each slow row switches the adapter to it (ATSH <request ID>, ATCRA
 <response ID>; ATH1 once on the first), reads one identifier per request, then puts back the logger's state (ATCRA,
-ATTP 6, ATSH 7DF, ATH1): every Mode 01/03/07 request still goes to the functional address and every ECU's codes are
-still heard.
+ATTP 6, ATSH 7DF, ATCF 7E8, ATCM 7F8, ATH1): every Mode 01/03/07 request still goes to the functional address and every
+ECU's codes (7E8 to 7EF) are still heard, without the rest of the bus's frames.
 
 A read that fails (no answer, "not supported", cut short) blanks that column until its next good read, never 0; the
 others keep their last good value. Any failure other than "not supported" also ends the batch (the adapter may have
@@ -63,11 +63,11 @@ reset onto 7DF): the rest are asked first on the next slow row, and a value not 
 (3) full rotations is blanked. The run carries on.
 
 If the logger's state can't be confirmed after a batch, enhanced reads stop for the rest of the run, new-code
-captures pause, and no row is written (so a watcher sees the data stop) until ATCRA, ATTP 6, ATSH 7DF and ATH1 all
-answer OK again, retried every LOST_RETRY_S (1 s) (said once, with "unplug and replug"). Then the codes are read
-again: a code that set meanwhile is captured with a note that its time is unknown, and if that read fails captures
-stay off (<log>_codewatch_off.json). The run ends with the adapter restored as `module` leaves it (ATCRA, ATTP 6,
-ATSH 7DF, ATH0).
+captures pause, and no row is written (so a watcher sees the data stop) until the adapter confirms those settings
+again, retried every LOST_RETRY_S (1 s) (said once, with "unplug and replug"). Then the codes are read again: a code
+that set meanwhile is captured with a note that its time is unknown, and if that read fails captures stay off
+(<log>_codewatch_off.json). The run ends with the adapter restored as `module` leaves it (ATCRA, ATTP 6, ATSH 7DF,
+ATH0).
 
 No make profile, never probed, nothing supported, or not CAN 11-bit: the switch says why and the log is exactly as
 without it.
@@ -103,7 +103,7 @@ LOST_RETRY_S = 1.0  # adapter state unconfirmed: no rows, retried this often (s)
 class EnhancedLog:
     """The --enhanced columns: the make profile's log DIDs this car answered. Each slow row asks the next PER_ROW
     of them in turn (profile order, so Ford's misfire cylinders come first) through a link.ModuleLink,
-    then puts the adapter back in the logger's state (ATCRA, ATTP 6, ATSH 7DF, ATH1). Build it with setup()."""
+    then puts the adapter back in the logger's state (ModuleLink.restore with headers_on). Build it with setup()."""
 
     def __init__(self, e, profile, dids):
         self.e, self.profile, self.dids = e, profile, dids
@@ -115,7 +115,7 @@ class EnhancedLog:
         self.reads = {}  # column -> times asked
         self.blank = {}  # column -> (times blank, last reason)
         self.broken = None  # why enhanced reads stopped for the rest of the run, else None
-        self.unsure = False  # the logger's adapter state (7DF, no filter, headers on) isn't confirmed
+        self.unsure = False  # the logger's adapter state (7DF, no module filter, headers on) isn't confirmed
         self.restored = None
         self.cut_short = 0  # batches ended early by a reply that wasn't a clean answer
 
@@ -240,7 +240,7 @@ class EnhancedLog:
             if not self.link.restore(headers_on=True):
                 self.unsure = True
                 self.broken = self.broken or (
-                    "couldn't confirm the adapter was back to 7DF with no filter ("
+                    "couldn't confirm the adapter was back to 7DF with no module filter ("
                     + "; ".join(self.link.restore_problems or ["unknown"])
                     + ")"
                 )
@@ -259,7 +259,7 @@ class EnhancedLog:
         return {c for c, (_, slow) in self.good.items() if slow == self.slow}
 
     def recover(self, beat=None):
-        """While unsure: put the logger state back (ATCRA, ATTP 6, ATSH 7DF, ATH1). True once every step answered OK.
+        """While unsure: put the logger state back (the same steps as after a batch). True once every step is confirmed.
         beat(): called before each step (a silent adapter costs a full wait per step)."""
         ok = self.link.restore(headers_on=True, before_step=beat)  # the same steps as after every batch
         if ok:
@@ -721,7 +721,7 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
                             )
                         if enh.unsure:
                             print(
-                                "No rows are logged until the adapter answers OK to ATCRA, ATTP 6, ATSH 7DF and ATH1 "
+                                "No rows are logged until the adapter confirms the logger's settings again "
                                 f"(retried every {LOST_RETRY_S:g} s). If the log stays stopped, stop it (Ctrl-C) "
                                 "and unplug and replug the adapter.",
                                 flush=True,
