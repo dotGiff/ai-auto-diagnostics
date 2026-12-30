@@ -171,6 +171,28 @@ class RowSpacing(Base):
         line = self.line(self.start(fn, keep=lambda i: i % 20 == 0), "Closed loop")
         self.assertIn("normal or a little slow", line)
 
+    def test_copies_stay_unsure_with_blank_first_cells_or_a_cut_last_row(self):
+        def fn(i, row):
+            row["fuel_sys"] = "" if i < 20 and blank else 2 if float(row["t_s"]) >= 75 else 1
+
+        for blank, cut in ((False, False), (True, False), (False, True)):
+            with self.subTest(blank=blank, cut=cut):
+                cold_start(self.log, 2, 3, 2, 3, 1.0, 1.0)
+                edit(self.log, fn, keep=lambda i: i % 20 == 0)
+                if cut:
+                    self.log.write_text(self.log.read_text() + "370.0,07:06")
+                r = cold_check.analyse(self.log)
+                self.assertEqual(r["loop"]["closed_between_s"], [30.0, 80.0])
+
+    def test_already_cranking_at_the_first_wide_row_has_no_upper_limit(self):
+        def fn(i, row):
+            if i == 0:
+                row["rpm"] = 200
+
+        r = self.start(fn, keep=lambda i: i % 20 == 0)
+        self.assertIn("already cranking at the first reading", self.line(r, "Start captured"))
+        self.assertEqual(r["start"]["crank_range_s"], [0.0, None])
+
     def test_joined_late_wide_rows(self):
         r = self.start(keep=lambda i: i >= 20 and i % 20 == 0)  # already running at the first row
         self.assertIn("between 0 and 30 s into the log", self.line(r, "Closed loop"))
@@ -206,6 +228,20 @@ class SensorFaults(Base):
         _, line = self.trims(12, 8, 12, 8, 1.0, 0.0)
         self.assertIn("LEAN on B1 ", line)
         self.assertIn("B2 can't be judged", line)
+
+    def test_a_dead_banks_trim_is_not_read_as_near_its_ceiling(self):
+        _, line = self.trims(2, 3, 48, 3, 1.0, 0.0, fn=lambda i, row: row.update(b2s1_lambda=0.0))
+        self.assertNotIn("ceiling", line)
+        self.assertIn("B2 can't be judged", line)
+
+    def test_no_rich_only_when_cold_from_unfit_warm_trims(self):
+        for s1, lam, code, said in ((2, 1.0, 2, True), (2, 1.0, 16, False), (2, 0.0, 2, False), (15, 1.0, 16, False)):
+            with self.subTest(s1=s1, lam=lam, code=code):
+                cold_start(self.log, s1, 5, -10, -5, 1.0, 1.0)
+                warm = cold_start(self.tmp / "warm.csv", 2, 3, 2, 3, 1.0, lam, closed_code=code)
+                edit(warm, lambda i, row: row.update(coolant_C=90), keep=lambda i: i > 80)
+                r = cold_check.analyse(self.log, warm)
+                self.assertEqual("rich only when cold" in self.line(r, "Warm idle"), said)
 
     def test_both_front_sensors_dead(self):
         _, line = self.trims(2, 3, 2, 3, 0.0, 0.0)

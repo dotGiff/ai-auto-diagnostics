@@ -605,7 +605,7 @@ class PassedOver(unittest.TestCase):
         self.assertIn("never reached 45 mph", self.why())
 
     def test_too_little_cruise(self):
-        self.newer(keep=lambda i: i < 120)
+        self.newer(keep=lambda i: i <= 120)
         self.assertIn("only 1.0 min", self.why())
 
     def test_no_downstream_sensor(self):
@@ -622,6 +622,29 @@ class PassedOver(unittest.TestCase):
         r = cc.analyse(self.tmp)
         self.assertNotIn("passed_over", r)
         self.assertNotIn("Passed over", cc.render(r))
+
+    def test_a_later_drive_of_the_same_day_is_named(self):
+        write_cruise(self.tmp / "logs" / "2026-01-05_test_drive.csv")
+        self.newer("2026-01-05_1412_test_drive.csv", fuel_sys=16)
+        r = cc.analyse(self.tmp)
+        self.assertEqual(r["o2"]["log"], "2026-01-05_test_drive.csv")
+        self.assertEqual([p["log"] for p in r["passed_over"]], ["2026-01-05_1412_test_drive.csv"])
+
+    def test_brief_touches_of_45_mph_are_not_wide_rows(self):
+        self.newer(mph=40)
+        p = self.tmp / "logs" / "2026-01-05_test_drive.csv"
+        rows = p.read_text().splitlines()
+        for i in (300, 420):
+            rows[i] = rows[i].replace(",64,", ",74,").replace(",64.3738,", ",74,")
+            self.assertIn(",74,", rows[i])
+        p.write_text("\n".join(rows) + "\n")
+        why = self.why()
+        self.assertNotIn("apart", why)
+        self.assertIn("only 0.0 min", why)
+
+    def test_just_under_the_needed_time_is_not_rounded_up_to_it(self):
+        self.newer(keep=lambda i: i < 239)
+        self.assertIn("only 1.9 min", self.why())
 
     def test_a_log_the_user_names_passes_nothing_over(self):
         self.newer(fuel_sys=16)

@@ -126,11 +126,15 @@ def load_rows(path, no_fill=()):
 def read_times(path, cols, marks=False):
     """[t_s] of the rows where a cell of `cols` holds a reading. marks: leave out the copies the logger carries into
     the rows between reads, by the log's `read` column (bit n = the nth column after `wall`, capture/log.py); None
-    when the log has no such column and every row holds a value, so copies can't be told from readings."""
+    when the log has no such column and every row from the first value on holds one, so copies can't be told from
+    readings. A partly written last line is dropped, as in load_rows."""
     with log_text(path) as f:
         rdr = csv.reader(f)
         head = next(rdr, [])
-        raw = [dict(zip(head, r, strict=False)) for r in rdr]
+        lines = [r for r in rdr if r]
+    if lines and len(lines[-1]) < len(head):
+        lines = lines[:-1]
+    raw = [dict(zip(head, r, strict=False)) for r in lines]
     raw = [r for r in raw if fnum(r.get("t_s")) is not None]
     use = [c for c in cols if c in head]
     got = [[c for c in use if fnum(r.get(c)) is not None] for r in raw]
@@ -142,7 +146,7 @@ def read_times(path, cols, marks=False):
             except ValueError:
                 mask = 0
             g[:] = [c for c in g if mask & bit.get(c, 0)]
-    elif marks and all(got):
+    elif marks and all(got[next((i for i, g in enumerate(got) if g), 0) :]):
         return None
     return [fnum(r["t_s"]) for r, g in zip(raw, got, strict=True) if g]
 
@@ -154,12 +158,13 @@ def secs_text(v):
 def crank_range(rpm_times, t_crank, t_run):
     """(least, most) seconds of cranking: `t_crank` = the first rpm reading at cranking speed or above, `t_run` = the
     first one running. The starter turned at least between the cranking readings, and at most from the last still
-    reading to the first running one. None when the readings are close enough together for one number."""
-    last_still = max((t for t in rpm_times if t < t_crank), default=t_crank)
+    reading to the first running one (most is None when it was already turning at the first reading). None when the
+    readings are close enough together for one number."""
+    last_still = max((t for t in rpm_times if t < t_crank), default=None)
     last_crank = max((t for t in rpm_times if t < t_run), default=t_run)
-    if t_crank - last_still <= START_GAP and t_run - last_crank <= START_GAP:
+    if (last_still is None or t_crank - last_still <= START_GAP) and t_run - last_crank <= START_GAP:
         return None
-    return max(0.0, last_crank - t_crank), t_run - last_still
+    return max(0.0, last_crank - t_crank), None if last_still is None else t_run - last_still
 
 
 def closed_loop_range(path, rows, t_closed, t_run, t_still, cols):
@@ -465,10 +470,13 @@ def analyse(path, warm_path=None):
         rng = crank_range(read_times(path, ["rpm"]), rows[i_crank]["t_s"], rows[i_run]["t_s"])
         if rng:
             lo, hi = rng
-            st["crank_s"], st["crank_range_s"] = None, [round(lo, 1), round(hi, 1)]
+            st["crank_s"], st["crank_range_s"] = None, [round(lo, 1), hi and round(hi, 1)]
             long = lo > LONG_CRANK
             crank_txt = (
-                f"started between two readings {secs_text(hi)} s apart, so the crank time isn't known"
+                "already cranking at the first reading, so the crank time isn't known"
+                + (f" (at least {secs_text(lo)} s)" if lo else "")
+                if hi is None
+                else f"started between two readings {secs_text(hi)} s apart, so the crank time isn't known"
                 if i_crank == i_run
                 else f"cranked for somewhere between {secs_text(lo)} and {secs_text(hi)} s (the readings are too far "
                 "apart to say closer)"
@@ -742,7 +750,7 @@ def analyse(path, warm_path=None):
             )
         elif any(v is not None for v in tot_b.values()) and not c.get("feedback_fault_rows"):
             msg += " Within normal." if len(live) == 2 else f" Within normal on {live[0]}."
-        pinned = [b for b in ("B1", "B2") if (c[b]["stft_max"] or 0) >= STFT_PINNED]
+        pinned = [b for b in live if (c[b]["stft_max"] or 0) >= STFT_PINNED]
         for b in pinned:
             lam = c[b]["lambda"]
             msg += f" {b} short-term trim reached {c[b]['stft_max']:+.0f}%, near its ceiling"
@@ -766,7 +774,7 @@ def analyse(path, warm_path=None):
                 if b not in dead_banks(w)
                 and ((v is not None and v > LEAN) or (w[b]["lambda"] is not None and w[b]["lambda"] > LAMBDA_LEAN))
             ]
-            unfit = bool(w.get("feedback_fault_rows") or set(lean) & set(dead_banks(w)))
+            unfit = bool(w.get("feedback_fault_rows") or set(lean or rich) & set(dead_banks(w)))
             src = "later in this log" if warm_key.startswith("warm (") else f"in {warm_key.split('from ')[-1]}"
             txt = f"Warm idle {src}: B1 {pct(wb1)}, B2 {pct(wb2)}."
             if lean and wl:
@@ -774,7 +782,9 @@ def analyse(path, warm_path=None):
                     " Lean cold AND warm at idle: fits a vacuum leak (or fuel delivery). Test B (warm idle → "
                     "2,500) separates them: normal at 2,500 = leak."
                 )
-            elif lean and not unfit:
+            elif unfit:
+                pass  # warm trims that can't be judged say nothing about "only when cold"
+            elif lean:
                 txt += (
                     " Lean only when cold: a leak that seals once warm (intake gasket, PCV, hose), or "
                     "cold fueling. Repeat after the next soak before naming a part."

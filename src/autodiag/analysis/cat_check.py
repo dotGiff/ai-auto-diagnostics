@@ -96,6 +96,7 @@ Stdlib only.
 
 import argparse
 import json
+import math
 import re
 import statistics
 import subprocess
@@ -106,7 +107,7 @@ from pathlib import Path
 from autodiag.analysis import converter_gate
 from autodiag.analysis.converter_gate import CAT_FAILS
 from autodiag.home import home_dir, vehicles_dir
-from autodiag.readers import is_cruise, load_log, load_log_reads, mph
+from autodiag.readers import is_cruise, load_log, load_log_reads, mph, repeat_rank
 from autodiag.scan_data import UnreadableFile, code_gaps, load_scan, not_read, scan_files, unreadable, unreadable_text
 
 SCHEMA = 1
@@ -448,6 +449,10 @@ def seconds(segs):
     return sum(s[-1]["t_s"] - s[0]["t_s"] for s in segs)
 
 
+def mins_text(secs):
+    return f"{math.floor(secs / 6) / 10:.1f}"  # rounded down: 119 s is never "only 2.0 min (needs 2+)"
+
+
 def cruise_o2(cols, rows):
     """True when a loaded log can judge O2 switching: downstream O2, speed and enough steady cruise."""
     if not any(c.startswith("o2_b") and c.endswith("s2_V") for c in cols) or "speed_kph" not in cols:
@@ -487,14 +492,15 @@ def why_passed_over(cols, rows):
     if not fast:
         return "it never reached 45 mph" if top < 45 else "it has no driving at 45–75 mph"
     why = []
-    gaps = [b["t_s"] - a["t_s"] for a, b in zip(fast, fast[1:], strict=False)]
+    timed = [r for r in rows if r.get("t_s") is not None]
+    gaps = [b["t_s"] - a["t_s"] for a, b in zip(timed, timed[1:], strict=False) if is_cruise(a)]
     at_speed = seconds(segments(rows, cols, lambda r, _: is_cruise(r)))
     if gaps and statistics.median(gaps) > GAP_S:
         why.append(
             f"its rows are about {statistics.median(gaps):.0f} s apart (over {GAP_S:.0f} s breaks up the cruise)"
         )
     elif at_speed < MIN_CRUISE_S:
-        why.append(f"only {at_speed / 60:.1f} min of steady driving at 45–75 mph (needs {MIN_CRUISE_S / 60:.0f}+)")
+        why.append(f"only {mins_text(at_speed)} min of steady driving at 45–75 mph (needs {MIN_CRUISE_S / 60:.0f}+)")
     blocks = Counter(k for r in fast if (k := not_steady(r, cols)))
     for k, n in blocks.most_common():
         if n < BLOCK_SHARE * len(fast):
@@ -511,7 +517,7 @@ def why_passed_over(cols, rows):
         why.append(f"{what} in {100 * n / len(fast):.0f}% of its rows at 45–75 mph")
     if not why:
         got = seconds(segments(rows, cols))
-        why.append(f"only {got / 60:.1f} min of steady cruise (needs {MIN_CRUISE_S / 60:.0f}+)")
+        why.append(f"only {mins_text(got)} min of steady cruise (needs {MIN_CRUISE_S / 60:.0f}+)")
     return "; ".join(why)
 
 
@@ -520,7 +526,7 @@ def choose_cruise_log(d):
     logs = (
         sorted(
             (p for p in (d / "logs").glob("*.csv") if not p.name.endswith("_annotated.csv")),
-            key=lambda p: p.name,
+            key=repeat_rank,  # by name, and a timed repeat ("<date>_1412_<test>") after the day's first log
             reverse=True,
         )
         if (d / "logs").is_dir()
