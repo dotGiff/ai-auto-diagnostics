@@ -1,0 +1,21 @@
+# Written by `autodiag pi install`; removed by `autodiag pi uninstall`. Edits are lost at the next install.
+[Unit]
+Description=autodiag: answer a phone app's requests for live gauges (read-only)
+After=default.target
+
+[Service]
+Type=simple
+Environment="AUTODIAG_HOME=${home}"
+Environment=PYTHONUNBUFFERED=1
+ExecStart=${autodiag} serve
+# Below the drive log, which the key-on watcher starts at the defaults (nice 0, weight 100). Nice counts between
+# programs that share a CPU group, CPUWeight between services that each have their own: both, so it holds either way.
+Nice=10
+CPUWeight=20
+Restart=always
+RestartSec=10
+# Bad usage or a taken port (2) and the data home (4) won't fix themselves: don't restart.
+RestartPreventExitStatus=2 4
+
+[Install]
+WantedBy=default.target

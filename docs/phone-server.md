@@ -14,6 +14,11 @@ autodiag serve --demo                 # a made-up car, for building an app with 
 
 It answers on the computer it runs on only (127.0.0.1). There is no login.
 
+On a Raspberry Pi, `serve = true` under `[pi]` in `config.toml` and `autodiag pi install` keep it running from every
+boot; `autodiag pi status` says whether it is up. `autodiag serve --once` checks the answer without a phone, whether or
+not the service runs. `serve = false` and another install turn it off. To reach it from a phone, put Tailscale in front
+of it. Steps for all of it, and how to undo each: [raspberry-pi.md](raspberry-pi.md#live-gauges-on-your-phone).
+
 ## GET /v1/live
 
 Ask once every `poll_s` seconds.

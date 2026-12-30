@@ -276,6 +276,7 @@ port = "auto"                  # serial port, or auto to search; env AUTODIAG_PO
 
 [pi]
 update = false                 # upgrade autodiag at each Pi boot (raspberry-pi.md); env AUTODIAG_PI_UPDATE
+serve = false                  # keep `autodiag serve` running on the Pi (raspberry-pi.md); env AUTODIAG_PI_SERVE
 
 [agent]
 pi_command = "claude --remote-control autodiag"  # the Pi's agent session at boot; env AUTODIAG_PI_AGENT

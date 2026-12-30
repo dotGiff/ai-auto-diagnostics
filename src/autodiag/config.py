@@ -76,6 +76,14 @@ SETTINGS: dict[str, Setting] = {
             "at each Pi boot, upgrade autodiag first (`uv tool upgrade --no-cache ai-auto-diagnostics`)",
         ),
         Setting(
+            "pi.serve",
+            "AUTODIAG_PI_SERVE",
+            bool,
+            False,
+            _parse_bool,
+            "keep `autodiag serve` running on the Pi for a phone app (run `autodiag pi install` after a change)",
+        ),
+        Setting(
             "agent.pi_command",
             "AUTODIAG_PI_AGENT",
             str,
