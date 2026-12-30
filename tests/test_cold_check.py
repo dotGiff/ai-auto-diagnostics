@@ -193,6 +193,34 @@ class RowSpacing(Base):
         self.assertIn("already cranking at the first reading", self.line(r, "Start captured"))
         self.assertEqual(r["start"]["crank_range_s"], [0.0, None])
 
+    def test_no_rpm_reading_before_it_ran_gives_no_crank_time(self):
+        def fn(i, row):
+            if i < 12:
+                row["rpm"] = ""
+
+        for step in (1, 20):
+            with self.subTest(step=step):
+                r = self.start(fn, keep=lambda i: i % step == 0)  # noqa: B023
+                line = self.line(r, "Start captured")
+                self.assertNotIn("one sample", line)
+                self.assertIn("no rpm reading before it was running", line)
+                self.assertEqual(r["start"]["crank_range_s"], [0.0, None])
+
+    def test_a_failed_first_try_is_no_long_crank(self):
+        def fn(i, row):
+            row["rpm"] = 200 if i == 20 else 0 if i < 100 else 750
+
+        line = self.line(self.start(fn, keep=lambda i: i % 20 == 0), "Start captured")
+        self.assertNotIn("LONG", line)
+        self.assertIn("between 0 and 50 s", line)
+
+    def test_no_open_loop_reading_gives_no_lower_limit(self):
+        def fn(i, row):
+            row["fuel_sys"] = 2 if float(row["t_s"]) >= 200 else ""
+
+        r = self.start(fn, keep=lambda i: i % 20 == 0)
+        self.assertEqual(r["loop"]["closed_between_s"], [0.0, 200.0])
+
     def test_joined_late_wide_rows(self):
         r = self.start(keep=lambda i: i >= 20 and i % 20 == 0)  # already running at the first row
         self.assertIn("between 0 and 30 s into the log", self.line(r, "Closed loop"))
@@ -242,6 +270,26 @@ class SensorFaults(Base):
                 edit(warm, lambda i, row: row.update(coolant_C=90), keep=lambda i: i > 80)
                 r = cold_check.analyse(self.log, warm)
                 self.assertEqual("rich only when cold" in self.line(r, "Warm idle"), said)
+
+    def test_a_fault_that_starts_while_warming_is_said(self):
+        warming = {"fuel_sys": 16}, {"b2s1_lambda": 0.0}
+        for cells, said in zip(warming, ("fault in the feedback", "B2 can't be judged"), strict=True):
+            with self.subTest(said=said):
+
+                def fn(i, row, cells=cells):
+                    if i > 400:
+                        row.update(coolant_C=70, **cells)
+
+                r, line = self.trims(2, 3, 2, 3, 1.0, 1.0, fn=fn)
+                self.assertIn("Within normal.", line)
+                self.assertIn(said, self.line(r, "Later, warming (60–80 °C):"))
+
+    def test_one_bank_engine_has_no_other_bank(self):
+        cold_start(self.log, 2, 3, "", "", 0.0, "")
+        r = cold_check.analyse(edit(self.log, lambda i, row: row.update(stft2_pct="", b1s1_lambda=0.0)))
+        line = self.line(r, "Trims at")
+        self.assertIn("B1 can't be judged", line)
+        self.assertNotIn("other bank", line)
 
     def test_both_front_sensors_dead(self):
         _, line = self.trims(2, 3, 2, 3, 0.0, 0.0)

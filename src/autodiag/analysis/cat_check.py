@@ -506,8 +506,9 @@ def why_passed_over(cols, rows):
         if n < BLOCK_SHARE * len(fast):
             break
         if k == "fuel_sys":
-            code = Counter(int(r["fuel_sys"]) for r in fast if not_steady(r, cols) == k).most_common(1)[0][0]
-            what = f"the fuel system read {code} ({FUEL_SYS.get(code, 'not plain closed loop')}), not 2 (closed loop),"
+            codes = Counter(int(r["fuel_sys"]) for r in fast if not_steady(r, cols) == k).most_common()
+            each = ", ".join(f"{c} ({FUEL_SYS.get(c, 'unknown')}) in {100 * m / len(fast):.0f}%" for c, m in codes)
+            what = f"the fuel system read {each}; not 2 (closed loop)"
         else:
             what = {
                 "coolant": f"coolant was under {WARM_C} °C",

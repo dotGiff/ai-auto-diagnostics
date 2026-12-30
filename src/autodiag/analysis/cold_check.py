@@ -155,16 +155,19 @@ def secs_text(v):
     return f"{v:.0f}" if v >= 10 or v == int(v) else f"{v:.1f}"
 
 
-def crank_range(rpm_times, t_crank, t_run):
-    """(least, most) seconds of cranking: `t_crank` = the first rpm reading at cranking speed or above, `t_run` = the
-    first one running. The starter turned at least between the cranking readings, and at most from the last still
-    reading to the first running one (most is None when it was already turning at the first reading). None when the
-    readings are close enough together for one number."""
-    last_still = max((t for t in rpm_times if t < t_crank), default=None)
-    last_crank = max((t for t in rpm_times if t < t_run), default=t_run)
-    if (last_still is None or t_crank - last_still <= START_GAP) and t_run - last_crank <= START_GAP:
+def crank_range(rpm, t_crank, t_run):
+    """(least, most) seconds of cranking. rpm: [(t_s, reading)]; `t_crank` = the first one at cranking speed or above,
+    `t_run` = the first one running. The starter turned at least between neighbouring cranking readings, and at most
+    from the last still reading before them to the first running one (most is None without a still reading). None when
+    the readings are close enough together for one number."""
+    before = [(t, v) for t, v in rpm if t < t_run]
+    if not before:
+        return 0.0, None
+    last_still = max((t for t, _ in before if t < t_crank), default=None)
+    if (last_still is None or t_crank - last_still <= START_GAP) and t_run - before[-1][0] <= START_GAP:
         return None
-    return max(0.0, last_crank - t_crank), None if last_still is None else t_run - last_still
+    least = sum(b[0] - a[0] for a, b in zip(before, before[1:], strict=False) if min(a[1], b[1]) >= CRANKING)
+    return float(least), None if last_still is None else t_run - last_still
 
 
 def closed_loop_range(path, rows, t_closed, t_run, t_still, cols):
@@ -177,7 +180,8 @@ def closed_loop_range(path, rows, t_closed, t_run, t_still, cols):
         return None
     reads = read_times(path, cols, marks=True)
     if reads is None:  # the row before may hold a copy: go back to the oldest row it can come from
-        reads = before[-SLOW_EVERY:][:1]
+        held = [x["t_s"] for x in rows if x["t_s"] < t_closed and any(x.get(c) is not None for c in cols)]
+        reads = held[-SLOW_EVERY:][:1]
     last_open = max((t for t in reads if t < t_closed), default=t_run)
     return max(0.0, last_open - t_run), t_closed - t_still
 
@@ -285,10 +289,11 @@ def unfit_text(stats, seen=None):
     msg = ""
     if dead:
         one = len(dead) == 1
+        both = all(stats[b]["total_pct"] is not None for b in ("B1", "B2"))
         msg += (
             f" {', '.join(dead)} can't be judged: {'its' if one else 'their'} front O2 sensor{'' if one else 's'} read "
             f"0 in every row, so {'its' if one else 'their'} trims aren't measured"
-            + (" and may only copy the other bank's" if one else "")
+            + (" and may only copy the other bank's" if one and both else "")
             + ". Check the sensor, its wiring and its codes"
             + (" (unless this engine has only one bank)." if dead == ["B2"] else ".")
         )
@@ -467,13 +472,17 @@ def analyse(path, warm_path=None):
                 soak = f"Truly cold: coolant {cf(cool0)} ≈ intake air {cf(iat0)} at key-on."
         crank_txt = f"cranked about {crank:.1f} s" if crank >= 0.5 else "started within one sample (< 1 s crank)"
         long = crank > LONG_CRANK
-        rng = crank_range(read_times(path, ["rpm"]), rows[i_crank]["t_s"], rows[i_run]["t_s"])
+        rpm_at = {x["t_s"]: x.get("rpm") or 0 for x in rows}
+        rpm = [(t, rpm_at[t]) for t in read_times(path, ["rpm"]) if t in rpm_at]
+        rng = crank_range(rpm, rows[i_crank]["t_s"], rows[i_run]["t_s"])
         if rng:
             lo, hi = rng
             st["crank_s"], st["crank_range_s"] = None, [round(lo, 1), hi and round(hi, 1)]
             long = lo > LONG_CRANK
             crank_txt = (
-                "already cranking at the first reading, so the crank time isn't known"
+                "no rpm reading before it was running, so the crank time isn't known"
+                if hi is None and i_crank == i_run
+                else "already cranking at the first reading, so the crank time isn't known"
                 + (f" (at least {secs_text(lo)} s)" if lo else "")
                 if hi is None
                 else f"started between two readings {secs_text(hi)} s apart, so the crank time isn't known"
@@ -765,6 +774,9 @@ def analyse(path, warm_path=None):
             msg += f" Bank {'1' if b1 > b2 else '2'} is {abs(b1 - b2):.0f} points leaner: a bank-specific cause."
         msg += unfit_text(c)
         V.append(msg)
+        for k in ph:  # a fault that starts between the cold and the warm rows
+            if k not in (cold_key, warm_key) and ph[k]["rows"] >= 10 and (later := unfit_text(ph[k], seen=c)):
+                V.append(f"Later, {k}:{later}")
         if warm_key and warm_key != cold_key:
             w = ph[warm_key]
             wb1, wb2 = w["B1"]["total_pct"], w["B2"]["total_pct"]

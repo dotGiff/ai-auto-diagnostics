@@ -590,6 +590,17 @@ class PassedOver(unittest.TestCase):
         self.assertIn("closed loop with a fault", why)
         self.assertIn("100%", why)
 
+    def test_each_fuel_system_state_gets_its_own_share(self):
+        self.newer()
+        p = self.tmp / "logs" / "2026-01-05_test_drive.csv"
+        head, *rows = p.read_text().splitlines()
+        state = lambda i: (4, 4, 4, 16, 16, 8, 8, 2, 2, 2)[i % 10]  # noqa: E731
+        p.write_text("\n".join([head + ",fuel_sys", *(f"{x},{state(i)}" for i, x in enumerate(rows))]) + "\n")
+        why = self.why()
+        self.assertIn("in 70% of its rows", why)
+        self.assertIn("16 (closed loop with a fault in the feedback) in 20%", why)
+        self.assertIn("4 (open loop, hard throttle or coasting) in 30%", why)
+
     def test_rows_too_far_apart(self):
         self.newer(keep=lambda i: i % 20 == 0)
         self.assertIn("rows are about 10 s apart", self.why())
