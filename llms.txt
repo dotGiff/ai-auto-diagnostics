@@ -57,6 +57,7 @@ command prints `{error, cause, fix}` (stdout with `--json`, stderr otherwise) an
 - `autodiag report [<vehicle>] [--vehicle <NAME>] [--out <PATH>]`: Rewrite the car file (reports/car-file.md): status, codes, last scan, open repairs, trends, grade. Result keys: command, format, files, vehicle, path, changed, status, codes, last_scan, open_repairs, purchase_grade.
 - `autodiag scan [--modules] [--all] [--vehicle <NAME>] [--port <port>]`: Ignition ON: read codes, readiness, freeze frame, Mode 6 and every supported value; save a scan. Result keys: command, format, files, scan.
 - `autodiag scorecard <action> <car> [<ARG>...] [--year <year>] [--make <make>] [--model <model>] [--trim <trim>] [--engine <engine>] [--transmission <transmission>] [--drivetrain <drivetrain>] [--vin <vin>] [--url <url>] [--source <source>] [--location <location>] [--title-status <title_status>] [--mileage <mileage>] [--price <price>] [--scan <scan>] [--log <log>] [--value <value>] [--detail <detail>] [--supersede <WHY>] [--all] [--out <out>]`: Used-car purchase scorecard: create, fill from a scan, record checks, grade, report, offer sheet. Result keys: command, format, files, action, car, grade, checks.
+- `autodiag serve [--port <N>] [--once <once>] [--demo] [--scene <scene>]`: Answer a phone app's requests for live gauges from the running drive's log (read-only). Result keys: command, format, files, address, path, answer.
 - `autodiag trend [--all] [--measure <TEXT>] [--chart <OUT>] [--vehicle <NAME>]`: Trends across a car's scans and logs: Mode 06 results and fuel trims moving toward a limit. Result keys: command, format, files, details.
 - `autodiag triage [<scan>] [--codes <codes>]`: Sort a scan's trouble codes into families, safety first, with the first test for each. Result keys: command, format, files, scan, mil, codes, unread, not_read_from, modules_incomplete, safety, safety_stops, no_codes.
 
@@ -64,4 +65,5 @@ command prints `{error, cause, fix}` (stdout with `--json`, stderr otherwise) an
 
 - [Command reference](docs/commands.md): arguments, result keys and exit codes for every command
 - [Data format](docs/data-format.md): the data home layout and every file autodiag writes
+- [Phone server](docs/phone-server.md): what `autodiag serve` answers, for building an app on it
 - [README](README.md): install and safety

@@ -44,6 +44,13 @@ def _parse_positive(raw: str) -> float:
     return value
 
 
+def _parse_port(raw: str) -> int:
+    value = int(raw.strip())
+    if not 0 <= value <= 65535:
+        raise ValueError("expected a port number, 0 to 65535")
+    return value
+
+
 @dataclass(frozen=True)
 class Setting:
     key: str  # `section.name`, as in config.toml
@@ -95,6 +102,7 @@ SETTINGS: dict[str, Setting] = {
             _parse_positive,
             'say once "MIN minutes driven. Park when safe." (unset: never)',
         ),
+        Setting("serve.port", "AUTODIAG_SERVE_PORT", int, 8787, _parse_port, "port `autodiag serve` answers on"),
     )
 }
 
@@ -138,7 +146,7 @@ def _from_file(data: dict[str, Any], setting: Setting, path: Path) -> Any:
         value = float(value)
     if setting.kind is str and isinstance(value, int) and not isinstance(value, bool):
         value = str(value)  # `mic = 0`: a device index is a natural int
-    if not isinstance(value, setting.kind):
+    if not isinstance(value, setting.kind) or (setting.kind is int and isinstance(value, bool)):
         raise DataError(
             "bad_config",
             f"In {path}, [{section_name}] {name} should be a {setting.kind.__name__}, not {value!r}.",
@@ -150,6 +158,15 @@ def _from_file(data: dict[str, Any], setting: Setting, path: Path) -> Any:
             f"In {path}, [{section_name}] {name} should be above 0, not {value!r}.",
             f"Fix `{name}` under [{section_name}] in {path}.",
         )
+    if setting.kind is int:
+        try:
+            setting.parse(str(value))
+        except ValueError as exc:
+            raise DataError(
+                "bad_config",
+                f"In {path}, [{section_name}] {name} = {value} is not valid: {exc}.",
+                f"Fix `{name}` under [{section_name}] in {path}.",
+            ) from exc
     return value
 
 

@@ -38,6 +38,7 @@ raw          Send read-only OBD requests and adapter commands; print the raw rep
 report       Rewrite the car file (reports/car-file.md): status, codes, last scan, open repairs, trends, grade.
 scan         Ignition ON: read codes, readiness, freeze frame, Mode 6 and every supported value; save a scan.
 scorecard    Used-car purchase scorecard: create, fill from a scan, record checks, grade, report, offer sheet.
+serve        Answer a phone app's requests for live gauges from the running drive's log (read-only).
 trend        Trends across a car's scans and logs: Mode 06 results and fuel trims moving toward a limit.
 triage       Sort a scan's trouble codes into families, safety first, with the first test for each.
 

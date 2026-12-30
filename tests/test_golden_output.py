@@ -76,6 +76,7 @@ ARGV: dict[str, tuple[str, ...]] = {
     "report": ("demo-car",),
     "scan": ("--vehicle", "demo-car"),
     "scorecard": ("status", "blue-wagon"),
+    "serve": ("--once",),
     "trend": ("--vehicle", "demo-car"),
     "triage": ("--codes", "P0171"),
 }

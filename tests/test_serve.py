@@ -1,0 +1,800 @@
+"""`autodiag serve`: what the phone app is promised, against real answers from the real server. Made-up cars only."""
+
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+from autodiag import config, home
+from autodiag.capture import log as capture_log
+from autodiag.capture import triggers
+from autodiag.cli import main
+from autodiag.commands import serve as serve_command
+from autodiag.contract import DataError, ExitCode, UsageError
+from autodiag.drive import auto, control, gauge_demo, gauge_server, gauges
+from autodiag.j1979 import GAUGES, PIDS
+from gauge_car import Clock, Drive, follower, serving
+
+STATES = {"live", "starting", "no_answer", "stalled", "waiting", "off", "error"}
+UNITS = {"rpm", "km/h", "°C", "%", "V", "kPa", "Pa", "g/s", "°", "s", "mA", "λ", None}
+
+
+@pytest.fixture
+def clock():
+    return Clock()
+
+
+def started(h, clock, **kw):
+    """A drive the server saw from its first row: (drive, follower)."""
+    car = Drive(h, **kw)
+    f = follower(h, clock)
+    f.tick()
+    return car, f
+
+
+# ------------------------------------------------------------------------------------------- the label table
+def test_every_log_column_has_a_gauge_entry():
+    cols = set(capture_log.columns(PIDS))
+    assert cols - set(GAUGES) == set(), "add these PIDS columns to j1979.GAUGES"
+    assert set(GAUGES) - cols == set(), "no such PIDS column"
+
+
+@pytest.mark.parametrize("key", GAUGES)
+def test_gauge_entries_are_whole(key):
+    g = GAUGES[key]
+    assert g.label and g.short and len(g.short) <= 10
+    assert g.unit in UNITS
+    assert g.old_after_s in (5, 15, 45)
+    if g.codes:
+        assert g.unit is None and all(k.isdigit() and v for k, v in g.codes.items())
+    else:
+        assert isinstance(g.decimals, int)
+        assert g.scale is None or g.scale[0] < g.scale[1]
+
+
+def test_age_limits():
+    assert {k for k, g in GAUGES.items() if g.old_after_s == 5} == {"rpm", "speed_kph", "throttle_pct"}
+    assert {k for k, g in GAUGES.items() if g.old_after_s == 45} == {"dtc_mil", "dtc_count"}
+
+
+# ------------------------------------------------------------------------------------------- live
+def test_live_answer_has_the_agreed_shape(data_home, clock):
+    car, f = started(data_home, clock)
+    car.row(1.2, rpm=1840.5, speed_kph=72, coolant_C=91, module_V=14.1)
+    f.tick()
+    clock.tick(0.4)
+    with serving(f) as ask:
+        status, headers, body = ask.raw("/v1/live")
+        assert ask("/v1/live?x=1") == json.loads(body)
+    a = json.loads(body)
+    assert status == 200
+    assert headers["Content-Type"] == "application/json; charset=utf-8" and headers["Cache-Control"] == "no-store"
+    assert "Date" not in headers
+    assert list(a) == ["agreement", "state", "message", "poll_s", "car", "drive", "gauges_id", "values"]
+    assert (a["agreement"], a["state"], a["message"], a["poll_s"]) == (1, "live", "Live", 1)
+    assert a["car"] == {"name": "2015-example-wagon"}
+    assert set(a["drive"]) == {"id", "elapsed_s"} and a["drive"]["elapsed_s"] == 1.6
+    assert a["values"] == {
+        "rpm": {"value": 1840.5, "age_s": 0.4, "seen": True},
+        "speed_kph": {"value": 72, "age_s": 0.4, "seen": True},
+        "coolant_C": {"value": 91, "age_s": 0.4, "seen": True},
+        "module_V": {"value": 14.1, "age_s": 0.4, "seen": True},
+        "iat_C": {"value": None, "age_s": None, "seen": False},
+    }
+
+
+def test_values_are_the_logs_numbers_never_rounded(data_home, clock):
+    car, f = started(data_home, clock)
+    car.row(1, rpm="1840.25", module_V="14.123456", speed_kph="0", iat_C="-7")
+    f.tick()
+    v = f.live()["values"]
+    assert (v["rpm"]["value"], v["module_V"]["value"], v["iat_C"]["value"]) == (1840.25, 14.123456, -7)
+    assert v["speed_kph"] == {"value": 0, "age_s": 0, "seen": True}  # a real zero is a reading
+    assert '"value": 72,' in json.dumps({"value": gauges.number("72"), "a": 1})
+
+
+@pytest.mark.parametrize("cell", ["", "nan", "inf", "-inf", "1e999", "ok", "0A 1B", "1_000"])
+def test_a_cell_that_is_no_number_is_no_reading(data_home, clock, cell):
+    car, f = started(data_home, clock)
+    car.row(1, rpm=800, coolant_C=cell)
+    f.tick()
+    assert f.live()["values"]["coolant_C"] == {"value": None, "age_s": None, "seen": False}
+
+
+def test_a_carried_copy_keeps_getting_older(data_home, clock):
+    """The logger copies slow values into the rows between reads, also after the car stops giving them."""
+    car, f = started(data_home, clock)
+    car.row(1, rpm=800, coolant_C=90)
+    f.tick()
+    for t in range(2, 80):
+        clock.tick(1)
+        car.row(t, rpm=800, coolant_C=90, read=("rpm",))
+        f.tick()
+        a = f.live()
+        assert a["state"] == "live" and a["values"]["rpm"]["age_s"] == 0
+        age = t - 1
+        want = {"value": 90, "age_s": age, "seen": True} if age <= 60 else {"value": None, "age_s": None, "seen": True}
+        assert a["values"]["coolant_C"] == want
+
+
+def test_ages_count_from_the_moment_of_the_answer(data_home, clock):
+    car, f = started(data_home, clock)
+    car.row(1, rpm=800)
+    f.tick()
+    with serving(f) as ask:
+        clock.tick(3.3)  # no tick: the answer still ages
+        a = ask("/v1/live")
+    assert a["values"]["rpm"]["age_s"] == 3.3 and a["drive"]["elapsed_s"] == 4.3
+
+
+def test_a_late_look_at_the_log_never_makes_a_value_look_newer(data_home, clock):
+    car, f = started(data_home, clock)
+    car.row(1, rpm=800)
+    f.tick()
+    car.row(2, rpm=900)  # written 1 s later, noticed 9 s later: the row is 8 s old
+    clock.tick(9)
+    f.tick()
+    assert f.live()["values"]["rpm"] == {"value": 900, "age_s": 8, "seen": True}
+
+
+def test_a_half_written_row_waits_for_its_end(data_home, clock):
+    car, f = started(data_home, clock)
+    car.header()
+    car.raw("1.00,08:00:00,800,3")
+    f.tick()
+    assert f.live()["state"] == "starting"
+    car.raw("5,,,,x3\r\n")
+    f.tick()
+    assert f.live()["values"]["speed_kph"]["value"] == 35
+
+
+def test_a_row_with_a_broken_mark_counts_as_not_read(data_home, clock):
+    car, f = started(data_home, clock)
+    car.header()
+    car.raw("1.00,08:00:00,800,35,,,,\r\n2.00,08:00:01,800,35,,,,1f\r\n3.00,08:00:01,800\r\n,,1,1,1,1,1,x1f\r\n")
+    f.tick()
+    assert not any(v["seen"] for v in f.live()["values"].values())
+
+
+# ------------------------------------------------------------------------------------------- states
+def test_starting_then_live(data_home, clock):
+    car, f = started(data_home, clock)
+    a = f.live()
+    assert (a["state"], a["poll_s"], a["gauges_id"], a["values"]) == ("starting", 1, None, {})
+    assert a["drive"]["elapsed_s"] == 0
+    car.header()
+    f.tick()
+    a = f.live()
+    assert a["state"] == "starting" and a["gauges_id"] and set(a["values"]) == set(car.cols)
+    clock.tick(30)
+    f.tick()
+    assert f.live()["state"] == "starting"
+    car.row(1, rpm=800)
+    f.tick()
+    assert f.live()["state"] == "live"
+
+
+def test_stalled_after_5_s_with_no_row_and_back(data_home, clock):
+    car, f = started(data_home, clock)
+    car.row(1, rpm=800)
+    f.tick()
+    clock.tick(4.9)
+    assert f.live()["state"] == "live"
+    clock.tick(0.1)
+    a = f.live()
+    assert a["state"] == "stalled" and a["values"]["rpm"] == {"value": 800, "age_s": 5, "seen": True}
+    clock.tick(56)
+    f.tick()
+    a = f.live()
+    assert a["state"] == "stalled" and a["values"]["rpm"] == {"value": None, "age_s": None, "seen": True}
+    car.row(62, rpm=810)
+    f.tick()
+    assert f.live()["state"] == "live"
+
+
+def test_stalled_message_says_when_the_adapter_is_not_answering(data_home, clock):
+    car, f = started(data_home, clock)
+    car.row(1, rpm=800)
+    f.tick()
+    clock.tick(6)
+    f.tick()
+    plain = f.live()["message"]
+    triggers.mark_paused(car.log, "08:00:00")
+    clock.now = max(clock.now, 1006)
+    f.wall = lambda: triggers.paused_path(car.log).stat().st_mtime + 1
+    f.tick()
+    a = f.live()
+    assert a["state"] == "stalled" and a["message"] != plain and "adapter isn't answering" in a["message"]
+
+
+def test_no_answer_when_rows_come_with_nothing_read(data_home, clock):
+    car, f = started(data_home, clock)
+    car.row(1, rpm=800, coolant_C=90)
+    f.tick()
+    for t in range(2, 9):
+        clock.tick(1)
+        car.row(t, coolant_C=90, read=())
+        f.tick()
+        a = f.live()
+        assert a["state"] == ("no_answer" if t - 1 > 5 else "live")
+        assert a["values"]["rpm"] == {"value": 800, "age_s": t - 1, "seen": True}
+
+
+def test_no_answer_when_nothing_was_ever_read(data_home, clock):
+    car, f = started(data_home, clock)
+    for t in range(1, 9):
+        car.row(t, read=())
+        f.tick()
+        clock.tick(1)
+    assert f.live()["state"] == "no_answer"
+
+
+def test_waiting_while_the_watchers_file_keeps_changing(data_home, clock):
+    car = Drive(data_home)
+    car.stop()
+    state = car.vdir / auto.STATE
+    state.write_text("{}")
+    f = follower(data_home, clock, wall=lambda: state.stat().st_mtime + 1)
+    f.tick()
+    a = f.live()
+    assert (a["state"], a["poll_s"], a["drive"], a["gauges_id"], a["values"]) == ("waiting", 5, None, None, {})
+    assert a["message"] == "Waiting for the key. The drive log starts by itself."
+    assert a["car"] == {"name": "2015-example-wagon"}
+    for i in range(20):
+        clock.tick(5)
+        auto.write_state(state, {"n": i})
+        f.tick()
+        assert f.live()["state"] == "waiting"
+    clock.tick(28)
+    f.tick()
+    assert f.live()["state"] == "waiting"
+    clock.tick(4)
+    f.tick()
+    assert f.live()["state"] == "off"
+
+
+def test_an_old_watcher_file_is_off_whatever_the_clock_does(data_home, clock):
+    car = Drive(data_home)
+    car.stop()
+    state = car.vdir / auto.STATE
+    state.write_text("{}")
+    f = follower(data_home, clock, wall=lambda: state.stat().st_mtime + 3600)
+    f.tick()
+    assert f.live()["state"] == "off"
+    f.wall = lambda: state.stat().st_mtime + 1  # the computer's clock jumps: the file didn't change
+    clock.tick(3)
+    f.tick()
+    a = f.live()
+    assert a["state"] == "off" and a["car"] == {"name": "2015-example-wagon"} and a["poll_s"] == 5
+
+
+def test_a_slow_watcher_setting_is_still_waiting(data_home, clock):
+    home.config_path(data_home).write_text("[drive.auto]\npoll_s = 60\n")
+    car = Drive(data_home)
+    car.stop()
+    state = car.vdir / auto.STATE
+    state.write_text("{}")
+    f = follower(data_home, clock, wall=lambda: state.stat().st_mtime)
+    f.tick()
+    clock.tick(100)
+    f.tick()
+    assert f.live()["state"] == "waiting"
+
+
+def test_off_with_no_car_known(data_home, clock):
+    f = follower(data_home, clock)
+    f.tick()
+    a = f.live()
+    assert a["state"] == "off" and a["car"] is None
+    assert f.gauge_list() == {"agreement": 1, "gauges_id": None, "car": None, "gauges": []}
+
+
+def test_error_when_the_state_file_or_the_data_home_cannot_be_read(data_home, clock):
+    car, f = started(data_home, clock)
+    car.row(1, rpm=800)
+    f.tick()
+    car.state("{ half")
+    clock.tick(2)
+    f.tick()
+    a = f.live()
+    assert (a["state"], a["poll_s"], a["drive"], a["gauges_id"], a["values"]) == ("error", 5, None, None, {})
+    car.state({"log": str(car.log), "test_running": True})
+    clock.tick(2)
+    f.tick()
+    assert f.live()["state"] != "error"
+    data_home.rename(data_home.with_name("gone"))
+    clock.tick(2)
+    f.tick()
+    assert f.live()["state"] == "error"
+
+
+def test_another_cars_broken_file_does_not_hide_a_running_drive(data_home, clock):
+    Drive(data_home, name="2012-sample-hatch").state("junk")
+    car, f = started(data_home, clock)
+    car.row(1, rpm=800)
+    f.tick()
+    assert f.live()["state"] == "live"
+
+
+# ------------------------------------------------------------------------------------------- finding the drive
+def test_a_listings_drive_is_found_and_a_new_drive_replaces_the_old(data_home, clock):
+    car, f = started(data_home, clock)
+    car.row(1, rpm=800)
+    f.tick()
+    first = f.live()
+    car.stop()
+    other = Drive(data_home, name="2012-sample-hatch", cols=("rpm", "map_kPa"), listing=True)
+    clock.tick(2)
+    f.tick()
+    other.row(1, rpm=700)
+    f.tick()
+    a = f.live()
+    assert a["car"] == {"name": "2012-sample-hatch"} and set(a["values"]) == {"rpm", "map_kPa"}
+    assert a["drive"]["id"] != first["drive"]["id"] and a["gauges_id"] != first["gauges_id"]
+
+
+def test_a_new_drive_on_the_same_car_starts_unseen(data_home, clock):
+    car, f = started(data_home, clock)
+    car.row(1, rpm=800, module_V=14)
+    f.tick()
+    first = f.live()
+    car = Drive(data_home, log="2026-01-02_b.csv")
+    clock.tick(2)
+    f.tick()
+    car.row(1, rpm=800)
+    f.tick()
+    a = f.live()
+    assert a["drive"]["id"] != first["drive"]["id"] and a["gauges_id"] == first["gauges_id"]
+    assert a["values"]["module_V"] == {"value": None, "age_s": None, "seen": False}
+
+
+def test_two_running_drives_the_log_that_grew_last_wins(data_home, clock):
+    a, b = Drive(data_home, name="2012-sample-hatch"), Drive(data_home)
+    a.row(1, rpm=1), b.row(1, rpm=2)
+    os.utime(a.log, (500, 500)), os.utime(b.log, (900, 900))
+    f = follower(data_home, clock)
+    f.tick()
+    assert f.live()["car"] == {"name": "2015-example-wagon"}
+    os.utime(a.log, (990, 990))
+    clock.tick(6)
+    f.tick()
+    assert f.live()["car"] == {"name": "2012-sample-hatch"}
+
+
+def test_the_drive_id_is_steady_and_gives_away_no_file_name(data_home, clock, monkeypatch):
+    car, f = started(data_home, clock)
+    ident = f.live()["drive"]["id"]
+    again = follower(data_home, clock)
+    again.tick()
+    assert ident.startswith("d-") and again.live()["drive"]["id"] == ident
+    monkeypatch.setattr(control, "boot_id", lambda: "another-boot")  # salted: the name can't be guessed back
+    other = follower(data_home, clock)
+    other.tick()
+    assert other.live()["drive"]["id"] != ident
+
+
+def test_a_real_logger_process_is_recognised(data_home):
+    """The default check is drive.control's own: a live process whose command line is the logger's."""
+    car = Drive(data_home)
+    argv = [sys.executable, "-c", "import sys; sys.stdin.read()", "autodiag", "log", "test_drive_0800", "9"]
+    with subprocess.Popen(argv, stdin=subprocess.PIPE) as p:
+        try:
+            car.state({"log": str(car.log), "log_pid": p.pid, "boot_id": control.boot_id()})
+            f = gauges.Follower(data_home)
+            f.tick()
+            assert f.live()["state"] == "starting"
+        finally:
+            p.stdin.close()
+            p.wait(10)
+    f = gauges.Follower(data_home)
+    f.tick()
+    assert f.live()["state"] == "off"
+
+
+# ------------------------------------------------------------------------------------------- started mid-drive
+def test_started_mid_drive_no_values_until_a_new_row(data_home, clock):
+    car = Drive(data_home)
+    car.row(1, rpm=800, module_V=14)
+    car.row(300, rpm=900)
+    f = follower(data_home, clock)
+    f.tick()
+    a = f.live()
+    assert a["state"] == "starting"
+    assert a["values"]["module_V"] == {"value": None, "age_s": None, "seen": True}  # it worked this drive
+    assert a["values"]["rpm"] == {"value": None, "age_s": None, "seen": True}
+    assert a["values"]["iat_C"]["seen"] is False
+    clock.tick(1)
+    car.row(301, rpm=950)
+    f.tick()
+    a = f.live()
+    assert a["state"] == "live" and a["values"]["rpm"]["value"] == 950 and a["drive"]["elapsed_s"] == 301
+    assert a["values"]["module_V"]["value"] is None  # read 300 s ago
+
+
+def test_started_mid_drive_on_a_stalled_log(data_home, clock):
+    car = Drive(data_home)
+    car.row(300, rpm=900)
+    f = follower(data_home, clock)
+    f.tick()
+    clock.tick(5)
+    f.tick()
+    a = f.live()
+    assert a["state"] == "stalled" and a["values"]["rpm"] == {"value": None, "age_s": None, "seen": True}
+
+
+# ------------------------------------------------------------------------------------------- a log without `read`
+def test_a_log_without_the_read_column_has_unknown_ages(data_home, clock):
+    car, f = started(data_home, clock, marks=False)
+    car.row(1, rpm=800, coolant_C=90)
+    f.tick()
+    clock.tick(1)
+    car.row(2, rpm=810)
+    f.tick()
+    a = f.live()
+    assert a["state"] == "live" and "read" not in a["values"]
+    assert a["values"]["rpm"] == {"value": 810, "age_s": None, "seen": True}
+    assert a["values"]["coolant_C"] == {"value": 90, "age_s": None, "seen": True}
+    assert a["values"]["iat_C"] == {"value": None, "age_s": None, "seen": False}
+    for t in range(3, 10):
+        clock.tick(1)
+        car.row(t, coolant_C=90)  # the car stopped answering: only copies are left
+        f.tick()
+    assert f.live()["state"] == "no_answer"
+
+
+def test_a_log_without_the_read_column_drops_a_value_blank_for_60_s(data_home, clock):
+    car, f = started(data_home, clock, marks=False)
+    car.row(1, rpm=800, coolant_C=90)
+    f.tick()
+    clock.tick(61)
+    car.row(62, rpm=800)
+    f.tick()
+    assert f.live()["values"]["coolant_C"] == {"value": None, "age_s": None, "seen": True}
+
+
+# ------------------------------------------------------------------------------------------- the gauge list
+EXAMPLE = [
+    ("rpm", "Engine speed", "RPM", "rpm", 0, [0, 8000], 5),
+    ("speed_kph", "Vehicle speed", "Speed", "km/h", 0, [0, 200], 5),
+    ("coolant_C", "Coolant temperature", "Coolant", "°C", 0, [-40, 130], 15),
+    ("fuel_level_pct", "Fuel level", "Fuel", "%", 0, [0, 100], 15),
+    ("module_V", "System voltage", "Volts", "V", 1, [10, 16], 15),
+    ("fuel_sys", "Fuel system", "Fuel sys", None, {"1": "Open loop, cold", "2": "Closed loop"}, None, 15),
+    ("dtc_mil", "Check engine light", "Light", None, {"0": "Off", "1": "On"}, None, 45),
+    ("iat_C", "Intake air temperature", "Intake", "°C", 0, [-40, 60], 15),
+]
+
+
+def test_the_gauge_list_matches_the_agreed_example(data_home, clock):
+    car, f = started(data_home, clock, cols=tuple(reversed([e[0] for e in EXAMPLE])))
+    car.header()
+    f.tick()
+    with serving(f) as ask:
+        a, live = ask("/v1/gauges"), ask("/v1/live")
+    assert list(a) == ["agreement", "gauges_id", "car", "gauges"]
+    assert a["agreement"] == 1 and a["car"] == {"name": "2015-example-wagon"}
+    assert a["gauges_id"].startswith("g-") and a["gauges_id"] == live["gauges_id"]
+    assert [g["key"] for g in a["gauges"]] == list(live["values"])
+    for got, (key, label, short, unit, how, scale, old) in zip(a["gauges"], EXAMPLE, strict=True):
+        want = {"key": key, "label": label, "short": short, "unit": unit}
+        if isinstance(how, dict):
+            assert how.items() <= got.pop("codes").items()
+            want["kind"] = "code"
+        else:
+            want |= {"kind": "number", "decimals": how, "scale": scale}
+        assert got == want | {"old_after_s": old}
+
+
+def test_enhanced_columns_use_the_make_profile(data_home, clock):
+    car, f = started(data_home, clock, cols=("rpm", "tft_C", "misf_events", "misf_c1", "mystery"))
+    (car.vdir / "profile.md").write_text("# Car\n\n- Make: Ford\n")
+    car.row(1, rpm=800, tft_C=80.5, mystery=3)
+    f.tick()
+    g = {x["key"]: x for x in f.gauge_list()["gauges"]}
+    assert list(g) == ["rpm", "tft_C", "misf_events", "misf_c1", "mystery"]
+    assert (g["tft_C"]["label"], g["tft_C"]["unit"], g["tft_C"]["decimals"]) == ("Transmission fluid temp", "°C", 0)
+    assert (g["misf_events"]["unit"], g["misf_events"]["decimals"]) == (None, 0)
+    assert (g["misf_c1"]["unit"], g["misf_c1"]["decimals"]) == (None, 2)
+    assert (g["mystery"]["label"], g["mystery"]["unit"], g["mystery"]["kind"]) == ("mystery", None, "number")
+    assert all(g[k]["old_after_s"] == 30 and g[k]["scale"] is None for k in list(g)[1:])
+    assert f.live()["values"]["mystery"]["value"] == 3
+
+
+def test_a_mystery_column_shows_two_decimals(data_home, clock):
+    car, f = started(data_home, clock, cols=("mystery",))
+    car.header()
+    f.tick()
+    assert f.gauge_list()["gauges"][0]["decimals"] == 2
+
+
+def test_the_last_list_stays_after_the_drive(data_home, clock):
+    car, f = started(data_home, clock)
+    car.row(1, rpm=800)
+    f.tick()
+    before = f.gauge_list()
+    car.stop()
+    clock.tick(2)
+    f.tick()
+    assert f.live()["gauges_id"] is None and f.live()["car"] == {"name": "2015-example-wagon"}
+    assert f.gauge_list() == before
+
+
+# ------------------------------------------------------------------------------------------- requests
+def test_errors_have_the_agreed_shape(data_home, clock):
+    f = follower(data_home, clock)
+    f.tick()
+    with serving(f) as ask:
+        status, headers, body = ask.raw("/v1/speed")
+        assert status == 404 and headers["Cache-Control"] == "no-store"
+        assert json.loads(body) == {
+            "agreement": 1,
+            "error": "not_found",
+            "cause": "There is nothing at /v1/speed.",
+            "fix": "Ask for /v1/live or /v1/gauges.",
+        }
+        for method in ("POST", "PUT", "DELETE", "OPTIONS", "PATCH"):
+            status, headers, body = ask.raw("/v1/live", method)
+            assert status == 405 and headers["Allow"] == "GET", method
+            assert json.loads(body)["error"] == "not_a_get"
+        assert ask.raw("/v1/live", "HEAD")[0] == 405
+
+
+def test_many_phones_at_once(data_home, clock):
+    from concurrent.futures import ThreadPoolExecutor
+
+    car, f = started(data_home, clock)
+    car.row(1, rpm=800)
+    f.tick()
+    with serving(f) as ask, ThreadPoolExecutor(8) as pool:
+        assert {a["state"] for a in pool.map(lambda _: ask("/v1/live"), range(40))} == {"live"}
+
+
+# ------------------------------------------------------------------------------------------- the demo
+def play(tmp_path, scene, seconds, every=0.5):
+    """(second, live answer or None when the server doesn't answer) all through a scene, over real requests."""
+    clock = Clock()
+    demo = gauge_demo.Demo(tmp_path / "demo", clock=clock, scene=scene)
+    f = gauges.Follower(demo.home, clock=clock, running=demo.running)
+    out, t = [], 0.0
+    with serving(f, muted=demo.muted) as ask:
+        while t <= seconds:
+            demo.step()
+            f.tick()
+            try:
+                a = ask("/v1/live")
+                g = ask("/v1/gauges")
+                assert a["state"] in STATES
+                if a["gauges_id"]:
+                    assert a["gauges_id"] == g["gauges_id"] and [x["key"] for x in g["gauges"]] == list(a["values"])
+            except (ConnectionError, OSError):
+                a = None
+            out.append((t, a))
+            clock.tick(every)
+            t += every
+    return out
+
+
+def limits():
+    return {k: g.old_after_s for k, g in GAUGES.items()}
+
+
+def test_demo_drive(tmp_path):
+    seen = play(tmp_path, "drive", 90)
+    live = [a for t, a in seen if t > 4]
+    assert {a["state"] for a in live} == {"live"}
+    speeds = {a["values"]["speed_kph"]["value"] for a in live}
+    assert 0 in speeds and max(speeds) > 50
+    for a in live:
+        assert a["values"]["iat_C"] == {"value": None, "age_s": None, "seen": False}  # never reports
+        assert "cat_b1_C" not in a["values"]  # the car doesn't list it
+        for key, v in a["values"].items():
+            if key != "iat_C":
+                assert v["age_s"] is not None and v["age_s"] <= limits()[key], (key, v)
+
+
+def test_demo_stopped_is_a_real_zero(tmp_path):
+    last = play(tmp_path, "stopped", 10)[-1][1]
+    assert last["values"]["speed_kph"]["value"] == 0 and last["values"]["rpm"]["value"] > 0
+
+
+def test_demo_gauge_stops(tmp_path):
+    seen = play(tmp_path, "gauge-stops", 85)
+    volts = [a["values"]["module_V"] for t, a in seen if t > 12]
+    ages = [v["age_s"] for v in volts if v["age_s"] is not None]
+    assert max(ages) > 50 and volts[-1] == {"value": None, "age_s": None, "seen": True}
+    assert all(v["seen"] for v in volts)
+    assert {a["state"] for t, a in seen if t > 4} == {"live"} and seen[-1][1]["values"]["rpm"]["age_s"] < 5
+
+
+def test_demo_last_drive(tmp_path):
+    seen = play(tmp_path, "last-drive", 30)
+    assert any(a["values"].get("module_V", {}).get("value") for _, a in seen)
+    last = seen[-1][1]
+    assert last["state"] == "live" and last["values"]["module_V"] == {"value": None, "age_s": None, "seen": False}
+    assert len({a["drive"]["id"] for _, a in seen if a["drive"]}) == 2 and len({a["car"]["name"] for _, a in seen}) == 1
+
+
+def test_demo_other_car(tmp_path):
+    seen = play(tmp_path, "other-car", 30)
+    first, last = next(a for _, a in seen if a["state"] == "live"), seen[-1][1]
+    assert first["car"] != last["car"] and first["drive"]["id"] != last["drive"]["id"]
+    assert first["gauges_id"] != last["gauges_id"] and "speed_kph" not in last["values"] and last["state"] == "live"
+
+
+@pytest.mark.parametrize(("scene", "state"), [("starting", "starting"), ("waiting", "waiting"), ("off", "off")])
+def test_demo_quiet_states(tmp_path, scene, state):
+    assert {a["state"] for _, a in play(tmp_path, scene, 40)} == {state}
+
+
+def test_demo_error(tmp_path):
+    assert {a["state"] for _, a in play(tmp_path, "error", 6)} == {"error"}
+
+
+@pytest.mark.parametrize(("scene", "state"), [("no-answer", "no_answer"), ("stalled", "stalled")])
+def test_demo_log_trouble(tmp_path, scene, state):
+    seen = play(tmp_path, scene, 80)
+    states = [a["state"] for t, a in seen if t > 2]
+    assert states[0] == "live" and states[-1] == state
+    last = seen[-1][1]["values"]
+    assert all(v["value"] is None for v in last.values()) and last["rpm"]["seen"]
+
+
+def test_demo_old_log(tmp_path):
+    last = play(tmp_path, "old-log", 6)[-1][1]
+    assert last["state"] == "live" and last["values"]["rpm"]["value"] and last["values"]["rpm"]["age_s"] is None
+
+
+def test_demo_no_reply(tmp_path):
+    seen = play(tmp_path, "no-reply", 14)
+    assert seen[8][1] and seen[-1][1] is None
+
+
+def test_the_demo_walks_through_every_scene_and_starts_again(tmp_path):
+    total = int(sum(s.seconds for s in gauge_demo.SCENES.values()))
+    seen = play(tmp_path, None, total + 30, every=1)
+    assert {a["state"] for _, a in seen if a} == STATES
+    assert any(a is None for _, a in seen) and seen[-1][1]["state"] in STATES
+
+
+# ------------------------------------------------------------------------------------------- the command
+@pytest.fixture
+def running_car(data_home, monkeypatch):
+    monkeypatch.setattr(control, "ours", lambda st, key: key == "log" and bool(st.get("test_running")))
+    return Drive(data_home)
+
+
+def test_once_waits_for_a_new_row(running_car, capsys, monkeypatch):
+    running_car.row(1, rpm=800)
+    clock = Clock()
+    naps = []
+
+    def nap(s):
+        naps.append(s)
+        clock.tick(s)
+        if len(naps) == 3:
+            running_car.row(2, rpm=900)
+
+    monkeypatch.setattr(serve_command, "CLOCK", clock)
+    monkeypatch.setattr(serve_command, "SLEEP", nap)
+    assert main(["serve", "--once", "--json"]) == 0
+    got = json.loads(capsys.readouterr().out)
+    assert got["path"] == "/v1/live" and got["files"] == [] and got["address"] is None
+    assert got["answer"]["state"] == "live" and got["answer"]["values"]["rpm"]["value"] == 900
+    assert len(naps) == 3
+
+
+def test_once_gives_up_on_a_stalled_log(running_car, capsys, monkeypatch):
+    running_car.row(1, rpm=800)
+    clock = Clock()
+    monkeypatch.setattr(serve_command, "CLOCK", clock)
+    monkeypatch.setattr(serve_command, "SLEEP", clock.tick)
+    assert main(["serve", "--once", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["answer"]["state"] == "stalled"
+
+
+def test_once_gauges(running_car, capsys):
+    running_car.header()
+    assert main(["serve", "--once", "gauges", "--json"]) == 0
+    got = json.loads(capsys.readouterr().out)
+    assert got["path"] == "/v1/gauges" and got["answer"]["gauges"][0]["key"] == "rpm"
+    assert main(["serve", "--once", "gauges"]) == 0
+    text = capsys.readouterr().out
+    assert text.startswith("/v1/gauges") and json.loads(text.partition("\n")[2]) == got["answer"]
+
+
+def test_serve_runs_until_ctrl_c(data_home, capsys, monkeypatch):
+    """The real command: its loop reads while it answers, and Ctrl-C ends it with exit 0 and the port free."""
+    import threading
+    import urllib.request
+
+    got = {}
+    real = gauge_server.GaugeServer.serve_forever
+
+    def serve_forever(self, *a, **k):
+        def ask():
+            with urllib.request.urlopen(self.address + "/v1/live", timeout=10) as r:
+                got["answer"] = json.load(r)
+            got["port"] = self.server_address[1]
+            self.shutdown()
+
+        t = threading.Thread(target=ask)
+        t.start()
+        real(self, 0.01)
+        t.join(10)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(gauge_server.GaugeServer, "serve_forever", serve_forever)
+    assert main(["serve", "--port", "0", "--json"]) == 0
+    out = capsys.readouterr()
+    assert got["answer"]["state"] == "off"
+    assert json.loads(out.out)["address"] == f"http://127.0.0.1:{got['port']}"
+    assert f"http://127.0.0.1:{got['port']}/v1/live" in out.err
+    assert not [t for t in threading.enumerate() if t.name == gauge_server.READER]
+    gauge_server.GaugeServer(got["port"], None).server_close()  # free again
+
+
+def test_a_taken_port_names_the_fix(data_home, capsys):
+    server = gauge_server.GaugeServer(0, None)
+    try:
+        port = server.server_address[1]
+        assert main(["serve", "--port", str(port), "--json"]) == ExitCode.USAGE
+        err = json.loads(capsys.readouterr().out)
+        assert err["error"] == "port_taken" and str(port) in err["cause"] and "--port" in err["fix"]
+    finally:
+        server.server_close()
+
+
+@pytest.mark.parametrize(
+    "argv", [["--port", "99999"], ["--port", "-1"], ["--scene", "drive"], ["--demo", "--once"], ["--once", "speed"]]
+)
+def test_bad_arguments(data_home, argv, capsys):
+    assert main(["serve", *argv, "--json"]) == ExitCode.USAGE
+    assert json.loads(capsys.readouterr().out)["fix"]
+
+
+@pytest.mark.parametrize("argv", [["--once"], []])
+def test_no_data_home_is_exit_4(temp_home, argv, capsys):
+    assert main(["serve", *argv, "--json"]) == ExitCode.DATA
+    assert json.loads(capsys.readouterr().out)["error"] == "no_data_home"
+
+
+def test_the_demo_needs_no_data_home_and_cleans_up(temp_home, capsys, monkeypatch):
+    homes = []
+
+    def stop(self, *a, **k):
+        homes.append(self.follower.home)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(gauge_server.GaugeServer, "serve_forever", stop)
+    assert main(["serve", "--demo", "--scene", "stalled", "--port", "0"]) == 0
+    assert "stalled" in capsys.readouterr().err
+    assert homes and not homes[0].exists() and not temp_home.exists()
+
+
+def test_port_setting(data_home, monkeypatch):
+    assert config.get("serve.port", home=data_home) == 8787
+    home.config_path(data_home).write_text("[serve]\nport = 9001\n")
+    assert config.get("serve.port", home=data_home) == 9001
+    monkeypatch.setenv("AUTODIAG_SERVE_PORT", "9002")
+    assert config.get("serve.port", home=data_home) == 9002
+    monkeypatch.setenv("AUTODIAG_SERVE_PORT", "70000")
+    with pytest.raises(UsageError):
+        config.get("serve.port", home=data_home)
+
+
+@pytest.mark.parametrize("value", ["true", "70000", "-1", '"8787"', "87.5"])
+def test_bad_port_in_config(data_home, value):
+    home.config_path(data_home).write_text(f"[serve]\nport = {value}\n")
+    with pytest.raises(DataError) as exc:
+        config.get("serve.port", home=data_home)
+    assert exc.value.error == "bad_config" and "port" in exc.value.cause
+
+
+def test_the_docs_list_every_scene():
+    from pathlib import Path
+
+    page = (Path(__file__).parent.parent / "docs" / "phone-server.md").read_text(encoding="utf-8")
+    for name, scene in gauge_demo.SCENES.items():
+        assert f"| `{name}` | {scene.what[0].upper()}{scene.what[1:]} |" in page

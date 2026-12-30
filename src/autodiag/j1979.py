@@ -6,7 +6,8 @@ unit and scaling table (J1979 Appendix E). Numbers come back as `Value`s, printe
 ("674.5 revolutions_per_minute"), so files written before and after this module read the same.
 
 The logger's Mode 01 table (PIDS: column name, data bytes, decoder) lives here too; `autodiag log` and `live`
-use it, and the scan takes each PID's data length from it.
+use it, and the scan takes each PID's data length from it. GAUGES, beside it, holds how `autodiag serve` shows each
+of those columns: label, unit, decimals, dial ends and age limit.
 
 Held field by field to python-OBD 0.7.3's output (tests/fixtures/obd_decode, tests/test_obd_decode.py), which
 this module replaced. Where it deliberately differs, the test names the difference.
@@ -96,6 +97,78 @@ PIDS = {
     # 0x54 = 256A+B as signed 16-bit, Pa, -32768 to 32767 (python-OBD's `- 32767` decode was wrong)
     0x53: ("evap_abs_kPa", 2, lambda d: round(u16(*d) / 200, 3)),
     0x54: ("evap_wide_Pa", 2, lambda d: u16(*d) - 65536 if d[0] & 0x80 else u16(*d)),
+}
+
+
+@dataclass(frozen=True)
+class Gauge:
+    """How to show one log column (`autodiag serve`). decimals: how many to show; the value itself is never rounded.
+    scale: the ends of a dial, for drawing only, never a safe range. old_after_s: a reading older than this is no
+    longer shown. codes: the column holds a code, and these are the names of the known ones."""
+
+    label: str
+    short: str
+    unit: str | None = None
+    decimals: int = 0
+    scale: tuple | None = None
+    old_after_s: int = 15
+    codes: dict | None = None
+
+
+_TRIM = {"unit": "%", "decimals": 1, "scale": (-25, 25)}
+_O2 = {"unit": "V", "decimals": 2, "scale": (0, 1)}
+_LAMBDA = {"unit": "λ", "decimals": 2, "scale": (0.7, 1.3)}
+_PUMP = {"unit": "mA", "decimals": 2, "scale": (-2, 2)}
+_CAT = {"unit": "°C", "scale": (0, 1000)}
+_TANK = {"unit": "Pa", "scale": (-2500, 2500)}
+
+# log column -> how to show it, in the order an app should offer them. Every PIDS column has an entry (a test checks).
+GAUGES = {
+    "rpm": Gauge("Engine speed", "RPM", "rpm", scale=(0, 8000), old_after_s=5),
+    "speed_kph": Gauge("Vehicle speed", "Speed", "km/h", scale=(0, 200), old_after_s=5),
+    "coolant_C": Gauge("Coolant temperature", "Coolant", "°C", scale=(-40, 130)),
+    "fuel_level_pct": Gauge("Fuel level", "Fuel", "%", scale=(0, 100)),
+    "module_V": Gauge("System voltage", "Volts", "V", decimals=1, scale=(10, 16)),
+    "fuel_sys": Gauge(
+        "Fuel system",
+        "Fuel sys",
+        codes={
+            "1": "Open loop, cold",
+            "2": "Closed loop",
+            "4": "Open loop, load or slowing",
+            "8": "Open loop, fault",
+            "16": "Closed loop, fault",
+        },
+    ),
+    "dtc_mil": Gauge("Check engine light", "Light", old_after_s=45, codes={"0": "Off", "1": "On"}),
+    "dtc_count": Gauge("Stored trouble codes", "Codes", old_after_s=45),
+    "iat_C": Gauge("Intake air temperature", "Intake", "°C", scale=(-40, 60)),
+    "throttle_pct": Gauge("Throttle position", "Throttle", "%", scale=(0, 100), old_after_s=5),
+    "load_pct": Gauge("Engine load", "Load", "%", scale=(0, 100)),
+    "maf_gps": Gauge("Air flow", "Air flow", "g/s", decimals=1, scale=(0, 200)),
+    "map_kPa": Gauge("Intake manifold pressure", "Manifold", "kPa", scale=(0, 255)),
+    "baro_kPa": Gauge("Outside air pressure", "Outside", "kPa", scale=(60, 110)),
+    "timing_deg": Gauge("Ignition timing advance", "Timing", "°", decimals=1, scale=(-20, 60)),
+    "stft1_pct": Gauge("Short-term fuel trim, bank 1", "STFT 1", **_TRIM),
+    "ltft1_pct": Gauge("Long-term fuel trim, bank 1", "LTFT 1", **_TRIM),
+    "stft2_pct": Gauge("Short-term fuel trim, bank 2", "STFT 2", **_TRIM),
+    "ltft2_pct": Gauge("Long-term fuel trim, bank 2", "LTFT 2", **_TRIM),
+    "cmd_lambda": Gauge("Commanded air-fuel ratio (lambda)", "Target λ", **_LAMBDA),
+    "b1s1_lambda": Gauge("Air-fuel ratio (lambda), bank 1", "Lambda 1", **_LAMBDA),
+    "b2s1_lambda": Gauge("Air-fuel ratio (lambda), bank 2", "Lambda 2", **_LAMBDA),
+    "b1s1_mA": Gauge("Air-fuel sensor current, bank 1", "A/F mA 1", **_PUMP),
+    "b2s1_mA": Gauge("Air-fuel sensor current, bank 2", "A/F mA 2", **_PUMP),
+    "o2_b1s1_V": Gauge("Upstream oxygen sensor, bank 1", "O2 up 1", **_O2),
+    "o2_b2s1_V": Gauge("Upstream oxygen sensor, bank 2", "O2 up 2", **_O2),
+    "o2_b1s2_V": Gauge("Downstream oxygen sensor, bank 1", "O2 down 1", **_O2),
+    "o2_b2s2_V": Gauge("Downstream oxygen sensor, bank 2", "O2 down 2", **_O2),
+    "cat_b1_C": Gauge("Catalytic converter temperature, bank 1", "Cat 1", **_CAT),
+    "cat_b2_C": Gauge("Catalytic converter temperature, bank 2", "Cat 2", **_CAT),
+    "purge_cmd_pct": Gauge("Fuel vapor purge, commanded", "Purge", "%", scale=(0, 100)),
+    "evap_Pa": Gauge("Fuel tank vapor pressure", "Tank", **_TANK),
+    "evap_wide_Pa": Gauge("Fuel tank vapor pressure, wide range", "Tank wide", **_TANK),
+    "evap_abs_kPa": Gauge("Fuel tank vapor pressure, absolute", "Tank abs", "kPa", decimals=1, scale=(60, 120)),
+    "run_s": Gauge("Time since engine start", "Run time", "s"),
 }
 
 

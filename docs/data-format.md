@@ -278,6 +278,9 @@ args = "--plugin-dir {plugin_dir} {prompt}"  # its arguments; env AUTODIAG_AGENT
 mic = "0"                      # the device `drive start --mic` records when given none; env AUTODIAG_DRIVE_MIC
 hours = 4                      # the longest a drive log runs; env AUTODIAG_DRIVE_HOURS
 cue_minutes = 15               # say once "15 minutes driven. Park when safe."; unset: never; env AUTODIAG_DRIVE_CUE
+
+[serve]
+port = 8787                    # the port `autodiag serve` answers on; env AUTODIAG_SERVE_PORT
 ```
 
 `[drive] mic` is a macOS AVFoundation audio index (default `0`) or a Linux ALSA device (default `default`; a USB mic

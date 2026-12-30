@@ -25,8 +25,8 @@ IDS = [c.name for c in COMMANDS]
 NEEDS_HOME = [c for c in COMMANDS if c.needs_home]
 # The only commands that run without a data home (ARCHITECTURE, failure handling). `commands` reads no data.
 # cue: only --stats and --when read the home. pi: only install, status and boot (uninstall and power must work
-# after the data home is gone).
-NO_HOME_OK = {"init", "migrate", "commands", "cue", "pi"}
+# after the data home is gone). serve: only --demo runs without one (tests/test_serve.py checks the rest).
+NO_HOME_OK = {"init", "migrate", "commands", "cue", "pi", "serve"}
 
 
 @pytest.fixture(autouse=True)
