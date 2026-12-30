@@ -282,6 +282,7 @@ class Watcher:
         self.state = "parked"
         self.last_volts = self.prev_volts = None
         self.said = {}  # message group -> last one-off message key (see _once)
+        self.problem = None  # {"since", "why"}: the last poll couldn't reach the adapter; `status` shows it
         self.missed = []  # [time, why]: possible starts held back (caps, charger, disarmed); status shows
         self.missed_at = {}  # reason key -> when it was last recorded (MISSED_EVERY_S)
         self.missed_v = {}  # reason key -> the voltage its hold-back's last event line was about
@@ -343,6 +344,7 @@ class Watcher:
             "state": self.state,
             "armed": self.armed,
             "last_volts": self.last_volts,
+            "adapter_problem": self.problem,
             "updated": self.wall().strftime("%Y-%m-%d %H:%M:%S"),
             "capped": self.capped,
             "restarts": self.restarts,
@@ -508,8 +510,11 @@ class Watcher:
 
     # ------------------------------------------------------------------ helpers
     def _once(self, key, msg):
-        """Log a repeating condition once until another message of its group (adapter / decision) is logged."""
+        """Log a repeating condition once until another message of its group (adapter / decision) is logged.
+        An adapter message other than "ok" is also this poll's `problem`."""
         group = "adapter" if key in ADAPTER_MSGS else "why"
+        if group == "adapter" and key != "ok":
+            self.problem = {"since": self.wall().strftime("%Y-%m-%d %H:%M:%S"), "why": msg}
         if self.said.get(group) != key:
             self.log(msg)
             self.said[group] = key
@@ -534,7 +539,10 @@ class Watcher:
     # ------------------------------------------------------------------ one poll
     def tick(self):
         """One step. Returns the seconds to wait before the next."""
+        before, self.problem = self.problem, None
         {"parked": self._parked, "driving": self._driving, "manual": self._manual}[self.state]()
+        if before and self.problem:  # still can't reach it: since the first poll that couldn't
+            self.problem["since"] = before["since"]
         return self.s["poll_s"]
 
     def _manual(self):
@@ -1223,8 +1231,9 @@ def port_busy(
     setting=config.SETTINGS["adapter.port"].default,
 ):
     """Does another process have the adapter's port open? Unsure = True (skip this poll).
-    Linux: /proc/<pid>/fd of this user's processes (other users' fd lists can't be read; a process of this user
-    we can't read counts as busy). Windows: False (ports are exclusive: opening a busy one just fails).
+    Linux: every /proc/<pid>/fd that can be read. A process that can't be looked into doesn't count, whoever owns it:
+    under systemd there is always one of this user (`(sd-pam)`), and the adapter lock and the exclusive open still
+    keep two programs apart. Windows: False (ports are exclusive: opening a busy one just fails).
     Elsewhere: lsof; missing, failing or timing out = busy."""
     linux = IS_LINUX if linux is None else linux
     windows = IS_WIN if windows is None else windows
@@ -1242,20 +1251,13 @@ def port_busy(
             pids = [d for d in proc.iterdir() if d.name.isdigit() and d.name != me]
         except OSError:
             return True
-        uid = os.getuid()
         for d in pids:
             try:
                 for fd in (d / "fd").iterdir():
                     if os.path.realpath(fd) == real:
                         return True
-            except FileNotFoundError:  # the process just exited
+            except OSError:  # just exited, or not ours to look into
                 continue
-            except OSError:
-                try:
-                    if d.stat().st_uid == uid:  # ours, yet unreadable: can't rule it out
-                        return True
-                except OSError:
-                    continue
         return False
     exe = which("lsof")
     if not exe:
@@ -1561,8 +1563,26 @@ def start_stop_advice(log_text, stop_after_s):
     return f"Advice: {START_STOP_ADVICE} `autodiag drive auto settings stop_after_s=600`."
 
 
+def adapter_problem(vdir, st=None):
+    """{"since", "why"} when the watcher's last poll of this car couldn't reach the adapter, else None.
+    st: its saved state, if already read."""
+    if st is None:
+        try:
+            st = json.loads((Path(vdir) / STATE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+    p = st.get("adapter_problem") if isinstance(st, dict) else None
+    if not isinstance(p, dict) or not all(isinstance(p.get(k), str) for k in ("since", "why")):
+        return None
+    return {"since": p["since"], "why": p["why"]}
+
+
+def problem_text(p):
+    return f"can't reach the adapter since {p['since']}: {p['why']}"
+
+
 def cmd_status(vdir, h):
-    """Prints what the watcher is doing, its held-back possible drives, its last log lines and any advice.
+    """Prints what the watcher is doing, why it can't reach the adapter if it can't, its held-back possible drives, its last log lines and any advice.
     Returns the same as data."""
     vdir = Path(vdir)
     out = {
@@ -1570,6 +1590,7 @@ def cmd_status(vdir, h):
         "armed": None,
         "last_volts": None,
         "updated": None,
+        "adapter_problem": None,
         "missed": [],
         "log_lines": [],
         "advice": [],
@@ -1582,6 +1603,9 @@ def cmd_status(vdir, h):
             f"last {v if v is not None else '?'} V, updated {st['updated']}"
         )
         out.update(state=st["state"], armed=st.get("armed", True), last_volts=v, updated=st["updated"])
+        out["adapter_problem"] = adapter_problem(vdir, st)
+        if out["adapter_problem"]:
+            print(problem_text(out["adapter_problem"]))
         kept = [m for m in st.get("missed") or [] if isinstance(m, list) and len(m) in (2, 3)]
         out["missed"] = [{"at": m[0], "why": m[1], "kind": m[2] if len(m) == 3 else None} for m in kept]
         drives = [m for m in kept if len(m) == 2 or m[2] != "charger"]  # a maintainer's routine cycle is folded

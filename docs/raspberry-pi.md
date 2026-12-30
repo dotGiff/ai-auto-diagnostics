@@ -68,7 +68,7 @@ Reboot. About a minute later the agent session shows up in your phone's agent ap
 
 | What | Command |
 | --- | --- |
-| Is everything running? | `autodiag pi status` |
+| Is everything running? | `autodiag pi status` (it says when the key-on watcher can't reach the adapter, since when and why) |
 | See the agent's terminal | `tmux attach -t autodiag` (leave it running: Ctrl-b, then d) |
 | Upgrade autodiag now | `autodiag pi update`, then the restart it prints (`systemctl --user restart autodiag-agent.service autodiag-drive.service`; the watcher runs the old version until it restarts) |
 | Power off | `autodiag pi off` (unplug when the green light stops blinking) |

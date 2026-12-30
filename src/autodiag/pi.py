@@ -34,7 +34,9 @@ from pathlib import Path
 from string import Template
 
 from autodiag import config, voice
+from autodiag import home as home_mod
 from autodiag.contract import DataError, ExitCode, UsageError, UserError
+from autodiag.drive import auto
 
 AGENT_UNIT = "autodiag-agent.service"
 DRIVE_UNIT = "autodiag-drive.service"
@@ -426,14 +428,27 @@ def update_setting(home: Path | None) -> tuple[bool | None, str | None]:
         return None, f"{exc.cause} {exc.fix}"
 
 
+def adapter_problem(home: Path, vehicle: str | None) -> dict | None:
+    """Why the key-on watcher can't reach the adapter ({"since", "why"}), or None. Only ask while its unit runs."""
+    if vehicle is None:
+        return None
+    try:
+        return auto.adapter_problem(home_mod.resolve_vehicle(home, vehicle, listings=True))
+    except UserError:  # the car's folder is gone or renamed
+        return None
+
+
 def status(home: Path) -> Report:
     units = {u: _unit_state(u) for u in UNITS}
+    vehicle = drive_vehicle()
+    problem = adapter_problem(home, vehicle) if units[DRIVE_UNIT]["active"] == "active" else None
     update, bad = update_setting(home)
     rep = Report()
     rep.data = {
         "systemd": which("systemctl") is not None,
         "units": units,
-        "vehicle": drive_vehicle(),
+        "vehicle": vehicle,
+        "adapter_problem": problem,
         "update": update,
         "agent_command": _agent_command_or_none(home),
         "session": session_running(),
@@ -447,6 +462,8 @@ def status(home: Path) -> Report:
         word = s["enabled"] if s["installed"] else "not installed"
         rep.lines.append(f"{u}: {word}, {s['active']}")
     rep.lines.append(f"vehicle: {rep.data['vehicle'] or 'none'}")
+    if problem:
+        rep.lines.append(f"key-on watcher: {auto.problem_text(problem)}")
     rep.lines.append(
         "boot updates: "
         + ("on" if update else "off" if update is False else f"unreadable ({bad})")

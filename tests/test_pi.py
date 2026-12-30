@@ -649,6 +649,31 @@ def test_status_before_and_after_install(box, capsys):
     assert "boot updates: off" in text
 
 
+def test_status_says_when_the_running_watcher_cannot_reach_the_adapter(box, capsys):
+    run(capsys, "install", "--vehicle", "demo-wagon")
+    why = "The adapter port is in use by another program: not touching it."
+    problem = {"since": "2099-01-01 08:00:00", "why": why}
+    state = box.data / "vehicles" / "demo-wagon" / "logs" / ".auto_drive.json"
+    state.parent.mkdir(exist_ok=True)
+    state.write_text(json.dumps({"state": "parked", "adapter_problem": problem}))
+    assert run(capsys, "status")[1]["details"]["adapter_problem"] == problem
+    main(["pi", "status"])
+    line = f"key-on watcher: can't reach the adapter since 2099-01-01 08:00:00: {why}"
+    assert line in capsys.readouterr().out
+    state.write_text(json.dumps({"state": "parked", "adapter_problem": None}))
+    assert run(capsys, "status")[1]["details"]["adapter_problem"] is None
+
+
+def test_status_leaves_out_a_stopped_watchers_old_reason(box, capsys):
+    run(capsys, "install", "--vehicle", "demo-wagon")
+    state = box.data / "vehicles" / "demo-wagon" / "logs" / ".auto_drive.json"
+    state.parent.mkdir(exist_ok=True)
+    state.write_text(json.dumps({"adapter_problem": {"since": "2099-01-01 08:00:00", "why": "made-up"}}))
+    pi._systemctl("disable", "--now", pi.DRIVE_UNIT)
+    assert pi._unit_state(pi.DRIVE_UNIT)["active"] != "active"
+    assert run(capsys, "status")[1]["details"]["adapter_problem"] is None
+
+
 def test_status_shows_the_last_boot_line(box, capsys):
     run(capsys, "boot")
     rc, out = run(capsys, "status")
