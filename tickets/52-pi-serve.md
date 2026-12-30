@@ -2,7 +2,7 @@
 id: 52
 title: "The Pi runs `autodiag serve` by itself"
 release: next
-status: in progress
+status: built 2026-12-30 with systemctl faked; needs the real Pi
 depends_on: 48, 49
 ---
 ## Why

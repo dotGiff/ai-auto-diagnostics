@@ -16,6 +16,9 @@
 - **`cold`** gives a range for crank and closed-loop time when the log's readings are far apart, and no longer calls
   trims normal when the car reports a feedback fault or a bank's front O2 sensor reads nothing.
 - **`catalyst`** names a newer drive it couldn't use and why, and counts a later drive of the same day as newer.
+- **The Pi can keep `autodiag serve` running for a phone app.** Set `[pi] serve = true` and run `autodiag pi install`.
+  Off by default, and it runs at a lower priority than the drive log. docs/raspberry-pi.md has the steps, including
+  reaching it from a phone with Tailscale. Not yet tried on a real Pi.
 
 ## 0.5.1 (2026-12-29)
 
