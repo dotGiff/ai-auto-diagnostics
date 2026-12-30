@@ -249,7 +249,7 @@ class ColumnsComeFromTheMakeProfile(unittest.TestCase):
             with mock.patch("autodiag.makes.profiles", return_value=[FORD, dummy]):
                 log, car, _, _ = run(d, secs=10)
             head = log.read_text(encoding="utf-8").splitlines()[0].split(",")
-        self.assertEqual(head[-1], "oil_C")
+        self.assertEqual(head[-2:], ["oil_C", "read"])
         self.assertNotIn("tft_C", head)
         self.assertEqual([c for c in car.sent if c.startswith("22")][:1], ["22 1E1C"])
 
@@ -350,8 +350,8 @@ class SwitchOn(unittest.TestCase):
         self.assertEqual(asked, {"0382", "1E1C", "0334"})
         rs = rows(log)
         head = list(rs[0].keys())
-        self.assertEqual(head[-3:], ["misf_c1", "tft_C", "cht_C"])  # the profile's log order
-        self.assertEqual(head[:-3], GOLDEN["warm_idle_sedan"]["csv"][0].split(","))  # Mode 01 columns unchanged
+        self.assertEqual(head[-4:], ["misf_c1", "tft_C", "cht_C", "read"])  # the profile's log order
+        self.assertEqual(head[:-4], GOLDEN["warm_idle_sedan"]["csv"][0].split(","))  # Mode 01 columns unchanged
         for r in rs:
             self.assertEqual(
                 (float(r["misf_c1"]), float(r["tft_C"]), float(r["cht_C"])), (0.015625, 81.6875, 97.296875)
@@ -365,7 +365,7 @@ class SwitchOn(unittest.TestCase):
         ford_dir(self.d, supported=FORD.log_dids)
         log, car, _, _ = run(self.d, secs=20)
         head = log.read_text(encoding="utf-8").splitlines()[0].split(",")
-        self.assertEqual(head[-12:], [FORD.did(x).column for x in FORD.log_dids])
+        self.assertEqual(head[-13:], [*(FORD.did(x).column for x in FORD.log_dids), "read"])
         self.assertEqual(sum(1 for c in head if c.startswith("misf_c")), 6)
         self.assertEqual(car.bad, [])
 

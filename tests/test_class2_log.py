@@ -158,7 +158,7 @@ def test_a_pid_that_stops_answering_goes_blank(log):
 def test_a_truck_that_stops_answering_leaves_no_old_values(log):
     r = log(pid_truck(), hook=lambda c, t: ["NO DATA"] if t > 100 and c[:2] in ("01", "03", "07") else None)
     last = {k for k, v in r.rows[-1].items() if v}
-    assert last <= {"t_s", "wall", "dtc_mil", "dtc_count"}
+    assert last <= {"t_s", "wall", "dtc_mil", "dtc_count", "read"} and r.rows[-1]["read"] == "x0"
 
 
 @pytest.mark.parametrize("rpm", ["0A F0", "1F 40"])  # 700 and 2,000

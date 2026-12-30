@@ -31,7 +31,7 @@ import sys
 from pathlib import Path
 
 from autodiag.home import resolve_dir
-from autodiag.readers import log_text, newest_log
+from autodiag.readers import READ_COL, log_text, newest_log, readings
 
 RUNNING = 400  # rpm: engine running
 CRANKING = 50  # rpm: starter turning
@@ -101,6 +101,8 @@ def load_rows(path, no_fill=()):
         for c in no_fill:
             last.pop(c, None)  # a short row leaves these unread, not carried forward
         for c, v in zip(cols, r, strict=False):
+            if c == READ_COL:
+                continue
             if c == "wall":
                 if v:
                     last[c] = v
@@ -109,7 +111,7 @@ def load_rows(path, no_fill=()):
             if x is not None or c in no_fill:
                 last[c] = x
         rows.append(dict(last))
-    return cols, rows
+    return readings(cols), rows
 
 
 def newest_cold_log(d):
