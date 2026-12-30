@@ -555,6 +555,134 @@ class O2Switching(unittest.TestCase):
         self.assertEqual(cc.pick_cruise_log(self.tmp).name, "2026-01-01_cruise.csv")
 
 
+class PassedOver(unittest.TestCase):
+    """Ticket 51: a newer drive that O2 switching can't use is named, with why (made-up logs)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        (self.tmp / "logs").mkdir()
+        write_cruise(self.tmp / "logs" / "2026-01-01_cruise.csv")
+
+    def newer(self, name="2026-01-05_test_drive.csv", keep=lambda i: True, drop=(), **cells):
+        """A newer cruise log: `cells` set in every row, `drop` columns left out, only the rows `keep` says."""
+        p = self.tmp / "logs" / name
+        write_cruise(p, minutes=20, mph=cells.pop("mph", 60))
+        with open(p, newline="") as f:
+            rows = [{**r, **cells} for i, r in enumerate(csv.DictReader(f)) if keep(i)]
+        cols = [c for c in rows[0] if c not in drop]
+        with open(p, "w", newline="") as f:
+            w = csv.DictWriter(f, cols, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(rows)
+
+    def why(self):
+        r = cc.analyse(self.tmp)
+        self.assertEqual(r["o2"]["log"], "2026-01-01_cruise.csv")
+        (p,) = r["passed_over"]
+        self.assertEqual(p["log"], "2026-01-05_test_drive.csv")
+        self.assertIn(f"Passed over {p['log']}: {p['why']}.", cc.render(r))
+        return p["why"]
+
+    def test_closed_loop_with_a_fault(self):
+        self.newer(fuel_sys=16)
+        why = self.why()
+        self.assertIn("closed loop with a fault", why)
+        self.assertIn("100%", why)
+
+    def test_each_fuel_system_state_gets_its_own_share(self):
+        self.newer()
+        p = self.tmp / "logs" / "2026-01-05_test_drive.csv"
+        head, *rows = p.read_text().splitlines()
+        state = lambda i: (4, 4, 4, 16, 16, 8, 8, 2, 2, 2)[i % 10]  # noqa: E731
+        p.write_text("\n".join([head + ",fuel_sys", *(f"{x},{state(i)}" for i, x in enumerate(rows))]) + "\n")
+        why = self.why()
+        self.assertIn("in 70% of its rows", why)
+        self.assertIn("16 (closed loop with a fault in the feedback) in 20%", why)
+        self.assertIn("4 (open loop, hard throttle or coasting) in 30%", why)
+
+    def test_a_short_fault_that_breaks_up_the_cruise_is_named(self):
+        self.newer()
+        p = self.tmp / "logs" / "2026-01-05_test_drive.csv"
+        head, *rows = p.read_text().splitlines()
+        text = [f"{x},{16 if i % 10 < 2 else 2}" for i, x in enumerate(rows)]
+        p.write_text("\n".join([head + ",fuel_sys", *text]) + "\n")
+        why = self.why()
+        self.assertIn("only 0.0 min of steady cruise", why)
+        self.assertIn("16 (closed loop with a fault in the feedback) in 20%", why)
+
+    def test_rows_too_far_apart(self):
+        self.newer(keep=lambda i: i % 20 == 0)
+        self.assertIn("rows are about 10 s apart", self.why())
+
+    def test_both_reasons_are_named(self):
+        self.newer(keep=lambda i: i % 20 == 0, fuel_sys=16)
+        why = self.why()
+        self.assertIn("rows are about 10 s apart", why)
+        self.assertIn("closed loop with a fault", why)
+
+    def test_town_drive(self):
+        self.newer(mph=30)
+        self.assertIn("never reached 45 mph", self.why())
+
+    def test_too_little_cruise(self):
+        self.newer(keep=lambda i: i <= 120)
+        self.assertIn("only 1.0 min", self.why())
+
+    def test_no_downstream_sensor(self):
+        self.newer(drop=("o2_b1s2_V", "o2_b2s2_V"))
+        self.assertIn("downstream O2", self.why())
+
+    def test_cold_engine(self):
+        self.newer(coolant_C=50)
+        self.assertIn("coolant was under 70 °C", self.why())
+
+    def test_idle_log_and_older_drive_are_not_named(self):
+        self.newer("2026-01-05_idle.csv", mph=0)
+        self.newer("2025-12-20_test_drive.csv", mph=30)
+        r = cc.analyse(self.tmp)
+        self.assertNotIn("passed_over", r)
+        self.assertNotIn("Passed over", cc.render(r))
+
+    def test_a_later_drive_of_the_same_day_is_named(self):
+        write_cruise(self.tmp / "logs" / "2026-01-05_test_drive.csv")
+        self.newer("2026-01-05_1412_test_drive.csv", fuel_sys=16)
+        r = cc.analyse(self.tmp)
+        self.assertEqual(r["o2"]["log"], "2026-01-05_test_drive.csv")
+        self.assertEqual([p["log"] for p in r["passed_over"]], ["2026-01-05_1412_test_drive.csv"])
+
+    def test_brief_touches_of_45_mph_are_not_wide_rows(self):
+        self.newer(mph=40)
+        p = self.tmp / "logs" / "2026-01-05_test_drive.csv"
+        rows = p.read_text().splitlines()
+        for i in (300, 420):
+            rows[i] = rows[i].replace(",64,", ",74,").replace(",64.3738,", ",74,")
+            self.assertIn(",74,", rows[i])
+        p.write_text("\n".join(rows) + "\n")
+        why = self.why()
+        self.assertNotIn("apart", why)
+        self.assertIn("only 0.0 min", why)
+
+    def test_just_under_the_needed_time_is_not_rounded_up_to_it(self):
+        self.newer(keep=lambda i: i < 239)
+        self.assertIn("only 1.9 min", self.why())
+
+    def test_a_log_the_user_names_passes_nothing_over(self):
+        self.newer(fuel_sys=16)
+        self.assertNotIn("passed_over", cc.analyse(self.tmp, self.tmp / "logs" / "2026-01-01_cruise.csv"))
+
+    def test_named_when_no_log_can_be_used(self):
+        (self.tmp / "logs" / "2026-01-01_cruise.csv").unlink()
+        for n in range(1, 6):
+            self.newer(f"2026-01-0{n}_test_drive.csv", mph=30)
+        r = cc.analyse(self.tmp)
+        self.assertIsNone(r["o2"])
+        self.assertEqual(len(r["passed_over"]), 5)
+        text = cc.render(r)
+        self.assertEqual(text.count("Passed over 2026"), 3)
+        self.assertIn("and 2 older drives", text)
+
+
 class Verdicts(unittest.TestCase):
     def test_mode06_pass_and_o2_bad_is_weak_not_failing(self):
         scan = {
