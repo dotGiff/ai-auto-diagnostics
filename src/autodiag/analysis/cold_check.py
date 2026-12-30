@@ -10,15 +10,20 @@ Plain-language verdict first, details below:
   start     was the start captured? key-on rows before the crank (best), or the engine was already running
             at the first row (then say so plainly; PID 0x1F run time, when logged, says for how long)
   soak      coolant vs intake air before the crank: within ~8 °C = truly cold
-  crank     approximate crank time and any stall (rows are ~0.5 s apart, slow PIDs ~2 s)
+  crank     approximate crank time and any stall (rows are ~0.5 s apart, slow PIDs ~2 s). Readings further apart
+            than START_GAP around the start give a range, never "under 1 s"
   rpm       flare peak after the start and how long it took to settle
   coolant   warm-up rate, time to 80/85 °C, where it levelled off (stalls in the 70s °C = thermostat stuck
             open), still rising at the end (too short to judge), or too hot
   loop      time to closed loop: PID 0x03 when logged, else inferred from short-term trim starting to move
   trims/λ   per bank (total = STFT + LTFT) and wideband λ, by phase: cold (<60 °C), warming (60–80 °C),
             warm (≥80 °C), compared with --warm (a warm-idle log) when given. Lean = over +15% or λ over 1.05;
-            borderline = +10 to +15% or λ 1.03–1.05; within normal = ±10% and λ in band
+            borderline = +10 to +15% or λ 1.03–1.05; within normal = ±10% and λ in band. A bank whose front O2
+            sensor reads 0 throughout isn't judged; nothing is called normal while PID 0x03 says closed loop with
+            a fault (16)
   volts     resting volts at key-on (before the crank) and charging volts running
+--json adds, only when they apply: start.crank_range_s [least, most] (then crank_s is null), loop.closed_between_s
+[from, to], phases.<name>.feedback_fault_rows, phases.<name>.B1/B2.front_sensor_reads_nothing.
 Thresholds follow CLAUDE.md "Analysis rules" and the /cold-start skill. Stdlib only.
 """
 
@@ -49,6 +54,10 @@ BANK_GAP = 10.0  # % points between banks
 LAMBDA_LEAN, LAMBDA_RICH = 1.05, 0.97
 LAMBDA_HI = 1.03  # closed loop hovers 0.97–1.03: 1.03–1.05 is borderline lean
 LOOP_OK, LOOP_SLOW = 60, 120  # s to closed loop
+LONG_CRANK = 3  # s
+START_GAP = 1.25  # s between rpm readings around the start: closer (~0.5 s, slow rows ~1.1 s) and the crank time holds
+LOOP_GAP = 5.0  # s: time to closed loop known no better than this is given as a range
+SLOW_EVERY = 4  # `autodiag log` reads the slow PIDs (fuel_sys) every 4th row and copies them into the rows between
 
 
 def fnum(x):
@@ -114,6 +123,68 @@ def load_rows(path, no_fill=()):
     return readings(cols), rows
 
 
+def read_times(path, cols, marks=False):
+    """[t_s] of the rows where a cell of `cols` holds a reading. marks: leave out the copies the logger carries into
+    the rows between reads, by the log's `read` column (bit n = the nth column after `wall`, capture/log.py); None
+    when the log has no such column and every row holds a value, so copies can't be told from readings."""
+    with log_text(path) as f:
+        rdr = csv.reader(f)
+        head = next(rdr, [])
+        raw = [dict(zip(head, r, strict=False)) for r in rdr]
+    raw = [r for r in raw if fnum(r.get("t_s")) is not None]
+    use = [c for c in cols if c in head]
+    got = [[c for c in use if fnum(r.get(c)) is not None] for r in raw]
+    if marks and READ_COL in head and "wall" in head:
+        bit = {c: 1 << i for i, c in enumerate(head[head.index("wall") + 1 :])}
+        for r, g in zip(raw, got, strict=True):
+            try:
+                mask = int((r.get(READ_COL) or "")[1:], 16)
+            except ValueError:
+                mask = 0
+            g[:] = [c for c in g if mask & bit.get(c, 0)]
+    elif marks and all(got):
+        return None
+    return [fnum(r["t_s"]) for r, g in zip(raw, got, strict=True) if g]
+
+
+def secs_text(v):
+    return f"{v:.0f}" if v >= 10 or v == int(v) else f"{v:.1f}"
+
+
+def crank_range(rpm_times, t_crank, t_run):
+    """(least, most) seconds of cranking: `t_crank` = the first rpm reading at cranking speed or above, `t_run` = the
+    first one running. The starter turned at least between the cranking readings, and at most from the last still
+    reading to the first running one. None when the readings are close enough together for one number."""
+    last_still = max((t for t in rpm_times if t < t_crank), default=t_crank)
+    last_crank = max((t for t in rpm_times if t < t_run), default=t_run)
+    if t_crank - last_still <= START_GAP and t_run - last_crank <= START_GAP:
+        return None
+    return max(0.0, last_crank - t_crank), t_run - last_still
+
+
+def closed_loop_range(path, rows, t_closed, t_run, t_still, cols):
+    """(least, most) seconds from the start to closed loop, or None when the rows are close enough for one number.
+    t_still: the last reading before the start (the start is somewhere from there to `t_run`)."""
+    times = [x["t_s"] for x in rows]
+    before = [t for t in times if t < t_closed]
+    start_gap = t_run - t_still
+    if start_gap + (t_closed - before[-1] if before and t_closed > t_run else 0) <= LOOP_GAP:
+        return None
+    reads = read_times(path, cols, marks=True)
+    if reads is None:  # the row before may hold a copy: go back to the oldest row it can come from
+        reads = before[-SLOW_EVERY:][:1]
+    last_open = max((t for t in reads if t < t_closed), default=t_run)
+    return max(0.0, last_open - t_run), t_closed - t_still
+
+
+def loop_judge(t):
+    if t <= LOOP_OK:
+        return "normal"
+    if t <= LOOP_SLOW:
+        return "a little slow"
+    return "SLOW: check O2 heater codes (P0135/P0155) and the coolant sensor reading"
+
+
 def newest_cold_log(d):
     hits = [
         p
@@ -175,6 +246,53 @@ def bank_stats(rows, closed_only=False):
             "lambda": med(lam, None),
         }
     return out
+
+
+def reads_nothing(rows, b):
+    """True when bank `b`'s front O2 sensor is in the log and reads 0 (λ or volts) in every one of `rows`: no signal,
+    so the bank's trims aren't its own measurement (the computer may copy the other bank's)."""
+    vals = [v for r in rows for c in (f"b{b}s1_lambda", f"o2_b{b}s1_V") if (v := r.get(c)) is not None]
+    return bool(vals) and not any(vals)
+
+
+def phase_stats(rows):
+    """bank_stats plus what makes its trims unfit to judge, only when it applies: `feedback_fault_rows` (rows where
+    PID 0x03 said closed loop with a fault) and a bank's `front_sensor_reads_nothing`."""
+    out = bank_stats(rows)
+    faults = sum(has_feedback_fault(r) for r in rows)
+    if faults:
+        out["feedback_fault_rows"] = faults
+    for b in ("1", "2"):
+        if out[f"B{b}"]["total_pct"] is not None and reads_nothing(rows, b):
+            out[f"B{b}"]["front_sensor_reads_nothing"] = True
+    return out
+
+
+def dead_banks(stats):
+    return [b for b in ("B1", "B2") if stats[b].get("front_sensor_reads_nothing")]
+
+
+def unfit_text(stats, seen=None):
+    """Sentences on why a phase's trims can't be judged ("" when they can). seen: a phase whose sentences were already
+    said; only what's new in this one is added."""
+    dead = [b for b in dead_banks(stats) if b not in (dead_banks(seen) if seen else [])]
+    faults = 0 if seen and seen.get("feedback_fault_rows") else stats.get("feedback_fault_rows", 0)
+    msg = ""
+    if dead:
+        one = len(dead) == 1
+        msg += (
+            f" {', '.join(dead)} can't be judged: {'its' if one else 'their'} front O2 sensor{'' if one else 's'} read "
+            f"0 in every row, so {'its' if one else 'their'} trims aren't measured"
+            + (" and may only copy the other bank's" if one else "")
+            + ". Check the sensor, its wiring and its codes"
+            + (" (unless this engine has only one bank)." if dead == ["B2"] else ".")
+        )
+    if faults:
+        msg += (
+            f" Not proof of a normal mixture: the car said closed loop with a fault in the feedback (PID 0x03 = 16) in "
+            f"{faults} of these {stats['rows']} rows. Look for O2 sensor codes."
+        )
+    return msg
 
 
 def coolant_curve(cl):
@@ -259,6 +377,11 @@ def is_closed(r):
     return v is not None and bool(int(v) & (2 | 16))  # 16 = closed loop with an O2 sensor fault
 
 
+def has_feedback_fault(r):
+    v = r.get("fuel_sys")
+    return v is not None and bool(int(v) & 16)
+
+
 def analyse(path, warm_path=None):
     cols, rows = load_rows(path)
     r = {"log": str(path), "columns": cols, "rows": len(rows), "verdict": [], "notes": []}
@@ -338,7 +461,18 @@ def analyse(path, warm_path=None):
                 st["soaked"] = True
                 soak = f"Truly cold: coolant {cf(cool0)} ≈ intake air {cf(iat0)} at key-on."
         crank_txt = f"cranked about {crank:.1f} s" if crank >= 0.5 else "started within one sample (< 1 s crank)"
-        long = crank > 3
+        long = crank > LONG_CRANK
+        rng = crank_range(read_times(path, ["rpm"]), rows[i_crank]["t_s"], rows[i_run]["t_s"])
+        if rng:
+            lo, hi = rng
+            st["crank_s"], st["crank_range_s"] = None, [round(lo, 1), round(hi, 1)]
+            long = lo > LONG_CRANK
+            crank_txt = (
+                f"started between two readings {secs_text(hi)} s apart, so the crank time isn't known"
+                if i_crank == i_run
+                else f"cranked for somewhere between {secs_text(lo)} and {secs_text(hi)} s (the readings are too far "
+                "apart to say closer)"
+            )
         V.append(
             f"Start captured at {st['start_wall'] or st['start_t_s']}: {crank_txt}"
             f"{' (LONG crank: over 3 s)' if long else ''}. {soak}".strip()
@@ -452,6 +586,14 @@ def analyse(path, warm_path=None):
         loop["source"] = "STFT inferred"
         c = next((x for x in run if any(abs(x.get(k) or 0) > 1.5 for k in ("stft1_pct", "stft2_pct"))), None)
         loop["closed_at_s"] = round(c["since"], 1) if c else None
+    rng = None
+    if c is not None:
+        still = max((x["t_s"] for x in rows if x["t_s"] < ts), default=ts) if st["kind"] == "captured" else ts
+        loop_cols = ["fuel_sys"] if has["fuel_sys"] else ["stft1_pct", "stft2_pct"]
+        rng = closed_loop_range(path, rows, c["t_s"], ts, still, loop_cols)
+        if rng:
+            loop["closed_between_s"] = [round(v, 1) for v in rng]
+    fault = "; it reports a fault in the feedback, see O2 sensor codes" if c and has_feedback_fault(c) else ""
     how = "PID 0x03" if has["fuel_sys"] else "inferred from short-term trim starting to move; PID 0x03 not in this log"
     if st["kind"] == "captured":
         t = loop["closed_at_s"]
@@ -463,14 +605,18 @@ def analyse(path, warm_path=None):
                 "heater, the coolant sensor, or a fault code; re-scan."
             )
         else:
-            judge = (
-                "normal"
-                if t <= LOOP_OK
-                else "a little slow"
-                if t <= LOOP_SLOW
-                else "SLOW: check O2 heater codes (P0135/P0155) and the coolant sensor reading"
-            )
-            V.append(f"Closed loop {t:.0f} s after the start ({judge}; {how}).")
+            when, judge = f"{t:.0f} s after the start", loop_judge(t)
+            if rng:
+                lo, hi = rng
+                first, last = loop_judge(lo), loop_judge(hi)
+                judge = last if first == last else f"{first} or {last}"
+                judge += "; the readings are too far apart to say closer"
+                when = (
+                    f"between {secs_text(lo)} and {secs_text(hi)} s after the start"
+                    if lo > 0
+                    else f"within {secs_text(hi)} s of the start"
+                )
+            V.append(f"Closed loop {when} ({judge}; {how}{fault}).")
         ol = [x for x in run if (loop["closed_at_s"] is None or x["since"] < loop["closed_at_s"])]
         lam = med(x.get("b1s1_lambda") for x in ol if x.get("b1s1_lambda") and 0.5 < x["b1s1_lambda"] < 1.9)
         if lam is not None and len(ol) >= 3:
@@ -481,9 +627,12 @@ def analyse(path, warm_path=None):
     elif st["kind"] == "already_running":
         t = loop["closed_at_s"]
         V.append(
-            "Closed loop: already in closed loop at the first row."
+            "Closed loop: already in closed loop at the first row" + (f" (PID 0x03{fault})." if fault else ".")
             if t is not None and t <= 2
-            else f"Closed loop: {t:.0f} s into the log ({how}); time since the real start unknown."
+            else f"Closed loop: between {secs_text(rng[0])} and {secs_text(rng[1])} s into the log ({how}{fault}); "
+            "time since the real start unknown."
+            if rng
+            else f"Closed loop: {t:.0f} s into the log ({how}{fault}); time since the real start unknown."
             if t is not None
             else "Closed loop never seen in this log."
         )
@@ -498,9 +647,9 @@ def analyse(path, warm_path=None):
         return [x for x in cl_rows if x.get("coolant_C") is not None and lo <= x["coolant_C"] < hi]
 
     ph = r["phases"] = {
-        "cold (<60 °C)": bank_stats(phase(-50, 60)),
-        "warming (60–80 °C)": bank_stats(phase(60, WARM)),
-        "warm (≥80 °C)": bank_stats(phase(WARM, 200)),
+        "cold (<60 °C)": phase_stats(phase(-50, 60)),
+        "warming (60–80 °C)": phase_stats(phase(60, WARM)),
+        "warm (≥80 °C)": phase_stats(phase(WARM, 200)),
     }
     if warm_path:
         wc, wr = load_rows(warm_path)
@@ -512,7 +661,7 @@ def analyse(path, warm_path=None):
             and (x.get("rpm") or 0) < 1000
             and (x.get("speed_kph") or 0) < 2
         ]
-        ph[f"warm idle from {Path(warm_path).name}"] = bank_stats(wi)
+        ph[f"warm idle from {Path(warm_path).name}"] = phase_stats(wi)
     cold_key = next((k for k in ph if ph[k]["rows"] >= 10), None)
     warm_key = next(
         (k for k in reversed(list(ph)) if ph[k]["rows"] >= 10 and "warm" in k and not k.startswith("warming")), None
@@ -534,8 +683,9 @@ def analyse(path, warm_path=None):
             )
             + "."
         )
-        lam_b = {"B1": c["B1"]["lambda"], "B2": c["B2"]["lambda"]}
-        tot_b = {"B1": b1, "B2": b2}
+        live = [b for b in ("B1", "B2") if b not in dead_banks(c)]  # a bank with no sensor signal isn't judged
+        lam_b = {b: c[b]["lambda"] for b in live}
+        tot_b = {b: c[b]["total_pct"] for b in live}
         # lean = total over +15% or λ over 1.05 (really lean whatever the trims say); borderline = +10 to +15%
         # or λ 1.03–1.05; only within ±10% and λ in band is "within normal" (CLAUDE.md analysis rules)
         lean = [
@@ -590,8 +740,8 @@ def analyse(path, warm_path=None):
                 f"{LAMBDA_HI:.2f}, under the +{LEAN:.0f}% / λ {LAMBDA_LEAN:.2f} lean line. Not normal, not a clear "
                 "lean condition: compare with warm idle (test B)."
             )
-        elif tot:
-            msg += " Within normal."
+        elif any(v is not None for v in tot_b.values()) and not c.get("feedback_fault_rows"):
+            msg += " Within normal." if len(live) == 2 else f" Within normal on {live[0]}."
         pinned = [b for b in ("B1", "B2") if (c[b]["stft_max"] or 0) >= STFT_PINNED]
         for b in pinned:
             lam = c[b]["lambda"]
@@ -603,8 +753,9 @@ def analyse(path, warm_path=None):
                 if lam
                 else " (no wideband λ to check whether it's really lean)."
             )
-        if len(tot) == 2 and abs(b1 - b2) >= BANK_GAP:
+        if len(tot) == 2 and len(live) == 2 and abs(b1 - b2) >= BANK_GAP:
             msg += f" Bank {'1' if b1 > b2 else '2'} is {abs(b1 - b2):.0f} points leaner: a bank-specific cause."
+        msg += unfit_text(c)
         V.append(msg)
         if warm_key and warm_key != cold_key:
             w = ph[warm_key]
@@ -612,8 +763,10 @@ def analyse(path, warm_path=None):
             wl = [
                 b
                 for b, v in (("B1", wb1), ("B2", wb2))
-                if (v is not None and v > LEAN) or (w[b]["lambda"] is not None and w[b]["lambda"] > LAMBDA_LEAN)
+                if b not in dead_banks(w)
+                and ((v is not None and v > LEAN) or (w[b]["lambda"] is not None and w[b]["lambda"] > LAMBDA_LEAN))
             ]
+            unfit = bool(w.get("feedback_fault_rows") or set(lean) & set(dead_banks(w)))
             src = "later in this log" if warm_key.startswith("warm (") else f"in {warm_key.split('from ')[-1]}"
             txt = f"Warm idle {src}: B1 {pct(wb1)}, B2 {pct(wb2)}."
             if lean and wl:
@@ -621,14 +774,14 @@ def analyse(path, warm_path=None):
                     " Lean cold AND warm at idle: fits a vacuum leak (or fuel delivery). Test B (warm idle → "
                     "2,500) separates them: normal at 2,500 = leak."
                 )
-            elif lean and not wl:
+            elif lean and not unfit:
                 txt += (
                     " Lean only when cold: a leak that seals once warm (intake gasket, PCV, hose), or "
                     "cold fueling. Repeat after the next soak before naming a part."
                 )
             elif rich:
                 txt += " Compare: rich only when cold points to a leaking injector or the coolant sensor."
-            V.append(txt)
+            V.append(txt + unfit_text(w, seen=c))
         elif lean:
             V.append(
                 "No warm-idle numbers to compare: run test B (warm idle → 2,500 → idle) or pass "
@@ -646,6 +799,7 @@ def analyse(path, warm_path=None):
                 else ""
             )
             + "."
+            + unfit_text(w)
         )
 
     # ---------------------------------------------------------------- volts
