@@ -12,13 +12,15 @@ import contextlib
 import errno
 import json
 import re
+import socket
 import socketserver
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from autodiag.contract import UsageError
-from autodiag.drive.gauges import AGREEMENT
+from autodiag.drive.gauges import AGREEMENT, note
 
 HOST = "127.0.0.1"
 READ_EVERY_S = 0.25
@@ -62,6 +64,19 @@ class _Handler(BaseHTTPRequestHandler):
             self._error(405, "not_a_get", "This server only answers GET requests.", Allow="GET")
         else:
             self._error(400, "bad_request", "That request can't be read.")
+        self._drain()
+
+    def _drain(self):
+        """Read and drop the rest of the request, 2 s at most. Closing with some of it unread would reset the
+        connection, and the other side could lose the answer."""
+        self.wfile.flush()
+        until = time.monotonic() + 2
+        with contextlib.suppress(OSError):
+            self.connection.shutdown(socket.SHUT_WR)
+            while (left := until - time.monotonic()) > 0:
+                self.connection.settimeout(left)
+                if not self.connection.recv(65536):
+                    return
 
     def do_GET(self):  # noqa: N802  (the base class's name)
         if self.server.muted():
@@ -78,7 +93,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._error(404, "not_found", f"There is nothing at {where}.")
                 return
         except Exception as ex:  # noqa: BLE001  the app gets a plain fault, never the exception's text
-            print(f"Couldn't answer {path}: {type(ex).__name__}: {ex}", file=sys.stderr, flush=True)
+            note(f"Couldn't answer {path}: {type(ex).__name__}: {ex}")
             self._error(
                 500,
                 "server_fault",
@@ -121,7 +136,7 @@ class GaugeServer(ThreadingHTTPServer):
     def handle_error(self, request, client_address):
         ex = sys.exc_info()[1]
         if not isinstance(ex, (ConnectionError, TimeoutError)):  # a phone that hung up is routine
-            print(f"Request failed: {type(ex).__name__}: {ex}", file=sys.stderr, flush=True)
+            note(f"Request failed: {type(ex).__name__}: {ex}")
 
     @property
     def address(self):
@@ -135,7 +150,10 @@ def reading(step):
 
     def loop():
         while not stop.wait(READ_EVERY_S):
-            step()
+            try:
+                step()
+            except Exception as ex:  # noqa: BLE001  without this thread the server would repeat its last answer for good
+                note(f"Reading failed: {type(ex).__name__}: {ex}")
 
     step()
     thread = threading.Thread(target=loop, name=READER, daemon=True)

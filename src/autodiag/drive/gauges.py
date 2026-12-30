@@ -15,6 +15,7 @@ own wording, since autodiag's errors can hold full paths.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -67,6 +68,12 @@ def number(cell):
         return int(cell)
     value = float(cell)
     return value if math.isfinite(value) else None
+
+
+def note(line):
+    """Print one line where `autodiag serve` runs. Nobody may be reading it any more: that never stops the server."""
+    with contextlib.suppress(OSError, ValueError):
+        print(line, file=sys.stderr, flush=True)
 
 
 def _short_hash(prefix, *parts):
@@ -212,26 +219,32 @@ class Follower:
         self.last_car = None
         self.list = {"gauges_id": None, "car": None, "gauges": []}
         self.watchers = {}  # vehicle folder -> (its state file's identity, steady time of its last change)
-        self.trouble = None
+        self.bad = None  # what is wrong with the state files, after the last look
+        self.trouble = None  # the last problem printed, so it is printed once
         self.seen = self.idle
 
     # ---------------------------------------------------------------------------------------- reading
     def tick(self):
         now = self.clock()
         try:
-            if self.looked is None or now - self.looked >= LOOK_S:
+            look = self.looked is None or now - self.looked >= LOOK_S
+            if look:
                 self.looked = now
                 self._look(now)
             if self.drive:
                 self.drive.read(now)
             self.seen = self._picture(now)
-            self.trouble = None
+            if look:
+                self._report(self.bad)
         except Exception as ex:  # noqa: BLE001  never let one bad file end the server; the app gets the error state
-            if repr(ex) != self.trouble:
-                self.trouble = repr(ex)
-                print(f"Can't read the drive: {type(ex).__name__}: {ex}", file=sys.stderr, flush=True)
+            self._report(f"Can't read the drive: {type(ex).__name__}: {ex}")
             self.drive, self.looked = None, now
             self.idle = self.seen = _Seen("error", car=self.last_car)
+
+    def _report(self, trouble):
+        if trouble and trouble != self.trouble:
+            note(trouble)
+        self.trouble = trouble
 
     def _cars(self):
         if not self.home.is_dir():
@@ -242,27 +255,31 @@ class Follower:
 
     def _look(self, now):
         """Which drive runs; with none, whether the key-on watcher is alive."""
-        cars, found, bad = list(self._cars()), [], None
+        cars, found, bad = list(self._cars()), [], {}
         for vdir in cars:
             try:
                 st = control.load(vdir)
-            except DataError:
-                bad = vdir.name
+            except DataError as ex:
+                bad[vdir.name] = f"{ex.cause} {ex.fix}"
+                continue
+            except OSError as ex:
+                bad[vdir.name] = f"Can't read {control.state_path(vdir)}: {ex}"
                 continue
             if st and self.running(st):
                 if isinstance(st.get("log"), str) and st["log"]:
                     found.append((vdir, Path(st["log"])))
                 else:
-                    bad = vdir.name
+                    bad[vdir.name] = f"{control.state_path(vdir)} doesn't say which log the drive writes."
+        self.bad = " ".join(bad.values()) or None
         watcher = self._watcher(cars, now)
         if found:
             self._follow(found, now)
             return
         self.drive = None
-        if bad:
-            self.idle = _Seen("error", car=bad)
-        elif watcher and watcher[1]:
+        if watcher and watcher[1] and watcher[0] not in bad:  # another car's bad file doesn't stop this one
             self.idle = _Seen("waiting", car=watcher[0])
+        elif bad:
+            self.idle = _Seen("error", car=self.last_car if self.last_car in bad else next(iter(bad)))
         else:
             self.idle = _Seen("off", car=self.last_car or (watcher[0] if watcher else None))
 
@@ -289,7 +306,7 @@ class Follower:
         for vdir in cars:
             try:
                 s = (vdir / auto.STATE).stat()
-            except FileNotFoundError:
+            except OSError:  # none, or a logs folder that can't be read
                 self.watchers.pop(vdir, None)
                 continue
             ident = (s.st_mtime_ns, s.st_ino, s.st_size)

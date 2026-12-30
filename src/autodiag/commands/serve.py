@@ -18,6 +18,7 @@ path, user name or time of day.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import tempfile
 import time
@@ -56,6 +57,11 @@ def _check(ns: argparse.Namespace) -> None:
             "--once and --demo both given.",
             "Run `autodiag serve --demo` and ask it with a browser or curl, or pass --once alone.",
         )
+
+
+def _say(line: str) -> None:
+    with contextlib.suppress(OSError, ValueError):  # nobody reads the output any more: the demo plays on
+        print(line, flush=True)
 
 
 def _once(which: str) -> Result:
@@ -100,7 +106,7 @@ def _run(ns: argparse.Namespace) -> Result:
         h = home.home_dir()
         port = config.get("serve.port", ns.port, h if h.is_dir() else None)
         with live_output() as tee, tempfile.TemporaryDirectory(prefix="autodiag-demo-") as folder:
-            demo = gauge_demo.Demo(folder, clock=CLOCK, scene=ns.scene, say=lambda line: print(line, flush=True))
+            demo = gauge_demo.Demo(folder, clock=CLOCK, scene=ns.scene, say=_say)
             address = _serve(port, gauges.Follower(demo.home, clock=CLOCK, running=demo.running), demo)
     else:
         h = home.require_home()

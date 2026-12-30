@@ -798,3 +798,116 @@ def test_the_docs_list_every_scene():
     page = (Path(__file__).parent.parent / "docs" / "phone-server.md").read_text(encoding="utf-8")
     for name, scene in gauge_demo.SCENES.items():
         assert f"| `{name}` | {scene.what[0].upper()}{scene.what[1:]} |" in page
+
+
+# ------------------------------------------------------------------------------------------- staying up
+def test_the_demo_plays_on_when_nobody_reads_its_output(tmp_path, clock, monkeypatch):
+    class Closed:
+        def write(self, _):
+            raise BrokenPipeError
+
+        flush = write
+
+    monkeypatch.setattr(sys, "stdout", Closed())
+    monkeypatch.setattr(sys, "stderr", Closed())
+    demo = gauge_demo.Demo(tmp_path / "demo", clock=clock, say=serve_command._say)
+    demo.step()
+    clock.tick(gauge_demo.SCENES["waiting"].seconds)
+    demo.step()
+    assert demo.playing[1] == "starting"
+
+
+def test_one_bad_step_never_ends_the_reader(monkeypatch, capsys):
+    import threading
+
+    monkeypatch.setattr(gauge_server, "READ_EVERY_S", 0.001)
+    steps, later = [], threading.Event()
+
+    def step():
+        steps.append(1)
+        if len(steps) == 2:
+            raise ValueError("I/O operation on closed file")
+        if len(steps) > 3:
+            later.set()
+
+    with gauge_server.reading(step):
+        assert later.wait(10)
+
+
+def test_a_closed_stderr_does_not_stop_the_answers(data_home, clock, monkeypatch):
+    class Closed:
+        def write(self, _):
+            raise BrokenPipeError
+
+        flush = write
+
+    car, f = started(data_home, clock)
+    car.state("{ half")
+    clock.tick(2)
+    monkeypatch.setattr(sys, "stderr", Closed())
+    f.tick()
+    assert f.live()["state"] == "error"
+    car.state({"log": str(car.log), "test_running": True})
+    clock.tick(2)
+    f.tick()
+    assert f.live()["state"] == "starting"
+
+
+@pytest.mark.parametrize("trouble", ["bad state", "no log", "no data home", "log"])
+def test_the_reason_for_an_error_is_printed_once(data_home, clock, capsys, trouble):
+    car, f = started(data_home, clock)
+    capsys.readouterr()
+    if trouble == "bad state":
+        car.state("{ half")
+    elif trouble == "no log":
+        car.state({"log": None, "test_running": True})
+    elif trouble == "log":
+        car.log.mkdir()  # can't be read as a file
+    else:
+        data_home.rename(data_home.with_name("gone"))
+    for _ in range(40):
+        clock.tick(0.25)
+        f.tick()
+    assert f.live()["state"] == "error"
+    err = capsys.readouterr().err
+    assert len(err.splitlines()) == 1 and str(data_home) in err
+
+
+@pytest.mark.parametrize("name", ["2012-sample-hatch", "2020-sample-van"])
+def test_another_cars_unreadable_logs_folder_does_not_hide_a_drive(data_home, clock, name):
+    other = home.vehicles_dir(data_home) / name
+    other.mkdir(parents=True)
+    (other / "logs").write_text("a file where the folder should be")
+    car, f = started(data_home, clock)
+    car.row(1, rpm=800)
+    f.tick()
+    assert f.live()["state"] == "live"
+
+
+def test_a_live_watcher_wins_over_another_cars_broken_file(data_home, clock):
+    Drive(data_home, name="2012-sample-hatch", listing=True).state("")
+    car = Drive(data_home)
+    car.stop()
+    state = car.vdir / auto.STATE
+    state.write_text("{}")
+    f = follower(data_home, clock, wall=lambda: state.stat().st_mtime + 1)
+    f.tick()
+    assert f.live()["state"] == "waiting" and f.live()["car"] == {"name": "2015-example-wagon"}
+    car.state("junk")  # its own file broken: the watcher can't be trusted to start anything
+    clock.tick(2)
+    f.tick()
+    assert f.live()["state"] == "error" and f.live()["car"] == {"name": "2015-example-wagon"}
+
+
+def test_a_post_with_a_body_still_gets_its_405(data_home, clock):
+    import http.client
+
+    f = follower(data_home, clock)
+    f.tick()
+    with serving(f) as ask:
+        for _ in range(5):
+            c = http.client.HTTPConnection(*ask.server.server_address, timeout=10)
+            c.request("POST", "/v1/live", body=b"x" * 3_000_000)
+            r = c.getresponse()
+            assert r.status == 405 and json.loads(r.read())["error"] == "not_a_get"
+            c.close()
