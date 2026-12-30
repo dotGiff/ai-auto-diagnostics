@@ -168,8 +168,9 @@ def test_starting_then_live(data_home, clock):
     f.tick()
     a = f.live()
     assert a["state"] == "starting" and a["gauges_id"] and set(a["values"]) == set(car.cols)
-    clock.tick(30)
-    f.tick()
+    for _ in range(15):
+        clock.tick(2)
+        f.tick()
     assert f.live()["state"] == "starting"
     car.row(1, rpm=800)
     f.tick()
@@ -247,8 +248,9 @@ def test_waiting_while_the_watchers_file_keeps_changing(data_home, clock):
         auto.write_state(state, {"n": i})
         f.tick()
         assert f.live()["state"] == "waiting"
-    clock.tick(28)
-    f.tick()
+    for _ in range(14):
+        clock.tick(2)
+        f.tick()
     assert f.live()["state"] == "waiting"
     clock.tick(4)
     f.tick()
@@ -686,6 +688,26 @@ def test_once_waits_for_a_new_row(running_car, capsys, monkeypatch):
     assert got["path"] == "/v1/live" and got["files"] == [] and got["address"] is None
     assert got["answer"]["state"] == "live" and got["answer"]["values"]["rpm"]["value"] == 900
     assert len(naps) == 3
+
+
+def test_once_waits_until_each_value_was_read_again(running_car, capsys, monkeypatch):
+    """The rows already in the log have no known age, and slow values come only on every 4th row or so."""
+    running_car.row(1, rpm=800, coolant_C=90, iat_C=20)
+    clock, n = Clock(), 0
+
+    def nap(s):
+        nonlocal n
+        n += 1
+        clock.tick(s)
+        if n % 2 == 0:  # iat never comes back
+            running_car.row(1 + n * s, rpm=900, coolant_C=91, iat_C=20, read=("rpm", *["coolant_C"] * (n == 8)))
+
+    monkeypatch.setattr(serve_command, "CLOCK", clock)
+    monkeypatch.setattr(serve_command, "SLEEP", nap)
+    assert main(["serve", "--once", "--json"]) == 0
+    a = json.loads(capsys.readouterr().out)["answer"]
+    assert a["values"]["coolant_C"]["value"] == 91 and a["values"]["rpm"]["value"] == 900
+    assert a["values"]["iat_C"] == {"value": None, "age_s": None, "seen": True} and clock.now <= 1010.5
 
 
 def test_once_gives_up_on_a_stalled_log(running_car, capsys, monkeypatch):

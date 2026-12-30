@@ -17,6 +17,7 @@ own wording, since autodiag's errors can hold full paths.
 from __future__ import annotations
 
 import contextlib
+import csv
 import hashlib
 import json
 import math
@@ -76,10 +77,10 @@ def steady():
 def number(cell):
     """A log cell as the number it holds, never rounded; None when blank or not a (finite) number."""
     m = _NUMBER.fullmatch(cell or "")
-    if not m:
+    if not m or len(cell) > 400:  # no number needs more, and Python refuses to read a really long one
         return None
     value = float(cell)
-    if not math.isfinite(value):  # also a whole number too long to be one
+    if not math.isfinite(value):
         return None
     return int(cell) if m.group(1) and not (m.group(2) or m.group(3)) else value
 
@@ -171,6 +172,7 @@ class _Drive:
     def _reset(self, now):
         self.rows = False  # the log has a row
         self.since = now  # until a row arrives, how long the log has been quiet counts from here
+        self.stopped = False  # the server (or the computer) stood still while no row had come yet
         self.span = _Span()
         self.began = None  # the first span whose moment is known closely, for the drive's length
         self.last_t = 0.0
@@ -194,6 +196,8 @@ class _Drive:
             whole = not self.tail.frag  # else the logger is in the middle of a row, which is older than this look
         except FileNotFoundError:  # not written yet (or gone: then no new rows, and the drive reads as stalled)
             rows, whole = [], self.tail is None
+        except csv.Error:  # a cell far too long: these rows are lost, the next look goes on after them
+            rows, whole = [], True
         now = clock()  # after the read: no row in it was written later
         arriving = self.started  # rows already there at the first look have an unknown age
         self.started = True
@@ -203,17 +207,28 @@ class _Drive:
                 arriving = False
             self._columns(self.tail.header)
         timed = [(t, row) for row in rows if (t := number(row.get("t_s"))) is not None]
+        paused = None  # (span, t_s) to date the first row's values by, instead of the row's own
         if timed and arriving:
             lo, hi = self.before - timed[0][0], now - timed[-1][0]
             if not self.span.fits(lo):
-                first, self.span = self.span.hi is None, _Span()
-                if first:  # from here on it can be told how long nothing was read
+                old, self.span = self.span, _Span()
+                if old.hi is not None:
+                    known = old.at(0)
+                elif self.rows:  # there at the first look, so written before it
+                    known = self.since - self.last_t
+                else:  # a new drive's first row: nothing to compare it with but the server's own looks
+                    known = -math.inf if self.stopped else math.inf
+                if lo > known + PROMPT_S:  # `t_s` stood still, so this row's values may be from before that
+                    paused = (old, self.last_t)
+                if old.hi is None:  # from here on it can be told how long nothing was read
                     self.answered = (self.span, timed[0][0])
             self.span.narrow(lo, hi)
             if self.began is None and self.span.close:
                 self.began = self.span
         for t, row in timed:
-            self._add(t, row)
+            self._add(t, row, *(paused or (self.span, t)))
+            paused = None
+        self.stopped = not self.rows and (self.stopped or now - self.before > LOOK_S)
         if whole:
             self.before = before
 
@@ -226,7 +241,7 @@ class _Drive:
         self.gauges = gauge_entries(self.columns, self.vehicle_dir)
         self.gauges_id = _short_hash("g", self.car, json.dumps(self.gauges))
 
-    def _add(self, t, row):
+    def _add(self, t, row, span, read_t):
         if not self.rows:
             self.rows, self.answered = True, (self.span, t)
         self.last_t = t
@@ -240,7 +255,7 @@ class _Drive:
             answered = any(v is not None for c, v in values.items() if c == "rpm" or "rpm" not in values)
         if answered:
             self.answered = (self.span, t)
-        self.cells.update({c: (v, self.span, t) for c, v in values.items() if v is not None})
+        self.cells.update({c: (v, span, read_t) for c, v in values.items() if v is not None})
 
 
 @dataclass(frozen=True)
@@ -290,6 +305,9 @@ class Follower:
         try:
             look = self.looked is None or now - self.looked >= LOOK_S
             if look:
+                gap = 0 if self.looked is None else now - self.looked
+                if gap > 2 * LOOK_S:  # stopped or asleep: the watcher may have been too, so that time doesn't count
+                    self.watchers = {k: (ident, at + gap) for k, (ident, at) in self.watchers.items()}
                 self.looked = now
                 self._look(now)
             if self.drive:
@@ -426,7 +444,7 @@ class Follower:
             return "stalled", ADAPTER_SILENT if s.adapter_silent else MESSAGES["stalled"]
         if s.answered is None:
             return "starting", JOINING
-        if now - s.answered > NO_ANSWER_S:
+        if s.last_row - s.answered > NO_ANSWER_S:
             return "no_answer", MESSAGES["no_answer"]
         if all(at is None for _, at in s.cells.values()):
             return "starting", JOINING if s.cells else MESSAGES["starting"]
@@ -469,5 +487,7 @@ class Follower:
         return {"agreement": AGREEMENT, **last}
 
     def joining(self):
-        """Started mid-drive, and no new row has come yet, so no value can be given an age."""
-        return self.seen.rows and self.seen.answered is None and self._state(self.seen, self.clock())[0] == "starting"
+        """Started mid-drive, and some values in the log weren't read again yet, so their age isn't known."""
+        s = self.seen
+        waits = s.rows and (s.answered is None or any(at is None for _, at in s.cells.values()))
+        return waits and self._state(s, self.clock())[0] in ("starting", "live")

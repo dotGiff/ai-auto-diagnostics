@@ -30,6 +30,7 @@ from autodiag.contract import Command, Result, UsageError
 from autodiag.drive import gauge_demo, gauge_server, gauges
 
 CLOCK, SLEEP = gauges.steady, time.sleep
+ONCE_S = 10  # --once mid-drive: how long to wait for each value to be read again
 
 
 def _add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -62,7 +63,8 @@ def _say(line: str) -> None:
 def _once(which: str) -> Result:
     follower = gauges.Follower(home.require_home(), clock=CLOCK)
     follower.tick()
-    while which == "live" and follower.joining():  # the values have no age until a new row comes; 5 s at most
+    until = CLOCK() + ONCE_S
+    while which == "live" and follower.joining() and CLOCK() < until:
         SLEEP(gauge_server.READ_EVERY_S)
         follower.tick()
     return _answer(which, follower)

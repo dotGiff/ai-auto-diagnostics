@@ -63,7 +63,8 @@ A value may look older than it is for a moment, after the server or the computer
 newer: the next rows put it right.
 
 If the server starts in the middle of a drive, it stays on `starting` until the next row, since it can't know how old
-the rows already in the log are. A log from an autodiag that didn't mark which values were read gives `age_s: null` for
+the rows already in the log are. Each value is `null` until the car gives it again, up to about 10 s for the slowest;
+`--once` waits that long. A log from an autodiag that didn't mark which values were read gives `age_s: null` for
 all of them.
 
 ## GET /v1/gauges

@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from autodiag.drive import gauges
+from autodiag.drive import auto, gauges
 from gauge_car import Clock, Drive, follower
 
 
@@ -149,6 +149,19 @@ def test_a_log_that_stops_goes_straight_to_stalled(data_home, clock):
     assert states[0] == "live" and states[-1] == "stalled" and set(states) == {"live", "stalled"}
 
 
+def test_a_log_that_stops_after_a_row_with_nothing_read(data_home, clock):
+    car, f = joined(data_home, clock)
+    t = drive_on(car, f, clock, 100)
+    clock.tick(0.6)
+    car.row(t + 0.6, read=())
+    states = []
+    for _ in range(40):
+        f.tick()
+        states.append(f.live()["state"])
+        clock.tick(0.25)
+    assert states[0] == "live" and states[-1] == "stalled" and set(states) == {"live", "stalled"}
+
+
 # ------------------------------------------------------------------------------------------- the computer slept
 def test_the_default_clock_counts_sleep():
     steady = gauges.steady()
@@ -180,6 +193,61 @@ def test_a_value_from_before_sleep_is_old_after_it(data_home, clock, asleep):
     assert a["drive"]["elapsed_s"] == t + asleep
 
 
+@pytest.mark.parametrize("rows_before", [0, 3])
+@pytest.mark.parametrize("asleep", [20, 3600])
+def test_asleep_in_the_middle_of_a_row(data_home, clock, rows_before, asleep):
+    """The logger had read the values and slept before it wrote the row, and the server looked once in between."""
+    car, f = joined(data_home, clock)
+    t = drive_on(car, f, clock, 100, n=rows_before, rpm=900, module_V=14)
+    clock.tick(asleep)
+    f.tick()
+    clock.tick(0.3)
+    t += 0.6
+    car.row(t, rpm=3000, module_V=14.2)
+    f.tick()
+    for key in ("rpm", "module_V"):
+        age = f.live()["values"][key]["age_s"]
+        assert age is None or age >= asleep, key
+    assert f.live()["state"] in ("live", "starting")
+    drive_on(car, f, clock, t, n=1)
+    a = f.live()
+    assert a["state"] == "live" and a["values"]["rpm"]["age_s"] == 0
+    age = a["values"]["module_V"]["age_s"]
+    assert age is None or age >= asleep
+
+
+def test_asleep_in_the_middle_of_a_drives_first_row(data_home, clock):
+    car = Drive(data_home)
+    car.header()
+    f = follower(data_home, clock)
+    f.tick()
+    clock.tick(3600)
+    f.tick()
+    clock.tick(0.3)
+    car.row(0.6, rpm=3000, module_V=14)
+    f.tick()
+    assert f.live()["values"]["rpm"] == {"value": None, "age_s": None, "seen": True}
+    drive_on(car, f, clock, 0.6, n=1)
+    a = f.live()
+    assert a["state"] == "live" and a["values"]["rpm"]["age_s"] == 0 and a["values"]["module_V"]["value"] is None
+
+
+def test_a_sleep_does_not_turn_a_live_watcher_off(data_home, clock):
+    car = Drive(data_home)
+    car.stop()
+    state = car.vdir / auto.STATE
+    state.write_text("{}")
+    f = follower(data_home, clock, wall=lambda: state.stat().st_mtime + 1)
+    f.tick()
+    clock.tick(3600)
+    f.tick()
+    assert f.live()["state"] == "waiting"
+    for _ in range(20):  # it never comes back
+        clock.tick(2)
+        f.tick()
+    assert f.live()["state"] == "off"
+
+
 def test_asleep_between_rows_the_server_reads_together(data_home, clock):
     """One look finds a row from before the sleep and one from after it: neither may look newer than it is."""
     car, f = joined(data_home, clock)
@@ -202,16 +270,22 @@ def test_every_age_is_at_least_the_true_one(data_home):
         rnd, clock = random.Random(seed), Clock()
         car = Drive(data_home, log=f"2026-01-02_r{seed}.csv")
         f = follower(data_home, clock)
+        f.tick()  # the server runs before anything sleeps: one started right after waking can't know it slept
         true, t = {}, 0.0  # column -> when it was really read
         for _ in range(120):
+            begun = clock.now  # the row's values were read some time after the row before it
             gap = rnd.choice((0.3, 0.3, 0.3, 0.6, 0.6, 1.5, 8, 25))
             clock.tick(gap)
             slept = gap > 5 and rnd.random() < 0.5
             t += 0.3 if slept else gap
+            if slept and rnd.random() < 0.5:  # the server looks after waking, before the row is written
+                f.tick()
+                clock.tick(0.2)
+                t += 0.2
             if rnd.random() < 0.8:
                 read = {c: 1 for c in car.cols if rnd.random() < 0.4}
                 car.row(round(t, 2), read=read, **{c: 1 for c in car.cols})
-                true.update({c: clock.now for c in read})
+                true.update({c: begun if slept else clock.now for c in read})
             if rnd.random() < 0.7:
                 f.tick()
             for key, v in f.live()["values"].items():
@@ -237,12 +311,18 @@ def test_a_damaged_scan_costs_only_the_columns_names(data_home, clock, vin):
     assert [g["label"] for g in f.gauge_list()["gauges"]] == ["Engine speed", "tft_C"]
 
 
-@pytest.mark.parametrize("cell", ["9" * 5000, "-" + "9" * 5000, "9" * 400, "9" * 5000 + ".5"])
+@pytest.mark.parametrize(
+    "cell", ["9" * 5000, "-" + "9" * 5000, "9" * 400, "9" * 5000 + ".5", "0" * 5000, "9" * 200_000]
+)
 def test_a_cell_with_far_too_many_digits_is_no_reading(data_home, clock, cell):
     car = Drive(data_home)
     f = follower(data_home, clock)
     f.tick()
     car.row(1, rpm=800, coolant_C=cell)
+    f.tick()
+    assert f.live()["state"] != "error"
+    clock.tick(0.5)
+    car.row(1.5, rpm=800)
     f.tick()
     a = f.live()
     assert a["state"] == "live" and a["values"]["coolant_C"] == {"value": None, "age_s": None, "seen": False}
