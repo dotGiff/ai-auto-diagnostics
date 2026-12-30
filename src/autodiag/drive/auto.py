@@ -282,7 +282,7 @@ class Watcher:
         self.state = "parked"
         self.last_volts = self.prev_volts = None
         self.said = {}  # message group -> last one-off message key (see _once)
-        self.problem = None  # {"since", "why"}: the last poll couldn't reach the adapter; `status` shows it
+        self.problem = None  # (since when, why) the last poll couldn't reach the adapter; `status` shows it
         self.missed = []  # [time, why]: possible starts held back (caps, charger, disarmed); status shows
         self.missed_at = {}  # reason key -> when it was last recorded (MISSED_EVERY_S)
         self.missed_v = {}  # reason key -> the voltage its hold-back's last event line was about
@@ -344,7 +344,7 @@ class Watcher:
             "state": self.state,
             "armed": self.armed,
             "last_volts": self.last_volts,
-            "adapter_problem": self.problem,
+            "adapter_problem": self._problem_now(),
             "updated": self.wall().strftime("%Y-%m-%d %H:%M:%S"),
             "capped": self.capped,
             "restarts": self.restarts,
@@ -370,6 +370,13 @@ class Watcher:
             "off_since": w(self.off_since) if self.state == "driving" and self.off_since is not None else None,
             **{k: w(getattr(self, k)) for k in self.DEADLINES},
         }
+
+    def _problem_now(self):
+        """`problem` for the state file. The start is placed by the steady clock: a Pi's time of day can jump days."""
+        if self.problem is None:
+            return None
+        since = self.wall() - timedelta(seconds=self.now() - self.problem[0])
+        return {"since": since.strftime("%Y-%m-%d %H:%M:%S"), "why": self.problem[1]}
 
     def _ages(self):
         """Seconds since each of this hour's 0100s (and the last probe, each missed-line key) on
@@ -514,7 +521,7 @@ class Watcher:
         An adapter message other than "ok" is also this poll's `problem`."""
         group = "adapter" if key in ADAPTER_MSGS else "why"
         if group == "adapter" and key != "ok":
-            self.problem = {"since": self.wall().strftime("%Y-%m-%d %H:%M:%S"), "why": msg}
+            self.problem = (self.now(), msg)
         if self.said.get(group) != key:
             self.log(msg)
             self.said[group] = key
@@ -542,7 +549,7 @@ class Watcher:
         before, self.problem = self.problem, None
         {"parked": self._parked, "driving": self._driving, "manual": self._manual}[self.state]()
         if before and self.problem:  # still can't reach it: since the first poll that couldn't
-            self.problem["since"] = before["since"]
+            self.problem = (before[0], self.problem[1])
         return self.s["poll_s"]
 
     def _manual(self):
@@ -1578,12 +1585,13 @@ def adapter_problem(vdir, st=None):
 
 
 def problem_text(p):
-    return f"can't reach the adapter since {p['since']}: {p['why']}"
+    """In the past tense: the watcher that saved it may have stopped since."""
+    return f"couldn't reach the adapter at its last check (since {p['since']}): {p['why']}"
 
 
 def cmd_status(vdir, h):
-    """Prints what the watcher is doing, why it can't reach the adapter if it can't, its held-back possible drives, its last log lines and any advice.
-    Returns the same as data."""
+    """Prints what the watcher is doing, why it couldn't reach the adapter if it couldn't, its held-back possible
+    drives, its last log lines and any advice. Returns the same as data."""
     vdir = Path(vdir)
     out = {
         "state": None,
@@ -1605,7 +1613,7 @@ def cmd_status(vdir, h):
         out.update(state=st["state"], armed=st.get("armed", True), last_volts=v, updated=st["updated"])
         out["adapter_problem"] = adapter_problem(vdir, st)
         if out["adapter_problem"]:
-            print(problem_text(out["adapter_problem"]))
+            print(f"watcher: {problem_text(out['adapter_problem'])}")
         kept = [m for m in st.get("missed") or [] if isinstance(m, list) and len(m) in (2, 3)]
         out["missed"] = [{"at": m[0], "why": m[1], "kind": m[2] if len(m) == 3 else None} for m in kept]
         drives = [m for m in kept if len(m) == 2 or m[2] != "charger"]  # a maintainer's routine cycle is folded

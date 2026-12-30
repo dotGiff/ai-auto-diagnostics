@@ -169,7 +169,8 @@ def test_status_says_why_the_adapter_cannot_be_reached(car, capsys, monkeypatch,
     problem = out["details"]["adapter_problem"]
     assert code == 0 and "in use by another program" in problem["why"] and problem["since"]
     main(["drive", "auto", "status", "--vehicle", "demo-car"])
-    assert f"can't reach the adapter since {problem['since']}: The adapter port is in use" in capsys.readouterr().out
+    line = f"watcher: couldn't reach the adapter at its last check (since {problem['since']}): The adapter port is in"
+    assert line in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("saved", ["{}", "[]", "junk", '{"adapter_problem": 3}', '{"adapter_problem": {"why": 1}}'])

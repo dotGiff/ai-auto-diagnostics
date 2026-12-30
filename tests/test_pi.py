@@ -658,7 +658,7 @@ def test_status_says_when_the_running_watcher_cannot_reach_the_adapter(box, caps
     state.write_text(json.dumps({"state": "parked", "adapter_problem": problem}))
     assert run(capsys, "status")[1]["details"]["adapter_problem"] == problem
     main(["pi", "status"])
-    line = f"key-on watcher: can't reach the adapter since 2099-01-01 08:00:00: {why}"
+    line = f"key-on watcher: couldn't reach the adapter at its last check (since 2099-01-01 08:00:00): {why}"
     assert line in capsys.readouterr().out
     state.write_text(json.dumps({"state": "parked", "adapter_problem": None}))
     assert run(capsys, "status")[1]["details"]["adapter_problem"] is None

@@ -205,6 +205,12 @@ class AdapterProblem(unittest.TestCase):
             self.assertIn(want, p["why"])
             self.assertEqual(p["since"], "2099-01-02 07:30:00")
 
+    def test_a_clock_jump_moves_the_start_with_it(self):
+        r = Rig([seg(10**6, OFF)], busy=lambda: True)
+        r.run_until(10)
+        r.w.wall = lambda: r.clock.wall() + timedelta(days=3)  # a Pi with no battery clock gets the right time
+        self.assertEqual(r.w.status()["adapter_problem"]["since"], "2099-01-05 07:30:00")
+
     def test_an_error_after_the_voltage_is_a_problem_too(self):
         r = Rig([seg(10**6, RUN)])
         with mock.patch.object(FakeAdapter, "cmd", side_effect=[["14.2V"], OSError("gone")]):
