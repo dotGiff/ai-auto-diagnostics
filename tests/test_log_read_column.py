@@ -4,6 +4,8 @@ every command that reads a log gives the same result with and without it. All ca
 from __future__ import annotations
 
 import csv
+import dataclasses
+import datetime as dt
 import io
 import json
 import os
@@ -155,6 +157,16 @@ def test_an_enhanced_log_marks_each_identifier_on_the_rows_that_read_it(tmp_path
     assert any(r["knock1"] and "knock1" not in m for r, m in zip(rows, marks, strict=True))  # a carried one
     assert any(r["tft_C"] == "" for r in rows)
     assert all(r[c] != "" for r, m in zip(rows, marks, strict=True) for c in m)  # a blank is never marked
+
+
+def test_an_enhanced_column_can_not_be_named_read(tmp_path, monkeypatch, capsys):
+    te.ford_dir(tmp_path, supported=("0382", "1E1C"))
+    dids = tuple(dataclasses.replace(d, column="read") if d.did == "1E1C" else d for d in FORD.dids)
+    monkeypatch.setattr(te.makes, "profiles", lambda: [dataclasses.replace(FORD, dids=dids)])
+    path, _, out, _ = te.run(tmp_path, secs=10)
+    assert "skipping 1E1C (read)" in out
+    cols, _, marks = marked(path)
+    assert cols[-1] == "misf_c1" and "misf_c1" in marks[0]
 
 
 def test_an_enhanced_car_that_stops_answering_marks_nothing(tmp_path):
@@ -321,6 +333,8 @@ def saved(d):
 @pytest.mark.parametrize("name", COMMANDS)
 def test_a_command_gives_the_same_result_with_and_without_the_column(name, car, capsys, tmp_path, monkeypatch):
     monkeypatch.chdir(car)
+    report, now = evap_check.monitor_report, dt.datetime(2026, 12, 1, 12)  # it says how many hours ago: one clock
+    monkeypatch.setattr(evap_check, "monitor_report", lambda d: report(d, now))
     shutil.copytree(car, tmp_path / "as-was")
     got = []
     for column in (False, True):
