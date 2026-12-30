@@ -393,6 +393,62 @@ class Monitors(unittest.TestCase):
             if mids is not None:
                 self.assertEqual(m, mids, code)
 
+    def test_o2_codes_use_their_own_sensor(self):
+        # ticket 51: MIDs 0x01-0x04 are bank 1 sensors 1-4, 0x05-0x08 bank 2 (heaters: the same from 0x41)
+        cases = {
+            "P0130": 0x01,
+            "P0134": 0x01,
+            "P0136": 0x02,
+            "P0140": 0x02,
+            "P0142": 0x03,
+            "P0150": 0x05,
+            "P0156": 0x06,
+            "P0166": 0x07,
+            "P013A": 0x02,
+            "P013C": 0x06,
+            "P014C": 0x01,
+            "P015C": 0x05,
+            "P2195": 0x01,
+            "P2196": 0x01,
+            "P2197": 0x05,
+            "P2198": 0x05,
+            "P2270": 0x02,
+            "P2271": 0x02,
+            "P2272": 0x06,
+            "P2273": 0x06,
+            "P2274": 0x03,
+            "P2275": 0x03,
+            "P2276": 0x07,
+            "P2277": 0x07,
+            "P2A00": 0x01,
+            "P2A03": 0x05,
+            "P2A04": 0x06,
+        }
+        for code, mid in cases.items():
+            self.assertEqual(fix_check.code_monitor(code), ("o2", [mid]), code)
+
+    def test_o2_heater_codes_use_their_own_sensor(self):
+        cases = {
+            "P0030": 0x41,
+            "P0036": 0x42,
+            "P0042": 0x43,
+            "P0050": 0x45,
+            "P0053": 0x41,
+            "P0056": 0x46,
+            "P0135": 0x41,
+            "P0141": 0x42,
+            "P0147": 0x43,
+            "P0155": 0x45,
+            "P0161": 0x46,
+            "P0167": 0x47,
+        }
+        for code, mid in cases.items():
+            self.assertEqual(fix_check.code_monitor(code), ("o2_heater", [mid]), code)
+
+    def test_a_code_naming_two_sensors_uses_them_all(self):
+        # P0040: sensors swapped between banks, so no single sensor
+        self.assertEqual(fix_check.code_monitor("P0040"), ("o2_heater", list(range(0x41, 0x51))))
+
     def test_every_monitor_has_a_recipe(self):
         for key, m in fix_check.MONITORS.items():
             self.assertTrue(m["recipe"], key)
@@ -402,6 +458,46 @@ class Monitors(unittest.TestCase):
         self.assertIn("P0455 → evap monitor", out)
         self.assertIn("P0430 → catalyst monitor", out)
         self.assertIn("0x22", out)
+
+
+class O2Sensors(Temp):
+    """Ticket 51: an O2 code is judged by its own sensor's Mode 06 test (made-up results)."""
+
+    def judge(self, code, **status):
+        """status: mid name -> PASS or FAIL in the scan after the repair, e.g. m01="PASS"."""
+        d = self.copy("held")
+        self.set_fix(d, codes=[code])
+        for f in sorted((d / "scans").glob("scan_*.json")):
+            rec = json.loads(f.read_text())
+            rec["codes"] = {k: [] for k in ("stored", "pending", "permanent")}
+            rec["mode06"] = [
+                {
+                    "mid": int(m[1:], 16),
+                    "mid_name": f"sensor {m}",
+                    "index": 0,
+                    "tid": 0x81,
+                    "value": 5.0 if st == "PASS" else 50.0,
+                    "min": 0.0,
+                    "max": 10.0,
+                    "units": "x",
+                    "status": st,
+                }
+                for m, st in status.items()
+            ]
+            f.write_text(json.dumps(rec))
+        return by_code(evaluate(d))[code]
+
+    def test_another_sensors_fail_is_not_this_codes(self):
+        r = self.judge("P2195", m01="PASS", m02="FAIL", m05="FAIL")
+        self.assertEqual((r["verdict"], r["mode06"]), ("held", "pass"))
+
+    def test_its_own_fail_still_counts(self):
+        r = self.judge("P2197", m01="PASS", m05="FAIL")
+        self.assertEqual((r["verdict"], r["reason"]), ("not_held", "mode06_fail"))
+        self.assertIn("sensor m05", r["text"])
+
+    def test_another_heaters_fail_is_not_this_codes(self):
+        self.assertEqual(self.judge("P0135", m41="PASS", m46="FAIL")["verdict"], "held")
 
 
 class Writing(Temp):

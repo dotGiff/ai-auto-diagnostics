@@ -57,9 +57,11 @@ import argparse
 import csv
 import datetime as dt
 import json
+import re
 import sys
 from pathlib import Path
 
+from autodiag import code_titles
 from autodiag.analysis.clear_check import counters_dropped
 from autodiag.home import home_dir, replace_text, vehicles_dir
 from autodiag.scan_data import load_scan, mode06_tests, not_read, scan_files, unreadable, unreadable_text
@@ -183,6 +185,17 @@ EVAP_CODE_MIDS = {
 }  # purge flow
 
 
+def sensor_mids(code, first):
+    """[MID] of the one O2 sensor a code's SAE title names ("Bank 2 Sensor 1"), else None: no sensor named, or two.
+    `first`: bank 1 sensor 1's MID, 0x01 (sensor tests) or 0x41 (heater tests); four sensors per bank from there, as
+    in scan_data's MID names."""
+    named = set(re.findall(r"Bank ([1-4]),? Sensor ([1-4])", code_titles.title(code) or ""))
+    if len(named) != 1:
+        return None
+    ((bank, sensor),) = named
+    return [first + (int(bank) - 1) * 4 + int(sensor) - 1]
+
+
 def code_monitor(code):
     """(monitor key, Mode 06 MIDs for this code)."""
     c = (code or "").upper().strip()
@@ -204,10 +217,10 @@ def code_monitor(code):
         return mon("catalyst", [0x22])
     if 0x0440 <= n <= 0x0457 or 0x0496 <= n <= 0x0499 or n in (0x2400, 0x2401, 0x2402, 0x2418, 0x2419, 0x2450):
         return mon("evap", EVAP_CODE_MIDS.get(c))
-    if (0x0030 <= n <= 0x0064) or n in (0x0135, 0x0141, 0x0155, 0x0161):
-        return mon("o2_heater")
-    if 0x0130 <= n <= 0x0167 or 0x2195 <= n <= 0x2198 or 0x2270 <= n <= 0x2273 or 0x2A00 <= n <= 0x2A03:
-        return mon("o2")
+    if (0x0030 <= n <= 0x0064) or n in (0x0135, 0x0141, 0x0147, 0x0155, 0x0161, 0x0167):
+        return mon("o2_heater", sensor_mids(c, 0x41))
+    if 0x0130 <= n <= 0x0167 or 0x2195 <= n <= 0x2198 or 0x2270 <= n <= 0x2277 or 0x2A00 <= n <= 0x2A05:
+        return mon("o2", sensor_mids(c, 0x01))
     if 0x0400 <= n <= 0x0409 or 0x0010 <= n <= 0x0025 or n in (0x0026, 0x0027, 0x0028, 0x0029):
         return mon("egr_vvt")
     if 0x0410 <= n <= 0x0419 or 0x2440 <= n <= 0x2444:
