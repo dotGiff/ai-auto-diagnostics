@@ -57,6 +57,9 @@ case "$cmd" in
     else echo not-found; exit 1; fi ;;
   is-active)
     if [ -n "$FAKE_WATCHER_DIES" ] && [ "$1" = autodiag-drive.service ]; then echo failed; exit 3; fi
+    if [ -n "$FAKE_SERVER_DIES" ] && [ "$1" = autodiag-serve.service ] && [ -f "$units/$1" ]; then
+      echo failed; exit 3
+    fi
     if [ -n "$FAKE_AGENT_FAILED" ] && [ "$1" = autodiag-agent.service ]; then echo failed; exit 3; fi
     if [ -f "$state/$1" ]; then echo active; else echo inactive; exit 3; fi ;;
   *) echo "fake systemctl: unknown $cmd" >&2; exit 1 ;;
@@ -151,7 +154,7 @@ def box(tmp_path, data_home, monkeypatch):
     monkeypatch.setenv("FAKE_STATE", str(tmp_path / "state"))
     monkeypatch.setenv("FAKE_POWER_RC", "0")
     monkeypatch.setenv("AUTODIAG_PI_AGENT", "agent-x --remote demo")  # the default agent isn't on the fake PATH
-    for var in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "AUTODIAG_PI_UPDATE", "FAKE_LINGER"):
+    for var in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "AUTODIAG_PI_UPDATE", "AUTODIAG_PI_SERVE", "FAKE_LINGER"):
         monkeypatch.delenv(var, raising=False)
     (root / "etc" / "polkit-1").mkdir(parents=True)
     monkeypatch.setattr(pi, "POLKIT_RULE", root / "etc/polkit-1/rules.d/50-autodiag-power.rules")
@@ -160,6 +163,7 @@ def box(tmp_path, data_home, monkeypatch):
     monkeypatch.setattr(pi, "CLOCK_WAIT", 0)
     monkeypatch.setattr(pi, "CLOCK_PAUSE", 0)
     monkeypatch.setattr(pi, "WATCH_SETTLE", 0)
+    monkeypatch.setattr(pi, "SERVE_SETTLE", 0, raising=False)
     monkeypatch.setattr(pi, "which", REAL_WHICH)  # safe here: PATH holds only the fakes
     (data_home / "vehicles" / "demo-wagon").mkdir(parents=True)
     (data_home / "vehicles" / "demo-wagon" / "profile.md").write_text("# Demo wagon\n")
@@ -691,6 +695,200 @@ def test_status_shows_an_unreadable_update_setting(box, capsys, monkeypatch):
     monkeypatch.setenv("AUTODIAG_PI_UPDATE", "nightly")
     main(["pi", "status"])
     assert "boot updates: unreadable (AUTODIAG_PI_UPDATE='nightly' is not valid" in capsys.readouterr().out
+
+
+# --- the phone server (ticket 52) -----------------------------------------------------------------------------------
+SERVE = "autodiag-serve.service"
+SERVE_ON = "[pi]\nserve = true\n"
+
+
+def serve_calls(box) -> list[str]:
+    return [c for c in calls(box) if SERVE in c]
+
+
+@pytest.mark.parametrize("text", ["", "[pi]\nserve = false\n"])
+def test_no_phone_server_unless_asked_for(box, capsys, text):
+    set_config(box, text)
+    rc, out = run(capsys, "install", "--vehicle", "demo-wagon")
+    assert rc == 0 and out["details"]["units"] == [pi.AGENT_UNIT, pi.DRIVE_UNIT]
+    assert out["details"]["phone_server"] is None and out["details"]["removed"] == []
+    assert not (box.units / SERVE).exists()
+    assert serve_calls(box) == []  # systemd is never asked about it
+    main(["pi", "install", "--vehicle", "demo-wagon"])
+    assert "phone" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("car", [["--vehicle", "demo-wagon"], ["--no-drive"]])
+def test_serve_true_adds_the_phone_server_and_a_second_install_keeps_it(box, capsys, car):
+    set_config(box, SERVE_ON)
+    rc, out = run(capsys, "install", *car)
+    assert rc == 0 and SERVE in out["details"]["units"] and out["details"]["phone_server"] == "active"
+    assert str(box.units / SERVE) in out["files"]
+    assert (box.units / "default.target.wants" / SERVE).is_symlink()
+    before = tree(box.home)
+    rc, out = run(capsys, "install", *car)
+    assert rc == 0 and out["files"] == [] and out["details"]["removed"] == []
+    assert SERVE in out["details"]["units"] and tree(box.home) == before
+    # restarted each time: a new [serve] port is only read when it starts, and it has nothing to lose
+    assert serve_calls(box).count(f"systemctl --user restart {SERVE}") == 2
+
+
+def test_the_choice_is_kept_when_the_vehicle_changes(box, capsys):
+    set_config(box, SERVE_ON)
+    for car in (["--vehicle", "demo-wagon"], ["--no-drive"], ["--vehicle", "test-hatch"]):
+        rc, out = run(capsys, "install", *car)
+        assert rc == 0 and SERVE in out["details"]["units"] and (box.units / SERVE).exists()
+
+
+def test_the_phone_server_unit(box, capsys):
+    set_config(box, SERVE_ON)
+    run(capsys, "install", "--vehicle", "demo-wagon")
+    lines = (box.units / SERVE).read_text().splitlines()
+    assert f'Environment="AUTODIAG_HOME={box.data}"' in lines
+    assert [ln for ln in lines if ln.startswith("ExecStart=")][0].endswith(" serve")
+    assert "Restart=always" in lines and "RestartPreventExitStatus=2 4" in lines
+    assert not any("${" in ln for ln in lines)
+    # below the logger: the watcher and the drive it starts run at systemd's defaults (nice 0, weight 100)
+    nice = next(int(ln.split("=")[1]) for ln in lines if ln.startswith("Nice="))
+    weight = next(int(ln.split("=")[1]) for ln in lines if ln.startswith("CPUWeight="))
+    assert nice > 0 and weight < 100
+    for other in (pi.AGENT_UNIT, pi.DRIVE_UNIT):
+        assert "Nice=" not in (box.units / other).read_text() and "CPUWeight=" not in (box.units / other).read_text()
+
+
+@pytest.mark.parametrize("off", ["", "[pi]\nserve = false\n"])
+@pytest.mark.parametrize("car", [["--vehicle", "demo-wagon"], ["--no-drive"]])
+def test_turning_it_off_takes_the_phone_server_away(box, capsys, car, off):
+    run(capsys, "install", *car)
+    without = tree(box.home)
+    set_config(box, SERVE_ON)
+    run(capsys, "install", *car)
+    set_config(box, off)
+    rc, out = run(capsys, "install", *car)
+    assert rc == 0 and out["details"]["removed"] == [str(box.units / SERVE)]
+    assert SERVE not in out["details"]["units"] and out["details"]["phone_server"] is None
+    assert f"systemctl --user disable --now {SERVE}" in calls(box)
+    assert tree(box.home) == without
+    assert not (box.tmp / "state" / SERVE).exists()
+
+
+def test_install_says_when_it_could_not_stop_the_phone_server(box, capsys, monkeypatch):
+    set_config(box, SERVE_ON)
+    run(capsys, "install", "--no-drive")
+    set_config(box, "")
+    monkeypatch.setenv("FAKE_SYSTEMCTL_FAIL", "disable")
+    assert main(["pi", "install", "--no-drive"]) == 0
+    assert f"systemctl --user stop {SERVE}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("bad", ['serve = "sometimes"', None])
+def test_a_bad_serve_value_does_not_stop_install_and_changes_nothing(box, capsys, monkeypatch, bad):
+    """As a bad `[pi] update` at boot: the rest goes on, and it says what is wrong."""
+    set_config(box, SERVE_ON)
+    run(capsys, "install", "--vehicle", "demo-wagon")
+    unit = (box.units / SERVE).read_text()
+    if bad:
+        set_config(box, f"[pi]\n{bad}\n")
+    else:
+        monkeypatch.setenv("AUTODIAG_PI_SERVE", "sometimes")
+    before = len(serve_calls(box))
+    rc, out = run(capsys, "install", "--vehicle", "test-hatch")
+    assert rc == 0 and pi.drive_vehicle() == "test-hatch"
+    assert (box.units / SERVE).read_text() == unit and out["details"]["removed"] == []
+    assert not any("disable" in c or "start" in c for c in serve_calls(box)[before:])
+    assert main(["pi", "install", "--vehicle", "test-hatch"]) == 0
+    text = capsys.readouterr().out
+    assert "can't read [pi] serve" in text and "sometimes" in text
+    assert main(["pi", "status"]) == 0
+    assert "phone server: unreadable (" in capsys.readouterr().out
+    assert run(capsys, "status")[1]["details"]["serve"] is None
+
+
+def test_a_bad_serve_value_on_a_fresh_install_adds_no_server(box, capsys):
+    set_config(box, "[pi]\nserve = 1\n")
+    rc, out = run(capsys, "install", "--vehicle", "demo-wagon")
+    assert rc == 0 and out["details"]["units"] == [pi.AGENT_UNIT, pi.DRIVE_UNIT]
+    assert not (box.units / SERVE).exists()
+
+
+def test_serve_env_wins(box, capsys, monkeypatch):
+    monkeypatch.setenv("AUTODIAG_PI_SERVE", "on")
+    set_config(box, "[pi]\nserve = false\n")
+    assert SERVE in run(capsys, "install", "--no-drive")[1]["details"]["units"]
+
+
+def test_a_phone_server_that_cannot_start_shows_and_the_watcher_runs_on(box, capsys, monkeypatch):
+    set_config(box, SERVE_ON)
+    monkeypatch.setenv("FAKE_SERVER_DIES", "1")
+    rc, out = run(capsys, "install", "--vehicle", "demo-wagon")
+    assert rc == 0
+    assert out["details"]["phone_server"] == "failed" and out["details"]["watcher"] == "active"
+    why = f"journalctl --user -u {SERVE} -n 20"
+    main(["pi", "install", "--vehicle", "demo-wagon"])
+    assert why in capsys.readouterr().out
+    units = run(capsys, "status")[1]["details"]["units"]
+    assert units[SERVE]["active"] == "failed" and units[pi.DRIVE_UNIT]["active"] == "active"
+    main(["pi", "status"])
+    text = capsys.readouterr().out
+    assert f"{SERVE}: enabled, failed" in text and why in text
+
+
+def test_the_watcher_starts_before_the_phone_server(box, capsys, monkeypatch):
+    """A server systemd won't take never holds up the drive log."""
+    set_config(box, SERVE_ON)
+    run(capsys, "install", "--vehicle", "demo-wagon")
+    log = calls(box)
+    assert log.index(f"systemctl --user restart {pi.DRIVE_UNIT}") < log.index(f"systemctl --user enable {SERVE}")
+
+
+def test_status_of_the_phone_server(box, capsys):
+    main(["pi", "status"])
+    text = capsys.readouterr().out
+    assert f"{SERVE}: not installed, inactive" in text and "phone server: off" in text
+    assert "not applied" not in text
+    set_config(box, SERVE_ON)
+    main(["pi", "status"])
+    text = capsys.readouterr().out
+    assert "phone server: on" in text and "not applied yet: autodiag pi install" in text
+    run(capsys, "install", "--no-drive")
+    main(["pi", "status"])
+    text = capsys.readouterr().out
+    assert f"{SERVE}: enabled, active" in text and "not applied" not in text and "journalctl" not in text
+    assert run(capsys, "status")[1]["details"]["serve"] is True
+    set_config(box, "")
+    main(["pi", "status"])
+    assert "not applied yet: autodiag pi install" in capsys.readouterr().out
+
+
+def test_uninstall_leaves_nothing_of_the_phone_server(box, capsys):
+    before = tree(box.home)
+    set_config(box, SERVE_ON)
+    run(capsys, "install", "--vehicle", "demo-wagon")
+    assert {str(box.home / rel) for rel in tree(box.home)} <= listed_paths()
+    pi._systemctl("start", pi.AGENT_UNIT)
+    rc, out = run(capsys, "uninstall")
+    assert rc == 0 and out["details"]["units"] == [pi.AGENT_UNIT, pi.DRIVE_UNIT, SERVE]
+    assert out["details"]["systemctl_failed"] == []
+    assert tree(box.home) == before and not (box.tmp / "state" / SERVE).exists()
+    assert calls(box)[-1] == "systemctl --user stop --no-block autodiag-agent.service"
+
+
+def test_uninstall_names_the_phone_server_when_it_may_still_run(box, capsys, monkeypatch):
+    set_config(box, SERVE_ON)
+    run(capsys, "install", "--no-drive")
+    monkeypatch.setenv("FAKE_SYSTEMCTL_FAIL", "disable")
+    main(["pi", "uninstall"])
+    assert f"stop them by hand: systemctl --user stop {SERVE} {pi.AGENT_UNIT}" in capsys.readouterr().out
+
+
+def test_update_names_the_phone_server_restart_when_it_is_installed(box, capsys):
+    set_config(box, SERVE_ON)
+    run(capsys, "install", "--vehicle", "demo-wagon")
+    main(["pi", "update"])
+    assert f"systemctl --user restart {pi.AGENT_UNIT} {pi.DRIVE_UNIT} {SERVE}" in capsys.readouterr().out
+    run(capsys, "install", "--no-drive")
+    main(["pi", "update"])
+    assert f"systemctl --user restart {pi.AGENT_UNIT} {SERVE}" in capsys.readouterr().out
 
 
 # --- boot and the update setting (ported from the old update-mode tests) ----------------------------------------

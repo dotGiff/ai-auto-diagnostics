@@ -15,11 +15,17 @@ exit 0
         "installed": false,
         "enabled": "unknown",
         "active": "unknown"
+      },
+      "autodiag-serve.service": {
+        "installed": false,
+        "enabled": "unknown",
+        "active": "unknown"
       }
     },
     "vehicle": null,
     "adapter_problem": null,
     "update": false,
+    "serve": false,
     "agent_command": "claude --remote-control autodiag",
     "session": false,
     "linger": "unknown",

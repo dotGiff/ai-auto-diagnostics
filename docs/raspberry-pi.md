@@ -1,7 +1,8 @@
 # Raspberry Pi
 
 A Pi in the car starts an agent session at boot (reachable from your phone) and logs every drive by itself: the log
-starts at key on and stops after key off. `autodiag pi` sets this up with two systemd user services.
+starts at key on and stops after key off. `autodiag pi` sets this up with two systemd user services. A
+third, off unless you ask for it, answers [a phone app's requests for live gauges](#live-gauges-on-your-phone).
 
 Everything here runs as your normal user. Only the `sudo` steps below ask for your password: installing packages,
 the serial port group, turning on linger, and the optional password-free power off.
@@ -70,12 +71,13 @@ Reboot. About a minute later the agent session shows up in your phone's agent ap
 | --- | --- |
 | Is everything running? | `autodiag pi status` (it says when the key-on watcher can't reach the adapter, since when and why) |
 | See the agent's terminal | `tmux attach -t autodiag` (leave it running: Ctrl-b, then d) |
-| Upgrade autodiag now | `autodiag pi update`, then the restart it prints (`systemctl --user restart autodiag-agent.service autodiag-drive.service`; the watcher runs the old version until it restarts) |
+| Upgrade autodiag now | `autodiag pi update`, then the restart it prints (`systemctl --user restart` and the services you have; the watcher and the phone server run the old version until they restart) |
 | Power off | `autodiag pi off` (unplug when the green light stops blinking) |
 | Reboot | `autodiag pi reboot` |
 | Change the car (one you own, or a listing) | `autodiag pi install --vehicle other-car` |
 | Boot log | `~/.cache/autodiag/pi-boot.log` (the last line is in `autodiag pi status`) |
 | Watcher log | `journalctl --user -u autodiag-drive.service` |
+| Phone server log, when it is on | `journalctl --user -u autodiag-serve.service` |
 
 The Pi has no battery clock. Until it syncs time over the internet, boot log lines are marked `(clock not synced)`.
 Once online, boot waits up to 90 seconds for the clock to sync before it starts the agent: on a stale clock the
@@ -94,6 +96,7 @@ In `config.toml` in the data home, or the env var (env wins):
 ```toml
 [pi]
 update = false   # true: at each boot, `uv tool upgrade --no-cache ai-auto-diagnostics` before the agent starts; env AUTODIAG_PI_UPDATE
+serve = false    # true: `autodiag pi install` adds the phone server; run it again after a change; env AUTODIAG_PI_SERVE
 
 [agent]
 pi_command = "claude --remote-control autodiag"   # the agent session started at boot; env AUTODIAG_PI_AGENT
@@ -108,6 +111,93 @@ pi_command = "claude --remote-control autodiag"   # the agent session started at
 - The services read the data home that was in effect when you ran `autodiag pi install` (it is written into them
   as `AUTODIAG_HOME`). Run install again after moving it.
 
+## Live gauges on your phone
+
+`autodiag serve` answers a phone app's requests for live gauges from the running drive's log ([what it
+answers](phone-server.md)). It only reads: it never opens the adapter and sends nothing to the car. The Pi can keep it
+running for you. It is off unless you turn it on.
+
+### Turn it on
+
+1. In `config.toml` in the data home, under the `[pi]` header:
+
+   ```toml
+   [pi]
+   serve = true
+   ```
+
+2. Run install again, the way you did the first time (`--vehicle my-car`, `--no-drive`, or neither):
+
+   ```sh
+   autodiag pi install --vehicle my-car
+   ```
+
+3. Check it:
+
+   ```sh
+   autodiag pi status                         # autodiag-serve.service: enabled, active
+   curl -s http://127.0.0.1:8787/v1/live      # what the running service answers
+   autodiag serve --once                      # the same answer worked out afresh, whether or not the service runs
+   ```
+
+   With no drive running, `state` is `waiting` (the key-on watcher will start one) or `off`.
+
+It starts at every boot, starts again 10 seconds after it stops, and runs at a lower priority than the drive log. If
+its port is taken it stays stopped, and `autodiag pi status` says so and how to see why; the drive log and the key-on
+watcher carry on. Pick another port with `port` under `[serve]` in `config.toml`, then run install again. If `serve`
+holds something other than `true` or `false`, install says so and leaves the phone server as it was.
+
+To turn it off, set `serve = false` and run install again: that stops the service and removes it.
+
+### Reach it from your phone with Tailscale
+
+The server answers on the Pi only, so nobody on the same Wi-Fi or hotspot can open it. [Tailscale](https://tailscale.com)
+is a private network between your own devices, and can pass your phone's requests on to it. autodiag never installs,
+runs or changes Tailscale: these steps are yours. There is no login on the server, so every person and device your
+Tailscale network lets reach the Pi can read the gauges.
+
+**Turning on HTTPS puts the Pi's name and your Tailscale network's name on a public list, for good.** Every HTTPS
+certificate is on it, and nothing takes an entry off again. It lets nobody in, but anyone can read the names. So give
+the Pi a name that says nothing about you or the car, such as `demo-pi`, before step 3.
+
+1. Install Tailscale on the Pi and sign in. `up` prints an address: open it in a browser.
+
+   ```sh
+   curl -fsSL https://tailscale.com/install.sh | sh
+   sudo tailscale up
+   sudo tailscale set --hostname=demo-pi
+   ```
+
+2. Install the Tailscale app on your phone and sign in to the same account.
+3. In Tailscale's admin console, on the DNS page, turn on MagicDNS if it is off (it gives each device a name), then
+   under HTTPS Certificates choose Enable HTTPS.
+4. Pass requests on to the server, and see the address it gives the Pi:
+
+   ```sh
+   sudo tailscale serve --bg 8787
+   tailscale serve status
+   ```
+
+   Use your own port if you changed `[serve] port`. `--bg` keeps it on after a reboot.
+5. On the phone, open `https://demo-pi.example-name.ts.net/v1/live`, with the address from step 4 in place of this
+   made-up one. That address, without `/v1/live`, is the one a phone app needs.
+
+Use `tailscale serve`, not `tailscale funnel`: Funnel opens the address to the whole internet. A device's sign-in to
+Tailscale runs out after up to 180 days; to keep the Pi signed in, choose Disable Key Expiry in its menu on the admin
+console's Machines page.
+
+To undo each step:
+
+| Undo | How |
+| --- | --- |
+| Passing requests on | `sudo tailscale serve reset` (removes everything `tailscale serve` was set up to do on the Pi) |
+| HTTPS | admin console, DNS page, Disable HTTPS. The names stay on the public list |
+| MagicDNS | admin console, DNS page, Disable MagicDNS |
+| Signing in | `sudo tailscale logout`, then remove the Pi on the admin console's Machines page |
+| Installing | `sudo apt-get remove tailscale`, then `sudo rm /var/lib/tailscale/tailscaled.state` |
+
+`autodiag pi uninstall` doesn't touch any of this.
+
 ## What install writes
 
 Every file and folder `autodiag pi` can create, so you can check that uninstall leaves nothing behind. `autodiag pi
@@ -117,8 +207,10 @@ install --json` lists them too, under `installed_paths`.
 | --- | --- |
 | `~/.config/systemd/user/autodiag-agent.service` | `install` |
 | `~/.config/systemd/user/autodiag-drive.service` | `install` (not with `--no-drive`) |
+| `~/.config/systemd/user/autodiag-serve.service` | `install` (only with `[pi] serve = true`) |
 | `~/.config/systemd/user/default.target.wants/autodiag-agent.service` | `install` (a link, made by `systemctl --user enable`) |
 | `~/.config/systemd/user/default.target.wants/autodiag-drive.service` | `install` (a link, as above) |
+| `~/.config/systemd/user/default.target.wants/autodiag-serve.service` | `install` (a link, as above) |
 | `~/.config/systemd/user/default.target.wants/`, `~/.config/systemd/user/`, `~/.config/systemd/`, `~/.config/` | `install`, each only if it was not there |
 | `~/.cache/autodiag/pi-boot.log` | `boot` and `update` (one line per step) |
 | `~/.cache/autodiag/`, `~/.cache/` | `boot` and `update`, each only if it was not there |
@@ -127,7 +219,7 @@ install --json` lists them too, under `installed_paths`.
 `$XDG_CONFIG_HOME` and `$XDG_CACHE_HOME` replace `~/.config` and `~/.cache` when set. Not written by `autodiag pi`:
 linger (`sudo loginctl enable-linger`) and the packages, uv and autodiag from the setup steps.
 
-`autodiag pi uninstall` disables both services and removes both units, their links, the boot log, and each folder
+`autodiag pi uninstall` disables the services and removes their units, their links, the boot log, and each folder
 above that is left empty (an empty one that was there before install goes too). It stops the agent session last (if it is running), so
 running it from the agent works: the session ends when uninstall is done. It leaves linger on (undo: `sudo loginctl disable-linger $USER`) and leaves the power rule
 (undo: `autodiag pi power-remove`). A drive the watcher started keeps logging until you stop it.
