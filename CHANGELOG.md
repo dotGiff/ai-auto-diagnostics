@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.5.1 (2026-12-29)
+
+Fixes from a test drive of a GM truck.
+
 - **Pi: log a car you are looking at.** `autodiag pi install --vehicle` takes a listing's name, not only a car you own.
 - **Scorecard: a V engine is no longer taken for a single-bank one.** `scorecard fill-obd` guessed one bank when a scan
   had no Mode 06 results, saved the guess, and then dropped bank 2's fuel trims and converter. It now also counts banks
