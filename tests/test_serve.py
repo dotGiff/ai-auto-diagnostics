@@ -314,7 +314,8 @@ def test_error_when_the_state_file_or_the_data_home_cannot_be_read(data_home, cl
 def test_another_cars_broken_file_does_not_hide_a_running_drive(data_home, clock, junk):
     Drive(data_home, name="2012-sample-hatch").state(junk)
     car, f = started(data_home, clock)
-    f.running = lambda st: bool(st.get("test_running")) or control.ours(st, "log")  # the real check, on the junk
+    f.running = lambda st: bool(st.get("test_running")) or os.kill(st["log_pid"], 0) is None  # as control.alive does
+    clock.tick(2)
     car.row(1, rpm=800)
     f.tick()
     assert f.live()["state"] == "live"

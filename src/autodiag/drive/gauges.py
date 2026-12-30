@@ -34,6 +34,7 @@ from autodiag.contract import DataError
 from autodiag.drive import auto, control
 from autodiag.drive.watch import Tail
 from autodiag.j1979 import GAUGES
+from autodiag.readers import READ_COL, readings
 
 AGREEMENT = 1  # the version of what the app is promised; moves with the /v1 in the address
 LOOK_S = 2.0  # how often to check which drive runs
@@ -162,8 +163,8 @@ class _Drive:
 
     def _columns(self, header):
         self.header = header
-        self.columns = [c for c in header if c not in ("t_s", "wall", "read")]
-        self.marked = "read" in header
+        self.columns = [c for c in readings(header) if c not in ("t_s", "wall")]
+        self.marked = READ_COL in header
         first = header.index("wall") + 1 if "wall" in header else 0
         self.bits = {c: 1 << (i - first) for i, c in enumerate(header) if i >= first and c in self.columns}
         self.gauges = gauge_entries(self.columns, self.vehicle_dir)
@@ -178,7 +179,7 @@ class _Drive:
         self.last_t = t
         values = {c: number(row.get(c)) for c in self.columns}
         if self.marked:
-            mark = row.get("read") or ""
+            mark = row.get(READ_COL) or ""
             bits = int(mark[1:], 16) if re.fullmatch(r"x[0-9a-fA-F]+", mark) else 0  # a broken mark: nothing read
             values = {c: v for c, v in values.items() if bits & self.bits.get(c, 0)}
             answered = any(v is not None for v in values.values())

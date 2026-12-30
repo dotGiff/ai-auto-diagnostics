@@ -12,7 +12,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from autodiag import home as home_mod
+from autodiag.capture.log import read_mark
 from autodiag.drive import auto, control
+from autodiag.readers import READ_COL
 
 WAGON, HATCH = "2015-example-wagon", "2012-sample-hatch"
 FAST = {  # read on every row
@@ -172,7 +174,7 @@ class Demo:
             self.log = vdir / "logs" / f"demo_drive_{self.run}_{self.logs}.csv"
             self.fast, self.slow = FAST[self.part.car], SLOW[self.part.car]
             if self.part.rows_from == 0:
-                cols = ["t_s", "wall", *self.fast, *self.slow, *(["read"] if self.part.marks else [])]
+                cols = ["t_s", "wall", *self.fast, *self.slow, *([READ_COL] if self.part.marks else [])]
                 self._append(cols)
             control.save(vdir, {"log": str(self.log)})
 
@@ -204,6 +206,6 @@ class Demo:
             cols = (*self.fast, *self.slow)
             cells = [f"{t:.2f}", f"00:{int(t) // 60 % 60:02d}:{int(t) % 60:02d}", *(row.get(c, "") for c in cols)]
             if p.marks:
-                cells.append(f"x{sum(1 << i for i, c in enumerate(cols) if c in got):x}")
+                cells.append(read_mark(cols, got))
             self._append(cells)
             self.n += 1
