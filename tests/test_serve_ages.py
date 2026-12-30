@@ -122,7 +122,7 @@ def test_a_freeze_while_the_logger_carries_on(data_home, clock):
     assert a["state"] == "live" and a["values"]["rpm"]["age_s"] <= 0.5
 
 
-def test_a_half_written_row_counts_from_when_it_was_first_seen(data_home, clock):
+def test_a_half_written_row_never_looks_new_when_it_is_done(data_home, clock):
     car, f = joined(data_home, clock)
     clock.tick(0.5)
     car.raw("100.50,08:00:00,85")
@@ -131,7 +131,8 @@ def test_a_half_written_row_counts_from_when_it_was_first_seen(data_home, clock)
     f.tick()
     car.raw("0,,,,,x1\r\n")
     f.tick()
-    assert f.live()["values"]["rpm"]["age_s"] >= 12
+    age = f.live()["values"]["rpm"]["age_s"]
+    assert age is None or age >= 12
 
 
 def test_a_log_that_stops_goes_straight_to_stalled(data_home, clock):
@@ -260,6 +261,69 @@ def test_asleep_between_rows_the_server_reads_together(data_home, clock):
     drive_on(car, f, clock, 100.8)
     v = f.live()["values"]
     assert v["rpm"]["age_s"] == 0 and v["coolant_C"]["age_s"] >= 31.5
+
+
+def test_asleep_after_joining_a_log_that_was_quiet(data_home, clock):
+    """How long the log had been quiet before the server started must not hide the sleep."""
+    car, f = joined(data_home, clock)
+    clock.tick(2)
+    f.tick()
+    clock.tick(40)
+    f.tick()
+    clock.tick(0.3)
+    car.row(150.5, rpm=3000, module_V=14.2)  # the row before was written 50 s before the server started
+    f.tick()
+    for key in ("rpm", "module_V"):
+        assert f.live()["values"][key] == {"value": None, "age_s": None, "seen": True}
+    drive_on(car, f, clock, 150.5, n=1)
+    a = f.live()
+    assert a["state"] == "live" and a["values"]["rpm"]["age_s"] == 0
+
+
+@pytest.mark.parametrize(("row_s", "look_s"), [(0.6, 0.25), (3, 0.25), (3, 1.5), (4, 2)])
+def test_a_slow_car_and_a_busy_computer_still_get_the_right_ages(data_home, row_s, look_s):
+    import random
+
+    for seed in range(10):
+        rnd, clock = random.Random(seed), Clock()
+        car = Drive(data_home, log=f"2026-01-02_s{seed}.csv")
+        f = follower(data_home, clock)
+        f.tick()
+        start, row_at, look_at, last = clock.now, clock.now + row_s, clock.now + look_s, None
+        while clock.now < start + 400:
+            clock.now = min(row_at, look_at)
+            if clock.now == row_at:
+                last = clock.now
+                car.row(round(last - start, 2), rpm=900)
+                row_at += row_s * rnd.uniform(0.8, 1.2)
+            else:
+                f.tick()
+                look_at += look_s * rnd.uniform(0.8, 1.2)
+                if clock.now > start + 100:
+                    a = f.live()
+                    age = a["values"]["rpm"]["age_s"]
+                    assert a["state"] == "live" and abs(age - (clock.now - last)) <= 1.1, (seed, age, clock.now - last)
+        car.stop()
+        clock.tick(3)
+
+
+def test_a_row_written_while_the_server_reads(data_home, clock, monkeypatch):
+    """It is in the log just after the server read it, and the server is frozen right there."""
+    car, f = joined(data_home, clock)
+    real = gauges.Tail.rows
+
+    def rows(self):
+        got = real(self)
+        car.row(100.6, rpm=850)
+        clock.tick(12)
+        monkeypatch.setattr(gauges.Tail, "rows", real)
+        return got
+
+    monkeypatch.setattr(gauges.Tail, "rows", rows)
+    f.tick()
+    f.tick()
+    age = f.live()["values"]["rpm"]["age_s"]
+    assert age is None or age >= 12
 
 
 def test_every_age_is_at_least_the_true_one(data_home):

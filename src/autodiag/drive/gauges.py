@@ -172,7 +172,7 @@ class _Drive:
     def _reset(self, now):
         self.rows = False  # the log has a row
         self.since = now  # until a row arrives, how long the log has been quiet counts from here
-        self.stopped = False  # the server (or the computer) stood still while no row had come yet
+        self.stopped = False  # the server (or the computer) stood still before a row was seen arriving
         self.span = _Span()
         self.began = None  # the first span whose moment is known closely, for the drive's length
         self.last_t = 0.0
@@ -212,12 +212,14 @@ class _Drive:
             lo, hi = self.before - timed[0][0], now - timed[-1][0]
             if not self.span.fits(lo):
                 old, self.span = self.span, _Span()
+                if old.hi is not None and not old.close and lo <= old.hi + PROMPT_S:
+                    self.span.lo, self.span.hi = old.lo, old.hi  # still true, so each look brings them closer
                 if old.hi is not None:
                     known = old.at(0)
-                elif self.rows:  # there at the first look, so written before it
-                    known = self.since - self.last_t
-                else:  # a new drive's first row: nothing to compare it with but the server's own looks
+                else:  # nothing to compare it with but the server's own looks
                     known = -math.inf if self.stopped else math.inf
+                if old.hi is None and self.rows:  # these rows were there at the first look, so written before it
+                    known = min(known, self.since - self.last_t)
                 if lo > known + PROMPT_S:  # `t_s` stood still, so this row's values may be from before that
                     paused = (old, self.last_t)
                 if old.hi is None:  # from here on it can be told how long nothing was read
@@ -228,7 +230,7 @@ class _Drive:
         for t, row in timed:
             self._add(t, row, *(paused or (self.span, t)))
             paused = None
-        self.stopped = not self.rows and (self.stopped or now - self.before > LOOK_S)
+        self.stopped = self.span.hi is None and (self.stopped or now - self.before > LOOK_S)
         if whole:
             self.before = before
 
