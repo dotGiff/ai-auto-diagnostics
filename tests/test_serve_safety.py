@@ -194,6 +194,8 @@ def test_an_unexpected_problem_in_the_reader_is_a_state_not_a_crash(data_home, m
     assert f.live()["state"] == "error"
     monkeypatch.undo()
     clock.tick(3)
+    f.tick()
+    assert f.live()["state"] == "starting"  # it looks again and finds the drive
 
 
 def test_a_broken_request_gets_the_same_error_shape(data_home):

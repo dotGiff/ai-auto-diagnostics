@@ -310,9 +310,11 @@ def test_error_when_the_state_file_or_the_data_home_cannot_be_read(data_home, cl
     assert f.live()["state"] == "error"
 
 
-def test_another_cars_broken_file_does_not_hide_a_running_drive(data_home, clock):
-    Drive(data_home, name="2012-sample-hatch").state("junk")
+@pytest.mark.parametrize("junk", ["junk", '{"log": "x", "log_pid": "12"}', '{"log": "x", "log_pid": 1e400}'])
+def test_another_cars_broken_file_does_not_hide_a_running_drive(data_home, clock, junk):
+    Drive(data_home, name="2012-sample-hatch").state(junk)
     car, f = started(data_home, clock)
+    f.running = lambda st: bool(st.get("test_running")) or control.ours(st, "log")  # the real check, on the junk
     car.row(1, rpm=800)
     f.tick()
     assert f.live()["state"] == "live"
@@ -963,3 +965,37 @@ def test_every_demo_scene_line_names_the_address(temp_home, capsys, monkeypatch)
     assert main(["serve", "--demo", "--port", "0"]) == 0
     line = next(x for x in capsys.readouterr().err.splitlines() if "Scene waiting" in x)
     assert got[0] in line
+
+
+def test_a_slow_look_for_the_drive_never_ages_the_values(data_home, clock):
+    """Finding the drive runs `ps`, which can take seconds while the logger goes on writing."""
+    car, f = started(data_home, clock)
+    car.row(1, rpm=800)
+    f.tick()
+    t, slow = 1, True
+
+    def running(st):
+        nonlocal t
+        for _ in range(6 if slow else 0):
+            t += 1
+            clock.tick(1)
+            car.row(t, rpm=850)
+        return True
+
+    f.running = running
+    clock.tick(1)
+    t += 1
+    car.row(t, rpm=840)
+    clock.tick(1)
+    t += 1
+    car.row(t, rpm=840)
+    f.tick()  # the slow one
+    assert t == 9
+    slow = False
+    for _ in range(5):
+        clock.tick(1)
+        t += 1
+        car.row(t, rpm=900)
+        f.tick()
+    a = f.live()
+    assert a["state"] == "live" and a["values"]["rpm"] == {"value": 900, "age_s": 0, "seen": True}

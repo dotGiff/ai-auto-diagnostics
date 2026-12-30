@@ -133,7 +133,7 @@ class _Drive:
         self.answered = None  # t_s of the newest row with a value read
         self.cells = {}  # column -> (value, its t_s)
 
-    def read(self, now):
+    def read(self, clock):
         try:
             s = self.log.stat()
             if self.file != (s.st_dev, s.st_ino):  # the first look, or another file under the same name
@@ -143,6 +143,7 @@ class _Drive:
             rows = self.tail.rows()
         except FileNotFoundError:  # not written yet (or gone: then no new rows, and the drive reads as stalled)
             rows = []
+        now = clock()  # after the read: a time from before it could make a row look older than it is, for good
         arriving = self.started  # rows already there at the first look have an unknown age
         self.started = True
         if self.tail and self.tail.header is not None and self.tail.header is not self.header:
@@ -237,8 +238,8 @@ class Follower:
                 self.looked = now
                 self._look(now)
             if self.drive:
-                self.drive.read(now)
-            self.seen = self._picture(now)
+                self.drive.read(self.clock)
+            self.seen = self._picture(self.clock())
             if look:
                 self._report(self.bad)
         except Exception as ex:  # noqa: BLE001  never let one bad file end the server; the app gets the error state
@@ -264,13 +265,14 @@ class Follower:
         for vdir in cars:
             try:
                 st = control.load(vdir)
+                running = bool(st) and self.running(st)
             except DataError as ex:
                 bad[vdir.name] = f"{ex.cause} {ex.fix}"
                 continue
-            except OSError as ex:
+            except (OSError, TypeError, ValueError, OverflowError) as ex:  # the last three: a value that is no pid
                 bad[vdir.name] = f"Can't read {control.state_path(vdir)}: {ex}"
                 continue
-            if st and self.running(st):
+            if running:
                 if isinstance(st.get("log"), str) and st["log"]:
                     found.append((vdir, Path(st["log"])))
                 else:
