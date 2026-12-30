@@ -11,6 +11,13 @@ a cut-short or mismatched reply = "unreadable". None of them is ever a value of 
 filter open ("re-armed only when ATSP, ATTP or STP is issued", OBDLink FRPM rev. F p. 13), so every module's
 broadcast frames flood the next request's reply and enhanced and drive logs lose rows.
 
+Ticket 50: on a real CAN 11/500 car with an OBDLink EX the filter was still open after ATCRA and ATTP 6, both
+answered OK. So the logger's restore (headers_on=True) then sets it itself, with guard.OBD_FILTER (ATCF, ATCM): only
+the engine computers' reply IDs get in. A frame that doesn't match the CAN hardware filter is discarded before
+anything else (FRPM rev. F p. 57). It comes after ATSH, because setting the filter ends the adapter's automatic
+filtering, in which ATSH also updates the flow control filter (same page). ATCRA takes it off again (ELM327DSK p. 16,
+FRPM p. 14).
+
 29-bit CAN (ticket 13; ISO 15765-4 normal fixed addressing, sources at guard.CAN29_PROTOCOLS): ATDPN first, because on
 an 11-bit bus the adapter would cut a 29-bit header down to some other CAN ID, then once per link ATH1 and AT CP 18,
 then per module AT SH DA <target> F1 and AT CRA 18 DA F1 <target>. ISO-TP and the replies are the same as on 11-bit.
@@ -273,8 +280,11 @@ class ModuleLink:
         return steps
 
     def _step(self, cmd, want):
-        """Send one adapter command; None when its reply has the expected line, else what went wrong."""
+        """Send one adapter command; None when its reply has the expected line, else what went wrong. An adapter that
+        doesn't know OBD_FILTER (?) is fine too: requests go to the same place, its replies are only less filtered."""
         r = self._send(cmd)
+        if cmd in guard.OBD_FILTER and getattr(self.elm, "trusted", True) and r == ["?"]:
+            return None
         if getattr(self.elm, "trusted", True) and any(ln.strip().upper() == want for ln in r):
             return None
         return f"{cmd}: expected {want}, got {' | '.join(r) if r else 'no reply'}"
@@ -461,9 +471,9 @@ class ModuleLink:
         """Put the adapter back the way the other tools expect. Every step is sent even if an earlier one
         failed or a second Ctrl-C arrives; each failing step is named in restore_problems ("ATSH 7DF: expected
         OK, got ?"). A Ctrl-C during restore is re-raised after the last step.
-        headers_on=True: back to a logger's running state instead (`autodiag log --enhanced` between batches): receive
-        filter off, header 7DF and ATH1 (sent, not assumed: an adapter that
-        reset mid-batch comes back with headers off).
+        headers_on=True: back to a logger's running state instead (`autodiag log --enhanced` between batches): header
+        7DF, on 11-bit CAN a receive filter for the engine computers' replies (OBD_FILTER), and ATH1 (sent, not
+        assumed: an adapter that reset mid-batch comes back with headers off).
         before_step(): called before each step (the logger's heartbeat while it retries a silent adapter)."""
         self.restore_problems = []
         if self.class2:
@@ -486,7 +496,10 @@ class ModuleLink:
         steps = [("ATCRA", "OK")]
         if self._bus.default:  # re-arm the hardware filter (REARM_PROTOCOLS); `leave` (STP 33) does it otherwise
             steps.append((f"ATTP {self.default.protocol}", "OK"))
-        steps += [(f"ATSH {DEFAULT_HEADER}", "OK"), ("ATH1" if headers_on else "ATH0", "OK")]
+        steps.append((f"ATSH {DEFAULT_HEADER}", "OK"))
+        if headers_on and self._bus.default:
+            steps += [(c, "OK") for c in guard.OBD_FILTER]
+        steps.append(("ATH1" if headers_on else "ATH0", "OK"))
         if not self._bus.default:
             steps += self._leave_steps()
         return self._run_restore(steps, headers_on, before_step)

@@ -127,6 +127,7 @@ class TestGuard:
     @pytest.mark.parametrize(
         "cmd",
         ["ATSH 7DF", "ATSH 7E0", "ATSH 0F1", "ATCRA 7E8", "ATTP 6", "ATTP 8", "ATTP 9", "STP 33", "STP 53", "STPR"]
+        + ["ATCF 7E8", "ATCM 7F8"]
         + ["ATSH 68 6A F1", "ATSH 6C 10 F1", "ATSH 6C FE F1", "ATSR F1", "ATAR", "ATAL", "ATNL"],
     )
     def test_11_bit_and_class2_commands_refused_on_a_29_bit_profile(self, cmd):

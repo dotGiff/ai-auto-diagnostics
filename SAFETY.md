@@ -106,7 +106,9 @@ core rules:
 - A module request goes only to a module in the profile's table, and a 22 or 21 read only for an identifier the
   profile names for that module.
 - The module link may set `ATSH` and `ATCRA` only to IDs in the profile, and always puts the adapter back
-  (`ATCRA`, `ATTP`, `ATSH 7DF`, headers) when it finishes, on error, on Ctrl-C, SIGTERM or SIGHUP.
+  (`ATCRA`, `ATTP`, `ATSH 7DF`, headers) when it finishes, on error, on Ctrl-C, SIGTERM or SIGHUP. Between batches of
+  `log --enhanced` it also sets `ATCF 7E8` and `ATCM 7F8`, the only filter values allowed: the adapter then listens
+  only to the engine computers' replies (7E8 to 7EF). Nothing about what is sent to the car changes.
 - The enhanced logger addresses only the engine module on the default bus and never switches buses.
 - 29-bit CAN (protocol 7 or 9): a profile names a module only as request `18DA<target>F1` and response
   `18DAF1<target>`, target 00 to EF but not 33, the functional OBD address. No broadcast, no other 29-bit ID, no bus

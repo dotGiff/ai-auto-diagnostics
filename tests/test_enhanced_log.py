@@ -41,7 +41,8 @@ sys.path.insert(0, str(FIX))
 import make_golden  # noqa: E402
 
 RESTORE = ["ATCRA", "ATTP 6", "ATSH 7DF", "ATH0"]  # module's restore: end of run
-BACK = ["ATCRA", "ATTP 6", "ATSH 7DF", "ATH1"]  # the logger's state after each batch (ATH1 sent, not assumed)
+# the logger's state after each batch: only the engine computers' replies let in, ATH1 sent, not assumed
+BACK = ["ATCRA", "ATTP 6", "ATSH 7DF", "ATCF 7E8", "ATCM 7F8", "ATH1"]
 OBDB = {
     "1E1C": [0x05, 0x1B],
     "0382": [0x01],
@@ -162,14 +163,14 @@ def rows(log):
 
 
 def batches(sent):
-    """The runs of commands from each ATSH 7E0 to the ATSH 7DF + ATH1 that put the logger's state back."""
+    """The runs of commands from each ATSH 7E0 to the ATSH 7DF ... ATH1 that put the logger's state back."""
     out, cur = [], None
     for c in sent:
         if c == "ATSH 7E0" and cur is None:
             cur = [c]
         elif cur is not None:
             cur.append(c)
-            if c == "ATH1" and cur[-2] == "ATSH 7DF":
+            if c == "ATH1" and "ATSH 7DF" in cur:
                 out.append(cur)
                 cur = None
     return out
@@ -566,15 +567,11 @@ class Rotation(unittest.TestCase):
         on, car, _, _ = run(self.d, secs=300)
         off, _, _, _ = run(ford_dir(tempfile.mkdtemp(dir=self.d)), secs=300, enhanced=False)
         n_on, n_off = len(rows(on)), len(rows(off))
-        # every command costs the fake 0.12 s: 9 more per slow row (3 identifiers + 6 framing) on top of ~15
-        self.assertGreater(n_on / n_off, 0.55, (n_on, n_off))
-        extra = [
-            c
-            for c in car.sent
-            if c.startswith("22") or c in ("ATSH 7E0", "ATCRA 7E8", "ATCRA", "ATTP 6", "ATSH 7DF", "ATH1", "ATH0")
-        ]
+        # every command costs the fake 0.12 s: 11 more per slow row (3 identifiers + 8 framing) on top of ~15
+        self.assertGreater(n_on / n_off, 0.49, (n_on, n_off))
+        extra = [c for c in car.sent if c.startswith("22") or c in ("ATSH 7E0", "ATCRA 7E8", *BACK, "ATH0")]
         slow = (n_on + 3) // 4
-        self.assertLessEqual(len(extra), 9 * slow + 6)  # + obd_log's and the link's ATH1, the end-of-run restore
+        self.assertLessEqual(len(extra), 11 * slow + 6)  # + obd_log's and the link's ATH1, the end-of-run restore
 
     def test_failed_read_blanks_only_its_own_column(self):
         ford_dir(self.d, supported=FORD.log_dids)
@@ -819,7 +816,7 @@ class CapturesAcrossAnOutage(unittest.TestCase):
                 return {"pending": ["P0302"], "stored": ["P0302"], "mil": True, "count": 1}
             return {"pending": ["P0302"]} if t > 3 else {}
 
-        holder["lo"] = 43.0  # the 14th batch's restore: after the 30 s code read that captured P0302
+        holder["lo"] = 46.8  # the 14th batch's restore: after the 30 s code read that captured P0302
         log, out, caps, st = self.drive(sc, outage=(6.0,), nth=14)
         self.assertLess(abs(st["lost_at"] - holder["lo"]), 1.5, st)
         self.assertEqual(len(caps), 1)
@@ -833,7 +830,7 @@ class CapturesAcrossAnOutage(unittest.TestCase):
         # round 4 #3: Modes 07/03 unreadable from the start until the outage: the restart read isn't a silent
         # start list; the code is captured and noted as maybe old
         def sc(t):
-            s = {"garble": {"03", "07"}} if t < 8 else {}
+            s = {"garble": {"03", "07"}} if t < 10 else {}
             return {**s, "pending": ["P0302"]} if t > 11.0 else s
 
         log, out, caps, st = self.drive(sc, outage=(6.0,))
@@ -857,7 +854,7 @@ class CapturesAcrossAnOutage(unittest.TestCase):
         def sc(t):  # P0302 sets in the middle of the outage
             return {"pending": ["P0302"]} if holder.get("mid") is not None and t > holder["mid"] else {}
 
-        # the outage starts at the 2nd batch restore (~8 s on this fake) and lasts 6 s: P0302 sets at 11 s
+        # the outage starts at the 2nd batch restore (~9 s on this fake) and lasts 6 s: P0302 sets at 11 s
         holder["mid"] = 11.0
         log, out, caps, st = self.drive(sc, outage=(6.0,))
         self.assertLess(st["lost_at"], 11.0)
@@ -1090,6 +1087,50 @@ class FilterCar(PcmCar):
         return super().cmd(c, wait)
 
 
+class LeakyCar(PcmCar):
+    """Ticket 50, as seen on a CAN 11/500 car with an OBDLink EX: after ATCRA and ATTP 6 (both OK) the CAN filter is
+    still open. A request then gets its replies mixed with other modules' frames and no prompt, so it costs the
+    host's whole wait and a resync before the next command. ATCF + ATCM and ATCRA <id> set the filter (ELM327DSK
+    p. 16 and 48); every line of a reply goes through it."""
+
+    RESYNC = 1.5
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.passes = (0x7E8, 0x7F8)  # set by the protocol search at the start; None = open
+        self.pattern = None
+        self.flooded, self.heard = [], []  # heard: (index in sent, request, the IDs whose frames got in)
+
+    def lets_in(self, line):
+        return self.passes is None or int(line[:3], 16) & self.passes[1] == self.passes[0] & self.passes[1]
+
+    def cmd(self, c, wait=5.0):
+        r = super().cmd(c, wait)
+        if c == "ATCRA":
+            self.passes = None
+        elif c.startswith("ATCRA "):
+            self.passes = (int(c[6:], 16), 0x7FF)
+        elif c.startswith("ATCF "):
+            self.pattern = int(c[5:], 16)
+        elif c.startswith("ATCM "):
+            self.passes = (self.pattern, int(c[5:], 16))
+        if c[:2] not in ("01", "03", "07", "22"):
+            return r
+        r = [ln for ln in r + BROADCAST if not re.match(r"[0-7][0-9A-F]{2} ", ln) or self.lets_in(ln)]
+        self.heard.append((len(self.sent) - 1, c, {ln[:3] for ln in r}))
+        if any(ln in BROADCAST for ln in r):
+            self.flooded.append(c)
+            self.clock.t += wait + self.RESYNC
+        return r
+
+
+def row_time(log):
+    """The usual seconds from one row to the next, over the rows with no slow group and no batch before them."""
+    ts = [float(r["t_s"]) for r in rows(log)]
+    gaps = sorted(b - a for i, (a, b) in enumerate(zip(ts, ts[1:], strict=False), 1) if i % 4)
+    return gaps[len(gaps) // 2]
+
+
 class Issue101BroadcastFlood(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()
@@ -1107,13 +1148,13 @@ class Issue101BroadcastFlood(unittest.TestCase):
             self.assertTrue(sum(1 for r in rs if r[c]) > len(rs) // 8, c)
 
     def test_without_the_rearm_the_fake_shows_the_dec_5_failure(self):
-        # proves the fake models the car: drop ATTP from the restore and the Dec 5 symptoms come back
+        # proves the fake models the car: leave the filter open after the restore and the Dec 5 symptoms come back
         orig = ml.ModuleLink._step
 
-        def no_attp(link, cmd, want):
-            return None if cmd.startswith("ATTP") else orig(link, cmd, want)
+        def left_open(link, cmd, want):
+            return None if cmd.startswith(("ATTP", "ATCF", "ATCM")) else orig(link, cmd, want)
 
-        with mock.patch.object(ml.ModuleLink, "_step", no_attp):
+        with mock.patch.object(ml.ModuleLink, "_step", left_open):
             log, car, out, err = run(self.d, secs=120, car=FilterCar(tc.Clock(), lambda t: {}, tc.SEDAN))
         self.assertTrue(car.flooded)
         self.assertRegex(out, r"ATSH 7E0: expected OK, got .*STOPPED")
@@ -1123,6 +1164,60 @@ class Issue101BroadcastFlood(unittest.TestCase):
             car=FilterCar(tc.Clock(), lambda t: {}, tc.SEDAN),
         )
         self.assertLess(len(rows(log)), len(rows(on)) * 0.6)  # the row rate collapses, as it did (0.3 vs 1.8 Hz)
+
+    def test_the_restore_costs_no_flooded_request_on_an_adapter_that_ignores_attp(self):
+        """Ticket 50: rows without a batch take as long as a plain log's, on an adapter whose filter stays open after
+        ATCRA and ATTP."""
+        on, car, out, err = run(self.d, secs=120, car=LeakyCar(tc.Clock(), lambda t: {}, tc.SEDAN))
+        off, _, _, _ = run(
+            ford_dir(tempfile.mkdtemp(dir=self.d)),
+            secs=120,
+            car=LeakyCar(tc.Clock(), lambda t: {}, tc.SEDAN),
+            enhanced=False,
+        )
+        self.assertIsNone(err)
+        self.assertGreater(len(batches(car.sent)), 5)
+        self.assertEqual(car.flooded, [])
+        self.assertAlmostEqual(row_time(on), row_time(off), delta=0.02)
+        self.assertIn("Adapter restored", out)
+        self.assertIsNone(car.passes)  # the run ends on the adapter's own filter, not the logger's
+
+    def test_every_computer_heard_before_a_batch_is_heard_after_it(self):
+        car = LeakyCar(tc.Clock(), lambda t: {"stored": ["P0301", "7E9:U0100", "7EF:U0101"]}, tc.SEDAN)
+        _, car, _, err = run(self.d, secs=120, name="test_drive_1200", car=car)
+        self.assertIsNone(err)
+        first = car.sent.index("ATSH 7E0")
+        heard = [(i, ids) for i, c, ids in car.heard if c == "03"]
+        self.assertTrue(any(i < first for i, _ in heard) and any(i > first for i, _ in heard), heard)
+        for i, ids in heard:
+            self.assertEqual(ids, {"7E8", "7E9", "7EF"}, i)
+
+    def test_an_adapter_without_the_filter_commands_still_logs(self):
+        """ATCF or ATCM answered with ? changes nothing about where requests go, so the run carries on as before."""
+        for missing in (("ATCF",), ("ATCM",), ("ATCF", "ATCM")):
+            with self.subTest(missing):
+                d = ford_dir(tempfile.mkdtemp(dir=self.d), supported=FORD.log_dids)
+                car = PcmCar(tc.Clock(), lambda t: {}, tc.SEDAN)
+                orig = car.cmd
+
+                def cmd(c, wait=5.0, orig=orig, missing=missing):
+                    r = orig(c, wait)
+                    return ["?"] if c.startswith(missing) else r
+
+                car.cmd = cmd
+                log, car, out, err = run(d, secs=40, car=car)
+                self.assertIsNone(err)
+                self.assertNotIn("enhanced reads off", out)
+                self.assertNotEqual(rows(log)[-1]["misf_c1"], "")
+
+    def test_a_lost_reply_to_the_filter_commands_is_not_taken_as_done(self):
+        for step in ("ATCF 7E8", "ATCM 7F8"):
+            with self.subTest(step):
+                d = ford_dir(tempfile.mkdtemp(dir=self.d), supported=FORD.log_dids)
+                _, _, out, err = run(d, secs=40, at={step: []})
+                self.assertIsNone(err)
+                self.assertIn(f"{step}: expected OK, got no reply", out)
+                self.assertIn("Mode 01 columns are logged again", out)
 
     def test_attp_is_the_default_bus_protocol_and_only_can(self):
         self.assertTrue(guard.LINK_CMDS.fullmatch("ATTP 6"))
