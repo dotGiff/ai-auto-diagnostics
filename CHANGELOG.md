@@ -10,6 +10,8 @@
 - **Fixed: the key-on watcher never started a drive on a Raspberry Pi.** Under systemd the adapter port always looked
   busy. `autodiag drive auto status` and `autodiag pi status` now say when the watcher couldn't reach the adapter,
   since when and why.
+- **`log --enhanced`: a likely fix for slow rows.** On 11-bit CAN cars the adapter now listens only to the engine
+  computers between enhanced reads, so other modules' traffic should no longer slow every row. Not yet tried on a car.
 
 ## 0.5.1 (2026-12-29)
 

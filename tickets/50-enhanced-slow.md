@@ -2,7 +2,7 @@
 id: 50
 title: "`log --enhanced` is about 20 times slower than a plain log"
 release: next
-status: in progress
+status: built 2026-12-30 on a fake adapter; needs the real-car check below
 depends_on: none
 ---
 ## Why
