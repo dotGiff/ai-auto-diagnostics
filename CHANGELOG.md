@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.0 (2026-12-30)
+
+Live gauges for a phone app, and fixes from a real drive on 0.5.1. The Pi parts and the `--enhanced` fix are tested on
+made-up cars only so far.
+
 - **Live gauges for a phone app.** `autodiag serve` follows the running drive's log and answers what each gauge reads
   now and how old it is, on this computer only. It never touches the adapter or the car. `--demo` plays a made-up car
   for building an app. See docs/phone-server.md. Not yet tried on a real drive.
