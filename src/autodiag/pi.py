@@ -228,6 +228,11 @@ def check_systemd() -> None:
         raise UsageError("no_systemd", "`systemctl` was not found: this machine has no systemd.", NOT_SYSTEMD_FIX)
 
 
+def _forget_failure(name: str) -> None:
+    """systemd lists a failed service as failed even after its file is gone. No matter if it hadn't failed."""
+    _systemctl("reset-failed", name)
+
+
 def install(home: Path, vehicle: str | None) -> Report:
     """Write and enable the units. `vehicle`: the key-on unit's car; None installs no key-on unit and takes away one
     an earlier install wrote. `[pi] serve` decides the phone server's unit the same way; a value that can't be read
@@ -260,6 +265,8 @@ def install(home: Path, vehicle: str | None) -> Report:
         if gone and (units / name).exists():
             if _systemctl("disable", "--now", name).returncode != 0:
                 rep.lines.append(f"Could not stop {what}; stop it by hand: systemctl --user stop {name}")
+            if name == SERVE_UNIT:
+                _forget_failure(name)
             (units / name).unlink()
             removed[str(units / name)] = why
     steps = [("daemon-reload",), ("enable", AGENT_UNIT)]
@@ -267,10 +274,6 @@ def install(home: Path, vehicle: str | None) -> Report:
         # the watcher starts now; a rewritten unit (another car) needs a restart, an unchanged one only a start
         changed = str(units / DRIVE_UNIT) in rep.files
         steps += [("enable", DRIVE_UNIT), ("restart" if changed else "start", DRIVE_UNIT)]
-    if serve:
-        # last, so its trouble never holds up the drive log. Always a restart: it has nothing to lose, and it reads
-        # [serve] port only when it starts
-        steps += [("enable", SERVE_UNIT), ("restart", SERVE_UNIT)]
     for step in steps:
         r = _systemctl(*step)
         if r.returncode != 0:
@@ -281,6 +284,16 @@ def install(home: Path, vehicle: str | None) -> Report:
                 "`autodiag pi install` again.",
                 exit_code=ExitCode.USAGE,
             )
+    problem = f"can't read [pi] serve: {bad_serve}" if bad_serve else None
+    if serve:
+        # Last, and its trouble is only told, so it never holds up the drive log. Always a restart: it has nothing to
+        # lose, and it reads [serve] port only when it starts.
+        for step in (("enable", SERVE_UNIT), ("restart", SERVE_UNIT)):
+            r = _systemctl(*step)
+            if r.returncode != 0:
+                why = _first_line(r.stderr) or f"exit {r.returncode}"
+                problem = f"`systemctl --user {' '.join(step)}` failed: {why}"
+                break
     watcher = server = None
     if vehicle or serve:
         # a watcher that can't run (bad usage, no data home) exits within a second or two
@@ -289,10 +302,13 @@ def install(home: Path, vehicle: str | None) -> Report:
         watcher = _first_line(_systemctl("is-active", DRIVE_UNIT).stdout) or "unknown"
     if serve:
         server = _first_line(_systemctl("is-active", SERVE_UNIT).stdout) or "unknown"
+        if server != "active" and problem is None:  # `activating` too: it stopped, and systemd is about to try again
+            problem = f"it isn't running ({server})"
     lingers = linger()
     rep.data = {
         "watcher": watcher,
         "phone_server": server,
+        "phone_server_problem": problem,
         "units": list(wanted),
         "vehicle": vehicle,
         "removed": list(removed),
@@ -309,11 +325,11 @@ def install(home: Path, vehicle: str | None) -> Report:
     else:
         rep.lines.append("No key-on watcher (--no-drive).")
     if serve:
-        rep.lines.append(f"Installed and started {SERVE_UNIT}: it answers a phone app's requests for live gauges.")
-        if server not in ("active", "activating"):
-            rep.lines.append(f"  but the phone server is {server}; see why: {SERVE_WHY}")
-    elif bad_serve:
-        rep.lines.append(f"Phone server left as it is: can't read [pi] serve: {bad_serve}")
+        rep.lines.append(f"Installed {SERVE_UNIT}: it answers a phone app's requests for live gauges.")
+        if problem:
+            rep.lines.append(f"  but {problem}; see why: {SERVE_WHY}")
+    elif problem:
+        rep.lines.append(f"Phone server left as it is: {problem}")
     rep.lines += [f"Removed {p} ({why})." for p, why in removed.items()]
     if lingers != "yes":
         rep.lines += ["", "One more step (needs your password): let your services start at boot without a login:"]
@@ -377,6 +393,7 @@ def uninstall() -> Report:
         step("disable", "--now", DRIVE_UNIT)
     if SERVE_UNIT in present:
         step("disable", "--now", SERVE_UNIT)
+        _forget_failure(SERVE_UNIT)
     if AGENT_UNIT in present:
         step("disable", AGENT_UNIT)
     if present:
@@ -519,7 +536,7 @@ def status(home: Path) -> Report:
     server = units[SERVE_UNIT]
     if serve is not None and serve != server["installed"]:
         rep.lines.append("  not applied yet: autodiag pi install")
-    if server["installed"] and server["active"] not in ("active", "activating", "unknown"):
+    if server["installed"] and server["active"] not in ("active", "unknown"):
         rep.lines.append(f"  it isn't running ({server['active']}); see why: {SERVE_WHY}")
     rep.lines.append(f"agent: {rep.data['agent_command'] or 'unreadable [agent] pi_command'}")
     rep.lines.append(f"tmux '{SESSION}': {'running' if rep.data['session'] else 'not running'}")

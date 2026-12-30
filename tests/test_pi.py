@@ -45,7 +45,11 @@ case "$cmd" in
     if [ $now = yes ]; then touch "$state/$1"; fi ;;
   disable)
     rm -f "$wants/$1"; if [ $now = yes ]; then rm -f "$state/$1"; fi ;;
-  start|restart) touch "$state/$1" ;;
+  start|restart)
+    if [ -n "$FAKE_SERVER_REFUSED" ] && [ "$1" = autodiag-serve.service ]; then echo "Unit is masked." >&2; exit 1; fi
+    if [ -n "$FAKE_SERVER_DIES" ] && [ "$1" = autodiag-serve.service ]; then touch "$state/$1.failed"
+    else touch "$state/$1"; fi ;;
+  reset-failed) rm -f "$state/$1.failed" ;;
   stop)
     # like systemd: an inactive unit whose file is gone (after a daemon-reload) is no longer loaded
     if [ ! -f "$state/$1" ] && [ ! -f "$units/$1" ]; then
@@ -57,9 +61,9 @@ case "$cmd" in
     else echo not-found; exit 1; fi ;;
   is-active)
     if [ -n "$FAKE_WATCHER_DIES" ] && [ "$1" = autodiag-drive.service ]; then echo failed; exit 3; fi
-    if [ -n "$FAKE_SERVER_DIES" ] && [ "$1" = autodiag-serve.service ] && [ -f "$units/$1" ]; then
-      echo failed; exit 3
-    fi
+    # like systemd: failed is remembered, even once the unit file is gone, until reset-failed
+    if [ -f "$state/$1.failed" ]; then echo failed; exit 3; fi
+    if [ -n "$FAKE_SERVER_LOOPS" ] && [ "$1" = autodiag-serve.service ]; then echo activating; exit 3; fi
     if [ -n "$FAKE_AGENT_FAILED" ] && [ "$1" = autodiag-agent.service ]; then echo failed; exit 3; fi
     if [ -f "$state/$1" ]; then echo active; else echo inactive; exit 3; fi ;;
   *) echo "fake systemctl: unknown $cmd" >&2; exit 1 ;;
@@ -767,6 +771,7 @@ def test_turning_it_off_takes_the_phone_server_away(box, capsys, car, off):
     rc, out = run(capsys, "install", *car)
     assert rc == 0 and out["details"]["removed"] == [str(box.units / SERVE)]
     assert SERVE not in out["details"]["units"] and out["details"]["phone_server"] is None
+    assert out["details"]["phone_server_problem"] is None
     assert f"systemctl --user disable --now {SERVE}" in calls(box)
     assert tree(box.home) == without
     assert not (box.tmp / "state" / SERVE).exists()
@@ -809,6 +814,7 @@ def test_a_bad_serve_value_on_a_fresh_install_adds_no_server(box, capsys):
     rc, out = run(capsys, "install", "--vehicle", "demo-wagon")
     assert rc == 0 and out["details"]["units"] == [pi.AGENT_UNIT, pi.DRIVE_UNIT]
     assert not (box.units / SERVE).exists()
+    assert "can't read [pi] serve" in out["details"]["phone_server_problem"]
 
 
 def test_serve_env_wins(box, capsys, monkeypatch):
@@ -831,6 +837,42 @@ def test_a_phone_server_that_cannot_start_shows_and_the_watcher_runs_on(box, cap
     main(["pi", "status"])
     text = capsys.readouterr().out
     assert f"{SERVE}: enabled, failed" in text and why in text
+
+
+def test_a_phone_server_that_keeps_crashing_is_not_called_running(box, capsys, monkeypatch):
+    """Restart=always: systemd says `activating` for the 10 s between two tries."""
+    set_config(box, SERVE_ON)
+    monkeypatch.setenv("FAKE_SERVER_LOOPS", "1")
+    for action in (["install", "--no-drive"], ["status"]):
+        assert main(["pi", *action]) == 0
+        text = capsys.readouterr().out
+        assert "(activating)" in text and f"journalctl --user -u {SERVE} -n 20" in text
+
+
+def test_a_phone_server_systemd_refuses_does_not_fail_install(box, capsys, monkeypatch):
+    set_config(box, SERVE_ON)
+    monkeypatch.setenv("FAKE_SERVER_REFUSED", "1")
+    rc, out = run(capsys, "install", "--vehicle", "demo-wagon")
+    assert rc == 0 and out["details"]["watcher"] == "active"
+    assert out["details"]["next_steps"] == [pi.linger_step()]
+    assert "Unit is masked." in out["details"]["phone_server_problem"]
+    main(["pi", "install", "--vehicle", "demo-wagon"])
+    text = capsys.readouterr().out
+    assert "Unit is masked." in text and f"Installed and started {pi.DRIVE_UNIT}" in text
+
+
+@pytest.mark.parametrize("gone_by", ["uninstall", "install"])
+def test_a_failed_phone_server_is_forgotten_once_removed(box, capsys, monkeypatch, gone_by):
+    set_config(box, SERVE_ON)
+    monkeypatch.setenv("FAKE_SERVER_DIES", "1")
+    run(capsys, "install", "--no-drive")
+    set_config(box, "")
+    run(capsys, gone_by, *(["--no-drive"] if gone_by == "install" else []))
+    assert run(capsys, "status")[1]["details"]["units"][SERVE] == {
+        "installed": False,
+        "enabled": "not-found",
+        "active": "inactive",
+    }
 
 
 def test_the_watcher_starts_before_the_phone_server(box, capsys, monkeypatch):
