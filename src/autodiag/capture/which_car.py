@@ -6,7 +6,8 @@ car one request (Mode 09, `0902`) when that gives the VIN. Without one, an adapt
 reads the three GM Class 2 VIN blocks, whatever make any folder names. A session's first request may cost more, as in
 any command: `session.connect` finds the car's protocol. Every request goes through the guard, and nothing is saved.
 
-Saved cars are known by the VINs their folders have on file (vin_check.saved_vins). A garbled VIN is no VIN, never
+Saved cars are known by the VINs their folders have on file (vin_check.saved_vins). Once a scan gave the car's own VIN,
+an advertised one (from a listing, seller or title) no longer counts. A garbled VIN is no VIN, never
 another car. A WhichCar holds only the last 6 characters of a VIN."""
 
 from __future__ import annotations
@@ -173,9 +174,10 @@ def find(home: Path, vin: str) -> WhichCar:
             saved = vin_check.saved_vins(folder)
         except OSError:  # a profile.md that can't be read
             continue
-        matched = [s for s in saved if s.fits(vin)]
-        conflict = vin_check.disagree(saved)
-        if not matched or (len(matched) < len(saved) and not conflict):  # not conflict: a whole VIN rules it out
+        deciding = vin_check.without_advertised(saved)
+        matched = [s for s in deciding if s.fits(vin)]
+        conflict = vin_check.disagree(deciding)
+        if not matched or (len(matched) < len(deciding) and not conflict):  # not conflict: a whole VIN rules it out
             continue
         car = SavedCar(
             folder,

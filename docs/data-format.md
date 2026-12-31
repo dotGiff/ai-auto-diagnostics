@@ -105,7 +105,11 @@ autodiag knows a saved car by the VINs its folder has on file: the ending in `pr
 `scorecard.json`, and `vin` in the newest scan that has one. Whole VINs are compared when both are whole, else the last
 6 characters. A garbled VIN on file is passed over. `autodiag car which` never matches a folder whose own files give
 different VINs: it names each file and its ending. `scan`, `module`, `clear` and `active-test` go by `profile.md` when it
-has an ending, and by the other two when it doesn't.
+has an ending, else by the VIN the newest scan read (or the scorecard's copy of one, `vehicle.vin_source` `scan`).
+
+An advertised VIN (`vehicle.vin_source` `listing`, `seller` or `title`, or none given) stops no command: the output says
+when the car's own VIN is another one, and the scorecard's `vin_match` then fails. Once a scan has given the car's own
+VIN, `autodiag car which` goes by that one and leaves the advertised one out.
 
 ## File names
 

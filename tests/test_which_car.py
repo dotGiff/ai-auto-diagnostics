@@ -44,13 +44,15 @@ def class2_car(vin=VIN):
 CARS = {"CAN": can_car, "Class 2": class2_car}
 
 
-def save(home, name, profile=None, card=None, scans=(), listing=False):
+def save(home, name, profile=None, card=None, scans=(), listing=False, card_source=None):
     d = home / ("listings" if listing else "vehicles") / name
     (d / "scans").mkdir(parents=True)
     if profile is not None:
         (d / "profile.md").write_text(f"# Demo\n- VIN ending: {profile}\n", encoding="utf-8")
     if card is not None:
-        (d / "scorecard.json").write_text(json.dumps({"vehicle": {"vin": card}}), encoding="utf-8")
+        (d / "scorecard.json").write_text(
+            json.dumps({"vehicle": {"vin": card, "vin_source": card_source}}), encoding="utf-8"
+        )
     for i, vin in enumerate(scans):
         (d / "scans" / f"scan_2026-01-0{i + 1}_0900.json").write_text(json.dumps({"vin": vin}), encoding="utf-8")
     return d
@@ -576,7 +578,7 @@ def test_car_which_takes_no_car(extra, data_home, capsys):
 @pytest.mark.parametrize("source", ["card", "scans"])
 def test_check_uses_the_scorecard_and_the_scans(source, tmp_path):
     def on_file(vin):
-        return {source: [vin] if source == "scans" else vin}
+        return {"scans": [vin]} if source == "scans" else {"card": vin, "card_source": "scan"}
 
     right = save(tmp_path / source, "right", **on_file(VIN))
     assert "ends 123456, as sc" in vin_check.check(right, VIN)
@@ -602,8 +604,10 @@ def test_check_adds_no_refusal_for_files_that_disagree(tmp_path):
     """profile.md decides as before; without it, one file that fits is enough. The note names the difference."""
     a = save(tmp_path, "a", profile=VIN[-6:], card="*" * 11 + OTHER_ENDING)
     note = vin_check.check(a, VIN)
-    assert "as profile.md says" in note and "files disagree" in note and OTHER_ENDING in note
-    b = save(tmp_path, "b", card="*" * 11 + OTHER_ENDING, scans=[VIN])
+    assert "as profile.md says" in note and "not the advertised VIN" in note and OTHER_ENDING in note
+    copy = save(tmp_path, "copy", profile=VIN[-6:], card="*" * 11 + OTHER_ENDING, card_source="scan")
+    assert "files disagree" in vin_check.check(copy, VIN)
+    b = save(tmp_path, "b", card="*" * 11 + OTHER_ENDING, scans=[VIN], card_source="scan")
     assert "files disagree" in vin_check.check(b, VIN)
     c = save(tmp_path, "c", profile=OTHER_ENDING, card=VIN)
     with pytest.raises(vin_check.VinMismatch):
@@ -611,8 +615,8 @@ def test_check_adds_no_refusal_for_files_that_disagree(tmp_path):
 
 
 @pytest.mark.parametrize("argv", [("scan",), ("module", "read")])
-def test_scan_and_module_refuse_a_car_known_only_by_its_scorecard(argv, plug, data_home, capsys):
-    d = save(data_home, "demo-truck", card="*" * 11 + OTHER_ENDING)
+def test_scan_and_module_refuse_a_car_known_only_by_the_scorecards_copy_of_a_scan(argv, plug, data_home, capsys):
+    d = save(data_home, "demo-truck", card="*" * 11 + OTHER_ENDING, card_source="scan")
     (d / "profile.md").write_text("# Demo\n- Make: Chevrolet\n", encoding="utf-8")
     hw = plug(class2_car())
     assert main([*argv, "--vehicle", "demo-truck", "--json"]) == ExitCode.GUARD
@@ -621,19 +625,69 @@ def test_scan_and_module_refuse_a_car_known_only_by_its_scorecard(argv, plug, da
     assert not list((d / "scans").iterdir()) and not any(c.startswith("22") for c in hw.log)
 
 
+ADVERTISED = "9ZZFAKE0XGA100023"
+NOT_AS_LISTED = "not the advertised VIN (scorecard.json: it ends 100023): this may not be the car they listed"
+
+
+@pytest.mark.parametrize("source", ["listing", "seller", "title", None])
+def test_an_advertised_vin_never_refuses(source, tmp_path):
+    d = save(tmp_path, "a", card=ADVERTISED, card_source=source)
+    note = vin_check.check(d, VIN)
+    assert "the VIN ends 123456." in note and NOT_AS_LISTED in note
+    assert SECRET not in note and ADVERTISED[:11] not in note
+    assert "as scorecard.json says" in vin_check.check(d, ADVERTISED)
+    assert "did not give its VIN" in vin_check.check(d, None)
+    same = save(tmp_path, "same", card=SAME_ENDING, card_source=source)
+    assert "differs before the last 6 characters): this may not be the car" in vin_check.check(same, VIN)
+
+
+def test_an_earlier_scans_vin_decides_over_the_advertised_one(tmp_path):
+    d = save(tmp_path, "a", card=ADVERTISED, card_source="listing", scans=[VIN])
+    note = vin_check.check(d, VIN)
+    assert "ends 123456, as scans/" in note and NOT_AS_LISTED in note
+    with pytest.raises(vin_check.VinMismatch):  # the advertised car, but not the one scanned here before
+        vin_check.check(d, ADVERTISED)
+
+
+@pytest.mark.parametrize("source", ["listing", "seller", "title"])
+def test_which_car_goes_by_the_scan_over_the_advertised_vin(source, data_home):
+    d = save(data_home, "a", card=ADVERTISED, card_source=source, listing=True)
+    assert wc.find(data_home, ADVERTISED).car.folder == d  # the only VIN on file
+    assert wc.find(data_home, VIN).answer == wc.UNKNOWN
+    (d / "scans" / "scan_2026-01-01_0900.json").write_text(json.dumps({"vin": VIN}), encoding="utf-8")
+    got = wc.find(data_home, VIN)
+    assert (got.answer, got.car.folder, got.disagree) == (wc.MATCH, d, ())
+    got = wc.find(data_home, ADVERTISED)
+    assert (got.answer, got.disagree) == (wc.UNKNOWN, ())
+
+
 def test_a_listing_whose_advertised_vin_is_another_cars(plug, data_home, capsys):
-    """scan stops and says so; with the car's own ending in profile.md it saves, and the scorecard fails."""
+    """The scan is saved and says so, and the scorecard's own check then fails."""
     new = ("scorecard", "init", "demo-listing", "--year", "2015", "--make", "Example", "--model", "Demo Wagon")
     assert main([*new]) == 0
-    assert main(["scorecard", "vin", "demo-listing", "9ZZFAKE0XGA100023", "--source", "seller"]) == 0
+    assert main(["scorecard", "vin", "demo-listing", ADVERTISED, "--source", "seller"]) == 0
     plug(can_car())
-    assert main(["scan", "--vehicle", "demo-listing", "--json"]) == ExitCode.GUARD
-    out = capsys.readouterr().out
-    assert "may not be the car they listed" in out and "- VIN ending: 123456" in out
-    d = data_home / "listings" / "demo-listing"
-    with (d / "profile.md").open("a", encoding="utf-8") as fh:
-        fh.write("\n- VIN ending: 123456\n")
+    capsys.readouterr()
+    assert main(["scan", "--vehicle", "demo-listing"]) == 0
+    out, err = capsys.readouterr()
+    assert NOT_AS_LISTED in out + err and SECRET not in out + err and ADVERTISED not in out + err
     assert main(["scan", "--vehicle", "demo-listing", "--json"]) == 0
+    out, err = capsys.readouterr()
+    assert NOT_AS_LISTED in out + err and SECRET not in out + err
     assert main(["scorecard", "fill-obd", "demo-listing"]) == 0
-    card = json.loads((d / "scorecard.json").read_text(encoding="utf-8"))
+    card = json.loads((data_home / "listings" / "demo-listing" / "scorecard.json").read_text(encoding="utf-8"))
     assert {c["id"]: c["status"] for c in card["checks"]}["vin_match"] == "fail"
+
+
+@pytest.mark.parametrize("argv", [("module", "read", "1940"), ("clear", "--yes")])
+def test_module_and_clear_run_and_say_so_on_an_advertised_vin(argv, plug, data_home, capsys):
+    """active-test makes its check with module's (commands.module.check_car)."""
+    d = save(data_home, "demo-truck", card=ADVERTISED, card_source="title")
+    (d / "profile.md").write_text("# Demo\n- Make: Chevrolet\n", encoding="utf-8")
+    car = class2_car()
+    car["replies"].update({"0101": {"10": "41 01 00 07 E5 00"}, "010C": {"10": "41 0C 00 00"}})
+    hw = plug(car)
+    code = main([*argv, "--vehicle", "demo-truck"])
+    out, err = capsys.readouterr()
+    assert (code, NOT_AS_LISTED in out + err) == (0, True), out + err
+    assert any(c.startswith("221940" if argv[0] == "module" else "04") for c in hw.log)

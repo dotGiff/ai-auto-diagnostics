@@ -7,16 +7,18 @@ A folder's VIN on file (saved_vins, also what capture.which_car knows a saved ca
   characters (`VIN 3FA***********`);
 - scorecard.json: `vehicle.vin`;
 - the newest scan that has a VIN.
-profile.md decides when it gives an ending; the other two are used when it doesn't. A car with no VIN on file, or a
-car that gives no VIN, is not checked and the note says so, before a clear too. A mismatch is refused with
-VinMismatch. Only the last 6 characters are ever shown.
+profile.md decides when it gives an ending. Without one, a VIN a car gave earlier decides: the newest scan's, or one
+the scorecard copied from a scan. An advertised VIN (the scorecard's, from the listing, the seller or the title) never
+stops a command: the note says when the car's own VIN is another one. A car with no VIN on file, or a car that gives no
+VIN, is not checked and the note says so, before a clear too. A mismatch is refused with VinMismatch. Only the last 6
+characters are ever shown.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from autodiag import obd_values
@@ -62,10 +64,12 @@ def whole_vin(vin: object) -> str | None:
 
 @dataclass(frozen=True)
 class SavedVin:
-    """One place a car's folder has its VIN: `source` (the file) and the VIN, whole or its last 6 characters."""
+    """One place a car's folder has its VIN: `source` (the file) and the VIN, whole or its last 6 characters.
+    `advertised`: the listing, the seller or the title gave it, not a car."""
 
     source: str
     vin: str = field(repr=False)
+    advertised: bool = False
 
     @property
     def ending(self) -> str:
@@ -84,9 +88,12 @@ def _saved(source: str, vin: object) -> SavedVin | None:
 
 
 def _scorecard_vin(vehicle_dir: Path) -> SavedVin | None:
+    """The scorecard's VIN: advertised unless vehicle.vin_source says a scan gave it (an older file doesn't say, and
+    then it counts as the listing's, as in the scorecard's own check)."""
     try:
         card = json.loads((vehicle_dir / SCORECARD).read_text(encoding="utf-8"))
-        return _saved(SCORECARD, card["vehicle"]["vin"])
+        found = _saved(SCORECARD, card["vehicle"]["vin"])
+        return replace(found, advertised=card["vehicle"].get("vin_source") != "scan") if found else None
     except (OSError, ValueError, RecursionError, KeyError, TypeError):  # no scorecard, a damaged one, or no VIN in it
         return None
 
@@ -108,6 +115,12 @@ def saved_vins(vehicle_dir: Path) -> list[SavedVin]:
     vehicle_dir = Path(vehicle_dir)
     found = _profile_vin(vehicle_dir), _scorecard_vin(vehicle_dir), _scan_vin(vehicle_dir)
     return [s for s in found if s]
+
+
+def without_advertised(saved: list[SavedVin]) -> list[SavedVin]:
+    """The VINs that say which car a folder is for: not the advertised one once a scan gave the car's own."""
+    scanned = any(not s.advertised and s.source != PROFILE for s in saved)
+    return [s for s in saved if not (scanned and s.advertised)]
 
 
 def disagree(saved: list[SavedVin]) -> bool:
@@ -192,8 +205,9 @@ def said(saved: list[SavedVin]) -> str:
 def check(vehicle_dir: Path, vin: str | None) -> str:
     """The note for the output when the VIN matches or can't be checked; raises VinMismatch when it doesn't match.
 
-    profile.md's ending decides when there is one, on the last 6 alone. Without it, the VIN must fit the
-    scorecard's or the newest scan's (one of them, when they disagree), and a garbled reply counts as no VIN."""
+    profile.md's ending decides when there is one, on the last 6 alone. Without it, the VIN must fit
+    one a car gave earlier (the newest scan's, or the scorecard's copy of a scan), and a garbled reply counts as no
+    VIN. An advertised VIN only adds to the note."""
     vehicle_dir = Path(vehicle_dir)
     saved = saved_vins(vehicle_dir)
     if not saved:
@@ -202,20 +216,20 @@ def check(vehicle_dir: Path, vin: str | None) -> str:
             "so autodiag can check it is the right car."
         )
     by_profile = saved[0].source == PROFILE
-    against = saved[:1] if by_profile else saved
+    against = saved[:1] if by_profile else [s for s in saved if not s.advertised]
     last6 = (vin or "").strip().upper()[-6:]
     read = whole_vin(vin) or (last6 if by_profile and LAST6.fullmatch(last6) else None)
     if read is None:
-        return f"VIN check: skipped, the car did not give its VIN ({said(against)})."
+        return f"VIN check: skipped, the car did not give its VIN ({said(against or saved)})."
     fits = [s for s in against if (s.ending == read[-6:] if by_profile else s.fits(read))]
-    if not fits:
-        name, ending = vehicle_dir.name, read[-6:]
+    name, ending = vehicle_dir.name, read[-6:]
+    if against and not fits:
         tail = " They differ before the last 6 characters." if ending in [s.ending for s in against] else ""
         wrong = (
             f"If {name}/{PROFILE} is wrong, fix its VIN ending."
             if by_profile
             else f"If this is {name} and its saved VIN is wrong, put the line `- VIN ending: {ending}` in "
-            f"{name}/{PROFILE}: that line decides. If the seller gave that VIN, this may not be the car they listed."
+            f"{name}/{PROFILE}: that line decides."
         )
         raise VinMismatch(
             "vin_mismatch",
@@ -223,10 +237,14 @@ def check(vehicle_dir: Path, vin: str | None) -> str:
             "Pass the right car with --vehicle <name>, or make a folder for it with `autodiag car new <name> "
             f"--year <year> --make <make> --model <model> --vin-ending {ending}`. {wrong}",
         )
-    note = f"VIN check: the VIN ends {read[-6:]}, as {fits[0].source} says."
-    others = [s for s in saved if s.ending != read[-6:]]
-    if others:
-        note += f" {vehicle_dir.name}'s files disagree: {said(others)}, another VIN. Fix the wrong one."
-    elif before := [s.source for s in saved if not s.fits(read)]:
+    by = fits or [s for s in saved if s.fits(read)]
+    note = f"VIN check: the VIN ends {ending}" + (f", as {by[0].source} says." if by else ".")
+    for s in (s for s in saved if s.advertised and not s.fits(read)):
+        other = f"it ends {s.ending}" if s.ending != ending else "it differs before the last 6 characters"
+        note += f" That is not the advertised VIN ({s.source}: {other}): this may not be the car they listed."
+    rest = [s for s in saved if not s.advertised]
+    if others := [s for s in rest if s.ending != ending]:
+        note += f" {name}'s files disagree: {said(others)}, another VIN. Fix the wrong one."
+    elif before := [s.source for s in rest if not s.fits(read)]:
         note += f" The whole VIN in {' and '.join(before)} differs before the last 6 characters: check it."
     return note
