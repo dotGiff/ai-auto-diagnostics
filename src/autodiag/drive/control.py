@@ -243,11 +243,13 @@ def tail_text(p, chars=1200):
 
 
 def alerts_in(p):
+    """What the watcher warned of. The line that asks which car it is isn't a warning, and it may be answered since:
+    `car_question` says what is asked now."""
     try:
         return [
             ln
             for ln in Path(p).read_text(encoding="utf-8", errors="replace").splitlines()
-            if ln.startswith(("ALERT ", "WATCH "))
+            if ln.startswith(("ALERT ", "WATCH ")) and drive_watch.CAR_UNKNOWN not in ln
         ]
     except OSError:
         return []

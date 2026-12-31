@@ -390,7 +390,10 @@ class Follower:
     def _name(self):
         """Which car the drive is of now."""
         log = self.drive.log
-        self.drive.is_of(unfiled.sure(self.home, log), unfiled.corrected(self.home, log))
+        corrected = unfiled.corrected(self.home, log)
+        car = unfiled.sure(self.home, log)
+        if unfiled.corrected(self.home, log) == corrected:  # else the user is answering right now: the next look has it
+            self.drive.is_of(car, corrected)
         self.last_car = self.drive.car
 
     def _watching(self, now):

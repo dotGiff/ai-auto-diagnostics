@@ -9,9 +9,10 @@ Every autodiag skill follows this, at the start of the session and at its end. O
   its `reason` and exact `command`, never the step's own text; `go-only` (clearing codes), never run it: say the
   plan has a clear step and the owner runs `autodiag go continue`. Every step ran: `autodiag next done` with the
   plan's `saved` stamp. Partway: leave the plan as it is.
-- **Which car:** when `next show --json` has a `car_question`, a drive waits until the owner says which car it was.
-  If they are parked, ask them its `question`, then run its `command` with their answer (for a car that isn't saved,
-  `new_car_command` first). Never pick the car yourself.
+- **Which car:** `next show --json`, `brief --json`, and `drive status` and `drive stop --json` (in `details`) have a
+  `car_question` while a drive waits until the owner says which car it was; the drive's `_watch.txt` then has a
+  `WATCH ... car not known` line. Once they are parked, ask them its `question`, then run its `command` with their
+  answer (for a car that isn't saved, `new_car_command` first). Never pick the car yourself.
 - **Where:** run plan steps from the data home, the `run_from` folder in `next show --json`, so a bare file name
   in a step can't pick up a file from the folder you happen to be in.
 - **Last:** only when this session decided a next test, save it with `autodiag next set` (`--help` for its

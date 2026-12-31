@@ -195,13 +195,37 @@ def test_the_second_try_for_the_vin_is_waited_for(cars, capsys):
     assert len(ask_lines(capsys)) == 1
 
 
-def test_a_drive_in_a_cars_folder_or_with_broken_files_has_no_line(cars, capsys):
+def test_a_drive_in_a_cars_folder_has_no_line(cars, capsys):
     (cars / A / "logs").mkdir()
     drive_watch.CarAsk(cars / A / "logs" / "x.csv").check(0, ending=True)
+    assert ask_lines(capsys) == []
+
+
+def test_a_damaged_car_file_never_ends_the_watch(cars, monkeypatch, capsys):
     folder = made_up_drive(cars)
     unfiled.car_json(log_of(folder)).write_text('{"vin": "match", "cars": 3, "typed": []}')
     drive_watch.CarAsk(log_of(folder)).check(0)
-    assert "ALERT" not in capsys.readouterr().out
+    assert len(ask_lines(capsys)) == 1  # it names no car, so it is asked
+
+    def broken(*a):
+        raise RuntimeError("made up")
+
+    monkeypatch.setattr(unfiled, "get", broken)
+    drive_watch.CarAsk(log_of(folder)).check(0, ending=True)
+    assert ask_lines(capsys) == []
+
+
+def test_the_question_is_no_alert_of_the_drive(cars, monkeypatch, capsys):
+    folder = running(cars, monkeypatch)
+    stream = folder / "logs" / f"{NAME}_watch.txt"
+    drive_watch.CarAsk(log_of(folder)).check(0, ending=True)
+    stream.write_text("WATCH 07:31:00 fuel level 9%\n" + "\n".join(ask_lines(capsys)) + "\n")
+    assert "car not known" in stream.read_text()
+    control.save(cars, {**control.load(cars), "watch": str(stream)})
+    monkeypatch.setattr(control, "stop_pid", lambda pid, wait=12: "stopped")
+    for argv in (["status"], ["stop"]):
+        got = json.loads(out(capsys, "drive", *argv, "--json"))["details"]
+        assert got["alerts"] == ["WATCH 07:31:00 fuel level 9%"] and got["car_question"]
 
 
 def test_the_real_watcher_says_it_before_its_end_and_speaks_nothing(cars):
@@ -267,6 +291,30 @@ def test_the_app_hears_that_the_car_is_unknown_and_nothing_of_its_vin(cars, monk
     now = look(6)
     assert (now["message"], now["car"], now["drive"]["id"]) == ("Live", {"name": "car-a"}, was["drive"]["id"])
     assert now["gauges_id"] != was["gauges_id"]
+
+
+def test_an_answer_given_during_a_look_never_puts_the_old_name_on_the_new_drive(cars, monkeypatch):
+    folder = running(cars, monkeypatch, vin="match", vin_ending=END, cars=[A])
+    t = [0.0]
+    f = gauges.Follower(cars, clock=lambda: t[0], running=lambda st: True)
+    f.tick()
+    real, todo = unfiled.sure, [cars / "vehicles" / "car-b"]
+
+    def slow(home, log):
+        car = real(home, log)
+        if todo:  # the user corrects it just after the car was read
+            unfiled.answer(cars, folder.name, todo.pop())
+        return car
+
+    monkeypatch.setattr(unfiled, "sure", slow)
+    seen = []
+    for _ in range(3):
+        a = f.live()
+        seen.append((a["drive"]["id"], a["car"]["name"]))
+        t[0] += 3
+        f.tick()
+    assert [name for _, name in seen] == ["car-a", "car-a", "car-b"]
+    assert seen[0] == seen[1] and seen[2][0] != seen[0][0]
 
 
 def test_a_known_car_is_never_called_unknown_at_the_first_row(cars, monkeypatch):
