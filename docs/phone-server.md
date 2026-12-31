@@ -120,6 +120,10 @@ is sent, so whatever you typed there shows in the app.
 `--scene NAME` stays on one. `autodiag serve --demo --once --scene NAME` prints one answer from it, at the point where
 it shows what it is for, and exits (without `--scene`: `drive`; `no-reply` has no answer to print). The car is made up, and nothing touches an adapter.
 
+A scene starts when the server does, not at the first request, and `--scene` doesn't start it again: `--scene
+unknown-car` gives `car: null` for its first 20 s and the car's name from then on, so restart the server to see it again.
+Without `--scene` the first one is `waiting`, and `unknown-car` comes after about 7 minutes.
+
 | Scene | What it shows |
 | --- | --- |
 | `waiting` | No drive, and one starts at key on |

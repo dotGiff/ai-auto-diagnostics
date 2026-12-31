@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from autodiag import config, home, plans, runbooks, views
-from autodiag.commands.go import _car_dir, _newest_scan
+from autodiag.commands.go import _newest_scan, car_dir, step_name
 from autodiag.contract import Command, ExitCode, GuardRefusal, Result, UsageError, UserError
 from autodiag.drive import unfiled
 
@@ -73,7 +73,8 @@ def _vdir(ns: argparse.Namespace, write: bool) -> tuple[str, Path]:
         raise UsageError(
             "no_vehicle", "No car given.", "Pass --vehicle <name>, or set [defaults] vehicle in config.toml."
         )
-    return name, _car_dir(h, name, listings=True)
+    vdir = car_dir(h, name, listings=True)
+    return home.car_name(vdir), vdir
 
 
 def _newest(vdir: Path) -> str | None:
@@ -131,13 +132,13 @@ def run_from() -> str:
         return str(h)
 
 
-def _shown(data: dict[str, Any], plan: plans.Plan, vdir: Path, vehicle: str) -> None:
+def _shown(data: dict[str, Any], plan: plans.Plan, vdir: Path) -> None:
     data.update(
         plan=plan.to_json(),
         saved=plan.saved,
         age_days=plan.age_days(),
         stale=plan.stale(),
-        steps=plans.describe(plan, vehicle, _newest(vdir)),
+        steps=plans.describe(plan, step_name(home.require_home(), vdir), _newest(vdir)),
     )
 
 
@@ -182,7 +183,7 @@ def _run(ns: argparse.Namespace) -> Result:
         try:
             plan = plans.read(vdir)
             if plan is not None:
-                _shown(data, plan, vdir, vehicle)  # each step filled in for this car and checked again
+                _shown(data, plan, vdir)  # each step filled in for this car and checked again
         except UserError as err:
             data.update({k: None for k in ("saved", "age_days", "stale")}, steps=[])
             refused = getattr(err, "refusals", None) or [
@@ -202,7 +203,7 @@ def _run(ns: argparse.Namespace) -> Result:
         plan = _set_plan(ns)
         old = plans.read_raw(vdir)
         plans.save(vdir, plan)
-        _shown(data, plan, vdir, vehicle)
+        _shown(data, plan, vdir)
         data["replaced"] = old
         text = ["Saved.", *_plan_text(plan, data["steps"]), _replaced_line(old)]
         view = partial(views.next_plan, text, data["steps"])

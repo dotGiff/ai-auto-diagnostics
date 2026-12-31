@@ -60,6 +60,7 @@ mark    Appends `HH:MM:SS LABEL` (now, or --at) to <log>_marks.txt beside the lo
 """  # noqa: E501
 
 import argparse
+import csv
 import datetime as dt
 import json
 import re
@@ -69,7 +70,7 @@ from collections import deque
 from pathlib import Path
 
 from autodiag.analysis.cold_check import load_rows, med, round_floats
-from autodiag.home import resolve_dir
+from autodiag.home import replace_text, resolve_dir
 from autodiag.readers import newest_log
 
 # trims (test B)
@@ -683,13 +684,17 @@ def _analyse_trims(path):
 MARKS = "_marks.txt"  # a log's own marks file: its name, then this
 
 
+def _is_note(line):
+    return line.strip().upper().startswith("NOTE")
+
+
 def parse_marks(files):
     marks = []
     for f in files:
         for line in Path(f).read_text(encoding="utf-8", errors="replace").splitlines():
             line = line.strip()
             m = TIME_RE.search(line)
-            if not m or line.upper().startswith("NOTE"):
+            if not m or _is_note(line):
                 continue
             label = (line[: m.start()] + " " + line[m.end() :]).strip(" -:\t") or "spray"
             marks.append(
@@ -710,6 +715,72 @@ def default_marks(log):
     others = {f"{p.stem}{MARKS}" for p in log.parent.glob("*.csv")} - {own.name, f"{day}_spray{MARKS}"}
     days = sorted(p for p in log.parent.glob(f"{day}_*marks*.txt") if p.name not in others) if day else []
     return [own, *(p for p in days if p != own)] if own.is_file() else days
+
+
+def _times(log):
+    """(first, last) second of the day in the log's `wall` column; () for a log without rows, None when it can't be
+    told (no times, or it runs past midnight)."""
+    try:
+        with open(log, encoding="utf-8", newline="") as fh:
+            rows = [secs(r.get("wall")) for r in csv.DictReader(fh)]
+    except (OSError, ValueError, csv.Error):
+        return None
+    walls = [s for s in rows if s is not None]
+    if not rows:
+        return ()
+    return (walls[0], walls[-1]) if walls and walls == sorted(walls) else None
+
+
+def claim_marks(log):
+    """Put the marks that fall in the log's time from the day's own files (autodiag 0.6 kept every mark of a day in
+    <date>_spray_marks.txt) in the log's own file, so they move with it. Only marks that no other log of that day can
+    have. -> (how many, the files with marks that may be its own but aren't surely)."""
+    log, day = Path(log), log_date(log)
+    if not day or not log.is_file():  # a scan has no log
+        return 0, []
+    own = log.with_name(f"{log.stem}{MARKS}")
+    mine = _times(log)
+    others = [
+        _times(p) for p in log.parent.glob(f"{day}_*.csv") if p != log and not p.stem.endswith(("_annotated", "_notes"))
+    ]
+
+    def fits(s, span):
+        return span is None or bool(span and span[0] - 5 <= s <= span[1] + 5)  # as analyse_spray counts them
+
+    count, unsure = 0, []
+    for f in (p for p in default_marks(log) if p != own):
+        marks = [m["s"] for m in parse_marks([f])]
+        near = [s for s in marks if fits(s, mine)]
+        if not near:
+            continue
+        sure = {s for s in near if mine and not any(fits(s, o) for o in others)}
+        if f.name not in (f"{day}_spray{MARKS}", f"{day}{MARKS}"):  # the user's own file is left as it is
+            sure = set()
+        try:
+            if sure:
+                count += _take_marks(f, own, sure)
+        except (OSError, ValueError):
+            sure = set()
+        if set(near) - sure:
+            unsure.append(f)
+    return count, unsure
+
+
+def _take_marks(f, own, times):
+    """Move the lines with a mark at `times` from `f` to `own`. Written there first: cut short, a mark is in both files
+    of the same car, and the next try leaves it in one."""
+    lines = f.read_bytes().decode("utf-8").splitlines(keepends=True)
+    taken = [ln for ln in lines if (m := TIME_RE.search(ln)) and secs(m.group(0)) in times and not _is_note(ln)]
+    had = own.read_bytes().decode("utf-8") if own.is_file() else ""
+    new = [ln.strip() for ln in taken if ln.strip() not in {h.strip() for h in had.splitlines()}]
+    if new:
+        replace_text(own, had + ("" if had.endswith("\n") or not had else "\n") + "".join(f"{ln}\n" for ln in new))
+    left = "".join(ln for ln in lines if ln not in taken)
+    if left.strip():
+        replace_text(f, left)
+    else:
+        f.unlink()
+    return len(taken)
 
 
 def detect(rows, banks, wide):

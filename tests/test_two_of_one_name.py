@@ -215,8 +215,7 @@ def test_go_takes_the_longer_name(twins, data_home, capsys):
     save(data_home, "other", profile=OTHER_ENDING)
     got = run(capsys, "next", "show", "--vehicle", LISTED)
     assert got["vehicle"] == LISTED
-    clash = run(capsys, "next", "show", "--vehicle", "twin", code=ExitCode.DATA)
-    assert OWNED in clash["fix"] and LISTED in clash["fix"]
+    assert run(capsys, "next", "show", "--vehicle", "twin")["vehicle"] == "twin"  # the owned car, as everywhere
 
 
 def test_a_listing_that_is_not_there_is_not_offered_as_a_new_car(twins, data_home, capsys):

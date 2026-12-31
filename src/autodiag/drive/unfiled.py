@@ -167,7 +167,18 @@ def facts_of(home: Path, vin: str) -> dict:
     that `decide` goes by. Holds only its last 6."""
     got = which_car.find(home, vin)
     fits = [*got.cars, *got.disagree] if got.answer != which_car.MATCH else got.cars
-    return {"vin": got.answer, "vin_ending": got.vin_ending, "cars": [key_of(home, c.folder) for c in fits]}
+    facts = {"vin": got.answer, "vin_ending": got.vin_ending, "cars": [key_of(home, c.folder) for c in fits]}
+    if got.answer == which_car.UNKNOWN:  # the last 6 can't tell these from the car itself afterwards
+        out = [k for k, f in cars(home).items() if any(s.fits(vin[-6:]) and not s.fits(vin) for s in _on_file(f) or [])]
+        facts |= {"ruled_out": out} if out else {}
+    return facts
+
+
+def _fits_now(facts: dict, key: str, saved: list | None) -> bool:
+    """Whether the VINs `saved` in the car `key` are all the one the drive read, as far as its last 6 say. False for a
+    car whose whole VIN was another one when the drive read its own, and with nothing on file."""
+    ending, out = _text(facts, "vin_ending"), facts.get("ruled_out")
+    return bool(saved and ending) and not (isinstance(out, list) and key in out) and all(s.fits(ending) for s in saved)
 
 
 def decide(home: Path, facts: dict, answer: str | None = None) -> Verdict:
@@ -199,7 +210,8 @@ def decide(home: Path, facts: dict, answer: str | None = None) -> Verdict:
             return Verdict(known[typed], BY_TYPED, ending=ending)
         # What an advert says never outweighs the user. The rest can fit by now: an earlier drive of the same car was
         # filed since, and saved the ending.
-        fine = bool(on_file) and all(s.advertised or s.vin == ending for s in on_file)
+        own = [s for s in on_file or [] if not s.advertised]
+        fine = bool(on_file) and (not own or _fits_now(facts, typed, own))
         return Verdict(known[typed], BY_TYPED) if fine else Verdict(why="other_vin")
     if vin in (which_car.SEVERAL, which_car.DISAGREE):
         if not typed:
@@ -213,7 +225,7 @@ def _against(home: Path, facts: dict, folder: Path, answer: str) -> str | None:
     vin, ending, fits = facts.get("vin"), _text(facts, "vin_ending"), facts.get("cars") or []
     if vin == which_car.UNKNOWN:
         on_file = _on_file(folder)
-        if not on_file or all(s.vin == ending for s in on_file):
+        if not on_file or _fits_now(facts, answer, on_file):
             return None
         other = f"{homes.car_name(folder)} has another VIN on file"
     elif vin in (which_car.MATCH, which_car.SEVERAL, which_car.DISAGREE) and answer not in fits:
@@ -233,7 +245,7 @@ def car_question(home: Path, d: Drive, running: bool | None = False, also: list[
     read = f"The car's VIN ends {d.vin_ending}"
     either = " or ".join(fits)
     if d.verdict.why in ("which_or_new", "other_vin") and d.vin_ending:  # a car added since the drive read its VIN
-        has_it = [f for f in cars(home).values() if (on := _on_file(f)) and all(s.fits(d.vin_ending) for s in on)]
+        has_it = [f for k, f in cars(home).items() if _fits_now(d.facts, k, _on_file(f))]
         if has_it:
             fits, why = [homes.car_name(f) for f in has_it], ON_FILE_NOW
     has = (

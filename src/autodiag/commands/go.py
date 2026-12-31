@@ -245,27 +245,27 @@ def _plan_text(rb: Runbook, steps: list[dict[str, Any]], vehicle: str | None) ->
 # ---- cars ----
 
 
-def _car_dir(h: Path, name: str, listings: bool = False) -> Path:
-    """An existing car's folder. Owned cars only, unless `listings`: then a listing too, and a name used by both an
-    owned car and a listing is refused (the purchase commands look among listings first and the car commands
-    among owned cars first, so the steps of one run would land in two folders). Unknown: an error naming the cars."""
-    kind, slash, rest = name.partition("/")
-    long = bool(slash) and kind in (home.VEHICLES_DIR, home.LISTINGS_DIR)  # says which of two folders of one name
-    plain = home.check_vehicle_name(rest if long else name)
-    owned, listing = home.vehicles_dir(h) / plain, home.listings_dir(h) / plain
-    is_owned = owned.is_dir() and not (long and kind == home.LISTINGS_DIR)
-    is_listing = listing.is_dir() and not (long and kind == home.VEHICLES_DIR)
-    if listings and is_owned and is_listing:
-        raise DataError(
-            "car_name_clash",
-            f"{name!r} is both a car you own ({owned}) and a listing ({listing}), so the steps would use two folders.",
-            f"Say which one you mean: {home.VEHICLES_DIR}/{name} or {home.LISTINGS_DIR}/{name}.",
-        )
-    if is_owned:
-        return owned
-    if is_listing:
-        if listings:
-            return listing
+def _is_long(name: str) -> bool:
+    """`vehicles/<name>` or `listings/<name>`: says which of two folders of one name."""
+    kind, slash, _ = name.partition("/")
+    return bool(slash) and kind in (home.VEHICLES_DIR, home.LISTINGS_DIR)
+
+
+def _twins(h: Path, folder: Path) -> list[Path]:
+    """The other saved cars whose folder has the same name, in any case."""
+    return [p for p, _ in home.car_folders(h) if p != folder and p.name.casefold() == folder.name.casefold()]
+
+
+def car_dir(h: Path, name: str, listings: bool = False) -> Path:
+    """A saved car's folder, by any name `home.resolve_vehicle` takes. Owned cars only, unless `listings`: then a
+    listing too. Unknown: an error naming the cars."""
+    try:
+        found = home.resolve_vehicle(h, name, listings=True)
+    except DataError:
+        found = None
+    if found and (listings or found.parent == home.vehicles_dir(h)):
+        return found
+    if found:
         raise DataError(
             "listing_not_used",
             f"{name!r} is a listing (a car you are looking at), and this runbook works on cars you own.",
@@ -280,22 +280,32 @@ def _car_dir(h: Path, name: str, listings: bool = False) -> Path:
     )
 
 
-def _listing_names(h: Path) -> list[str]:
-    root = home.listings_dir(h)
-    if not root.is_dir():
-        return []
-    return sorted(p.name for p in root.iterdir() if p.is_dir() and home.is_vehicle_name(p.name))
+def step_name(h: Path, folder: Path) -> str:
+    """The car's name for a step's command: with its folder when another car has the name too, as the purchase
+    commands look among listings first and the car commands among owned cars."""
+    return f"{folder.parent.name}/{folder.name}" if _twins(h, folder) else folder.name
+
+
+def _car(h: Path, name: str, listings: bool = False) -> str:
+    """The name the run goes by for the car named with --vehicle: its folder's own. With `listings`, a name used by
+    both an owned car and a listing is refused: the steps of one run would land in two folders."""
+    folder = car_dir(h, name, listings)
+    if _is_long(name):
+        return f"{folder.parent.name}/{folder.name}"
+    if listings and (twins := _twins(h, folder)):
+        owned, listing = (folder, twins[0]) if folder.parent == home.vehicles_dir(h) else (twins[0], folder)
+        raise DataError(
+            "car_name_clash",
+            f"{name!r} is both a car you own ({owned}) and a listing ({listing}), so the steps would use two folders.",
+            f"Say which one you mean: {step_name(h, owned)} or {step_name(h, listing)}.",
+        )
+    return folder.name
 
 
 def _cars(h: Path, listings: bool = False) -> list[str]:
     """Every car name: owned cars, then (with `listings`) listings. A name both have is given with its folder."""
-    owned = home.list_vehicles(h)
-    if not listings:
-        return owned
-    looked = _listing_names(h)
-    both = set(owned) & set(looked)
-    return [f"{home.VEHICLES_DIR}/{n}" if n in both else n for n in owned] + [
-        f"{home.LISTINGS_DIR}/{n}" if n in both else n for n in looked
+    return [
+        step_name(h, folder) if listings else folder.name for folder, owned in home.car_folders(h) if owned or listings
     ]
 
 
@@ -317,9 +327,9 @@ def _in_range(answer: str, low: int, high: int) -> bool:
 
 def _pick_vehicle(h: Path, flag: str | None, listings: bool = False) -> str:
     if flag:  # never the default vehicle: a runbook passes this name on to commands that read the car
-        _car_dir(h, flag, listings)  # an unknown name is an error that lists the cars
-        say(f"Car: {flag} (from --vehicle).")
-        return flag
+        car = _car(h, flag, listings)  # an unknown name is an error that lists the cars
+        say(f"Car: {car} (from --vehicle).")
+        return car
     cars = _cars(h, listings)
     if not cars:
         raise UsageError(
@@ -328,9 +338,9 @@ def _pick_vehicle(h: Path, flag: str | None, listings: bool = False) -> str:
             "Make one with `autodiag car new <name> --year ... --make ... --model ...`, then run this again.",
         )
     say("Which car?")
-    options, owned = [], home.list_vehicles(h)
+    options = []
     for i, name in enumerate(cars, 1):
-        mark = "" if name.removeprefix(f"{home.VEHICLES_DIR}/") in owned else " (listing)"
+        mark = "" if car_dir(h, name, True).parent == home.vehicles_dir(h) else " (listing)"
         options.append(Option(str(i), f"{name}{mark}"))
     numbers = f"Type a number from 1 to {len(cars)}, or q to quit"
     prompt = f"Pick one [1-{len(cars)}, q to quit]: "
@@ -441,7 +451,7 @@ class _Run:
         self.rb = rb
         self.home = h
         self.vehicle = vehicle
-        self.vdir = _car_dir(h, vehicle, rb.listings) if vehicle else None
+        self.vdir = car_dir(h, vehicle, rb.listings) if vehicle else None
         self.done: list[dict[str, Any]] = []
         self.count = 0
         self.scan_status: str | None = None  # this run's scan step: None if it hasn't come up
@@ -1155,9 +1165,7 @@ def _flag_vehicle(rb: Runbook, h: Path, flag: str | None) -> str | None:
             f"`autodiag go {rb.name}` makes its own car, so --vehicle isn't used.",
             f"Run `autodiag go {rb.name}` without --vehicle.",
         )
-    if flag:
-        _car_dir(h, flag, rb.listings)
-    return flag
+    return _car(h, flag, rb.listings) if flag else flag
 
 
 def _run(ns: argparse.Namespace) -> Result:
@@ -1171,9 +1179,7 @@ def _run(ns: argparse.Namespace) -> Result:
                 f"Run `autodiag go <runbook> --plan`. Runbooks: {', '.join(runbooks.names())}.",
             )
         if rb.car == "pick":
-            vehicle = ns.vehicle
-            if vehicle:
-                _car_dir(h, vehicle, rb.listings)  # the same check as a run: a known, well-formed car name
+            vehicle = _car(h, ns.vehicle, rb.listings) if ns.vehicle else ns.vehicle  # the same check as a run
         else:
             vehicle = _flag_vehicle(rb, h, ns.vehicle)
         steps = _plan_steps(rb.steps, runbooks.values_of(vehicle, None, None))
