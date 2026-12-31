@@ -443,6 +443,63 @@ def test_a_stalled_log_on_car_a_is_not_told_of_car_b():
     assert r.w.restarts == 0
 
 
+def test_a_failed_start_on_a_low_alternator_is_tried_again():
+    """Car B runs at 12.9 V and the first `drive start` fails: its voltage never asks again by itself."""
+    r = Mover([seg(100, OFF)], [seg(10**6, (12.9, True, 760))], gone=300, back=600)
+    real, tries = r.start, []
+    r.start = lambda *a: tries.append(r.clock.t) or (real(*a) if len(tries) > 1 else False)
+    r.run_until(900)
+    assert len(tries) == 2 and len(r.starts()) == 1 and tries[1] - tries[0] >= r.w.s["start_retry_s"]
+
+
+def test_with_nowhere_to_save_a_drive_the_car_is_not_asked():
+    r = Rig([seg(100, OFF), seg(10**6, (12.9, True, 760))])
+    why = ["no car is set"]
+    r.no_start_why = lambda: why[0]
+    r.run_until(3600)
+    assert not r.starts() and [c for _t, c, _k in r.sent if c == "0100"] == []
+    assert sum("no car is set" in ln for ln in r.lines) == 1
+    why[0] = None  # set now, no restart: the running car is found
+    r.run_until(3700)
+    assert len(r.starts()) == 1
+
+
+def test_one_bad_voltage_reading_forgets_nothing():
+    r = Mover([seg(100, OFF), seg(10**6, RUN)], [seg(10**6, RUN)], gone=400, back=405, between="volts")
+    r.run_until(200)
+    r.running = False
+    r.run_until(700)
+    assert len(r.starts()) == 1 and r.w.armed is False
+
+
+@pytest.mark.parametrize("cap", [1, 2])
+def test_a_small_cap_still_asks_about_the_next_car(cap):
+    r = Mover([seg(100, OFF)], [seg(10**6, (12.9, True, 760))], gone=300, back=600, settings={"confirm_cap_per_h": cap})
+    r.run_until(700)
+    assert len(r.starts()) == 1 and not r.w.missed
+
+
+def test_a_watcher_restart_during_the_move_keeps_the_time_the_adapter_was_gone():
+    r = Mover([seg(100, OFF), seg(10**6, RUN)], [seg(10**6, RUN)], gone=400, back=430)
+    r.run_until(200)
+    r.running = False
+    r.run_until(415)
+    saved = json.loads(json.dumps(r.w.status()))
+    r.w = auto.Watcher(
+        r.w.s,
+        open_adapter=r.open_adapter,
+        drive=r,
+        now=r.clock.now,
+        wall=r.clock.wall,
+        sleep=r.clock.sleep,
+        log=r.lines.append,
+        port_busy=lambda: False,
+        saved=saved,
+    )
+    r.run_until(600)
+    assert len(r.starts()) == 2, r.lines
+
+
 # --------------------------------------------------------------------------- which car
 def test_an_old_service_files_vehicle_is_ignored_and_said_once(cars, capsys, monkeypatch):
     """`drive auto run --vehicle demo-car`, as a 0.6 service file has it: the watcher isn't about demo-car, and the

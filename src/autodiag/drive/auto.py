@@ -47,9 +47,13 @@ may start up to ~20 min late, and a shorter one may be missed (the documented li
 back-offs, probe count) is kept in .auto_drive.json in the data home, so a service restart in the same boot carries on
 where it was (pacing included); after a reboot only the record of missed drives and the hour's requests are kept.
 The watcher belongs to the adapter, not to a car. When the adapter stops answering, or reads under NO_CAR_V (its OBD
-plug is out of the car), it forgets what it learned about the car it was on: CAN or not, the voltages, a charger's
-levels, waiting for engine off. The hourly caps and the record of missed drives stay, so an adapter that keeps
-dropping out never earns extra requests.
+plug is out of the car) for GONE_S, it forgets what it learned about the car it was on: CAN or not, the voltages, a
+charger's levels, waiting for engine off. It then asks once whether the car it is in now is on. A drive started by
+hand whose log had no answer from the car for `no_answer_s` when it ended counts as such a move too, since the
+watcher can't tell the two apart: if that log had only stalled and the engine still runs, a new drive starts after
+the hand stop. The other way round, a move during a drive the watcher started, to a running car whose alternator
+stays under `start_v`, isn't noticed: that would take one more key-off request after every drive. The hourly caps
+and the record of missed drives stay, so an adapter that keeps dropping out never earns extra requests.
 `probe_every_s` > 0 also asks 0100 that often while parked (opt-in: that does reach the car with the key off).
 Smart alternators (running at 12.4-13.0 V much of the time) can hide a whole drive from the voltage rules when
 the key-on drop is small and no poll lands on the crank: `autodiag drive auto status` says so when the last drive's
@@ -57,7 +61,8 @@ running volts were low, and `probe_every_s` 300 catches those drives (up to abou
 When the adapter's own protocol search finds nothing, one check is up to two 0100s: the second on protocol 2, which
 the search can miss on GM Class 2 trucks. Both count under the hourly caps. Checks on a timer (probe_every_s,
 charger_check_s) and a check with one 0100 left in the hour send one: the search, taking turns with protocol 2 when
-that is what the car last answered on. A car seen answering on CAN is asked once, as before.
+that is what the car last answered on. A car seen answering on CAN is asked once, except at the first check after a
+drive: the adapter may have moved to another car while the log ran, so that check may use both.
 Read-only: the only OBD request is 0100 (Mode 01), through an allow-list wrapper (Guarded) that refuses anything
 else, on top of the adapter session's read-only guard (autodiag.adapter.guard).
 """
@@ -306,7 +311,7 @@ class Watcher:
 
     def _fresh(self):
         self.first = True  # no reading yet since the Pi booted
-        self.new_car = False  # the adapter was gone: ask once whether the car it is in now is on
+        self.new_car = False  # ask once whether the car is already on (the adapter was gone, or a start failed)
         self.rpm0_stop = False  # stopped by the RPM-0 backstop; the next PCM check tells start-stop from key on
         self.armed = True  # False after an engine-off / hand stop until the PCM is silent (key off)
         self.peak = None  # highest reading while disarmed since the last check (a fall from it = ask)
@@ -361,6 +366,7 @@ class Watcher:
             "can": self.can,
             "unsure": self.unsure,
             "new_car": self.new_car,
+            "lost_at": None if self.lost_at is None else w(self.lost_at),
             "check_stall": self.check_stall,
             "below": self.below,
             "probes": [w(t) for t in self.probes],
@@ -456,6 +462,8 @@ class Watcher:
             self.can = flag("can", False)
             self.unsure = flag("unsure", False)
             self.new_car = flag("new_car", False)
+            if finite(st.get("lost_at")):  # a restart during a move doesn't start its clock over
+                self.lost_at = max(now - 3600, min(now, now + (st["lost_at"] - wall)))
             self.check_stall = flag("check_stall", False)
             self.restarts = min(count("restarts"), self.s["max_restarts"])
             self.below = count("below")
@@ -639,13 +647,19 @@ class Watcher:
             if v is None:
                 self._lost("The adapter stopped answering")
                 return self._once("novolts", "The adapter didn't answer ATRV; retrying.")
-            self.lost_at = None
             if v < NO_CAR_V:
-                self._forget_car(f"The adapter reads {v:.1f} V")
+                self._lost(f"The adapter reads {v:.1f} V")
                 return self._once("nocar", f"The adapter reads {v:.1f} V: its OBD plug isn't in a car.")
+            self.lost_at = None
             self._once("ok", f"Adapter answering: {v:.1f} V. Watching for key on.")
             self.prev_volts, self.last_volts = (None if self.stale else self.last_volts), v
             self.stale = False
+            why = getattr(self.drive, "no_start_why", lambda: None)()
+            if why:  # nowhere to save a drive: nothing to ask the car for
+                self.new_car = True  # once there is, ask whether the car is already on
+                return self._once(f"nofolder {why}", f"No drive can start: {why}")
+            if self.said.get("why", "").startswith("nofolder"):
+                del self.said["why"]
             self.back, self.asked_silent, cand = False, False, self.surface  # (judged on this poll even if it
             # records a new one)
             trigger = self._decide(g, v)
@@ -1045,17 +1059,18 @@ class Watcher:
                 )
         if self.new_car and not high and v >= CRANK_V:  # (at start_v and over, and on a crank, it asks anyway)
             used = len(self.confirms)
-            if used >= s["confirm_cap_per_h"] - START_RESERVE:  # the rest are kept for a start at >= start_v
+            most = max(1, s["confirm_cap_per_h"] - START_RESERVE)  # the rest are kept for a start at >= start_v
+            if used >= most:
                 self._missed(
                     "new-car-cap",
-                    f"{v:.1f} V after the adapter was gone, and {used} PCM checks this hour are used: asking "
-                    "whether the car is on when one frees up",
+                    f"{v:.1f} V, and {used} PCM checks this hour are used: asking whether the car is on when one "
+                    "frees up",
                     v,
                 )
-            elif self._confirm(g, v, room=s["confirm_cap_per_h"] - START_RESERVE - used):
+            elif self._confirm(g, v, room=most - used):
                 return "car_on", (
-                    f"the car was already on when the adapter answered again ({v:.1f} V, PCM answered 0100: key on or "
-                    "running)"
+                    f"the car was already on when the watcher could ask again ({v:.1f} V, PCM answered 0100: key on "
+                    "or running)"
                 )
         # a charger's level held: its voltage can hide a key on and the alternator, so ask the PCM on a timer
         if not self._levels() or not s["charger_check_s"]:
@@ -1217,6 +1232,8 @@ class Watcher:
             self._driving_from(self.now())
         else:
             self.retry_at = self.now() + self.s["start_retry_s"]
+            if reason in ("car_on", "booted_running"):  # under start_v the volts alone wouldn't ask again
+                self.new_car = True
             self.log(f"`drive start` failed; trying again in {self.s['start_retry_s']:.0f} s if still needed.")
 
     def _read_row(self):
@@ -1432,6 +1449,9 @@ class DriveControl:
             )
             == 0
         )
+
+    def no_start_why(self):
+        return no_drive_why(self.home)
 
     def stop(self, why=""):
         return self._drive("stop") == 0
