@@ -154,6 +154,24 @@ saved car's VIN, the drive waits and you are asked again. When you name a car ag
 
 A car named for a drive with an unknown VIN, and with no VIN on file, gets that VIN's ending in `profile.md`.
 
+### car_question
+
+While autodiag isn't sure of the car, a `--json` result has `car_question`, for an agent or app to ask the user with. It
+is null when nothing is waiting for an answer, and `--json` never waits for one.
+
+| Key | Meaning |
+| --- | --- |
+| `drive` | The drive's name |
+| `running` | true while it hasn't ended: ask once the car is parked |
+| `why` | `no_vin`, `which_or_new` (no saved car has the VIN), `several` (more than one car fits), `other_car`, `other_vin` or `not_among` (the VIN speaks against the car the user named), `lost` or `after_gap` (`unsure`, above), or `gone` (its car's folder isn't there any more) |
+| `question` | The question in plain words |
+| `vin_ending` | The last 6 characters of the VIN read from the car, or null |
+| `cars` | The saved cars that VIN fits, by folder name |
+| `saved_cars` | Every saved car, by folder name |
+| `command` | What to run with the answer in place of `<name>` |
+| `new_car_command` | What to run first when it is a car that isn't saved yet, or null |
+| `also_waiting` | The names of other drives that wait; each gets its own question once this one is answered |
+
 ## File names
 
 Files autodiag writes for a capture or report are timestamped: `<kind>_<YYYY-MM-DD_HHMM><ext>` in local time, for

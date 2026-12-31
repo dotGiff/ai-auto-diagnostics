@@ -205,12 +205,11 @@ def _against(facts: dict, folder: Path, answer: str) -> str | None:
     return f"The VIN read from the car ends {ending}, and {other}. The user said this drive is of {folder.name}."
 
 
-def question(home: Path, d: Drive) -> list[str]:
-    """What to tell the user about a drive that waits, and the command that answers."""
-    if d.problem:
-        return [d.problem]
-    known, fits = cars(home), [name_of(c) for c in d.facts.get("cars") or []]
-    typed = name_of(_text(d.facts, "typed") or "")
+def car_question(home: Path, d: Drive, running: bool = False, also: list[str] | None = None) -> dict:
+    """The question about a drive whose car isn't sure, as every `--json` result gives it (docs/data-format.md).
+    running: it hasn't ended, so the user may be driving. also: the names of others that wait."""
+    fits = [name_of(c) for c in d.facts.get("cars") or []]
+    typed, why = name_of(_text(d.facts, "typed") or ""), d.verdict.why or "no_vin"
     read = f"The car's VIN ends {d.vin_ending}"
     either = " or ".join(fits)
     said = {
@@ -228,15 +227,38 @@ def question(home: Path, d: Drive) -> list[str]:
         "the drive may be another car's. Which car is it?",
         "gone": "The folder of the car it belongs to isn't there any more. Which car is it?",
     }
-    lines = [said.get(d.verdict.why or "no_vin", said["no_vin"])]
-    if known and d.verdict.why != "several":
-        lines.append(f"Saved cars: {', '.join(map(name_of, known))}.")
-    lines.append(f"To answer: `autodiag car file <name> {d.name}`.")
-    if d.verdict.why in ("which_or_new", "no_vin", "other_vin", LOST, AFTER_GAP):
-        sure = d.vin_ending and d.verdict.why in ("which_or_new", "other_vin")
-        ending = f" --vin-ending {d.vin_ending}" if sure else ""
-        lines.append(f"For a car you haven't saved, first: `{NEW_CAR}{ending}`.")
+    new_car = None
+    if why in ("which_or_new", "no_vin", "other_vin", LOST, AFTER_GAP):
+        sure = d.vin_ending and why in ("which_or_new", "other_vin")
+        new_car = NEW_CAR + (f" --vin-ending {d.vin_ending}" if sure else "")
+    return {
+        "drive": d.name,
+        "running": running,
+        "why": why,
+        "question": said.get(why, said["no_vin"]),
+        "vin_ending": d.vin_ending,
+        "cars": fits,
+        "saved_cars": [name_of(c) for c in cars(home)],
+        "command": f"autodiag car file <name> {d.name}",
+        "new_car_command": new_car,
+        "also_waiting": also or [],
+    }
+
+
+def question_lines(q: dict) -> list[str]:
+    """A `car_question` as text."""
+    lines = [q["question"]]
+    if q["saved_cars"] and q["why"] != "several":
+        lines.append(f"Saved cars: {', '.join(q['saved_cars'])}.")
+    lines.append(f"To answer: `{q['command']}`.")
+    if q["new_car_command"]:
+        lines.append(f"For a car you haven't saved, first: `{q['new_car_command']}`.")
     return lines
+
+
+def question(home: Path, d: Drive) -> list[str]:
+    """What to tell the user about a drive that waits, and the command that answers."""
+    return [d.problem] if d.problem else question_lines(car_question(home, d))
 
 
 # ------------------------------------------------------------------------------------------- the folder
