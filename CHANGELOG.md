@@ -24,7 +24,10 @@ far.
   `drive auto run` and `pi install` no longer need a car, and an old service's `--vehicle` is ignored.
 - **Fixed in the watcher:** the hourly limits on requests now hold through failed reads, clock changes and restarts, and
   a drive stopped by hand while the service was down stays stopped.
-- **Car names:** any saved car's folder can be named, such as `My Car`, in upper or lower case.
+- **Car names:** any saved car's folder can be named, such as `My Car`, in upper or lower case, also in `next` and `go`.
+  `next` works when a car you own and a listing have the same name: the plain name is the car you own.
+- **Moving a leak hunt to another car** with `car file --from` takes the marks made during it along. If they may be
+  another log's, it says where they stay.
 - **`autodiag car which`** reads the VIN and says which saved car is plugged in. Not yet tried on a real car.
 - **VIN check:** when `profile.md` has no VIN ending, `scan`, `module`, `clear` and `active-test` now check the car
   against the VIN from its last scan. If a listing's advertised VIN is another car's, they still run and say this may
