@@ -471,6 +471,8 @@ def start(
         if ours_to_clean:
             unfiled.drop_failed(home)
         folder = unfiled.create(home, now, None if trigger else typed)
+        starting = contextlib.ExitStack()  # until the state names the logger, another start must leave the folder
+        starting.enter_context(unfiled.using(folder))
     stem = folder / "logs" / folder.name
     csv_path = Path(str(stem) + ".csv")
     st = {
@@ -502,8 +504,9 @@ def start(
     argv = [*AUTODIAG, "log", name, str(int(hours * 3600)), "--out", str(csv_path)]
     argv += ["--port", port] if port else []
     argv += ["--enhanced"] if enhanced else []
-    st["log_pid"] = spawn(argv, st["out"], folder)
-    write_state(path, st)  # after each start, so `drive stop` finds whatever is running if a later start fails
+    with starting:
+        st["log_pid"] = spawn(argv, st["out"], folder)
+        write_state(path, st)  # after each start, so `drive stop` finds whatever is running if a later start fails
     if watch:
         st["watch"] = str(stem) + "_watch.txt"
         st["summary"] = str(drive_watch.summary_path(csv_path))
@@ -706,7 +709,7 @@ def _say_car(home, d, held):
             print(f"  {line}")
 
 
-def _file(home, d):
+def _file(home, d, busy):
     """File the drive that was just stopped under its car, or say what the user is asked. Returns the details, with
     each path where the file is now."""
     held = unfiled.held_folder(home, d["log"])
@@ -716,7 +719,7 @@ def _file(home, d):
         print("  Nothing was logged, so there is nothing to file.")
         return {**d, **unfiled.about(home, d["log"])[0], "waiting": False}
     try:
-        got = unfiled.file_drive(home, held.name)
+        got = unfiled.file_drive(home, held.name, busy)
     except (UserError, OSError) as ex:  # the drive is stopped and its files are whole: the next command files it
         got = unfiled.Outcome(held.name, "stuck", problem=f"The drive isn't filed yet: {getattr(ex, 'cause', ex)}")
     if got.state == "filed":
@@ -744,6 +747,15 @@ def stop(home):
         d = {"started": st.get("started"), "trigger": st.get("trigger"), "log": st.get("log"), "running": {}}
         d.update(unfiled.about(home, st.get("log"))[0])
         return {"state": "stopped", "stopped": st["stopped"], **d}  # the shape `status` gives a stopped drive
+    held = unfiled.held_folder(home, st.get("log"))
+    with unfiled.using(held) as busy:  # the watcher mustn't file it halfway
+        if held and not held.is_dir():  # it just did: the state says where the files are now
+            path, st = find(home)
+        return _end(home, path, st, busy)
+
+
+def _end(home, path, st, busy):
+    """`stop`, for a drive that is there. busy: the drive's lock (unfiled.using)."""
     res = {}
     try:
         for k in ("mic", "log", "watch"):  # mic first so the recording doesn't outlast the log by much
@@ -802,7 +814,7 @@ def stop(home):
         print(f"  Recording {memo}: {'kept' if kept else 'empty or missing'}")
         d["memo"] = memo if kept else None
         d["recording_started"] = st.get("start_hms")
-    return _file(home, d)
+    return _file(home, d, busy)
 
 
 def files_of(st_or_details):

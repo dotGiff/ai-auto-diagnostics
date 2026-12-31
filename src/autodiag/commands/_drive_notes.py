@@ -151,7 +151,7 @@ def _held(h: Path, held: Path, details: dict, ns: argparse.Namespace, model: str
     car's. None when the user named the car meanwhile: `details` and `written` then say where the files are now."""
     memo = Path(details["memo"])
     out = held / "logs" / f"{memo.stem}_notes.csv"
-    with unfiled.making_notes(held):
+    with unfiled.using(held):
         notes.transcribe(memo, out, details.get("recording_started"), model)
     written.append(str(out))
     got = unfiled.file_drive(h, held.name)

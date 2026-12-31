@@ -163,9 +163,7 @@ class _Drive:
     def __init__(self, folder, log, salt, now):
         self.folder, self.log, self.salt = folder, log, salt
         self.vehicle_dir, self.car = folder, None  # None while it isn't sure which car it is
-        self.named = None  # the last name given out: within one drive id it never changes to another
-        # salted: without it the date and time in the file name could be found by trying them all
-        self.id = _short_hash("d", salt, folder.name, log.name)
+        self.is_drive("")
         self.tail = None
         self.file = None  # which file `tail` reads
         self.started = False  # the first look at the log is done
@@ -173,14 +171,19 @@ class _Drive:
         self.before = now  # every row not read yet was written after this
         self._reset(now)
 
-    def is_of(self, car):
+    def is_drive(self, corrected):
+        """corrected: the car's name when the user corrected it. That is another drive for the app, since within one id
+        the name never changes to another. Salted: without it the date and time in the file name could be found by trying
+        them all."""
+        self.id = _short_hash("d", self.salt, self.folder.name, self.log.name, corrected)
+
+    def is_of(self, car, corrected):
         """The folder of the car the drive is of, None while that isn't sure."""
+        self.is_drive(corrected)
         name = car.name if car else None
         if name == self.car:
             return
-        if name and self.named and name != self.named:  # the user corrected it: another drive, for the app
-            self.id = _short_hash("d", self.salt, self.folder.name, self.log.name, name)
-        self.vehicle_dir, self.car, self.named = car or self.folder, name, name or self.named
+        self.vehicle_dir, self.car = car or self.folder, name
         if self.header is not None:
             self._list()
 
@@ -378,7 +381,7 @@ class Follower:
     def _follow(self, vdir, log, now):
         if not self.drive or (self.drive.folder, self.drive.log) != (vdir, log):
             self.drive = _Drive(vdir, log, self.salt, now)
-        self.drive.is_of(unfiled.sure(self.home, log))
+        self.drive.is_of(unfiled.sure(self.home, log), unfiled.corrected(self.home, log))
         self.last_car = self.drive.car
 
     def _watching(self, now):

@@ -66,7 +66,7 @@ def _stop_drive() -> list[str]:
         return []
     if waits:
         print(f"Run `autodiag car file <name> {name}` after the restart to say which car it was.")
-    else:
+    elif details.get("car"):
         print(f"Run `autodiag drive notes --vehicle {name}` after the restart for its notes.")
     return [name]
 

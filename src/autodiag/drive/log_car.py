@@ -36,7 +36,9 @@ class LogCar:
         self.refused = False  # the car said no to the plain request
         self.retry_at = None
         self.gap = False  # the car stopped answering for a while during this drive
+        self.late = False  # its first VIN was read only after such a gap
         self.last_heard = None
+        self.quiet = 0.0  # the longest wait for an answer since heard()
         self.unsure = False  # the adapter hasn't confirmed the logger's settings since a read
         self.told = None
 
@@ -66,12 +68,14 @@ class LogCar:
         self.last_heard = now()
         return self._judge(got) if got.vin else None
 
-    def heard(self, answered: bool, now) -> str | None:
+    def answered(self, now) -> None:
+        """After each request the car answered. A row can take longer than GAP_S on a slow car: that is no gap."""
+        t = now()
+        self.quiet, self.last_heard = max(self.quiet, t - self.last_heard), t
+
+    def heard(self, now) -> str | None:
         """After each row's requests. AGAIN: the VIN was read again, so ask for the row afresh. OTHER: another car's."""
-        if not answered:
-            return None
-        quiet = now() - self.last_heard
-        self.last_heard = now()
+        quiet, self.quiet = self.quiet, 0.0
         if quiet < GAP_S:
             return None
         self.gap, self.retry_at, had_refused = True, None, self.refused
@@ -95,10 +99,11 @@ class LogCar:
             return OTHER
         if self.vin is None:
             self._found(got.vin)
-            if self.gap:
-                self.facts["unsure"] = unfiled.AFTER_GAP
-        elif self.facts.get("unsure") == unfiled.LOST:  # the same car after all
-            del self.facts["unsure"]
+            self.late = self.gap
+        # the same car as before; how it was before its first VIN stays unknown
+        self.facts.pop("unsure", None)
+        if self.late:
+            self.facts["unsure"] = unfiled.AFTER_GAP
         self._save()
         return None
 

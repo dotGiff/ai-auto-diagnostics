@@ -72,6 +72,10 @@ def class2(vin=VIN):
 BUS = {"CAN": can, "J1850 VPW": class2}
 
 
+QUICK = {"LATE_WAIT": 0.01, "DRAIN_WAIT": 0.05, "QUIET_WAIT": 0.02, "SYNC_WAIT": 0.1}
+WAITS = {name: getattr(session, name) for name in QUICK}
+
+
 class Clock:
     def __init__(self):
         self.t = 1000.0
@@ -86,7 +90,7 @@ class Clock:
 @pytest.fixture(autouse=True)
 def quick(monkeypatch):
     monkeypatch.setenv("AUTODIAG_VOICE", "0")
-    for name, s in (("LATE_WAIT", 0.01), ("DRAIN_WAIT", 0.05), ("QUIET_WAIT", 0.02), ("SYNC_WAIT", 0.1)):
+    for name, s in QUICK.items():
         monkeypatch.setattr(session, name, s)
 
 
@@ -95,16 +99,17 @@ def drive(monkeypatch, data_home):
     """drive(car, typed=None, secs=20, moves=()) runs the logger for one drive in `car` and returns it.
 
     moves: (from second, car) steps: the adapter is in that car from then on; None: in no car.
+    request_s: how long the car takes to answer one request.
     start: `drive start` arguments; the command starts the logger, which runs to its end before it returns."""
 
-    def go(car, typed=None, secs=20, moves=(), enhanced=False, start=None):
+    def go(car, typed=None, secs=20, moves=(), enhanced=False, start=None, request_s=0.25):
         clock = Clock()
         monkeypatch.setattr(log_mod, "time", clock)
         hw = install(monkeypatch, Adapter(car, gm.PROFILE, finds=True))
         steps, here, sent = list(moves), [car], []
 
         def answer(c):
-            clock.t += 0 if c.startswith(("AT", "ST")) else 0.25
+            clock.t += 0 if c.startswith(("AT", "ST")) else request_s
             sent.append((round(clock.t - 1000, 2), c))
             while steps and clock.t - 1000 >= steps[0][0]:
                 here[0] = steps.pop(0)[1]
@@ -317,25 +322,51 @@ def test_a_first_vin_after_a_pause_is_not_taken_for_the_whole_drive(drive, data_
     assert unfiled.file_drive(data_home, d.name).folder == a
 
 
+def test_a_first_vin_after_a_pause_stays_doubtful_after_a_second_pause(drive, data_home):
+    save(data_home, "car-a", profile=END)
+    d = drive(can(None), secs=250, moves=[(20, None), (40, can()), (60, None), (80, can(None)), (100, can())])
+    assert unfiled.file_drive(data_home, d.name).held.verdict.why == "after_gap"
+
+
+@pytest.mark.parametrize("request_s", [0.6, 1.5])
+def test_a_slow_car_that_answers_every_request_is_not_taken_for_a_pause(drive, data_home, request_s):
+    """One PID a request: the first row, with every PID, takes longer than the pause that means a move."""
+    save(data_home, "car-a", profile=END)
+    d = drive(class2(), secs=120, request_s=request_s)
+    assert len(d.rows) >= 10 and [c for _, c in d.sent].count("0902") == 1 and d.facts["car"] == "car-a"
+
+
 def test_an_adapter_that_never_answers_the_vin_costs_at_most_five_seconds(monkeypatch, drive, data_home):
     """The adapter takes the request and gives no prompt back, ever."""
     import time
 
-    monkeypatch.setattr(session, "SYNC_WAIT", session.SYNC_WAIT)
-    car, took = can(), []
+    for name, s in WAITS.items():  # as shipped
+        monkeypatch.setattr(session, name, s)
+    car, took, began = can(), [], []
     real = log_car.which_car.read_vin
 
     def timed(e, **kw):
         e.s.silent.add("0902")
         t = time.monotonic()
+        began.append(t)
         try:
             return real(e, **kw)
         finally:
             took.append(time.monotonic() - t)
 
     monkeypatch.setattr(log_car.which_car, "read_vin", timed)
+    row = log_mod.query
+    first_row = []
+
+    def query(e, pids):  # the first one after the VIN read is the first row's
+        got = row(e, pids)
+        if took and got and not first_row:
+            first_row.append(time.monotonic() - began[0])
+        return got
+
+    monkeypatch.setattr(log_mod, "query", query)
     d = drive(car, secs=10)
-    assert len(d.rows) > 5 and took[0] <= 5.2, took
+    assert len(d.rows) > 5 and took[0] <= 5.2 and first_row[0] <= 5.5, (took, first_row)
     assert unfiled.file_drive(data_home, d.name).held.verdict.why == "no_vin"
 
 
@@ -547,6 +578,37 @@ def test_a_start_that_logged_nothing_is_not_asked_about_and_the_next_start_remov
     assert not empty.exists() and spoken.exists()
 
 
+def test_a_power_cut_while_the_first_files_are_written_leaves_nothing_to_ask(data_home, capsys):
+    cut = unfiled.create(data_home, NOW, None)
+    (cut / "logs" / f".{cut.name}_car.json.tmp").write_text('{"car"')
+    assert out(capsys, "car", "file")["waiting"] == []
+    unfiled.drop_failed(data_home)
+    assert not cut.exists()
+
+
+def test_a_start_never_removes_the_folder_another_start_is_using(data_home):
+    folder = unfiled.create(data_home, NOW, None)
+    with unfiled.using(folder):
+        unfiled.drop_failed(data_home)
+        assert folder.exists()
+    unfiled.drop_failed(data_home)
+    assert not folder.exists()
+
+
+def test_the_watcher_never_files_a_drive_while_it_is_being_stopped(data_home, monkeypatch, capsys):
+    save(data_home, "car-a", profile=END)
+    folder = made_up_drive(data_home, vin="match", vin_ending=END, cars=[A])
+    log = folder / "logs" / f"{folder.name}.csv"
+    control.save(data_home, {"started": "2099-01-02 07:30:00", "log": str(log), "log_pid": 1})
+    monkeypatch.setattr(control, "stop_one", lambda st, k, wait=12: "stopped" if k == "log" else None)
+    seen = []
+    monkeypatch.setattr(control, "say_cue", lambda *a, **k: seen.append(unfiled.sweep(data_home)))
+    details = out(capsys, "drive", "stop")["details"]
+    assert [o for s in seen for o in s if o.state == "filed"] == [] and len(seen) == 1
+    assert (details["rows"], details["car"], details["waiting"]) == (2, "car-a", False)
+    assert filed_in(data_home, folder.name) == A
+
+
 def test_a_running_drive_is_never_filed_and_an_answer_waits_for_its_end(data_home, monkeypatch, capsys):
     save(data_home, "car-a", profile=OTHER_ENDING)
     folder = made_up_drive(data_home, vin="unknown", vin_ending=END)
@@ -618,6 +680,18 @@ def test_from_moves_one_drive_and_nothing_else(data_home, capsys):
     assert out(capsys, "car", "file", "car-a", name, code=2)["fix"].endswith("--from car-b`.")
 
 
+def test_from_leaves_a_log_whose_name_only_starts_the_same(data_home, capsys):
+    old, new = save(data_home, "car-a"), save(data_home, "car-b")
+    (old / "logs").mkdir()
+    mine = ["2099-01-01_idle.csv", "2099-01-01_idle_annotated.csv", "2099-01-01_idle_start.json"]
+    others = ["2099-01-01_idle_rev.csv", "2099-01-01_idle_rev_car.json"]
+    for name in (*mine, *others):
+        (old / "logs" / name).write_text(name)
+    out(capsys, "car", "file", "car-b", "2099-01-01_idle", "--from", "car-a")
+    assert sorted(p.name for p in (new / "logs").iterdir()) == mine
+    assert sorted(p.name for p in (old / "logs").iterdir()) == others
+
+
 def test_a_drive_from_0_6_with_no_car_record_can_be_moved(data_home, capsys):
     old, new = save(data_home, "car-a"), save(data_home, "car-b")
     (old / "logs").mkdir()
@@ -687,14 +761,14 @@ def test_a_held_drives_recording_is_turned_into_text_and_finished_when_it_is_fil
 def test_an_answer_while_the_recording_is_transcribed_waits_for_it(data_home):
     car = save(data_home, "car-a")
     folder = made_up_drive(data_home, vin="no_vin")
-    with unfiled.making_notes(folder):
+    with unfiled.using(folder):
         assert unfiled.answer(data_home, folder.name, car)[0].state == "saved"
         assert folder.exists()
     assert unfiled.sweep(data_home)[0].folder == car
 
 
 # ------------------------------------------------------------------------------------------------ the phone server
-def test_the_app_gets_a_cars_name_only_when_it_is_sure(data_home):
+def test_the_app_gets_a_cars_name_only_when_it_is_sure(data_home, monkeypatch):
     save(data_home, "car-a", profile=END)
     save(data_home, "car-b")
     folder = made_up_drive(data_home, typed="vehicles/car-b")
@@ -702,6 +776,8 @@ def test_the_app_gets_a_cars_name_only_when_it_is_sure(data_home):
     control.save(data_home, {"started": "x", "log": str(log), "log_pid": 1})
     t = [0.0]
     f = gauges.Follower(data_home, clock=lambda: t[0], running=lambda st: True)
+    salt = f.salt
+    monkeypatch.setattr(control, "ours", lambda st, k: True)
 
     def look(**facts):
         if facts:
@@ -718,6 +794,9 @@ def test_the_app_gets_a_cars_name_only_when_it_is_sure(data_home):
     assert named[0] == "car-a" and named[1] == none[1] and named[2] != none[2]
     lost = look(unsure="lost")
     assert lost[0] is None and lost[1] == named[1] and lost[2] == none[2]
-    (folder / "answer.json").write_text('{"car": "vehicles/car-b"}')
+    unfiled.answer(data_home, folder.name, data_home / B)
     other = look()
     assert other[0] == "car-b" and other[1] != named[1]  # never another name within one drive
+    f = gauges.Follower(data_home, clock=lambda: t[0], running=lambda st: True)  # the server restarts
+    f.salt = salt
+    assert look() == other

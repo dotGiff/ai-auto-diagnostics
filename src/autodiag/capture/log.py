@@ -646,7 +646,13 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
             codes = rec = None
             return None
 
-    later = []  # code events of a row that was read again
+    def ask(pids):
+        got = query(e, pids)
+        vals.update(got)
+        if car and got:
+            car.answered(time.monotonic)
+
+    vals, later = {}, []  # later: code events of a row that was read again
     with f:
         w = csv.DictWriter(f, fieldnames=cols)
         w.writeheader()
@@ -671,13 +677,13 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
                     break
                 asked = turns.row(n) if turns else pri
                 for c in chunks(asked, per):
-                    vals.update(query(e, c))
+                    ask(c)
                 if n % 4 == 0:  # secondary PIDs every 4th row to keep priority rate up
                     for c in chunks([] if turns else sec, per):
-                        vals.update(query(e, c))
+                        ask(c)
                     if alone and codes and codes.due(time.monotonic() - t0):
-                        vals.update(query(e, [0x01]))
-                moved = car.heard(bool(vals), time.monotonic) if car else None
+                        ask([0x01])
+                moved = car.heard(time.monotonic) if car else None
                 if moved == OTHER_CAR:  # this row is the other car's
                     break
                 if moved:

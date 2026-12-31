@@ -35,7 +35,7 @@ CAR = "_car.json"
 FILING = "filing.json"
 ANSWER = "answer.json"
 LOCK = ".lock"  # in unfiled/: one command files at a time
-NOTES_LOCK = ".notes.lock"  # in a drive's folder: its recording is being turned into text
+BUSY_LOCK = ".busy.lock"  # in a drive's folder: a command is starting it, stopping it or making its notes
 LOCK_WAIT_S = 10.0
 JUNK = (".DS_Store",)
 
@@ -294,17 +294,17 @@ START_FILES = (".csv", "_obd.out", "_watch.txt", "_watch.err", ".summary.txt", "
 def empty(folder: Path) -> bool:
     """A start that failed, or was cut off by a power cut: no row, no recording, nothing but start messages."""
     log = folder / "logs" / f"{folder.name}.csv"
-    if (folder / FILING).exists() or rows(log) or _recording(log):
+    if not folder.is_dir() or (folder / FILING).exists() or rows(log) or _recording(log):
         return False
-    own = {f"{folder.name}{end}" for end in (*START_FILES, CAR)} | {ANSWER, NOTES_LOCK, *JUNK}
-    return all(f in own for _, _, names in os.walk(folder) for f in names)
+    own = {f"{folder.name}{end}" for end in (*START_FILES, CAR)} | {ANSWER, BUSY_LOCK, *JUNK}
+    return all(f in own or _half_written(f) for _, _, names in os.walk(folder) for f in names)
 
 
 def drop_failed(home: Path) -> None:
     """Remove the folders of starts that logged nothing. Called by the next start, when no drive runs."""
     root = homes.unfiled_dir(home)
     for name in _names(root):
-        if empty(root / name):
+        if empty(root / name) and not _in_use(home, root / name, name):
             shutil.rmtree(root / name, ignore_errors=True)
 
 
@@ -407,21 +407,33 @@ def waiting(home: Path) -> list[Drive]:
 
 
 # ------------------------------------------------------------------------------------------- filing
+def _half_written(name: str) -> bool:
+    """A state file a power cut stopped halfway (control.write_state); the whole one is beside it."""
+    return name.startswith(".") and name.endswith(".tmp")
+
+
 def _part_of(name: str, drive: str) -> bool:
-    """Is the file `name` the drive's own? Not `<drive>_2.csv`, which is another drive's."""
+    """Does the file `name` start with the drive's? Not `<drive>_2.csv`, which is another drive's."""
     rest = name.removeprefix(".").removeprefix(drive)
     return name.removeprefix(".") != rest and bool(re.match(r"[._]", rest)) and not re.match(r"_\d+[._]", rest)
+
+
+def _own_files(logs: Path, drive: str) -> list[Path]:
+    """The drive's files in a car's logs/, without those of another log whose name only starts the same."""
+    names = [p.name for p in logs.iterdir() if p.is_file() and not _half_written(p.name)]
+    made = {f"{drive}_annotated", f"{drive}_memo_notes"}  # CSVs made from this drive
+    others = {n[:-4] for n in names if n.endswith(".csv") and n.startswith(f"{drive}_")} - made
+    return [logs / n for n in sorted(names) if _part_of(n, drive) and not any(_part_of(n, o) for o in others)]
 
 
 def _moves(home: Path, drive: str, held: Path, source: Path | None, to: Path) -> list[tuple[Path, Path]]:
     """(from, to) for each file of the drive, its CSV last. source: the car whose logs/ has it; None: `held` does."""
     if source:
         with contextlib.suppress(OSError):
-            files = [p for p in (source / "logs").iterdir() if p.is_file() and _part_of(p.name, drive)]
-            return _csv_last([(p, to / "logs" / p.name) for p in files], drive)
+            return _csv_last([(p, to / "logs" / p.name) for p in _own_files(source / "logs", drive)], drive)
         return []
-    own = {held / n for n in (FILING, ANSWER, NOTES_LOCK)}
-    files = [Path(d) / f for d, _, names in os.walk(held) for f in names if f not in JUNK]
+    own = {held / n for n in (FILING, ANSWER, BUSY_LOCK)}
+    files = [Path(d) / f for d, _, names in os.walk(held) for f in names if f not in JUNK and not _half_written(f)]
     return _csv_last([(p, to / p.relative_to(held)) for p in files if p not in own], drive)
 
 
@@ -503,17 +515,17 @@ def _carry_on(home: Path, held: Path) -> Outcome:
     for old, new in _moves(home, drive, held, source, to):
         _move(old, new)
     _follow_state(home, source or held, to, drive)
-    for name in (ANSWER, NOTES_LOCK, FILING):
+    for name in (ANSWER, BUSY_LOCK, FILING):
         (held / name).unlink(missing_ok=True)
     _remove_empty(held)
-    files = [str(p) for p in sorted((to / "logs").iterdir()) if _part_of(p.name, drive) and p.is_file()]
+    files = [str(p) for p in _own_files(to / "logs", drive)]
     return Outcome(drive, "filed", to, files=files, ending_saved=saved)
 
 
 def _remove_empty(folder: Path) -> None:
     for d, _, names in os.walk(folder, topdown=False):
         for f in names:
-            if f in JUNK:
+            if f in JUNK or _half_written(f):
                 (Path(d) / f).unlink(missing_ok=True)
         with contextlib.suppress(OSError):  # not empty: something came in since, and it stays
             os.rmdir(d)
@@ -543,13 +555,13 @@ def moved_paths(d: dict, old: Path, new: Path) -> dict:
 
 
 def _in_use(home: Path, folder: Path, drive: str) -> bool:
-    """The drive runs, or its recording is being turned into text, or whether it runs can't be told."""
+    """The drive runs, or a command works on its files, or whether it runs can't be told."""
     try:
         if running(home) == drive:
             return True
     except DataError:
         return True
-    lock = PortLock(folder / NOTES_LOCK)
+    lock = PortLock(folder / BUSY_LOCK)
     if not lock.path.exists():
         return False
     try:
@@ -586,10 +598,13 @@ def _finish(log: Path) -> None:
     control.drive_clock_of({"log": str(log)})
 
 
-def file_drive(home: Path, name: str) -> Outcome:
-    """File the drive `name` if its car is known."""
+def file_drive(home: Path, name: str, busy: PortLock | None = None) -> Outcome:
+    """File the drive `name` if its car is known. busy: the caller's lock from `using`, given up only once nobody else
+    can file the drive."""
     home = Path(home).absolute()
     with filing_lock(home) as ours:
+        if busy:
+            busy.release()
         d = get(home, name)
         if d is None:
             return Outcome(name, "stuck", problem=f"{name} isn't in {homes.unfiled_dir(home)} any more.")
@@ -660,14 +675,30 @@ def answer(home: Path, name: str, car: Path) -> list[Outcome]:
             folder = homes.unfiled_dir(home) / n
             plan = _read(folder / FILING)
             if plan and cars(home).get(_text(plan, "to") or ""):  # half moved: it finishes, then `--from` can move it
-                out.append(_file(home, get(home, n)))
+                d = get(home, n)
+                out.append(_file(home, d) if ours else Outcome(n, "saved", d.verdict.folder, held=d))
                 continue
             if plan:  # the car it was going to is gone
                 control.write_state(folder / FILING, {**plan, "to": key_of(home, car), "known_by": BY_ANSWER})
-            control.write_state(folder / ANSWER, {"car": key_of(home, car)})
+            control.write_state(folder / ANSWER, _answer(get(home, n), folder, key_of(home, car)))
             d = get(home, n)
             out.append(_file(home, d) if ours else Outcome(n, "saved", d.verdict.folder, held=d))
         return out
+
+
+def _answer(d: Drive, folder: Path, car: str) -> dict:
+    """answer.json. `corrected`: another car's name may have been shown for this drive, so for the phone app it is
+    another drive from now on."""
+    old = _read(folder / ANSWER)
+    shown = {_text(d.facts, "typed"), _text(old, "car"), *(d.facts.get("cars") or [])} - {None, car}
+    return {"car": car, "corrected": bool(shown or old.get("corrected"))}
+
+
+def corrected(home: Path, log: str | Path) -> str:
+    """The name of the car the user corrected this drive to, else ""."""
+    held = held_folder(home, log)
+    got = _read(held / ANSWER) if held else {}
+    return name_of(_text(got, "car") or "") if got.get("corrected") else ""
 
 
 def same_unknown(d: Drive, other: Drive | None = None) -> bool:
@@ -708,12 +739,19 @@ def move(home: Path, drive: str, source: Path, to: Path) -> Outcome:
 
 
 @contextlib.contextmanager
-def making_notes(held: Path):
-    """The drive isn't filed while its recording is turned into text here."""
-    lock = PortLock(held / NOTES_LOCK)
-    with contextlib.suppress(UserError):
-        lock.acquire()
+def using(held: Path | None):
+    """A command works on the drive's files (starts it, stops it, turns its recording into text): nobody files it
+    meanwhile. Yields the lock, for `file_drive`. held: None for a drive in a car's folder, which is never filed."""
+    lock = PortLock((held or Path()) / BUSY_LOCK)
+    end = time.monotonic() + LOCK_WAIT_S
+    while held and held.is_dir() and not lock.held:
+        try:
+            lock.acquire()
+        except UserError as ex:  # another command has it; and a drive goes on without it in the end
+            if ex.error != "port_busy" or time.monotonic() > end:
+                break
+            time.sleep(0.05)
     try:
-        yield
+        yield lock
     finally:
         lock.release()
