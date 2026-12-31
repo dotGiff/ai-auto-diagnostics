@@ -8,6 +8,9 @@ far.
 - **Every drive is filed by its VIN.** It starts in `unfiled/` and moves to its car's folder when it ends, by the VIN
   read before the first row (at most 5 s). If the car isn't sure, the drive waits and `autodiag car file` asks which car
   it was. The same command moves a drive that is under the wrong car.
+- **It asks when it isn't sure which car a drive was:** in `drive status`, `drive stop`, `brief` and `next show`
+  (`car_question` with `--json`), in one line of the drive's alerts, in a sentence spoken at `drive stop`, and in the
+  phone server's message. `serve --demo` has a scene for it, `unknown-car`.
 - **The key-on watcher follows the adapter, not a car.** Move the adapter to another car and it starts fresh there.
   `drive auto run` and `pi install` no longer need a car, and an old service's `--vehicle` is ignored.
 - **Fixed in the watcher:** the hourly limits on requests now hold through failed reads, clock changes and restarts, and

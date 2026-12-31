@@ -2,7 +2,7 @@
 id: 57
 title: "Ask which car it was: agent, alert stream and phone"
 release: next
-status: waiting on 55
+status: done, not tried on a real car, a Pi or a phone
 depends_on: 55
 ---
 ## Scope (design decision D6)
