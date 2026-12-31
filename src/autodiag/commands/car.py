@@ -22,9 +22,11 @@ ends; one whose car isn't sure waits in the data home's unfiled folder.
   car file <name> [<drive>]            file the drive under this car (owned or a listing). During the drive it is saved
                                        and filed when the drive ends. Without <drive>: the one that waits. The other
                                        drives with the same VIN, when no saved car has it, go along
-  car file <name> <drive> --from <car> move a drive that is under the wrong car: its own files, nothing else
+  car file <name> <drive> --from <car> move a drive that is under the wrong car: its own files, and the marks made
+                                       during it
 A file is never replaced. Its `--json` keys: waiting (each drive's name, path, rows, vin_ending, cars and question),
-filed (drive, car, path), saved (drives filed once they end).
+filed (drive, car, path), saved (drives filed once they end), marks_left (with --from: files with marks that may be of
+that log and stay under the old car).
 
 Keys that belong to another action are null. Only the last 6 characters of a VIN are ever shown."""
 
@@ -39,6 +41,7 @@ from pathlib import Path
 from autodiag import config, home, vin_check
 from autodiag.adapter import add_port_argument, port_setting
 from autodiag.adapter.session import open_adapter
+from autodiag.analysis import lean_check
 from autodiag.capture import which_car
 from autodiag.commands._common import live_output, text_of
 from autodiag.contract import Command, DataError, ExitCode, Result, UsageError, UserError
@@ -49,7 +52,7 @@ from autodiag.vin_check import vin_check_digit_ok
 ACTIONS = ("new", "which", "file")
 NEW_KEYS = ("profile", "year", "make", "model", "trim", "default_set")  # null in another action's result
 WHICH_KEYS = ("answer", "reason", "cars", "disagree", "adapter_restored")  # as above
-FILE_KEYS = ("waiting", "filed", "saved")  # as above
+FILE_KEYS = ("waiting", "filed", "saved", "marks_left")  # as above
 NEEDED = ("year", "make", "model")  # by `new`
 NOT_SET = "not set"
 VIN_LEN = 17
@@ -508,16 +511,15 @@ def _car_for(h: Path, ns: argparse.Namespace) -> Path:
         raise
 
 
-def _move(h: Path, ns: argparse.Namespace, car: Path) -> tuple[list[unfiled.Outcome], list[str]]:
-    """Move a drive from the car it is under now. (outcomes, extra lines to show)"""
+def _move(h: Path, ns: argparse.Namespace, car: Path) -> tuple[list[unfiled.Outcome], list[str], list[str]]:
+    """Move a drive from the car it is under now. (outcomes, extra lines to show, files with marks
+    that may be its own and stay)"""
     source = home.resolve_vehicle(h, ns.from_car, listings=True)
     if source == car:
         raise UsageError(
             "same_car", f"--from names the same car, {home.car_name(car)}.", "Pass the car it is under now."
         )
-    logs = {p.stem for p in (source / "logs").glob("*.csv") if not p.stem.endswith(("_annotated", "_notes"))}
-    held = {p.name.removesuffix(unfiled.CAR) for p in (source / "logs").glob(f"*{unfiled.CAR}")}  # a scan has no CSV
-    logs = sorted(logs | held)
+    logs = _filed(source)
     if ns.drive not in logs:
         raise DataError(
             "no_drive",
@@ -525,24 +527,54 @@ def _move(h: Path, ns: argparse.Namespace, car: Path) -> tuple[list[unfiled.Outc
             f"Its newest: {', '.join(logs[-5:]) or 'none'}. Pass one of the names in {source / 'logs'}.",
         )
     facts = unfiled.read_facts(source / "logs" / f"{ns.drive}.csv")
-    got = unfiled.move(h, ns.drive, source, car)
-    more = []
+    marks, unsure, more = 0, [], []
+
+    def with_marks(folder: Path) -> None:
+        nonlocal marks, unsure
+        taken = (car / "logs" / f"{ns.drive}{lean_check.MARKS}").exists()  # never add to another log's file
+        marks, unsure = lean_check.claim_marks(folder / "logs" / f"{ns.drive}.csv", take=not taken)
+
+    got = unfiled.move(h, ns.drive, source, car, before=with_marks)
     if got.state == "filed":
         ending = facts.get("vin_ending")
         if ending and vin_check.profile_ending(source) == ending:
             more.append(f"{source / 'profile.md'} still says that VIN ending, {ending}. If it is wrong, fix it there.")
+        if marks:
+            more.append(
+                f"{marks} {'mark' if marks == 1 else 'marks'} made during it went with it, from the day's marks."
+            )
+        for f in unsure:
+            log = car / "logs" / f"{ns.drive}.csv"
+            use = home.command("lean", "spray", str(log), "--marks", str(f))
+            more.append(f"{f} has marks that may be this log's, and stays there. To use them with it: `{use}`.")
         if list((source / "reports").glob(f"{ns.drive[:10]}_drive-notes*")):
             more.append(f"The voice notes report of that day stays in {source / 'reports'}.")
-    return [got], more
+    return [got], more, [str(f) for f in unsure] if got.state == "filed" else []
+
+
+def _filed(folder: Path) -> list[str]:
+    """The names of what `car file --from` can move out of a car's folder."""
+    logs = {p.stem for p in (folder / "logs").glob("*.csv") if not p.stem.endswith(("_annotated", "_notes"))}
+    held = {p.name.removesuffix(unfiled.CAR) for p in (folder / "logs").glob(f"*{unfiled.CAR}")}  # a scan has no CSV
+    return sorted(logs | held)
+
+
+def _named(folder: Path, name: str) -> str:
+    """The name `car file` knows a scan by, when `name` is its file's."""
+    for d in _filed(folder):
+        files = unfiled.read_facts(folder / "logs" / f"{d}.csv").get("files")
+        if isinstance(files, list) and any(isinstance(f, str) and Path(f).stem == Path(name).stem for f in files):
+            return d
+    return name
 
 
 def _file(ns: argparse.Namespace) -> Result:
     h = home.require_home(write=True)
-    done, more = [], []
+    done, more, marks_left = [], [], []
     if ns.name is not None:
         car = _car_for(h, ns)
         if ns.from_car is not None:
-            done, more = _move(h, ns, car)
+            done, more, marks_left = _move(h, ns, car)
         else:
             drive = ns.drive or _one_drive(h, car)
             if unfiled.get(h, drive) is None:
@@ -606,6 +638,7 @@ def _file(ns: argparse.Namespace) -> Result:
             ],
             "filed": [{"drive": g.drive, "car": home.car_name(g.folder), "path": str(g.folder)} for g in filed],
             "saved": [g.drive for g in [*done, *later] if g.state == "saved"],
+            "marks_left": marks_left,
         },
         text="\n".join(lines),
         files=files,
@@ -615,17 +648,27 @@ def _file(ns: argparse.Namespace) -> Result:
 def _not_waiting(h: Path, drive: str, car: Path) -> UserError:
     """The drive the user named isn't in unfiled/: say where it is."""
     for folder, _ in home.car_folders(h):
-        if drive in {p.stem for p in (folder / "logs").glob("*.csv")}:
+        known = _named(folder, drive)
+        if known in _filed(folder):
             if folder == car:
                 return UsageError(
                     "already_filed", f"{drive} is already under {home.car_name(car)}.", "There is nothing to do."
                 )
-            names = (home.car_name(car), drive, "--from", home.car_name(folder))
+            names = (home.car_name(car), known, "--from", home.car_name(folder))
             return UsageError(
                 "already_filed",
                 f"{drive} is under {home.car_name(folder)}.",
                 f"To move it: `{home.command('car', 'file', *names)}`.",
             )
+        scan = folder / "scans" / f"{Path(drive).stem}.md"
+        if scan.is_file():  # saved straight to its car, so it never waited
+            fix = "There is nothing to do."
+            if folder != car:
+                fix = (
+                    f"`car file` can't move it, as it never waited for its car. If it is of {home.car_name(car)}, move "
+                    f"{scan.name} and {scan.stem}.json to {car / 'scans'}."
+                )
+            return UsageError("already_filed", f"{scan.stem} is a scan under {home.car_name(folder)}.", fix)
     names = ", ".join(d.name for d in _open_drives(h)) or "none"
     return DataError("no_drive", f"There is no drive {drive}.", f"Waiting now: {names}.")
 

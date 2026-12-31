@@ -263,7 +263,8 @@ exit 0
         "adapter_restored",
         "waiting",
         "filed",
-        "saved"
+        "saved",
+        "marks_left"
       ],
       "error_keys": [
         "error",

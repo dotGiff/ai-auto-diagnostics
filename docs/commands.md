@@ -81,7 +81,7 @@ Arguments:
 - `--set-default` (option, optional): new: also set [defaults] vehicle in config.toml to this car.
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
-Result keys: `command`, `format`, `files`, `car`, `name`, `vin_ending`, `profile`, `year`, `make`, `model`, `trim`, `default_set`, `answer`, `reason`, `cars`, `disagree`, `adapter_restored`, `waiting`, `filed`, `saved`.
+Result keys: `command`, `format`, `files`, `car`, `name`, `vin_ending`, `profile`, `year`, `make`, `model`, `trim`, `default_set`, `answer`, `reason`, `cars`, `disagree`, `adapter_restored`, `waiting`, `filed`, `saved`, `marks_left`.
 
 ## `autodiag cat-temp`
 

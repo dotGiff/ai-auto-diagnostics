@@ -10,6 +10,7 @@ exit 0
   "waiting": null,
   "filed": null,
   "saved": null,
+  "marks_left": null,
   "car": "<HOME>/vehicles/golden-wagon",
   "name": "golden-wagon",
   "profile": "<HOME>/vehicles/golden-wagon/profile.md",

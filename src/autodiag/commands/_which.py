@@ -111,23 +111,31 @@ def settle(e, h: Path, typed: Path | None, ns: argparse.Namespace) -> Path:
             cause, fix = no_ecu_text(e)
             raise AdapterError("no_ecu", cause, fix)
         if picked:
-            if car.vin == before:
+            # Once a person was asked, a VIN alone never settles it: only an answer about the VIN that is still there,
+            # or one that names the car whose VIN it is now.
+            same = car.vin == before
+            if same:
                 car.answer(picked)
                 if car.verdict.folder:
                     break
                 _say(f"The folder {picked} isn't there any more.")
-            else:
-                _say("The car doesn't give the VIN it gave before you answered, so your answer isn't used.")
-            car.typed = None  # --vehicle was about the car before too: only a VIN or a new answer settles it now
+            car.typed = None  # --vehicle was about the car before too
             car.judge(car.vin)
-        elif not car.verdict.folder and typed and _only_advertised(h, car, typed):
-            car.answer(typed)
-        if car.verdict.folder:
-            break
-        q = car.question()
+            if not same:
+                if car.verdict.folder == picked:
+                    break
+                _say("The car doesn't give the VIN it gave before you answered, so your answer isn't used.")
+        else:
+            if not car.verdict.folder and typed and _only_advertised(h, car, typed):
+                car.answer(typed)
+            if car.verdict.folder:
+                break
+        q = car.question() or _other_car_now(car)
         picked = ask_car(h, q, "Stop, do nothing", listings=False) if can_ask(ns) else None
         if picked is None:
-            raise _not_settled(ns, q, typed)
+            if car.verdict.folder and car.verdict.folder.parent != home.vehicles_dir(h):
+                break  # a listing: it stops below
+            raise _not_settled(ns, q, car.typed)
         # The question can stay open for minutes: the VIN is read again, in case the adapter was moved meanwhile.
     if car.verdict.folder.parent != home.vehicles_dir(h):
         raise _is_listing(ns, h, car.verdict.folder, car.facts.get("vin_ending"))
@@ -140,6 +148,20 @@ def settle(e, h: Path, typed: Path | None, ns: argparse.Namespace) -> Path:
     if e.header is not None or e.maybe_every_node:
         known_state(e)
     return car.verdict.folder
+
+
+def _other_car_now(car: ForCar) -> dict:
+    """The question about a car whose VIN says which it is, but that isn't the one the person was asked about."""
+    name = home.car_name(car.verdict.folder)
+    ending = car.facts["vin_ending"]
+    return {
+        "why": "other_car_now",
+        "question": f"The car plugged in now has a VIN ending {ending}, and that is {name}. Which car is it?",
+        "vin_ending": ending,
+        "cars": [name],
+        "saved_cars": [home.car_name(f) for f in unfiled.cars(car.home).values()],
+        "new_car_command": None,
+    }
 
 
 def _only_advertised(h: Path, car: ForCar, typed: Path) -> bool:

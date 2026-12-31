@@ -11,6 +11,7 @@ exit 0
   "waiting": null,
   "filed": null,
   "saved": null,
+  "marks_left": null,
   "answer": "no_vin",
   "reason": "refused",
   "vin_ending": null,

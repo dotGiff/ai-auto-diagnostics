@@ -153,6 +153,7 @@ at its start. In `--json` they all give `car`, the car's folder name or null, an
 - `vin`: null before the logger tried to read it, else `match`, `unknown`, `no_vin`, `several` or `disagree`, as
   `autodiag car which` answers. `vin_ending`: its last 6 characters, or null. `cars`: the saved cars it fits, as paths in
   the data home. `typed`: the car named with `--vehicle`, as such a path, or null.
+- `ruled_out`, only with such cars: paths of saved cars whose VIN has the same last 6 characters but is another one.
 - `unsure`, only when the car stopped answering for a while: `lost` (its VIN couldn't be read again after that) or
   `after_gap` (its VIN was read only after that). `ended`: `other_car` when the log ended because the adapter was moved to
   another car.
@@ -200,7 +201,9 @@ measures at the OBD port, read only while the car answers.
 
 Marks made while a log runs are beside it in `<log>_marks.txt`, one per line, a time and a label: `autodiag lean mark`
 during a leak hunt, `autodiag charging guide` during a charging log. They move with the log. `lean mark` for a car with no
-leak hunt on record writes `<date>_marks.txt`; older autodiags wrote `<date>_spray_marks.txt`.
+leak hunt on record writes `<date>_marks.txt`; older autodiags wrote `<date>_spray_marks.txt`. `autodiag car file
+... --from` takes the marks made during that log out of these day files with it, unless another log may have them; then
+it says where they stay.
 
 Logs keep car-diag's names, date first, so logs moved by `autodiag migrate` sort with new ones and the analysis
 commands find both.
