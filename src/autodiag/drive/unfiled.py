@@ -642,7 +642,8 @@ def _file(home: Path, d: Drive) -> Outcome:
 
 def _unwritable(folder: Path, ex: OSError | None = None) -> str:
     why = f": {ex.strerror}" if ex and ex.strerror else ""
-    return f"Could not write in {folder}{why}. Check its permissions, then run the command again."
+    fix = "Check its permissions, then run" if ex is None or isinstance(ex, PermissionError) else "Fix that, then run"
+    return f"Could not write in {folder}{why}. {fix} the command again."
 
 
 def _finish(log: Path) -> None:
@@ -705,6 +706,19 @@ def _sweep_moves(home: Path) -> list[Outcome]:
         if plan.get("from") and (got := _carry_on_move(home, root / name, drive)):
             out.append(got)
     return out
+
+
+def moving_to(home: Path, log: object) -> Path | None:
+    """The car the user moves this drive to from the car its log is under now; None when no move is pending."""
+    if not isinstance(log, str | Path) or not log or held_folder(home, log):
+        return None
+    home, log = Path(home).absolute(), Path(log)
+    for name in _names(homes.unfiled_dir(home)):
+        plan = _read(homes.unfiled_dir(home) / name / FILING)
+        source = cars(home).get(_text(plan, "from") or "")
+        if source and plan.get("drive") == log.stem and source.resolve() == log.parent.parent.resolve():
+            return cars(home).get(_text(plan, "to") or "")
+    return None
 
 
 def _carry_on_move(home: Path, held: Path, drive: str) -> Outcome | None:

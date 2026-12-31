@@ -190,7 +190,7 @@ def after_stop(h: Path, details: dict, ns: argparse.Namespace, written: list[str
     before = len(written)
     made = None  # the remarks, when they are already in text
     try:
-        if details.get("waiting"):
+        if details.get("waiting") and unfiled.held_folder(h, details["log"]):
             res = _held(h, unfiled.held_folder(h, details["log"]), details, ns, model, written)
             if res:
                 return res

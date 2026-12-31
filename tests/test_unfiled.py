@@ -1295,3 +1295,96 @@ def test_status_mentions_another_drive_that_waits(data_home, capsys, state):
     assert main(["drive", "status"]) == 0
     said = capsys.readouterr().out
     assert old.name in said and "`autodiag car file`" in said
+
+
+def running_0_6(home, monkeypatch, name="car-a", drive="2099-01-02_test_drive_0730"):
+    """A drive autodiag 0.6 started for the car `name`: its log and state are in the car's logs/."""
+    car = save(home, name)
+    log = car / "logs" / f"{drive}.csv"
+    log.parent.mkdir(exist_ok=True)
+    log.write_text("t_s,wall\n0.0,07:30:00\n0.5,07:30:00\n")
+    st = {"started": "2099-01-02 07:30:00", "log": str(log), "log_pid": 1, "boot_id": control.boot_id()}
+    control.old_path(car).write_text(json.dumps(st))
+    monkeypatch.setattr(control, "ours", lambda st, k: bool(st.get(k + "_pid")))
+    monkeypatch.setattr(control, "stop_one", lambda st, k, **kw: None)
+    monkeypatch.setattr(control, "say_cue", lambda *a, **k: None)
+    return log
+
+
+def test_a_running_0_6_drive_in_a_capitalised_folder_is_not_moved(data_home, monkeypatch, capsys):
+    log = running_0_6(data_home, monkeypatch, "Kestrel")
+    save(data_home, "car-b")
+    assert out(capsys, "car", "file", "car-b", log.stem, "--from", "kestrel")["saved"] == [log.stem]
+    assert log.exists()
+    assert out(capsys, "drive", "stop")["details"]["car"] == "car-b" and not log.exists()
+
+
+def test_an_owned_car_wins_over_a_listing_and_two_that_fit_are_not_guessed(data_home, monkeypatch):
+    own, other = data_home / "vehicles" / "Kestrel", data_home / "vehicles" / "KESTREL"
+    listing = data_home / "listings" / "kestrel"
+    monkeypatch.setattr(home, "car_folders", lambda h: [(own, True), (listing, False)])
+    assert home.resolve_vehicle(data_home, "kestrel", listings=True) == own
+    monkeypatch.setattr(home, "car_folders", lambda h: [(own, True), (other, True), (listing, False)])
+    with pytest.raises(UserError) as ex:
+        home.resolve_vehicle(data_home, "kestrel", listings=True)
+    assert "Kestrel" in ex.value.cause and "KESTREL" in ex.value.cause
+
+
+def test_a_move_of_a_0_6_drive_is_done_after_a_killed_stop(data_home, monkeypatch, capsys):
+    log = running_0_6(data_home, monkeypatch)
+    b = save(data_home, "car-b")
+    out(capsys, "car", "file", "car-b", log.stem, "--from", "car-a")
+
+    def killed(*a):
+        raise PowerCut
+
+    with monkeypatch.context() as m, pytest.raises(PowerCut):
+        m.setattr(control, "_file", killed)
+        control.stop(data_home)
+    details = out(capsys, "drive", "stop")["details"]
+    assert (details["state"], details["car"]) == ("stopped", "car-b")
+    assert (b / "logs" / log.name).exists() and not log.exists()
+
+
+def test_drive_stop_never_takes_another_drive_of_the_same_name_for_its_own(data_home, monkeypatch, capsys):
+    log = running_0_6(data_home, monkeypatch)
+    b, c = save(data_home, "car-b"), save(data_home, "car-c")
+    (c / "logs").mkdir(exist_ok=True)
+    (c / "logs" / log.name).write_text("t_s,wall\n0.0,older\n")
+    out(capsys, "car", "file", "car-b", log.stem, "--from", "car-c")
+    details = out(capsys, "drive", "stop")["details"]
+    assert (details["car"], details["log"]) == ("car-a", str(log)) and log.exists()
+    assert "older" in (b / "logs" / log.name).read_text()
+
+
+def test_a_stuck_move_of_a_0_6_drive_waits(data_home, monkeypatch, capsys):
+    log = running_0_6(data_home, monkeypatch)
+    b = save(data_home, "car-b")
+    out(capsys, "car", "file", "car-b", log.stem, "--from", "car-a")
+    (b / "logs").mkdir(exist_ok=True)
+    (b / "logs" / log.name).write_text("mine")
+    details = out(capsys, "drive", "stop")["details"]
+    assert (details["waiting"], details["log"]) == (True, str(log))
+
+
+def test_a_stop_with_nothing_logged_names_no_log(data_home, monkeypatch, capsys):
+    folder = unfiled.create(data_home, NOW, None)
+    log = folder / "logs" / f"{folder.name}.csv"
+    control.save(data_home, {"started": "2099-01-02 07:30:00", "log": str(log), "log_pid": 1})
+    monkeypatch.setattr(control, "say_cue", lambda *a, **k: None)
+    assert main(["drive", "stop"]) == 0
+    assert "Its log is" not in capsys.readouterr().out
+
+
+def test_drive_stop_lists_every_file_of_a_leftover_it_files(data_home, capsys):
+    car = save(data_home, "car-a", profile=END)
+    folder = made_up_drive(data_home, vin="match", vin_ending=END, cars=[A])
+    stopped_drive(data_home, folder)
+    files = out(capsys, "drive", "stop")["files"]
+    assert set(files) == {str(p) for p in (car / "logs").iterdir()}
+
+
+def test_a_full_disk_is_not_called_a_permission_problem():
+    full, denied = OSError(28, "No space left on device"), PermissionError(13, "Permission denied")
+    assert "permissions" not in unfiled._unwritable(Path("x"), full)
+    assert "permissions" in unfiled._unwritable(Path("x"), denied)

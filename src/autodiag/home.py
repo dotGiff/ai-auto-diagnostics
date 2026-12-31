@@ -171,11 +171,16 @@ def resolve_vehicle(home: Path, name: str | None, *, listings: bool = False) -> 
             "No vehicle given, and config.toml sets no default vehicle.",
             'Pass a vehicle name, or set `vehicle = "<name>"` under [defaults] in config.toml.',
         )
-    for same in (str, _fold):  # the exact name first
-        for own in (True, False) if listings else (True,):
+    for own in (True, False) if listings else (True,):
+        for same in (str, _fold):  # the exact name first
             fits = [p for p, owned in car_folders(home) if owned == own and same(p.name) == same(name)]
             if len(fits) == 1:
                 return fits[0]
+            if fits:
+                both = " and ".join(p.name for p in fits)
+                raise UsageError(
+                    "which_vehicle", f"{name!r} fits {both}.", "Type the name exactly as the folder has it."
+                )
     path = vehicle_dir(home, name)
     if not path.is_dir():
         known = [p.name for p, owned in car_folders(home) if owned]
