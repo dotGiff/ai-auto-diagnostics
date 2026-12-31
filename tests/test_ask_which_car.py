@@ -1,0 +1,293 @@
+"""Ticket 57: while a drive's car isn't sure, the user is asked: `car_question` in `drive status`, `drive stop`, `brief`
+and `next show`, one WATCH line in the drive's alert stream, one spoken sentence at its end, and the phone server's
+message. Every car and VIN is made up and on the allow-list."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from autodiag.cli import main
+from autodiag.drive import control, gauges, log_car, unfiled
+from autodiag.drive import watch as drive_watch
+from test_unfiled import A, learn, made_up_drive
+from test_which_car import VIN, save
+
+END = VIN[-6:]
+NAME = "2099-01-02_test_drive_0730"
+SECOND = "2099-01-02_test_drive_0815"
+ENDED = {"started": "x", "stopped": "y"}
+
+
+@pytest.fixture
+def cars(data_home):
+    save(data_home, "car-a")
+    save(data_home, "car-b")
+    return data_home
+
+
+def out(capsys, *argv):
+    capsys.readouterr()
+    assert main([*argv]) == 0
+    got = capsys.readouterr()
+    return got.out
+
+
+def log_of(folder):
+    return folder / "logs" / f"{folder.name}.csv"
+
+
+def held(home, name=NAME, **facts):
+    folder = made_up_drive(home, name=name, **{"vin": "no_vin", **facts})
+    control.save(home, {**ENDED, "log": str(log_of(folder))})
+    return folder
+
+
+def running(home, monkeypatch, **facts):
+    folder = made_up_drive(home, **{"vin": "no_vin", **facts})
+    control.save(home, {"started": "x", "log": str(log_of(folder)), "log_pid": 1})
+    monkeypatch.setattr(control, "ours", lambda st, k: bool(st.get(k + "_pid")))
+    return folder
+
+
+ASKS = {
+    "drive status": (["drive", "status"], lambda r: r["details"]["car_question"]),
+    "drive stop": (["drive", "stop"], lambda r: r["details"]["car_question"]),
+    "brief": (["brief", "cold-start"], lambda r: r["car_question"]),
+    "next show": (["next", "show", "--vehicle", "car-b"], lambda r: r["car_question"]),
+}
+
+
+def asked(capsys, place):
+    argv, of = ASKS[place]
+    return of(json.loads(out(capsys, *argv, "--json")))
+
+
+# ------------------------------------------------------------------------------------------------ car_question
+@pytest.mark.parametrize("place", ASKS)
+def test_each_place_asks_about_a_held_drive_until_it_is_answered(place, cars, capsys):
+    held(cars)
+    q = asked(capsys, place)
+    assert (q["drive"], q["why"], q["running"], q["also_waiting"]) == (NAME, "no_vin", False, [])
+    assert q["command"] == f"autodiag car file <name> {NAME}" and q["saved_cars"] == ["car-a", "car-b"]
+    text = out(capsys, *ASKS[place][0])
+    assert text.count(q["question"]) == 1 and text.count(q["command"]) == 1
+    out(capsys, "car", "file", "car-a", NAME)
+    assert asked(capsys, place) is None
+    assert "Which car" not in out(capsys, *ASKS[place][0])
+
+
+@pytest.mark.parametrize("place", ["drive status", "brief", "next show"])
+def test_a_running_drive_is_asked_about_too(place, cars, monkeypatch, capsys):
+    folder = running(cars, monkeypatch, vin="several", vin_ending=END, cars=[A, "vehicles/car-b"])
+    q = asked(capsys, place)
+    assert (q["running"], q["why"], q["vin_ending"], q["cars"]) == (True, "several", END, ["car-a", "car-b"])
+    assert q["new_car_command"] is None
+    out(capsys, "car", "file", "car-b", NAME)  # saved until it ends
+    assert asked(capsys, place) is None and folder.exists()
+
+
+def test_nothing_is_asked_before_the_vin_was_read(cars, monkeypatch, capsys):
+    running(cars, monkeypatch, vin=None)
+    assert [asked(capsys, p) for p in ("drive status", "brief", "next show")] == [None] * 3
+
+
+def test_stopping_a_running_drive_asks(cars, monkeypatch, capsys):
+    running(cars, monkeypatch, vin="unknown", vin_ending=END)
+    monkeypatch.setattr(control, "stop_pid", lambda pid, wait=12: "stopped")
+    q = asked(capsys, "drive stop")
+    assert (q["why"], q["running"]) == ("which_or_new", False) and q["new_car_command"].endswith(f"--vin-ending {END}")
+
+
+def test_of_several_drives_the_commands_own_comes_first_then_the_newest(cars, capsys):
+    made_up_drive(cars, name=SECOND, vin="no_vin")
+    held(cars)
+    assert [asked(capsys, p)["drive"] for p in ASKS] == [NAME, NAME, SECOND, SECOND]
+    assert asked(capsys, "brief")["also_waiting"] == [NAME]
+    assert "1 more waits" in out(capsys, "brief", "cold-start")
+
+
+def test_a_drive_that_is_filed_does_not_hide_another_that_waits(cars, capsys):
+    made_up_drive(cars, name=SECOND, vin="no_vin")
+    held(cars)
+    out(capsys, "car", "file", "car-a", NAME)
+    assert asked(capsys, "drive status")["drive"] == SECOND
+    assert SECOND in out(capsys, "drive", "status") and SECOND in out(capsys, "drive", "stop")
+
+
+def test_a_known_car_whose_drive_cannot_be_filed_is_no_question(cars, capsys):
+    folder = held(cars, vin="match", vin_ending=END, cars=[A])
+    (cars / A / "logs").mkdir()
+    (cars / A / "logs" / f"{NAME}.csv").write_text("another drive")
+    assert asked(capsys, "drive status") is None and folder.exists()
+
+
+def test_a_start_that_logged_nothing_is_no_question(cars, capsys):
+    folder = held(cars)
+    log_of(folder).unlink()
+    for f in (folder / "logs").glob("*_capture_*"):
+        f.unlink()
+    assert asked(capsys, "drive status") is None
+    text = out(capsys, "drive", "status")
+    assert "Nothing was logged" in text and "Which car" not in text
+
+
+def test_a_broken_state_file_stops_no_brief(cars, capsys):
+    held(cars)
+    control.state_path(cars).write_text("{")
+    assert asked(capsys, "brief")["drive"] == NAME
+
+
+def test_next_show_asks_whatever_the_plan_is(cars, capsys):
+    held(cars)
+    out(capsys, "next", "set", "--reason", "r", "--step", "pause: Key off", "--vehicle", "car-b")
+    assert asked(capsys, "next show")["drive"] == NAME
+    (cars / "vehicles" / "car-b" / "runs" / "next.json").write_text('{"version": 9}')
+    assert asked(capsys, "next show")["drive"] == NAME
+
+
+# ------------------------------------------------------------------------------------------- the alert stream
+def ask_lines(capsys):
+    return [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("WATCH ")]
+
+
+def test_one_watch_line_a_drive(cars, capsys):
+    folder = made_up_drive(cars)
+    ask = drive_watch.CarAsk(log_of(folder))
+    ask.check(0)
+    assert ask_lines(capsys) == []  # the VIN isn't read yet
+    learn(folder, vin="unknown", vin_ending=END)
+    ask.check(5)
+    (line,) = ask_lines(capsys)
+    assert re.match(r"WATCH \d\d:\d\d:\d\d car not known: The car's VIN ends ", line)
+    assert f"`autodiag car file <name> {NAME}`" in line and "parked" in line and str(cars) not in line
+    learn(folder, vin="no_vin")
+    ask.check(500)
+    ask.check(600, ending=True)
+    assert ask_lines(capsys) == []
+    (folder / "logs" / f"{NAME}_watch.txt").write_text(line + "\n")
+    again = drive_watch.CarAsk(log_of(folder))  # a watcher armed again
+    again.check(700, ending=True)
+    assert ask_lines(capsys) == []
+
+
+def test_the_second_try_for_the_vin_is_waited_for(cars, capsys):
+    assert drive_watch.SECOND_TRY_S > log_car.RETRY_S + log_car.READ_S + drive_watch.CAR_LOOK_S
+    folder = made_up_drive(cars, vin="no_vin")
+    ask = drive_watch.CarAsk(log_of(folder))
+    ask.check(0)
+    ask.check(drive_watch.SECOND_TRY_S - 1)
+    learn(folder, vin="match", vin_ending=END, cars=[A])
+    ask.check(drive_watch.SECOND_TRY_S)
+    assert ask_lines(capsys) == []
+    learn(folder, unsure="lost")
+    ask.check(1000)
+    assert ask_lines(capsys) == []
+    ask.check(1001, ending=True)  # the drive ended first
+    assert len(ask_lines(capsys)) == 1
+
+
+def test_a_drive_in_a_cars_folder_or_with_broken_files_has_no_line(cars, capsys):
+    (cars / A / "logs").mkdir()
+    drive_watch.CarAsk(cars / A / "logs" / "x.csv").check(0, ending=True)
+    folder = made_up_drive(cars)
+    unfiled.car_json(log_of(folder)).write_text('{"vin": "match", "cars": 3, "typed": []}')
+    drive_watch.CarAsk(log_of(folder)).check(0)
+    assert "ALERT" not in capsys.readouterr().out
+
+
+def test_the_real_watcher_says_it_before_its_end_and_speaks_nothing(cars):
+    folder = made_up_drive(cars, vin="no_vin")
+    log = log_of(folder)
+    argv = [sys.executable, "-m", "autodiag.drive.watch", str(log), "--speak", "--no-ready-cue", "--watch", "poll=0.05"]
+    env = {**os.environ, "AUTODIAG_HOME": str(cars), "AUTODIAG_VOICE": "0", "PYTHONUNBUFFERED": "1"}
+    side = drive_watch.summary_path(log)
+    side.unlink()
+    p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+    try:
+        until = time.monotonic() + 20
+        while not side.exists() and time.monotonic() < until:
+            time.sleep(0.05)
+        with open(log, "a") as f:
+            f.write("1.0,07:30:01,760,0\n")
+        time.sleep(1)
+        p.send_signal(signal.SIGINT)
+        said, err = p.communicate(timeout=20)
+    finally:
+        p.kill()
+    lines = said.splitlines()
+    assert [ln.split()[0] for ln in lines] == ["WATCH", "ENDED"], (said, err)
+
+
+# ------------------------------------------------------------------------------------------------- spoken
+@pytest.mark.parametrize(
+    ("facts", "words"),
+    [
+        ({"vin": "no_vin"}, "Drive stopped. I don't know which car it was."),
+        ({"vin": "match", "vin_ending": END, "cars": [A]}, "Drive stopped."),
+    ],
+)
+def test_one_sentence_is_spoken_when_the_drive_ends(facts, words, cars, monkeypatch, capsys):
+    running(cars, monkeypatch, **facts)
+    spoken = []
+    monkeypatch.setattr(control, "stop_pid", lambda pid, wait=12: "stopped")
+    monkeypatch.setattr(control, "say_cue", lambda w, **k: spoken.append(w))
+    out(capsys, "drive", "stop")
+    out(capsys, "drive", "stop")
+    assert spoken == [words]
+
+
+# --------------------------------------------------------------------------------------------- the phone server
+def test_the_app_hears_that_the_car_is_unknown_and_nothing_of_its_vin(cars, monkeypatch, capsys):
+    folder = running(cars, monkeypatch, vin="unknown", vin_ending=END)
+    log, t = log_of(folder), [0.0]
+    f = gauges.Follower(cars, clock=lambda: t[0], running=lambda st: True)
+
+    def look(row):
+        with open(log, "a") as fh:
+            fh.write(f"{row},07:30:05,800,30\n")
+        t[0] += 3
+        f.tick()
+        return f.live()
+
+    f.tick()
+    was = look(3)
+    assert (was["state"], was["car"]) == ("live", None)
+    assert was["message"] == "Live. I don't know this car yet. Answer after the drive."
+    assert END not in json.dumps([was, f.gauge_list()])
+    out(capsys, "car", "file", "car-a", NAME)
+    now = look(6)
+    assert (now["message"], now["car"], now["drive"]["id"]) == ("Live", {"name": "car-a"}, was["drive"]["id"])
+    assert now["gauges_id"] != was["gauges_id"]
+
+
+def test_a_known_car_is_never_called_unknown_at_the_first_row(cars, monkeypatch):
+    folder = running(cars, monkeypatch, vin=None)
+    log, t = log_of(folder), [0.0]
+    rows = log.read_text()
+    log.unlink()
+    f = gauges.Follower(cars, clock=lambda: t[0], running=lambda st: True)
+    f.tick()
+    learn(folder, vin="match", vin_ending=END, cars=[A])  # just before the first row, between two looks
+    t[0] += 0.3
+    f.tick()
+    log.write_text(rows)
+    t[0] += 0.3
+    f.tick()
+    a = f.live()
+    assert (a["state"], a["message"], a["car"]) == ("live", "Live", {"name": "car-a"})
+
+
+def test_the_agent_instructions_name_the_question():
+    root = Path(__file__).resolve().parents[1]
+    for name in ("src/autodiag/templates/AGENTS.md", "skills/next-step.md"):
+        text = (root / name).read_text()
+        assert "car_question" in text and "parked" in text, name

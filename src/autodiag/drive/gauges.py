@@ -47,6 +47,7 @@ ENHANCED_OLD_S = 30  # the age limit of a make profile's column
 
 MESSAGES = {
     "live": "Live",
+    "live_unknown_car": "Live. I don't know this car yet. Answer after the drive.",
     "starting": "The drive just started. The first readings take up to 40 seconds.",
     "no_answer": "The car stopped answering. The key may be off.",
     "stalled": "The drive log stopped getting new readings. Check the adapter.",
@@ -334,7 +335,10 @@ class Follower:
                 self.looked = now
                 self._look(now)
             if self.drive:
+                had_rows = self.drive.rows
                 self.drive.read(self.clock)
+                if self.drive.rows and not had_rows:  # the logger settled the car just before its first row
+                    self._name()
             self.seen = self._picture(self.clock())
             if look:
                 self._report(self.bad)
@@ -381,6 +385,11 @@ class Follower:
     def _follow(self, vdir, log, now):
         if not self.drive or (self.drive.folder, self.drive.log) != (vdir, log):
             self.drive = _Drive(vdir, log, self.salt, now)
+        self._name()
+
+    def _name(self):
+        """Which car the drive is of now."""
+        log = self.drive.log
         self.drive.is_of(unfiled.sure(self.home, log), unfiled.corrected(self.home, log))
         self.last_car = self.drive.car
 
@@ -447,7 +456,7 @@ class Follower:
             return "no_answer", MESSAGES["no_answer"]
         if all(at is None for _, at in s.cells.values()):
             return "starting", JOINING if s.cells else MESSAGES["starting"]
-        return "live", MESSAGES["live"]
+        return "live", MESSAGES["live" if s.car else "live_unknown_car"]
 
     @staticmethod
     def _value(s, key, now):

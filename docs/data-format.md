@@ -156,8 +156,10 @@ A car named for a drive with an unknown VIN, and with no VIN on file, gets that 
 
 ### car_question
 
-While autodiag isn't sure of the car, a `--json` result has `car_question`, for an agent or app to ask the user with. It
-is null when nothing is waiting for an answer, and `--json` never waits for one.
+While autodiag isn't sure of a drive's car, `drive status` and `drive stop` (in `details`), `brief` and `next show` have
+`car_question` in their `--json` result, for an agent to ask the user with. It is null when nothing is waiting for an
+answer, and `--json` never waits for one. With several drives waiting it is about the one the command is about, else the
+running one, else the newest. The drive's `logs/<drive>_watch.txt` gets one `WATCH ... car not known` line.
 
 | Key | Meaning |
 | --- | --- |

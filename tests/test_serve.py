@@ -672,6 +672,21 @@ def test_demo_old_log(tmp_path):
     assert last["state"] == "live" and last["values"]["rpm"]["value"] and last["values"]["rpm"]["age_s"] is None
 
 
+def test_demo_unknown_car(tmp_path):
+    seen = [a for _, a in play(tmp_path, "unknown-car", 38)]
+    names = [a["car"] and a["car"]["name"] for a in seen]
+    first = names.index(gauge_demo.WAGON)
+    assert set(names[:first]) == {None} and set(names[first:]) == {gauge_demo.WAGON}  # never another way
+    assert len({a["drive"]["id"] for a in seen}) == 1
+    live = [a for a in seen if a["state"] == "live"]
+    assert {(a["car"] is None, a["message"]) for a in live} == {
+        (True, "Live. I don't know this car yet. Answer after the drive."),
+        (False, "Live"),
+    }
+    lists = {(a["car"] is None, a["gauges_id"]) for a in live}
+    assert len(lists) == len({i for _, i in lists}) == 2  # another list with the name
+
+
 def test_demo_no_reply(tmp_path):
     seen = play(tmp_path, "no-reply", 14)
     assert seen[8][1] and seen[-1][1] is None
@@ -1061,6 +1076,7 @@ SHOWS = {
     "stalled": lambda a: a["state"] == "stalled",
     "off": lambda a: a["state"] == "off",
     "other-car": lambda a: a["state"] == "live" and a["car"]["name"] == gauge_demo.HATCH,
+    "unknown-car": lambda a: a["state"] == "live" and a["car"] is None and a["values"]["rpm"]["value"] > 0,
     "old-log": lambda a: a["values"]["rpm"]["value"] and a["values"]["rpm"]["age_s"] is None,
     "no-reply": lambda a: a is None,
     "error": lambda a: a["state"] == "error",

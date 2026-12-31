@@ -21,7 +21,8 @@ start  Checks an adapter port exists, then starts in the background (so they kee
            captures (_2, _3 ... on a same-minute restart, so no earlier drive is ever overwritten)
          - the drive watcher with spoken alerts ("Engine overheating, 110 degrees. Pull over safely."), plus
            "Logging" once data is flowing. ALERT, WATCH and CUE lines go to logs/<drive>_watch.txt (the stream an
-           agent follows); the 5-minute SUMMARY lines go only to logs/<drive>.summary.txt
+           agent follows), with one WATCH line, never spoken, when it isn't sure which car it is; the 5-minute SUMMARY
+           lines go only to logs/<drive>.summary.txt
          - with --mic: the cabin mic: logs/<drive>_memo.mka (Matroska audio: still readable if power is cut
            mid-drive). Narrate as you drive. Needs ffmpeg; macOS asks for microphone permission the first time.
            If the recording fails the drive still logs, and start exits 2 with error mic_failed.
@@ -39,7 +40,8 @@ start  Checks an adapter port exists, then starts in the background (so they kee
        key on, or parked at idle) and run on after parking: drive time runs from the first sustained movement
        (speed above 0 for 20 s) to the last (traffic stops count; stops over 3 min and parked idle don't), and
        `status` and `stop` report it with moving time and logging time apart, and add those to <drive>_start.json.
-stop   Stops all three cleanly (the logger saves its file), says "Drive stopped", and summarizes: drive clock,
+stop   Stops all three cleanly (the logger saves its file), says "Drive stopped" (and, when it is so, that it isn't
+       known which car it was), and summarizes: drive clock,
        alerts, and any captures (logs/<drive>_capture_*.json, saved when a new engine code appeared). Then it files
        the drive under its car, or says what to answer when the car isn't sure. A recording is
        kept as it is, then transcribed and lined up with the log (`notes run`, with the recording's own start
@@ -47,6 +49,8 @@ stop   Stops all three cleanly (the logger saves its file), says "Drive stopped"
        it. Without the voice extra the drive still stops, and the result's notes say how to install it.
        `stop` with no drive started is error no_drive (exit 2, a usage error: start one first). `stop` again after
        a drive stopped says no drive is running (details state "stopped", exit 0) and changes nothing.
+       With --json, `status` and `stop` give `car_question` in `details` while a drive's car isn't sure: the question,
+       the saved cars that fit and the command that answers. Ask the user once the car is parked.
 status What's running, drive (moving) time since the car first moved (logging time apart), the latest log row and
        the last alerts. One adapter means one drive at a time, so `status` and `stop` need no --vehicle: they are about
        the running drive, or the last one, whichever car it is on.
@@ -265,6 +269,9 @@ def _run(ns: argparse.Namespace) -> Result:
                 made = _drive_notes.after_stop(h, details, ns, files)
                 if made:
                     details["notes"] = made
+        details["car_question"] = asked_for = unfiled.open_question(h, details.get("log"))
+        if asked_for and asked_for["command"] not in text_of(tee):  # another drive's, or `stop` a second time
+            print("\n".join(unfiled.open_question_lines(asked_for)))
     return Result(data={"action": ns.action, "details": details}, text=text_of(tee), files=files)
 
 

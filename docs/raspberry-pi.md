@@ -77,6 +77,7 @@ Reboot. About a minute later the agent session shows up in your phone's agent ap
 | Reboot | `autodiag pi reboot` |
 | Which drives wait for their car? | `autodiag car file` |
 | Say which car a drive was (one you own, or a listing) | `autodiag car file <name> <drive>`, during the drive too |
+| Let the agent ask you | nothing to do: it sees the question in `autodiag drive status --json` and asks once you have parked |
 | Move a drive that is under the wrong car | `autodiag car file <name> <drive> --from <car>` |
 | Boot log | `~/.cache/autodiag/pi-boot.log` (the last line is in `autodiag pi status`) |
 | Watcher log | `journalctl --user -u autodiag-drive.service` |

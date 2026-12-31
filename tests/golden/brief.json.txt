@@ -224,5 +224,6 @@ exit 0
       "source": "test-drive SKILL \u00a75 + inspection.md; purchase/inspection.py STANDARD_STEPS"
     }
   },
+  "car_question": null,
   "files": []
 }

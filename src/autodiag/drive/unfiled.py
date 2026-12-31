@@ -256,6 +256,48 @@ def question_lines(q: dict) -> list[str]:
     return lines
 
 
+def open_question(home: Path, log: object = None) -> dict | None:
+    """`car_question` for what `--json` answers, None when nothing waits for one. Of several drives: the one of `log`,
+    else the running one, else the newest. A drive whose car is known, but that can't be filed, isn't one of them.
+    Never raises: the command that shows it has something else to do."""
+    try:
+        home = Path(home).absolute()
+        try:
+            now = running(home)
+        except UserError:  # which drive runs can't be told
+            now = None
+        asked = [d for d in _all(home) if d.name != now and d.verdict.folder is None]
+        live = get(home, now) if now else None
+        if live and live.verdict.folder is None and not unread(live):
+            asked.append(live)
+        if not asked:
+            return None
+        mine = Path(log).stem if isinstance(log, str | Path) else None
+        d = next((d for d in asked if d.name == mine), asked[-1])
+        return car_question(home, d, running=d is live, also=[o.name for o in asked if o is not d])
+    except (UserError, OSError):
+        return None
+
+
+def open_question_lines(q: dict | None) -> list[str]:
+    """`open_question` as text, for a command that is about something else."""
+    if not q:
+        return []
+    first = f"The drive {q['drive']} {'runs, and its car is not known yet' if q['running'] else 'waits for its car'}."
+    more = len(q["also_waiting"])
+    also = [f"{more} more {'waits' if more == 1 else 'wait'}: `autodiag car file` lists them all."] if more else []
+    return [first, *question_lines(q), *also]
+
+
+def nobody_knows(home: Path, log: object) -> bool:
+    """The drive of `log` logged something, and which car it is of isn't sure."""
+    try:
+        held = held_folder(home, log)
+        return held is not None and not empty(held) and known(home, log) is None
+    except (UserError, OSError):  # said or not, the drive must be stopped
+        return False
+
+
 def question(home: Path, d: Drive) -> list[str]:
     """What to tell the user about a drive that waits, and the command that answers."""
     return [d.problem] if d.problem else question_lines(car_question(home, d))

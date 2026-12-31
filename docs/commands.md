@@ -57,7 +57,7 @@ Arguments:
 
 - `what` (positional, required): test id(s), or `list`, or `check`.
 
-Result keys: `command`, `format`, `files`, `details`.
+Result keys: `command`, `format`, `files`, `details`, `car_question`.
 
 ## `autodiag car`
 
@@ -566,7 +566,7 @@ Arguments:
 - `--from` (option, optional): set: the plan's JSON from FILE, - for stdin.
 - `--saved` (option, optional): done: the plan's `saved` stamp from `next show --json`.
 
-Result keys: `command`, `format`, `files`, `action`, `vehicle`, `plan`, `saved`, `age_days`, `stale`, `steps`, `refused`, `replaced`, `cleared`, `run_from`.
+Result keys: `command`, `format`, `files`, `action`, `vehicle`, `plan`, `saved`, `age_days`, `stale`, `steps`, `refused`, `replaced`, `cleared`, `run_from`, `car_question`.
 
 ## `autodiag nhtsa`
 
@@ -797,7 +797,7 @@ Arguments:
 - `--port` (option, optional): port to answer on (default: [serve] port, else 8787; 0: any free port).
 - `--once` (option, optional): print one answer and exit: `live` (the default) or `gauges`. Choices: `live`, `gauges`.
 - `--demo` (option, optional): serve a made-up car whose log grows as it runs.
-- `--scene` (option, optional): --demo: stay on this one scene. Choices: `waiting`, `starting`, `drive`, `stopped`, `gauge-stops`, `last-drive`, `no-answer`, `stalled`, `off`, `other-car`, `old-log`, `no-reply`, `error`.
+- `--scene` (option, optional): --demo: stay on this one scene. Choices: `waiting`, `starting`, `drive`, `stopped`, `gauge-stops`, `last-drive`, `no-answer`, `stalled`, `off`, `other-car`, `unknown-car`, `old-log`, `no-reply`, `error`.
 
 Result keys: `command`, `format`, `files`, `address`, `path`, `answer`.
 

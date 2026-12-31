@@ -103,7 +103,8 @@ exit 0
         "command",
         "format",
         "files",
-        "details"
+        "details",
+        "car_question"
       ],
       "error_keys": [
         "error",
@@ -2599,7 +2600,8 @@ exit 0
         "refused",
         "replaced",
         "cleared",
-        "run_from"
+        "run_from",
+        "car_question"
       ],
       "error_keys": [
         "error",
@@ -3774,6 +3776,7 @@ exit 0
             "stalled",
             "off",
             "other-car",
+            "unknown-car",
             "old-log",
             "no-reply",
             "error"

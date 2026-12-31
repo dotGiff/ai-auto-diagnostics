@@ -8,6 +8,8 @@ plan per car, a car you own or a listing).
   agent runs it), `yes-in-chat` (writes the car's records in the data home; an agent asks the person first, showing
   the reason and the exact command) or `go-only` (writes to the car, `clear`; only `autodiag go continue` runs it,
   after the person types yes). A plan that fails the checks is shown refused, with why.
+  `car_question` (only `show` fills it in): a drive waits until you say which car it was, any car's. Null when
+  none does.
 - `done --saved STAMP`: for an agent that ran every step itself. Clears the plan only if its `saved` stamp is
   STAMP (from `next show --json`), and never a plan with a step that writes to the car.
 - `drop`: deletes the saved plan.
@@ -29,6 +31,7 @@ from typing import Any
 from autodiag import config, home, plans, runbooks, views
 from autodiag.commands.go import _car_dir, _newest_scan
 from autodiag.contract import Command, ExitCode, GuardRefusal, Result, UsageError, UserError
+from autodiag.drive import unfiled
 
 ACTIONS = ("set", "show", "done", "drop")
 RESULT_KEYS = (
@@ -43,6 +46,7 @@ RESULT_KEYS = (
     "replaced",
     "cleared",
     "run_from",
+    "car_question",
 )
 
 
@@ -173,6 +177,8 @@ def _run(ns: argparse.Namespace) -> Result:
     data = _empty(ns.action, vehicle)
     path = plans.plan_path(vdir)
     if ns.action == "show":
+        data["car_question"] = unfiled.open_question(home.require_home())
+        ask = unfiled.open_question_lines(data["car_question"])
         try:
             plan = plans.read(vdir)
             if plan is not None:
@@ -185,11 +191,12 @@ def _run(ns: argparse.Namespace) -> Result:
             data.update(plan=plans.read_raw(vdir), refused=refused)
             lines = [f"Refused: the saved plan for {vehicle} can't run."]
             lines += [f"  {'step ' + str(r['step']) if r['step'] else 'plan'}: {r['why']}" for r in refused]
-            lines.append(f"fix: {err.fix}")
+            lines += [f"fix: {err.fix}", *ask]
             return Result(data=data, text="\n".join(lines))
         if plan is None:
-            return Result(data=data, text=f"No saved plan for {vehicle}. Save one with `autodiag next set`.")
-        lines = _plan_text(plan, data["steps"])
+            none = f"No saved plan for {vehicle}. Save one with `autodiag next set`."
+            return Result(data=data, text="\n".join([none, *ask]))
+        lines = [*_plan_text(plan, data["steps"]), *ask]
         return Result(data=data, text="\n".join(lines), view=partial(views.next_plan, lines, data["steps"]))
     if ns.action == "set":
         plan = _set_plan(ns)

@@ -738,6 +738,8 @@ def _say_car(home, d, held):
     elif d["car"]:
         blocked = next((w for w in unfiled.waiting(home) if w.name == held.name), None)
         print(f"  Car: {d['car']}. " + (blocked.problem if blocked else "`autodiag car file` files the drive there."))
+    elif not any(d["running"].values()) and unfiled.empty(held.folder):
+        print("  Nothing was logged, so there is nothing to file.")
     else:
         for line in unfiled.question(home, held):
             print(f"  {line}")
@@ -772,7 +774,8 @@ def _file(home, d, busy):
 
 
 def stop(home):
-    """Stop the mic, the logger and the watcher; say "Drive stopped."; summarize. Prints; returns the details.
+    """Stop the mic, the logger and the watcher; say "Drive stopped." (and that it isn't known which car it was, when
+    it isn't); summarize. Prints; returns the details.
     A drive already stopped: says no drive is running, changes nothing, returns what `status` returns for it."""
     path, st = find(home)
     if not st or st.get("stopped") and not any(st.get(k + "_pid") for k in KEYS):
@@ -828,7 +831,8 @@ def _end(home, path, st, busy):
                 save(home, st)
     if done:
         return _stopped_before(home, st)
-    say_cue("Drive stopped.")
+    unknown = unfiled.nobody_knows(home, st["log"])
+    say_cue("Drive stopped. I don't know which car it was." if unknown else "Drive stopped.")
     s = csv_stats(st["log"]) or {"rows": 0}
     print(f"Drive {st['started']} stopped: " + (", ".join(f"{k} {v}" for k, v in res.items()) or "nothing running"))
     print(f"  Log {st['log']}: {s['rows']} rows" + (f", {s['from']}-{s['to']}" if s.get("rows") else ""))

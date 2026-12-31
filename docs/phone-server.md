@@ -44,11 +44,11 @@ Ask once every `poll_s` seconds.
 | --- | --- |
 | `agreement` | The version of this page, a whole number. It moves together with the `v1` in the address |
 | `state` | See below |
-| `message` | One plain sentence for the driver |
+| `message` | One plain sentence for the driver, also in `live`, where it starts with "Live" and stays short |
 | `poll_s` | Seconds to wait before asking again |
-| `car` | `name`: the car's folder name. `null` in `waiting` and `off` (which car the adapter is in isn't known before a drive starts), and during a drive while it isn't sure which car it is, like the first seconds before its VIN is read. When the name comes, or goes, `gauges_id` changes too, since the list can differ |
+| `car` | `name`: the car's folder name. `null` in `waiting` and `off` (which car the adapter is in isn't known before a drive starts), and during a drive while it isn't sure which car it is, like the first seconds before its VIN is read. It is a name only when it is sure, so save nothing per car while it is `null`. When the name comes, or goes, `gauges_id` changes too, and `drive.id` stays. Within one `drive.id` it never goes from one name to another |
 | `drive` | `id` changes when a new drive starts, and when you correct which car the running one is of; `elapsed_s` is how long its log has run. `null` with no drive |
-| `gauges_id` | Changes when the list of gauges changes: ask `/v1/gauges` again. `null` when there is no list |
+| `gauges_id` | Changes when the list of gauges changes, and whenever `car` does: ask `/v1/gauges` again. `null` when there is no list |
 | `values` | One entry for every gauge in the list |
 | `value` | The number in the log, never rounded. `null`: no reading, or none in the last 60 s. 0 is a real reading |
 | `age_s` | Seconds since the value was read from the car. `null`: unknown |
@@ -63,6 +63,9 @@ Ask once every `poll_s` seconds.
 | `waiting` | No drive. The key-on watcher (`autodiag drive auto`) runs and will start one |
 | `off` | No drive, and nothing will start one |
 | `error` | The server can't read its files. The reason is printed where `autodiag serve` runs |
+
+While it isn't known which car it is, `live` has `car: null` and says so: "Live. I don't know this car yet. Answer after
+the drive." The question is answered in autodiag, not in the app: `autodiag car file` (or the agent) takes the answer.
 
 A value may look older than it is for a moment, after the server or the computer was asleep or very busy, and never
 newer: the next rows put it right.
@@ -129,6 +132,7 @@ it shows what it is for, and exits (without `--scene`: `drive`; `no-reply` has n
 | `stalled` | The log stops growing, as when the adapter has trouble |
 | `off` | No drive, and nothing starts one by itself |
 | `other-car` | A new drive on another car, with other gauges |
+| `unknown-car` | It isn't known which car this is; 20 s later it is, in the same drive |
 | `old-log` | A log from an older autodiag: ages unknown |
 | `no-reply` | The server stops answering, as when the phone loses signal |
 | `error` | The server can't read its files |
