@@ -49,7 +49,9 @@ the serial port group, turning on linger, and the optional password-free power o
 
    Install starts the watcher and checks it is still running two seconds later; if not, it says so and how to see
    why. It takes no car: the watcher follows the adapter, and saves its drives in the default car's folder (`--set-default`
-   above). `--no-drive` installs the agent session only, with no drive log at key on.
+   above). With no default car set it can't start a drive; `autodiag pi status` says so. That can happen after an
+   upgrade from 0.6, where the car could be named in `pi install --vehicle` alone: set `vehicle` under `[defaults]` in
+   `config.toml`. `--no-drive` installs the agent session only, with no drive log at key on.
 8. Let your services start at boot without a login (install says so when it is still off):
 
    ```sh

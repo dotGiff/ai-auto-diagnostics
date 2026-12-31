@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from autodiag.contract import UserError
 from autodiag.drive import auto, control
 from fake_adapter import FAKE_PORT, REPLIES, install
 from test_auto_drive import NOPACE, OFF, ON, RUN, Car, Rig, max_per_hour, seg
+from test_class2_auto import TruckRig
 
 A, B = "demo-car", "other-car"
 MISSED = ["2099-01-01 08:00:00", "made-up: 13.4 V, the hour's checks are used"]
@@ -159,12 +161,14 @@ def test_a_broken_0_6_file_blocks_nothing(cars, logger, junk):
 
 
 @pytest.mark.parametrize(
-    "trigger,new_watcher,old", [("key_on", False, True), ("key_on", True, False), (None, False, False)]
+    "trigger,new_watcher,age,old",
+    [("key_on", False, 5, True), ("key_on", True, 5, False), (None, False, 5, True), (None, False, 86400, False)],
 )
-def test_a_drive_a_0_6_watcher_asks_for_is_kept_where_it_looks(cars, monkeypatch, trigger, new_watcher, old):
+def test_a_drive_a_0_6_watcher_asks_for_is_kept_where_it_looks(cars, monkeypatch, trigger, new_watcher, age, old):
     """`pi update` leaves the 0.6 watcher running until its restart: it finds and stops only what is in its car's
-    logs/. A drive typed by hand, or asked for by the new watcher, is in the data home."""
-    watcher_0_6(cars, A)
+    logs/, and one typed by hand too (else it starts another after `drive stop`). It rewrites its file at every poll."""
+    now = time.time()
+    os.utime(watcher_0_6(cars, A), (now - age, now - age))
     if new_watcher:
         (cars / auto.STATE).write_text("{}")
 
@@ -346,6 +350,99 @@ def test_moves_and_restarts_never_reset_the_hours_limits():
     assert sent and max_per_hour(sent) <= 5
 
 
+def test_a_running_car_under_start_v_is_asked_once_after_the_move():
+    """Car B's smart alternator holds 12.9 V: nothing in its voltage says the engine runs."""
+    r = Mover([seg(100, OFF)], [seg(10**6, (12.9, True, 760))], gone=300, back=600)
+    r.run_until(660)
+    (start,) = r.starts()
+    assert start[2] == "car_on" and start[1] >= 600
+    parked = Mover([seg(100, OFF)], [seg(10**6, OFF)], gone=300, back=600)
+    parked.run_until(3000)
+    assert len(parked.obd_requests_with_key_off()) <= 2 and not parked.starts()
+
+
+def test_that_one_check_leaves_the_reserve_and_waits_for_a_free_one():
+    r = Mover([seg(100, OFF)], [seg(10**6, (12.9, True, 760))], gone=300, back=600)
+    r.run_until(590)
+    cap = r.w.s["confirm_cap_per_h"]
+    r.w.confirms = [r.clock.t] * (cap - auto.START_RESERVE)
+    r.run_until(3600)
+    assert not r.starts() and any("asking whether the car is on" in why for _t, why, *_ in r.w.missed)
+    r.run_until(4300)
+    assert len(r.starts()) == 1
+
+
+@pytest.mark.parametrize("found", ["A0", "A6"])
+@pytest.mark.parametrize("rows", ["blank", "stopped"])
+def test_a_move_while_a_log_runs_reaches_a_class_2_truck(rows, found):
+    """Car A is on CAN; during its log the adapter goes to a running truck that the search misses."""
+    r = TruckRig([seg(100, OFF), seg(10**6, RUN)])
+    r.can, r.found = True, "A6"
+    r.run_until(200)
+    assert len(r.starts()) == 1
+    real = r.latest_row
+    r.latest_row = (lambda: {**real(), "rpm": "", "module_V": ""}) if rows == "blank" else (lambda: {"t_s": "9"})
+    r.can, r.found = False, found
+    t = 200
+    while r.running and t < 400:
+        t += 1
+        r.run_until(t)
+    r.latest_row = real
+    r.run_until(t + 120)
+    assert len(r.starts()) == 2, r.lines
+
+
+@pytest.mark.parametrize("rows", ["blank", "stopped"])
+def test_a_move_during_a_drive_started_by_hand(rows):
+    """Car A's hand-started log outlives the move; `drive stop` comes when the adapter is in car B, running."""
+    r = Rig([seg(10**6, RUN)], drive_running=True)
+    r.run_until(100)
+    assert r.w.state == "manual"
+    real = r.latest_row
+    r.latest_row = (lambda: {**real(), "rpm": "", "module_V": ""}) if rows == "blank" else (lambda: {"t_s": "9"})
+    r.run_until(400)
+    r.running, r.latest_row = False, real
+    r.run_until(500)
+    assert len(r.starts()) == 1, r.lines
+
+
+def test_a_drive_stopped_by_hand_while_the_car_answers_stays_stopped():
+    r = Rig([seg(10**6, RUN)], drive_running=True)
+    r.run_until(400)
+    r.running = False
+    r.run_until(2000)
+    assert not r.starts() and r.w.armed is False
+
+
+def test_a_busy_port_between_two_lost_polls_is_no_absence():
+    r = Rig([seg(100, OFF), seg(10**6, RUN)])
+    r.run_until(200)
+    r.running = False  # by hand
+    r.run_until(220)
+    real, lost = r.w.open_adapter, lambda: None
+    r.w.open_adapter = lost
+    r.w.tick()
+    r.busy = lambda: True
+    r.run_until(300)
+    r.busy = lambda: False
+    r.w.tick()
+    r.w.open_adapter = real
+    r.run_until(500)
+    assert len(r.starts()) == 1 and r.w.armed is False
+
+
+def test_a_stalled_log_on_car_a_is_not_told_of_car_b():
+    r = Mover([seg(100, OFF), seg(10**6, RUN)], [seg(10**6, RUN)], gone=250, back=500)
+    r.run_until(200)
+    real, r.latest_row = r.latest_row, lambda: {"t_s": "9"}
+    r.run_until(490)
+    assert not r.running
+    r.latest_row = real
+    r.run_until(560)
+    assert len(r.starts()) == 2 and "stopped updating" not in r.starts()[1][4]
+    assert r.w.restarts == 0
+
+
 # --------------------------------------------------------------------------- which car
 def test_an_old_service_files_vehicle_is_ignored_and_said_once(cars, capsys, monkeypatch):
     """`drive auto run --vehicle demo-car`, as a 0.6 service file has it: the watcher isn't about demo-car, and the
@@ -381,6 +478,17 @@ def test_with_no_car_set_the_log_says_why_no_drive_started(cars, monkeypatch):
     (cars / "config.toml").write_text(f'[defaults]\nvehicle = "{B}"\n')  # picked up with no restart
     assert dc.start("key_on", at, "key on") is True
     assert calls[0][calls[0].index("--vehicle") + 1] == B
+
+
+def test_auto_status_says_no_car_is_set_and_shows_a_0_6_watchers_log(cars, capsys):
+    watcher_0_6(cars, A)
+    (logs_of(cars, A) / auto.LOG).write_text("2099-01-01 08:00:00 an old line\n")
+    code, out = go(capsys, "drive", "auto", "status")
+    assert code == 0 and out["details"]["no_drive_why"] is None
+    assert out["details"]["log_lines"] == ["2099-01-01 08:00:00 an old line"]
+    (cars / "config.toml").write_text("")
+    assert main(["drive", "auto", "status"]) == 0
+    assert "no drive can start yet: no car is set" in capsys.readouterr().out
 
 
 def test_status_and_stop_need_no_car_and_say_which_one(cars, capsys, logger):

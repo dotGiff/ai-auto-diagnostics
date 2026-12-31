@@ -63,6 +63,7 @@ FFMPEG_FIX = "Install ffmpeg (macOS: brew install ffmpeg; Linux: sudo apt instal
 
 
 STATE = ".drive.json"
+OLD_WATCHER_S = 900  # a 0.6 watcher's state file older than this: it isn't running any more
 
 
 def state_path(home):
@@ -384,12 +385,18 @@ def is_live(st):
 
 
 def _new_state_path(home, vdir, trigger):
-    """Where a new drive's state goes: the data home. The one exception is a drive asked for by a 0.6 key-on watcher
-    still running after the update (it runs its old code until its service restarts): it looks for the drive in the
-    car's logs/, and not finding it there it would never stop it. The new watcher writes its own state file before it
-    does anything, so with that there the 0.6 one is gone."""
-    old_watcher = trigger and old_path(vdir, ".auto_drive.json").exists() and not (home / ".auto_drive.json").exists()
-    return old_path(vdir) if old_watcher else state_path(home)
+    """Where a new drive's state goes: the data home. The one exception is a car whose 0.6 key-on watcher still runs
+    after the update (it runs its old code until its service restarts): it looks for the drive in the car's logs/. Not
+    finding it there, it would never stop one it asked for, and would start another after one stopped by hand. It
+    rewrites its state file at every poll. The new watcher writes its own before it does anything, so with that there
+    the 0.6 one is gone."""
+    if (home / ".auto_drive.json").exists():
+        return state_path(home)
+    try:
+        age = time.time() - old_path(vdir, ".auto_drive.json").stat().st_mtime
+    except OSError:
+        return state_path(home)
+    return old_path(vdir) if trigger or age < OLD_WATCHER_S else state_path(home)
 
 
 def start(

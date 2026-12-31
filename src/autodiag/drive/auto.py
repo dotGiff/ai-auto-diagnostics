@@ -283,6 +283,7 @@ class Watcher:
         self.lost_at = None  # when the adapter was first missed, since the last poll that reached it
         self.can = False  # this car answers on CAN, so protocol 2 is never worth a second 0100 with the key off
         self.skip_class2 = False  # the next single try goes to the search, not the remembered protocol 2
+        self.unsure = False  # since a drive ended, no check has shown `can` still holds: nobody saw the adapter then
         self.heard = False  # the car answered since the last poll: this poll's ATDPN names its protocol
         self.s, self.open_adapter, self.drive = s, open_adapter, drive
         self.now, self.wall, self.sleep, self.log, self.port_busy = now, wall, sleep, log, port_busy
@@ -305,6 +306,7 @@ class Watcher:
 
     def _fresh(self):
         self.first = True  # no reading yet since the Pi booted
+        self.new_car = False  # the adapter was gone: ask once whether the car it is in now is on
         self.rpm0_stop = False  # stopped by the RPM-0 backstop; the next PCM check tells start-stop from key on
         self.armed = True  # False after an engine-off / hand stop until the PCM is silent (key off)
         self.peak = None  # highest reading while disarmed since the last check (a fall from it = ask)
@@ -357,6 +359,8 @@ class Watcher:
             "restarts": self.restarts,
             "stalled": self.stalled,
             "can": self.can,
+            "unsure": self.unsure,
+            "new_car": self.new_car,
             "check_stall": self.check_stall,
             "below": self.below,
             "probes": [w(t) for t in self.probes],
@@ -450,6 +454,8 @@ class Watcher:
             self.capped = flag("capped", False)
             self.stalled = flag("stalled", False)
             self.can = flag("can", False)
+            self.unsure = flag("unsure", False)
+            self.new_car = flag("new_car", False)
             self.check_stall = flag("check_stall", False)
             self.restarts = min(count("restarts"), self.s["max_restarts"])
             self.below = count("below")
@@ -544,6 +550,7 @@ class Watcher:
         else:
             if not getattr(self.drive, "said_unreadable", False):  # an unreadable .drive.json logs its own line
                 self.log("A drive started by hand is running: leaving it alone until it's stopped.")
+            self._driving_from(self.now())
             self.state = "manual"
 
     def _driving_from(self, t):
@@ -561,10 +568,11 @@ class Watcher:
 
     def _forget_car(self, why):
         """The adapter stopped answering or lost the car's power, so the next car may be another one: drop everything
-        learned about the last one. Kept, since they are the adapter's: this hour's requests with their caps and
-        pacing, the record of missed drives, and the question a stalled log left open (check_stall)."""
+        learned about the last one, and ask once whether the next one is on (its voltage alone can't say so on a smart
+        alternator). Kept, since they are the adapter's: this hour's requests with their caps and pacing, and the
+        record of missed drives."""
         known = (self.last_volts, self.can, self.heard, self.recent, self.silent, self.blocked_v, not self.armed)
-        self.can = self.skip_class2 = self.heard = False
+        self.can = self.unsure = self.skip_class2 = self.heard = False
         self.last_volts = self.prev_volts = self.peak = None
         self.armed, self.rpm0_stop = True, False
         self.recent.clear()
@@ -574,8 +582,8 @@ class Watcher:
         self.blocked_v = self.low_point = self.away = self.top_at = None
         self.chg_dip = self.surface = self.dip_entry = None
         self.missed_v, self.moved_at, self.event_v = {}, {}, (NEVER, None)
-        if not self.check_stall:
-            self.restarts, self.stalled = 0, False
+        self.restarts, self.stalled, self.check_stall = 0, False, False  # a stalled log was the last car's
+        self.new_car = True
         if any(known):
             self.log(f"{why}: forgetting the car it was on (its voltages, its protocol, waiting for engine off).")
 
@@ -590,14 +598,22 @@ class Watcher:
 
     def _manual(self):
         if self.drive.is_running():
+            self._read_row()
+            if getattr(self.drive, "said_unreadable", False):  # can't tell what the log says: assume nothing changed
+                self.last_answer = self.now()
             return
-        self.log("The hand-started drive has stopped: watching again (after the engine has been off).")
-        self._after_stop(engine_off=True)
+        if self.now() - self.last_answer < self.s["no_answer_s"]:
+            self.log("The hand-started drive has stopped: watching again (after the engine has been off).")
+            return self._after_stop(engine_off=True)
+        self.log("The hand-started drive has stopped: watching again.")
+        self._after_stop(engine_off=False, key_off=True)
+        self._forget_car("The car had stopped answering before that drive ended")
 
     def _parked(self):
         if self.drive.is_running():
             return self._adopt()
         if self.port_busy():
+            self.lost_at = None  # the adapter is there
             return self._once("busy", "The adapter port is in use by another program: not touching it.")
         try:
             e = self.open_adapter()
@@ -605,6 +621,8 @@ class Watcher:
             self._once("open", f"Can't open the adapter ({ex}); retrying.")
             if ex.errno in GONE:
                 self._lost("The adapter is gone")
+            else:  # there, but held or not ours to open
+                self.lost_at = None
             return
         if e is None:
             self._lost("The adapter stopped answering")
@@ -651,8 +669,9 @@ class Watcher:
         else a second one when the search finds nothing (protocol 2). With room for one, a remembered protocol 2 and the
         search take turns, so a remembered value that is wrong can't keep hiding a key on."""
         remembered = session.remembered_protocol(self.home) is not None
-        if room >= 2 and (remembered or not self.can):
+        if room >= 2 and (remembered or self.unsure or not self.can):
             on = g.key_on()
+            self.unsure = False
         else:
             on = g.key_on(tries=1, class2_first=remembered and not self.skip_class2)
             self.skip_class2 = remembered and not on and not self.skip_class2
@@ -672,9 +691,10 @@ class Watcher:
             self._count_silent(self.now(), g.asked - 1, paced)
             raise
         if on:  # an awake PCM: no key-off exposure, so not counted (answered checks are paced elsewhere)
-            self.blocked_v = None
+            self.blocked_v, self.new_car = None, False
             return True
         now = self.now()
+        self.new_car = False
         self.asked_silent = True
         self._count_silent(now, g.asked, paced)
         if v >= self.s["start_v"] and not paced:
@@ -1023,6 +1043,20 @@ class Watcher:
                     "booted_running",
                     f"Pi booted with the car on ({v:.1f} V at the first reading, PCM answered 0100)",
                 )
+        if self.new_car and not high and v >= CRANK_V:  # (at start_v and over, and on a crank, it asks anyway)
+            used = len(self.confirms)
+            if used >= s["confirm_cap_per_h"] - START_RESERVE:  # the rest are kept for a start at >= start_v
+                self._missed(
+                    "new-car-cap",
+                    f"{v:.1f} V after the adapter was gone, and {used} PCM checks this hour are used: asking "
+                    "whether the car is on when one frees up",
+                    v,
+                )
+            elif self._confirm(g, v, room=s["confirm_cap_per_h"] - START_RESERVE - used):
+                return "car_on", (
+                    f"the car was already on when the adapter answered again ({v:.1f} V, PCM answered 0100: key on or "
+                    "running)"
+                )
         # a charger's level held: its voltage can hide a key on and the alternator, so ask the PCM on a timer
         if not self._levels() or not s["charger_check_s"]:
             self.next_charger_check = NEVER
@@ -1185,21 +1219,26 @@ class Watcher:
             self.retry_at = self.now() + self.s["start_retry_s"]
             self.log(f"`drive start` failed; trying again in {self.s['start_retry_s']:.0f} s if still needed.")
 
-    def _driving(self):
-        s = self.s
-        if not self.drive.is_running():
-            self.log("The drive ended outside the watcher (stopped by hand, or the logger exited).")
-            return self._after_stop(engine_off=True)
+    def _read_row(self):
+        """The running drive's newest row: when it came, when the car last answered, how long the engine is off."""
         now, row = self.now(), self.drive.latest_row()
         if row and row.get("t_s") != self.row_id:
             self.row_id, self.last_row = row.get("t_s"), now
             rpm, v = num(row.get("rpm")), num(row.get("module_V"))
             if rpm is not None:  # the PCM answered this row
                 self.last_answer = now
-                if rpm == 0 and (v is None or v < s["stop_v"]):
+                if rpm == 0 and (v is None or v < self.s["stop_v"]):
                     self.off_since = now if self.off_since is None else self.off_since
                 else:
                     self.off_since = None
+        return now
+
+    def _driving(self):
+        s = self.s
+        if not self.drive.is_running():
+            self.log("The drive ended outside the watcher (stopped by hand, or the logger exited).")
+            return self._after_stop(engine_off=True)
+        now = self._read_row()
         if self.off_since is not None and now - self.off_since >= s["stop_after_s"]:
             why, engine_off = f"engine off (RPM 0, under {s['stop_v']:.1f} V) for {s['stop_after_s']:.0f} s", True
             self.rpm0_stop = True
@@ -1226,13 +1265,14 @@ class Watcher:
         Otherwise (no data: key off, or the logger stalled) the next poll asks the PCM once: silent = key off;
         answering = the engine still runs, a new drive (max_restarts in a row)."""
         self.state, self.first, self.stale, self.lost_at = "parked", False, True, None
+        self.unsure = True
         if engine_off:
             self._disarm()
         elif key_off:
             self._key_off()
         else:
             self.check_stall = True
-            self.can = False  # nobody saw the adapter while the log stood still: it may be in another car
+            self.can = self.heard = False  # nobody saw the adapter while the log stood still: another car, maybe
         self.quiet_until = self.now() + self.s["settle_s"]
         self.recent.clear()
         self.dips = 0
@@ -1342,6 +1382,15 @@ def drive_folder(h):
             f'Set `vehicle = "<name>"` under [defaults] in {home.config_path(h)}.',
         )
     return home.resolve_vehicle(h, name, listings=True)
+
+
+def no_drive_why(h):
+    """Why the watcher has no folder to start a drive in, with the fix, or None."""
+    try:
+        drive_folder(h)
+    except UserError as ex:
+        return f"{ex.cause} {ex.fix}"
+    return None
 
 
 class DriveControl:
@@ -1701,6 +1750,7 @@ def cmd_status(h):
         "last_volts": None,
         "updated": None,
         "adapter_problem": None,
+        "no_drive_why": None,
         "missed": [],
         "log_lines": [],
         "advice": [],
@@ -1742,9 +1792,12 @@ def cmd_status(h):
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         print("watcher: no state yet (never run)")
     try:
-        text = (Path(h) / LOG).read_text(encoding="utf-8")
+        text = ((state_file(h) or Path(h) / STATE).parent / LOG).read_text(encoding="utf-8")  # a 0.6 one: its own
     except OSError:
         text = ""
+    out["no_drive_why"] = no_drive_why(h)
+    if out["no_drive_why"]:
+        print(f"no drive can start yet: {out['no_drive_why']}")
     lines = text.splitlines()[-5:]
     out["log_lines"] = lines
     print("last log lines:" + "".join(f"\n  {ln}" for ln in lines) if lines else "log: none yet")

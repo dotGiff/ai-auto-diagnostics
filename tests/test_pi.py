@@ -281,6 +281,7 @@ def test_install_says_when_no_car_is_set_for_the_drives(box, capsys):
     assert main(["pi", "install"]) == 0
     text = capsys.readouterr().out
     assert "can't start one yet: no car is set" in text and "under [defaults]" in text
+    assert "no car is set" in run(capsys, "status")[1]["details"]["no_drive_why"]
     set_config(box, '[defaults]\nvehicle = "test-hatch"\n')
     assert main(["pi", "install"]) == 0
     assert "can't start one yet" not in capsys.readouterr().out

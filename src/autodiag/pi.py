@@ -307,10 +307,8 @@ def install(home: Path, drive: bool = True) -> Report:
     rep.lines.append(f"  start it now: systemctl --user start {AGENT_UNIT}")
     if drive:
         rep.lines.append(f"Installed and started {DRIVE_UNIT}: the drive log starts at key on.")
-        try:
-            auto.drive_folder(home)
-        except UserError as ex:
-            rep.lines.append(f"  but it can't start one yet: {ex.cause} {ex.fix}")
+        if why := auto.no_drive_why(home):
+            rep.lines.append(f"  but it can't start one yet: {why}")
         if watcher not in ("active", "activating"):
             rep.lines.append(f"  but the watcher is {watcher}; see why: journalctl --user -u {DRIVE_UNIT} -n 20")
     else:
@@ -479,6 +477,7 @@ def serve_setting(home: Path | None) -> tuple[bool | None, str | None]:
 def status(home: Path) -> Report:
     units = {u: _unit_state(u) for u in UNITS}
     problem = auto.adapter_problem(home) if units[DRIVE_UNIT]["active"] == "active" else None
+    no_drive = auto.no_drive_why(home) if units[DRIVE_UNIT]["installed"] else None
     update, bad = update_setting(home)
     serve, bad_serve = serve_setting(home)
     rep = Report()
@@ -486,6 +485,7 @@ def status(home: Path) -> Report:
         "systemd": which("systemctl") is not None,
         "units": units,
         "adapter_problem": problem,
+        "no_drive_why": no_drive,
         "update": update,
         "serve": serve,
         "agent_command": _agent_command_or_none(home),
@@ -501,6 +501,8 @@ def status(home: Path) -> Report:
         rep.lines.append(f"{u}: {word}, {s['active']}")
     if problem:
         rep.lines.append(f"key-on watcher: {auto.problem_text(problem)}")
+    if no_drive:
+        rep.lines.append(f"key-on watcher: no drive can start yet: {no_drive}")
     rep.lines.append(
         "boot updates: "
         + ("on" if update else "off" if update is False else f"unreadable ({bad})")
