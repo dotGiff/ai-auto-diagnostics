@@ -214,10 +214,11 @@ def car_question(home: Path, d: Drive, running: bool | None = False, also: list[
     fits = [name_of(c) for c in d.facts.get("cars") or []]
     typed, why = name_of(_text(d.facts, "typed") or ""), d.verdict.why or "no_vin"
     read = f"The car's VIN ends {d.vin_ending}"
-    either = " or ".join(fits)
+    either, hidden = " or ".join(fits), []
     if d.verdict.why in ("which_or_new", "other_vin") and d.vin_ending:  # a car added since the drive read its VIN
         has_it = [f for f in cars(home).values() if (on := _on_file(f)) and all(s.fits(d.vin_ending) for s in on)]
         now = [f.name for f in has_it if _is_named(home, f)]
+        hidden = [key_of(home, f) for f in has_it if not _is_named(home, f)]
         if now:
             fits, why = now, ON_FILE_NOW
     has = (
@@ -239,6 +240,16 @@ def car_question(home: Path, d: Drive, running: bool | None = False, also: list[
         "the drive may be another car's. Which car is it?",
         "gone": "The folder of the car it belongs to isn't there any more. Which car is it?",
     }
+    asks = said.get(why, said["no_vin"])
+    if hidden:  # two folders of one name, made by hand: naming it would file the drive under the other
+        there = " and ".join(hidden)
+        also_has = f"{there} {'has' if len(hidden) == 1 else 'have'} that VIN on file"
+        rename = "but another folder has the same name and would get the drive. Rename one of the two first"
+        asks = (
+            f"{asks} {also_has} too, {rename}."
+            if why == ON_FILE_NOW
+            else f"{read}. {also_has}, {rename}, or say which car it is."
+        )
     new_car = None
     if why in ("which_or_new", "no_vin", "other_vin", "gone", LOST, AFTER_GAP):
         sure = d.vin_ending and why in ("which_or_new", "other_vin")
@@ -247,7 +258,7 @@ def car_question(home: Path, d: Drive, running: bool | None = False, also: list[
         "drive": d.name,
         "running": running,
         "why": why,
-        "question": said.get(why, said["no_vin"]),
+        "question": asks,
         "vin_ending": d.vin_ending,
         "cars": fits,
         "saved_cars": [name_of(c) for c in cars(home)],
@@ -258,7 +269,7 @@ def car_question(home: Path, d: Drive, running: bool | None = False, also: list[
 
 
 def _is_named(home: Path, folder: Path) -> bool:
-    """The command with this folder's name takes this folder, not another of the same name (vehicles/ and listings/)."""
+    """The command with this folder's name takes this folder, not a listing's or an owned car's of the same name."""
     try:
         return _same_folder(homes.resolve_vehicle(home, folder.name, listings=True), folder)
     except UserError:

@@ -142,7 +142,12 @@ def test_a_car_whose_name_another_folder_takes_is_not_suggested(cars, capsys):
     assert unfiled._on_file(cars / "listings" / "twin")
     q = asked(capsys, "drive status")
     assert (q["why"], q["cars"]) == ("which_or_new", [])
-    assert "file twin" not in out(capsys, "drive", "status")
+    assert "listings/twin has that VIN on file, but another folder has the same name" in q["question"]
+    assert "no saved car" not in q["question"] and "file twin" not in out(capsys, "drive", "status")
+    save(cars, "zed", profile=END)
+    q = asked(capsys, "drive status")
+    assert (q["why"], q["cars"]) == ("on_file_now", ["zed"])
+    assert "listings/twin has that VIN on file too, but" in q["question"]
 
 
 def test_a_drive_that_ended_before_its_vin_was_read_is_asked_about(cars, capsys):
