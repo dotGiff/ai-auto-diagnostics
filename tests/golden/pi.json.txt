@@ -20,10 +20,22 @@ exit 0
         "installed": false,
         "enabled": "unknown",
         "active": "unknown"
+      },
+      "autodiag-update.timer": {
+        "installed": false,
+        "enabled": "unknown",
+        "active": "unknown"
       }
     },
     "adapter_problem": null,
     "update": false,
+    "updates": {
+      "version": "<VERSION>",
+      "looked": null,
+      "result": null,
+      "waiting": null,
+      "failed": null
+    },
     "serve": false,
     "agent_command": "claude --remote-control autodiag",
     "session": false,

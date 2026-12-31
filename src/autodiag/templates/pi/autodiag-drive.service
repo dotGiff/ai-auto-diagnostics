@@ -7,9 +7,13 @@ After=default.target
 Type=simple
 Environment="AUTODIAG_HOME=${home}"
 Environment=PYTHONUNBUFFERED=1
+# First, switch to a new version that is downloaded and waits, unless a drive runs. Whatever happens, go on.
+${switch}
 ExecStart=${autodiag} drive auto run
 Restart=on-failure
 RestartSec=10
+# Longer than the switch may take (5 min), so systemd never calls that a failed start.
+TimeoutStartSec=600
 # Stopping or restarting the watcher never kills a drive it started; it picks that drive up again when it comes back.
 KillMode=process
 # Bad usage (2), data home (4) or the guard (5) won't fix themselves: don't restart. Adapter trouble (3) may.

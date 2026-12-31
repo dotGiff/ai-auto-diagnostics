@@ -368,7 +368,7 @@ enabled = true                 # speak cues out loud; env AUTODIAG_VOICE (1/0, o
 port = "auto"                  # serial port, or auto to search; env AUTODIAG_PORT
 
 [pi]
-update = false                 # upgrade autodiag at each Pi boot (raspberry-pi.md); env AUTODIAG_PI_UPDATE
+update = false                 # the Pi updates autodiag by itself (raspberry-pi.md); env AUTODIAG_PI_UPDATE
 serve = false                  # keep `autodiag serve` running on the Pi (raspberry-pi.md); env AUTODIAG_PI_SERVE
 
 [agent]
@@ -453,7 +453,7 @@ The old env vars, one for one:
 | `CAR_DIAG_VEHICLES` | the data home | `AUTODIAG_HOME` |
 | `CAR_DIAG_MIC` | `[drive] mic` | `AUTODIAG_DRIVE_MIC` |
 | `OBD_PORT` | `[adapter] port` | `AUTODIAG_PORT` |
-| `CAR_DIAG_UPDATE` (`main` or `off`) | `[pi] update` (`true` or `false`; `uv tool upgrade`, not `git pull`) | `AUTODIAG_PI_UPDATE` |
+| `CAR_DIAG_UPDATE` (`main` or `off`) | `[pi] update` (`true` or `false`; new releases, not `git pull`) | `AUTODIAG_PI_UPDATE` |
 | `CAR_DIAG_NO_PULL` | `[pi] update = false` | `AUTODIAG_PI_UPDATE` |
 | `CAR_DIAG_RC_NAME` | the session name inside `[agent] pi_command` | `AUTODIAG_PI_AGENT` |
 | `CAR_DIAG_CONFIG` | none: settings live in `config.toml` in the data home | |

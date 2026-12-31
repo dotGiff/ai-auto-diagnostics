@@ -7,6 +7,8 @@ After=default.target
 Type=simple
 Environment="AUTODIAG_HOME=${home}"
 Environment=PYTHONUNBUFFERED=1
+# First, switch to a new version that is downloaded and waits, unless a drive runs. Whatever happens, go on.
+${switch}
 ExecStart=${autodiag} serve
 # Below the drive log, which the key-on watcher starts at the defaults (nice 0, weight 100). Nice counts between
 # programs that share a CPU group, CPUWeight between services that each have their own: both, so it holds either way.
@@ -14,6 +16,8 @@ Nice=10
 CPUWeight=20
 Restart=always
 RestartSec=10
+# Longer than the switch may take (5 min), so systemd never calls that a failed start.
+TimeoutStartSec=600
 # Bad usage or a taken port (2) and the data home (4) won't fix themselves: don't restart.
 RestartPreventExitStatus=2 4
 
