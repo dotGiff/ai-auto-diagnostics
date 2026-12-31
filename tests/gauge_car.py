@@ -30,18 +30,22 @@ class Clock:
 
 
 class Drive:
-    """One car's folder with a logger that "runs" (`.drive.json`) and a log written row by row."""
+    """One car's folder with a logger that "runs" (`.drive.json`) and a log written row by row. old=True: its state is
+    where autodiag 0.6 kept it, in the car's logs/."""
 
-    def __init__(self, h, name="2015-example-wagon", cols=COLS, marks=True, listing=False, log="2026-01-02_a.csv"):
+    def __init__(
+        self, h, name="2015-example-wagon", cols=COLS, marks=True, listing=False, log="2026-01-02_a.csv", old=False
+    ):
         root = home.listings_dir(h) if listing else home.vehicles_dir(h)
         self.vdir, self.cols, self.marks = root / name, cols, marks
+        self.state_file = control.old_path(self.vdir) if old else control.state_path(h)
         self.logs = self.vdir / "logs"
         self.logs.mkdir(parents=True, exist_ok=True)
         self.log = self.logs / log
         self.state({"log": str(self.log), "log_pid": 1, "test_running": True})
 
     def state(self, st):
-        control.state_path(self.vdir).write_text(st if isinstance(st, str) else json.dumps(st), encoding="utf-8")
+        self.state_file.write_text(st if isinstance(st, str) else json.dumps(st), encoding="utf-8")
 
     def stop(self):
         self.state({"log": str(self.log), "log_pid": 1, "test_running": False})

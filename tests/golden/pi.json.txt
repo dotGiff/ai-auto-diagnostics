@@ -22,7 +22,6 @@ exit 0
         "active": "unknown"
       }
     },
-    "vehicle": null,
     "adapter_problem": null,
     "update": false,
     "serve": false,

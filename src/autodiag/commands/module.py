@@ -77,7 +77,7 @@ def check_car(e, vdir) -> str:
     asked for anything else."""
     e.cmd("ATH1")
     try:
-        vin = scan_vin_text(connect(e, "0902", vehicle_dir=vdir))
+        vin = scan_vin_text(connect(e, "0902"))
     finally:
         e.cmd("ATH0")
     back = None

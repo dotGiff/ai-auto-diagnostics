@@ -42,14 +42,17 @@ stop   Stops all three cleanly (the logger saves its file), says "Drive stopped"
        `stop` with no drive started is error no_drive (exit 2, a usage error: start one first). `stop` again after
        a drive stopped says no drive is running (details state "stopped", exit 0) and changes nothing.
 status What's running, drive (moving) time since the car first moved (logging time apart), the latest log row and
-       the last alerts.
+       the last alerts. One adapter means one drive at a time, so `status` and `stop` need no --vehicle: they are about
+       the running drive, or the last one, whichever car it is on.
 mics   The microphones this computer has, as the value to pass to --mic.
 auto   The key-on watcher (what the Pi service runs). `run` polls the battery voltage at the OBD port while parked
        (the port opened, ATRV read, the port closed again, every 5 s, so a scan can take it between polls), starts
        `drive start --trigger REASON` when the car turns on (key_on, engine_running, booted_running, car_on), and
-       `drive stop` after it is switched off; it logs to logs/auto_drive.log and keeps its memory in
-       logs/.auto_drive.json. `status` shows what it is doing, the possible drives it held back and why, and advice.
-       `settings` shows the thresholds, or changes them ([drive.auto] in config.toml; see docs/data-format.md).
+       `drive stop` after it is switched off; it logs to auto_drive.log and keeps its memory in .auto_drive.json,
+       both in the data home. It takes no car: it follows the adapter, and its drives go to the default car
+       ([defaults] vehicle in config.toml). `status` shows what it is doing, the possible drives it held back and
+       why, and advice. `settings` shows the thresholds, or changes them ([drive.auto] in config.toml; see
+       docs/data-format.md).
        The only request it sends the car is 0100, through the read-only guard, at most a few times an hour with the
        key off (the caps in [drive.auto]).
 notes  Voice notes from a recording (the cabin mic's, or a phone's voice memo): `transcribe` writes each remark with
@@ -187,6 +190,7 @@ def _start(ns: argparse.Namespace) -> Result:
         raise AdapterError("no_adapter", "No OBD adapter port was found.", no_port_help())
     with live_output() as tee:
         st = control.start(
+            h,
             vdir,
             port=ns.port,
             mic=mic,
@@ -206,7 +210,7 @@ def _start(ns: argparse.Namespace) -> Result:
     return Result(
         data={"action": "start", "details": details},
         text=text_of(tee),
-        files=[*control.files_of(st), str(control.state_path(vdir))],
+        files=[*control.files_of(st), str(control.find(h)[0])],
     )
 
 
@@ -226,19 +230,24 @@ def _run(ns: argparse.Namespace) -> Result:
             if not mics:
                 print("No microphones found.")
         return Result(data={"action": "mics", "details": [{"mic": v, "name": n} for v, n in mics]}, text=text_of(tee))
-    vdir = vehicle_dir(ns, write=True, listings=True)  # status too: it adds the drive clock to <drive>_start.json
+    h = home.require_home(write=True)  # status too: it adds the drive clock to <drive>_start.json
+    asked = vehicle_dir(ns, write=True, listings=True) if ns.vehicle else None
+    path, st = control.find(h)
+    vdir = control.car_folder(st or {})
     wrote: list[str] = []
     with live_output() as tee:
+        if asked and vdir and asked != vdir:
+            print(f"This drive is on {vdir.name}, not {asked.name}: there is one adapter, so one drive at a time.")
         if ns.action == "status":
-            details = control.status(vdir, wrote)
+            details = control.status(h, wrote)
             files = wrote
         else:
-            details = control.stop(vdir)
+            details = control.stop(h)
             if details.get("state") == "stopped":  # stopped before: nothing written, no notes run again
                 files = []
             else:
-                files = [*control.files_of(details), str(control.state_path(vdir))]
-                made = _drive_notes.after_stop(vdir, details, ns, files)
+                files = [*control.files_of(details), *sorted({str(path), str(control.state_path(h))})]
+                made = _drive_notes.after_stop(control.car_folder(details), details, ns, files)
                 if made:
                     details["notes"] = made
     return Result(data={"action": ns.action, "details": details}, text=text_of(tee), files=files)

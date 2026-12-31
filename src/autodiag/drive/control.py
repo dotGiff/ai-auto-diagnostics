@@ -12,7 +12,8 @@ restart, so no earlier drive is ever overwritten):
   <stem>_memo.mka       with --mic: the cabin recording (Matroska audio: still readable if power is cut)
   <stem>_mic.out        ffmpeg's own output
   <stem>_start.json     why and when the drive started, then the drive clock once the car has moved
-  .drive.json           what is running now (replaced by the next drive)
+What is running now is in .drive.json in the data home, replaced by the next drive: one adapter, so one drive at a
+time, whichever car it is on. autodiag 0.6 and older kept it in the car's logs/ (see `find`).
 
 Read-only with respect to the car: only the logger talks to the adapter, through the read-only guard, and it only
 reads. The watcher and the mic never open a port. Nothing is sent anywhere.
@@ -20,6 +21,7 @@ reads. The watcher and the mic never open a port. Nothing is sent anywhere.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import json
 import os
@@ -31,6 +33,7 @@ import sys
 import time
 from pathlib import Path
 
+from autodiag import home as home_mod
 from autodiag.capture import triggers as capture
 from autodiag.contract import AdapterError, DataError, UsageError
 from autodiag.drive import clock as drive_clock
@@ -59,8 +62,31 @@ DRIVE_CLOCK_RULE = (
 FFMPEG_FIX = "Install ffmpeg (macOS: brew install ffmpeg; Linux: sudo apt install ffmpeg), or drive without --mic."
 
 
-def state_path(vdir):
-    return Path(vdir) / "logs" / ".drive.json"
+STATE = ".drive.json"
+
+
+def state_path(home):
+    return Path(home) / STATE
+
+
+def old_path(vdir, name=STATE):
+    """Where autodiag 0.6 and older kept a file the data home has now: in the car's logs/."""
+    return Path(vdir) / "logs" / name
+
+
+def car_folders(home):
+    """Every car's folder in the data home, listings too."""
+    out = []
+    for folder in (home_mod.vehicles_dir(home), home_mod.listings_dir(home)):
+        with contextlib.suppress(OSError):  # not there, or not ours to look into
+            out += sorted(p for p in folder.iterdir() if home_mod.is_vehicle_name(p.name) and p.is_dir())
+    return out
+
+
+def car_folder(st):
+    """The folder the drive is written into, from its log's path (<folder>/logs/<drive>.csv); None if it names none."""
+    log = st.get("log")
+    return Path(log).parent.parent if isinstance(log, str) and log else None
 
 
 # ---------------------------------------------------------------------------- process helpers
@@ -289,10 +315,9 @@ def list_mics():
 
 
 # ---------------------------------------------------------------------------- state
-def load(vdir):
-    """The running drive's state, or None if no drive was ever started here. A file that won't read is a DataError
-    naming the fix, never "no drive": a drive may still be running, and a second logger must not start."""
-    path = state_path(vdir)
+def read_state(path):
+    """The drive state in `path`, or None if there is none. A file that won't read is a DataError naming the fix,
+    never "no drive": a drive may still be running, and a second logger must not start."""
     try:
         st = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -304,15 +329,44 @@ def load(vdir):
             "bad_drive_state",
             f"{path} can't be read ({st if isinstance(st, Exception) else 'not a JSON object'}), so whether a drive is "
             "running is unknown.",
-            "Stop any drive processes still running (`autodiag log`, `autodiag.drive.watch`, ffmpeg for this car), "
+            "Stop any drive processes still running (`autodiag log`, `autodiag.drive.watch`, its ffmpeg), "
             f"then delete {path} and retry.",
         )
     return st
 
 
-def save(vdir, st):
+def find(home, live=None):
+    """(path, state) of the drive to act on: the running one, else the last one (state None: no drive yet).
+
+    A drive that autodiag 0.6 or older started has its state in its car's logs/. It counts only while it runs, so it
+    works until it ends; after that those files are never used again. One that won't read is passed over: the adapter
+    lock still keeps a second logger off. live(state): is that drive running (default: any of its processes)."""
+    live = live or is_live
+    path = state_path(home)
+    st = read_state(path)
+    if st and live(st):
+        return path, st
+    for vdir in car_folders(home):
+        old = old_path(vdir)
+        try:
+            was = read_state(old)
+            if was and isinstance(was.get("log"), str) and live(was):
+                return old, was
+        except (DataError, OSError, TypeError, ValueError, OverflowError):  # the last three: a value that is no pid
+            continue
+    return path, st
+
+
+def load(home):
+    return find(home)[1]
+
+
+def save(home, st):
+    write_state(state_path(home), st)
+
+
+def write_state(path, st):
     """Atomically: a temp file then os.replace, so a crash or power cut mid-write leaves the last whole state."""
-    path = state_path(vdir)
     tmp = path.with_name("." + path.name + ".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(json.dumps(st, indent=2))
@@ -325,7 +379,21 @@ def running(st):
     return {k: ours(st, k) for k in KEYS if st.get(k + "_pid")}
 
 
+def is_live(st):
+    return any(ours(st, k) for k in KEYS)
+
+
+def _new_state_path(home, vdir, trigger):
+    """Where a new drive's state goes: the data home. The one exception is a drive asked for by a 0.6 key-on watcher
+    still running after the update (it runs its old code until its service restarts): it looks for the drive in the
+    car's logs/, and not finding it there it would never stop it. The new watcher writes its own state file before it
+    does anything, so with that there the 0.6 one is gone."""
+    old_watcher = trigger and old_path(vdir, ".auto_drive.json").exists() and not (home / ".auto_drive.json").exists()
+    return old_path(vdir) if old_watcher else state_path(home)
+
+
 def start(
+    home,
     vdir,
     *,
     port=None,
@@ -341,19 +409,21 @@ def start(
     trigger_note=None,
 ):
     """Start the logger, the watcher (unless watch=False) and with mic (a device, "" for the default) the
-    recording. Prints progress; returns the state saved in logs/.drive.json. mic=None: no recording."""
-    vdir = Path(vdir)
-    st = load(vdir)
-    if st and any(ours(st, k) for k in KEYS):
+    recording, for the car in folder `vdir`. Prints progress; returns the state it saved (`find`). mic=None: no
+    recording."""
+    home, vdir = Path(home).absolute(), Path(vdir).absolute()  # its log's path is read from other folders too
+    st = load(home)
+    if st and is_live(st):
         raise UsageError(
             "drive_running",
-            f"A drive is already running here (started {st.get('started')}).",
+            f"A drive is already running (started {st.get('started')}, log {st.get('log')}).",
             "Run `autodiag drive status` to see it, or `autodiag drive stop` to end it first.",
         )
     if mic is not None:
         ffmpeg()  # before anything starts: a missing ffmpeg must not leave a logger running
     logs = vdir / "logs"
     logs.mkdir(parents=True, exist_ok=True)
+    path = _new_state_path(home, vdir, trigger)
     now = dt.datetime.now()
     name = f"test_drive_{now:%H%M}"  # "drive" in the test name: the logger reads speed + throttle every row
     stem = free_stem(logs, now)
@@ -388,7 +458,7 @@ def start(
     argv += ["--port", port] if port else []
     argv += ["--enhanced"] if enhanced else []
     st["log_pid"] = spawn(argv, st["out"], vdir)
-    save(vdir, st)  # after each start, so `drive stop` finds whatever is running if a later start fails
+    write_state(path, st)  # after each start, so `drive stop` finds whatever is running if a later start fails
     if watch:
         st["watch"] = str(stem) + "_watch.txt"
         st["summary"] = str(drive_watch.summary_path(csv_path))
@@ -399,7 +469,7 @@ def start(
         # only the agent stream on stdout: the watcher's notes and any traceback go to their own file
         st["watch_err"] = str(stem) + "_watch.err"
         st["watch_pid"] = spawn(argv, st["watch"], vdir, err_path=st["watch_err"])
-        save(vdir, st)
+        write_state(path, st)
     if mic is not None:
         st["memo"] = str(stem) + "_memo.mka"
         st["mic_out"] = str(stem) + "_mic.out"
@@ -408,7 +478,7 @@ def start(
         # when the recording started, kept with the drive: lining voice notes up with the log needs it
         rec["recording_started"] = st["start_hms"]
         Path(st["start_json"]).write_text(json.dumps(rec, indent=2), encoding="utf-8")
-    save(vdir, st)
+    write_state(path, st)
 
     # confirm things actually came up
     print(f"Starting drive {st['started']} ...")
@@ -440,7 +510,7 @@ def start(
             stop_one(st, k, wait=3)
             st.pop(k + "_pid", None)
         st["stopped"] = "start failed"
-        save(vdir, st)
+        write_state(path, st)
         say_cue("Logger problem. Check the adapter.")
         raise AdapterError(
             "logger_failed",
@@ -449,7 +519,7 @@ def start(
             "Check the adapter is plugged in and the key is on (`autodiag probe`), then `autodiag drive start` again.",
         )
     print("Stop after parking: autodiag drive stop")
-    save(vdir, st)
+    write_state(path, st)
     if not st["mic_ok"]:  # the drive runs, but say so with an error: the exit code alone must not read "recording"
         raise UsageError(
             "mic_failed",
@@ -526,12 +596,12 @@ def _cap(line):
     return f"{line[0].upper()}{line[1:]}"
 
 
-def status(vdir, wrote=None):
+def status(home, wrote=None):
     """What's running, the drive clock, the latest log row and the last alerts. Prints; returns the details.
     wrote: a list the files it changed are added to."""
-    st = load(vdir)
+    st = load(home)
     if not st:
-        print("No drive started here.")
+        print("No drive started yet.")
         return {"state": "none"}
     run = running(st)
     d = {"started": st.get("started"), "trigger": st.get("trigger"), "log": st.get("log"), "running": run}
@@ -572,12 +642,12 @@ def status(vdir, wrote=None):
     return d
 
 
-def stop(vdir):
+def stop(home):
     """Stop the mic, the logger and the watcher; say "Drive stopped."; summarize. Prints; returns the details.
     A drive already stopped: says no drive is running, changes nothing, returns what `status` returns for it."""
-    st = load(vdir)
+    path, st = find(home)
     if not st:
-        raise UsageError("no_drive", "No drive was started for this vehicle.", "Start one with `autodiag drive start`.")
+        raise UsageError("no_drive", "No drive was started.", "Start one with `autodiag drive start`.")
     if st.get("stopped") and not any(st.get(k + "_pid") for k in KEYS):  # stopped before: nothing to do
         print(f"No drive is running. The last one, started {st['started']}, stopped ({st['stopped']}).")
         d = {"started": st.get("started"), "trigger": st.get("trigger"), "log": st.get("log"), "running": {}}
@@ -593,7 +663,9 @@ def stop(vdir):
             st["stopped"] = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         for k in KEYS:
             st.pop(k + "_pid", None)
-        save(vdir, st)
+        write_state(path, st)
+        if path != state_path(home):  # so `status` knows the drive the 0.6 autodiag started as the last one
+            save(home, st)
     say_cue("Drive stopped.")
     s = csv_stats(st["log"]) or {"rows": 0}
     print(f"Drive {st['started']} stopped: " + (", ".join(f"{k} {v}" for k, v in res.items()) or "nothing running"))
@@ -643,7 +715,7 @@ def stop(vdir):
 
 def files_of(st_or_details):
     """The drive's files that exist, for a result's `files` (stop lists them all, written by the drive's children
-    or by stop itself; the caller adds logs/.drive.json)."""
+    or by stop itself; the caller adds .drive.json)."""
     keys = ("log", "watch", "watch_err", "summary", "memo", "start_json", "out", "mic_out")
     files = [str(st_or_details[k]) for k in keys if st_or_details.get(k) and Path(st_or_details[k]).exists()]
     return files + [str(p) for p in st_or_details.get("captures") or []]

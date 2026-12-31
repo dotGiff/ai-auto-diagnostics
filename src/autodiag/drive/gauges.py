@@ -28,7 +28,6 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from autodiag import home as home_mod
 from autodiag import makes
 from autodiag.capture import triggers
 from autodiag.contract import DataError
@@ -296,7 +295,7 @@ class Follower:
         self.looked = None
         self.last_car = None
         self.list = {"gauges_id": None, "car": None, "gauges": []}
-        self.watchers = {}  # vehicle folder -> (its state file's identity, steady time of its last change)
+        self.watcher = None  # the key-on watcher's state file: (its identity, steady time of its last change)
         self.bad = None  # what is wrong with the state files, after the last look
         self.trouble = None  # the last problem printed, so it is printed once
         self.seen = self.idle
@@ -309,7 +308,7 @@ class Follower:
             if look:
                 gap = 0 if self.looked is None else now - self.looked
                 if gap > 2 * LOOK_S:  # stopped or asleep: the watcher may have been too, so that time doesn't count
-                    self.watchers = {k: (ident, at + gap) for k, (ident, at) in self.watchers.items()}
+                    self.watcher = self.watcher and (self.watcher[0], self.watcher[1] + gap)
                 self.looked = now
                 self._look(now)
             if self.drive:
@@ -327,84 +326,60 @@ class Follower:
             note(trouble)
         self.trouble = trouble
 
-    def _cars(self):
-        if not self.home.is_dir():
-            raise FileNotFoundError(f"no data home at {self.home}")
-        for folder in (home_mod.vehicles_dir(self.home), home_mod.listings_dir(self.home)):
-            if folder.is_dir():
-                yield from sorted(p for p in folder.iterdir() if home_mod.is_vehicle_name(p.name) and p.is_dir())
-
     def _look(self, now):
         """Which drive runs; with none, whether the key-on watcher is alive."""
-        cars, found, bad = list(self._cars()), [], {}
-        for vdir in cars:
-            try:
-                st = control.load(vdir)
-                running = bool(st) and self.running(st)
-            except DataError as ex:
-                bad[vdir.name] = f"{ex.cause} {ex.fix}"
-                continue
-            except (OSError, TypeError, ValueError, OverflowError) as ex:  # the last three: a value that is no pid
-                bad[vdir.name] = f"Can't read {control.state_path(vdir)}: {ex}"
-                continue
-            if running:
-                if isinstance(st.get("log"), str) and st["log"]:
-                    found.append((vdir, Path(st["log"])))
-                else:
-                    bad[vdir.name] = f"{control.state_path(vdir)} doesn't say which log the drive writes."
-        self.bad = " ".join(bad.values()) or None
-        watcher = self._watcher(cars, now)
-        if found:
-            self._follow(found, now)
-            return
-        self.drive = None
-        if watcher and watcher[1] and watcher[0] not in bad:  # another car's bad file doesn't stop this one
-            self.idle = _Seen("waiting", car=watcher[0])
-        elif bad:
-            self.idle = _Seen("error", car=self.last_car if self.last_car in bad else next(iter(bad)))
+        if not self.home.is_dir():
+            raise FileNotFoundError(f"no data home at {self.home}")
+        self.bad, path, running = None, control.state_path(self.home), False
+
+        def live(st):  # asked once for each state file: it runs `ps`, which can be slow
+            nonlocal running
+            running = self.running(st)
+            return running
+
+        try:
+            path, st = control.find(self.home, live=live)
+        except DataError as ex:
+            self.bad = f"{ex.cause} {ex.fix}"
+        except (OSError, TypeError, ValueError, OverflowError) as ex:  # the last three: a value that is no pid
+            self.bad = f"Can't read {path}: {ex}"
         else:
-            self.idle = _Seen("off", car=self.last_car or (watcher[0] if watcher else None))
+            vdir = control.car_folder(st) if running else None
+            if vdir:
+                self._follow(vdir, Path(st["log"]), now)
+                return
+            if running:
+                self.bad = f"{path} doesn't say which log the drive writes."
+        self.drive = None
+        if self.bad:
+            self.idle = _Seen("error", car=self.last_car)
+        else:  # no car is named without a drive: which one the adapter is in isn't known
+            self.idle = _Seen("waiting" if self._watching(now) else "off")
 
-    def _follow(self, found, now):
-        cur = self.drive
-        current = [f for f in found if cur and f == (cur.vehicle_dir, cur.log)]
-        if current and (len(found) == 1 or now - cur.last_row() < STALL_S):
+    def _follow(self, vdir, log, now):
+        if self.drive and (self.drive.vehicle_dir, self.drive.log) == (vdir, log):
             return
+        self.drive = _Drive(vdir, log, self.salt, now)
+        self.last_car = vdir.name
 
-        def grew(f):
-            try:
-                return f[1].stat().st_mtime_ns
-            except OSError:
-                return 0
-
-        vdir, log = max(found, key=grew)
-        if not current or (vdir, log) != current[0]:
-            self.drive = _Drive(vdir, log, self.salt, now)
-            self.last_car = vdir.name
-
-    def _watcher(self, cars, now):
-        """(car, is it alive) for the key-on watcher whose state file changed last, or None if none ever ran."""
-        best = None
-        for vdir in cars:
-            try:
-                s = (vdir / auto.STATE).stat()
-            except OSError:  # none, or a logs folder that can't be read
-                self.watchers.pop(vdir, None)
-                continue
-            ident = (s.st_mtime_ns, s.st_ino, s.st_size)
-            old = self.watchers.get(vdir)
-            if old is None:  # the first look has only the file's time to go by
-                age = self.wall() - s.st_mtime
-                self.watchers[vdir] = (ident, now - age if age >= 0 else -math.inf)
-            elif old[0] != ident:
-                self.watchers[vdir] = (ident, now)
-            changed = self.watchers[vdir][1]
-            if best is None or changed > best[1]:
-                best = (vdir.name, changed)
-        if best is None:
-            return None
-        quiet = now - best[1]
-        return best[0], quiet < WATCHER_S or quiet < self._watcher_poll() * 3
+    def _watching(self, now):
+        """Is the key-on watcher alive? It rewrites its state file at every poll."""
+        path = auto.state_file(self.home)
+        try:
+            s = path.stat() if path else None
+        except OSError:  # gone since
+            s = None
+        if s is None:
+            self.watcher = None
+            return False
+        ident = (str(path), s.st_mtime_ns, s.st_ino, s.st_size)
+        if self.watcher is None:  # the first look has only the file's time to go by
+            age = self.wall() - s.st_mtime
+            self.watcher = (ident, now - age if age >= 0 else -math.inf)
+        elif self.watcher[0] != ident:
+            self.watcher = (ident, now)
+        quiet = now - self.watcher[1]
+        return quiet < WATCHER_S or quiet < self._watcher_poll() * 3
 
     def _watcher_poll(self):
         try:

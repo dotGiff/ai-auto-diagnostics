@@ -296,7 +296,7 @@ class EnhancedLog:
         return "\n".join(lines)
 
 
-def wait_for_car(limit, open_once, vehicle_dir=None):
+def wait_for_car(limit, open_once):
     """Block until an adapter port exists, the adapter answers (it has car power), and the ECU answers 0100
     (key on). Returns the open adapter. Never gives up before `limit` seconds. open_once(limit_s): the session's
     wait_for_adapter for the remaining time."""
@@ -307,7 +307,7 @@ def wait_for_car(limit, open_once, vehicle_dir=None):
         try:
             e.cmd("ATH1")
             while True:
-                r = connect(e, vehicle_dir=vehicle_dir)
+                r = connect(e)
                 if ECU_OK.search(" ".join(r)):
                     print("Car answered (key on).", flush=True)
                     return e
@@ -459,11 +459,11 @@ def pids_per_request(lines):
     return 1 if hdrs and all(header_kind(h) == "noncan" for h in hdrs) else 6
 
 
-def watch(e, seconds=None, vehicle_dir=None):
+def watch(e, seconds=None):
     """`autodiag live`: print coolant, RPM and total fuel trims once a second, for `seconds` or until Ctrl-C.
     Nothing is saved. Returns (readings, the last reading: {column: value})."""
     e.cmd("ATH1")
-    connect(e, vehicle_dir=vehicle_dir)  # first request triggers protocol search; absorb it here
+    connect(e)  # first request triggers protocol search; absorb it here
     per = pids_per_request(e.cmd("0100", wait=2))
     t0, n, r = time.monotonic(), 0, {}
     try:
@@ -490,7 +490,7 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
     primed: ATH1 and the first 0100 were already sent (wait_for_car). Returns (csv path, rows, seconds)."""
     if not primed:
         e.cmd("ATH1")
-        connect(e, vehicle_dir=vehicle_dir)  # first request triggers protocol search; absorb it here
+        connect(e)  # first request triggers protocol search; absorb it here
     sup = supported(e)
     if not sup:
         sys.exit(

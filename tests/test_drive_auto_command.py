@@ -23,11 +23,14 @@ TESTS = Path(__file__).resolve().parent
 def car(data_home, monkeypatch, capsys):
     monkeypatch.setenv("AUTODIAG_VOICE", "0")
     monkeypatch.setattr(control, "AUTODIAG", [sys.executable, str(TESTS / "fake_autodiag.py")])
-    assert main(["car", "new", "demo-car", "--year", "2001", "--make", "Testmake", "--model", "Demo"]) == 0
+    assert (
+        main(["car", "new", "demo-car", "--year", "2001", "--make", "Testmake", "--model", "Demo", "--set-default"])
+        == 0
+    )
     capsys.readouterr()
     vdir = data_home / "vehicles" / "demo-car"
     yield vdir
-    st = control.load(vdir) or {}
+    st = control.load(vdir.parents[1]) or {}
     for k in control.KEYS:
         if control.ours(st, k):
             control.stop_pid(st[k + "_pid"], wait=3)
@@ -68,7 +71,7 @@ def test_bad_usage_names_the_fix(data_home, capsys):
 
 
 def test_status_before_any_run(car, capsys):
-    code, out = run(capsys, "auto", "status", "--vehicle", "demo-car")
+    code, out = run(capsys, "auto", "status")
     assert code == 0
     d = out["details"]
     assert d["state"] is None and d["missed"] == [] and d["log_lines"] == []
@@ -83,20 +86,20 @@ def test_run_polls_the_fake_adapter_then_status_reports_it(car, capsys, monkeypa
     def two_ticks(self, state_path=None, boot=None):
         for _ in range(2):
             self.tick()
-            auto.write_state(Path(state_path), {**self.status(), "boot_id": boot})
+            control.write_state(Path(state_path), {**self.status(), "boot_id": boot})
         raise KeyboardInterrupt
 
     monkeypatch.setattr(auto.Watcher, "run", two_ticks)
-    code, out = run(capsys, "auto", "run", "--vehicle", "demo-car")
+    code, out = run(capsys, "auto", "run")
     assert code == 0, out
     assert out["details"] == {"sub": "run", "state": "parked"}
     assert sorted(out["files"]) == sorted(
-        [str(car / "logs" / ".auto_drive.json"), str(car / "logs" / "auto_drive.log")]
+        [str(car.parents[1] / ".auto_drive.json"), str(car.parents[1] / "auto_drive.log")]
     )
     poll = ["ATI", "ATDPN", "ATD", "ATE0", "ATL0", "ATS1", "ATH0", "ATRV"]  # known state first (audit A-4)
     assert [s.written for s in opened] == [poll, poll]  # no OBD request with the key off
     assert all(s.closed for s in opened)
-    code, out = run(capsys, "auto", "status", "--vehicle", "demo-car")
+    code, out = run(capsys, "auto", "status")
     d = out["details"]
     assert d["state"] == "parked" and d["last_volts"] == 12.4
     assert any("Watching for key on" in ln for ln in d["log_lines"])
@@ -122,7 +125,7 @@ def ticks(monkeypatch, n):
     def run(self, state_path=None, boot=None):
         for _ in range(n):
             self.tick()
-            auto.write_state(Path(state_path), {**self.status(), "boot_id": boot})
+            control.write_state(Path(state_path), {**self.status(), "boot_id": boot})
         raise KeyboardInterrupt
 
     monkeypatch.setattr(auto.Watcher, "run", run)
@@ -146,11 +149,11 @@ def test_an_unreadable_process_does_not_keep_a_drive_from_starting(car, capsys, 
     monkeypatch.setattr(auto.subprocess, "call", call)
     ticks(monkeypatch, 1)
     try:
-        code, out = run(capsys, "auto", "run", "--vehicle", "demo-car")
+        code, out = run(capsys, "auto", "run")
     finally:
         (proc / "100" / "fd").chmod(0o755)
     assert code == 0 and out["details"]["state"] == "driving", out
-    st = control.load(car)
+    st = control.load(car.parents[1])
     assert control.ours(st, "log") and st["trigger"]["reason"] == "booted_running"
     assert Path(st["log"]).stat().st_size > 200
 
@@ -161,11 +164,11 @@ def test_status_says_why_the_adapter_cannot_be_reached(car, capsys, monkeypatch,
     proc = fake_proc(tmp_path, monkeypatch, held=True)
     ticks(monkeypatch, 2)
     try:
-        assert run(capsys, "auto", "run", "--vehicle", "demo-car")[0] == 0
+        assert run(capsys, "auto", "run")[0] == 0
     finally:
         (proc / "100" / "fd").chmod(0o755)
     assert opened == []
-    code, out = run(capsys, "auto", "status", "--vehicle", "demo-car")
+    code, out = run(capsys, "auto", "status")
     problem = out["details"]["adapter_problem"]
     assert code == 0 and "in use by another program" in problem["why"] and problem["since"]
     main(["drive", "auto", "status", "--vehicle", "demo-car"])
@@ -175,17 +178,16 @@ def test_status_says_why_the_adapter_cannot_be_reached(car, capsys, monkeypatch,
 
 @pytest.mark.parametrize("saved", ["{}", "[]", "junk", '{"adapter_problem": 3}', '{"adapter_problem": {"why": 1}}'])
 def test_a_state_file_without_a_reason_reads_as_none(car, capsys, saved):
-    (car / "logs").mkdir(exist_ok=True)
-    (car / auto.STATE).write_text(saved)
-    assert auto.adapter_problem(car) is None
-    assert run(capsys, "auto", "status", "--vehicle", "demo-car")[1]["details"]["adapter_problem"] is None
+    (car.parents[1] / auto.STATE).write_text(saved)
+    assert auto.adapter_problem(car.parents[1]) is None
+    assert run(capsys, "auto", "status")[1]["details"]["adapter_problem"] is None
 
 
 def test_run_with_a_bad_setting_exits_4(car, capsys):
     (car.parent.parent / "config.toml").write_text("[drive.auto]\nstop_v = 14.0\n")
-    code, out = run(capsys, "auto", "run", "--vehicle", "demo-car")
+    code, out = run(capsys, "auto", "run")
     assert (code, out["error"]) == (4, "bad_config")
-    assert "stop_v" in (car / "logs" / "auto_drive.log").read_text()
+    assert "stop_v" in (car.parents[1] / "auto_drive.log").read_text()
 
 
 def test_a_watcher_start_is_marked_with_its_trigger(car, capsys, monkeypatch):
@@ -198,13 +200,13 @@ def test_a_watcher_start_is_marked_with_its_trigger(car, capsys, monkeypatch):
         return main([*argv[argv.index("drive") :], "--json"])
 
     monkeypatch.setattr(auto.subprocess, "call", call)
-    dc = auto.DriveControl(car, ["--hours", "0.01", "--no-watch"])
+    dc = auto.DriveControl(car.parents[1], ["--hours", "0.01", "--no-watch"])
     from datetime import datetime
 
     assert dc.start("key_on", datetime(2099, 1, 1, 10, 0, 5), "started at key on (made-up)")
     capsys.readouterr()
     assert dc.is_running() and dc.started_by_watcher()
-    st = control.load(car)
+    st = control.load(car.parents[1])
     side = json.loads(Path(st["start_json"]).read_text())
     assert (side["reason"], side["at"], side["note"]) == (
         "key_on",
@@ -221,15 +223,15 @@ def test_a_watcher_start_is_marked_with_its_trigger(car, capsys, monkeypatch):
 def test_drive_start_output_stays_off_the_watchers_stdout(car, monkeypatch):
     seen = {}
     monkeypatch.setattr(auto.subprocess, "call", lambda argv, **k: seen.update(k) or 0)
-    auto.DriveControl(car).stop("engine off")
+    auto.DriveControl(car.parents[1]).stop("engine off")
     assert seen["stdout"] is sys.stderr
 
 
 def test_drive_start_gets_an_absolute_data_home(car, monkeypatch, tmp_path):
-    """The child runs in the car's folder: a relative AUTODIAG_HOME must not resolve there."""
+    """The child runs in another folder: a relative AUTODIAG_HOME must not resolve there."""
     monkeypatch.chdir(car.parent.parent.parent)
     monkeypatch.setenv("AUTODIAG_HOME", car.parent.parent.name)
     seen = {}
     monkeypatch.setattr(auto.subprocess, "call", lambda argv, **k: seen.update(k) or 0)
-    auto.DriveControl(car).stop("engine off")
+    auto.DriveControl(car.parents[1]).stop("engine off")
     assert seen["env"]["AUTODIAG_HOME"] == str(car.parent.parent.resolve())

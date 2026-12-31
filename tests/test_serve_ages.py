@@ -236,7 +236,7 @@ def test_asleep_in_the_middle_of_a_drives_first_row(data_home, clock):
 def test_a_sleep_does_not_turn_a_live_watcher_off(data_home, clock):
     car = Drive(data_home)
     car.stop()
-    state = car.vdir / auto.STATE
+    state = data_home / auto.STATE
     state.write_text("{}")
     f = follower(data_home, clock, wall=lambda: state.stat().st_mtime + 1)
     f.tick()

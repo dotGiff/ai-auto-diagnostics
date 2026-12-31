@@ -1,8 +1,8 @@
 """The key-on watcher: start the drive log by itself when the car turns on, and stop it after the car is switched
 off. Ported from the old repo's auto_drive.py with its tests; thresholds, caps, start reasons and timing unchanged.
 
-  autodiag drive auto run --vehicle NAME                the watcher (what the Pi service runs; fine by hand too)
-  autodiag drive auto status --vehicle NAME             what the watcher is doing and its last log lines
+  autodiag drive auto run                               the watcher (what the Pi service runs; fine by hand too)
+  autodiag drive auto status                            what the watcher is doing and its last log lines
   autodiag drive auto settings [KEY=VALUE ...]          show or change thresholds ([drive.auto] in config.toml)
 
 Parked: every `poll_s` (5 s) it opens the port (exclusively), reads the battery voltage at the OBD port with
@@ -44,8 +44,12 @@ silence re-arms it. After a stop it ignores voltage drops for `settle_s` while t
 someone started by hand is left alone. While a charger's level is held it asks 0100 every `charger_check_s`
 (1200 s, inside the 6/h confirm cap): a charger can hide the key-on drop and the alternator, so such a drive
 may start up to ~20 min late, and a shorter one may be missed (the documented limit). Its memory (armed,
-back-offs, probe count) is kept in logs/.auto_drive.json, so a service restart in the same boot carries on where
-it was (pacing included); after a reboot only the record of missed drives is kept.
+back-offs, probe count) is kept in .auto_drive.json in the data home, so a service restart in the same boot carries on
+where it was (pacing included); after a reboot only the record of missed drives and the hour's requests are kept.
+The watcher belongs to the adapter, not to a car. When the adapter stops answering, or reads under NO_CAR_V (its OBD
+plug is out of the car), it forgets what it learned about the car it was on: CAN or not, the voltages, a charger's
+levels, waiting for engine off. The hourly caps and the record of missed drives stay, so an adapter that keeps
+dropping out never earns extra requests.
 `probe_every_s` > 0 also asks 0100 that often while parked (opt-in: that does reach the car with the key off).
 Smart alternators (running at 12.4-13.0 V much of the time) can hide a whole drive from the voltage rules when
 the key-on drop is small and no poll lands on the crank: `autodiag drive auto status` says so when the last drive's
@@ -60,6 +64,8 @@ else, on top of the adapter session's read-only guard (autodiag.adapter.guard).
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import json
 import math
 import os
@@ -78,7 +84,7 @@ from autodiag import config, home
 from autodiag.adapter import session
 from autodiag.adapter.ports import IS_LINUX, IS_WIN, find_ports
 from autodiag.capture.log import ECU_OK
-from autodiag.contract import AdapterError, DataError, UsageError
+from autodiag.contract import AdapterError, DataError, UsageError, UserError
 from autodiag.drive import control
 from autodiag.readers import newest_row
 
@@ -130,7 +136,7 @@ CRANK_V = 11.0  # a reading under this is the starter motor (or a flat battery):
 START_RESERVE = 2  # of confirm_cap_per_h, PCM checks a charger's rising levels or a flat battery may not use
 CHARGER_STEP_V = 0.4  # a charger's next stage rises at most this much at once; an engine start jumps further
 FORGET_LEVELS_S = 600  # away from a charger's level this long (from the first fall off it): unplugged, forget it
-ADAPTER_MSGS = ("busy", "open", "none", "novolts", "ok", "io")
+ADAPTER_MSGS = ("busy", "open", "none", "novolts", "nocar", "ok", "io")
 KEY_OFF_DROP_V = 0.5  # while disarmed: a fall this far from the highest reading = worth asking the PCM (key off?)
 START_STOP_ADVICE = "This car looks like start-stop: drives were split at a stop. Set stop_after_s=600."
 START_STOP_STOP_S = 600  # stop_after_s at or over this: the start-stop advice is not given
@@ -149,8 +155,11 @@ NOISE_KEYS = ("chg-dip",)  # always repeating: one line per charger session anyw
 TAGS = ("charger", "noise")  # an entry's third field: its eviction tier (none = tied to one event)
 SESSION_KEYS = ("charger",)  # its usual cycle: once per charger session (levels known); a dip may be a key on
 CHG_DIP_S = 120  # a dip under a charger's level that comes back to it within this: a key on the voltage can't show
-STATE = Path("logs") / ".auto_drive.json"  # in the vehicle folder
-LOG = Path("logs") / "auto_drive.log"
+STATE = ".auto_drive.json"  # in the data home (autodiag 0.6 and older: in the car's logs/)
+LOG = "auto_drive.log"  # the same
+NO_CAR_V = 5.0  # ATRV under this: the adapter has no car under it (a car's battery that low runs nothing)
+GONE = (errno.ENOENT, errno.ENODEV, errno.ENXIO, errno.EIO)  # opening the port says the adapter isn't there
+GONE_S = 20  # no poll has reached the adapter for this long: gone (a shorter gap is a glitch on the same car)
 SECTION = "drive.auto"  # the config.toml table the settings live in
 
 
@@ -212,11 +221,10 @@ ADAPTER_ONLY = {"ATI", "STI", "ATRV"}  # answered by the adapter itself; nothing
 
 class Guarded:
     """The only way the watcher talks to the adapter. Allow-list: ATI/STI/ATRV, and 0100 only via key_on()
-    (called after the voltage says the car woke or the engine runs). Everything else raises Refused.
-    vehicle_dir: the car's folder, for the protocol it was last found on (session.connect)"""
+    (called after the voltage says the car woke or the engine runs). Everything else raises Refused."""
 
-    def __init__(self, e, vehicle_dir=None):
-        self.e, self.vehicle_dir = e, vehicle_dir
+    def __init__(self, e):
+        self.e = e
         self.asked = 0  # 0100s sent by the last key_on()
 
     def cmd(self, c, wait=5.0):
@@ -243,9 +251,7 @@ class Guarded:
             self.asked += 1
             return self.e.cmd(request, wait=wait)
 
-        r = session.connect(
-            self.e, wait=10, vehicle_dir=self.vehicle_dir, send=send, tries=tries, class2_first=class2_first
-        )
+        r = session.connect(self.e, wait=10, send=send, tries=tries, class2_first=class2_first)
         return bool(ECU_OK.search(" ".join(r)))
 
 
@@ -258,7 +264,7 @@ class Watcher:
     "manual" = a drive someone else started: hands off until it's stopped.
     Dependencies are injected so tests drive it with a fake adapter, drive and clock.
     saved: status() from an earlier watcher in this same boot (a service restart), to carry on from.
-    vehicle_dir: the car's folder, for the protocol it was last found on."""
+    home: the data home, for the protocol the adapter last found a car on."""
 
     def __init__(
         self,
@@ -271,9 +277,10 @@ class Watcher:
         log=print,
         port_busy=lambda: False,
         saved=None,
-        vehicle_dir=None,
+        home=None,
     ):
-        self.vehicle_dir = vehicle_dir
+        self.home = home
+        self.lost_at = None  # when the adapter was first missed, since the last poll that reached it
         self.can = False  # this car answers on CAN, so protocol 2 is never worth a second 0100 with the key off
         self.skip_class2 = False  # the next single try goes to the search, not the remembered protocol 2
         self.heard = False  # the car answered since the last poll: this poll's ATDPN names its protocol
@@ -382,14 +389,14 @@ class Watcher:
         """Seconds since each of this hour's 0100s (and the last probe, each missed-line key) on
         the watcher's own monotonic clock: after a reboot (no RTC: the wall clock can jump) they are placed that
         long before now, so the hourly caps keep counting them (downtime counts as zero: conservative). Not the
-        charger levels: a reboot is often the crank browning the Pi out, after the charger was unplugged."""
+        charger levels: a reboot is often the crank browning the Pi out, after the charger was unplugged. Nor
+        whether the car is on CAN: the Pi and its adapter may have moved to another car while they were off."""
         now = self.now()
         age = lambda t: round(now - t, 1)  # noqa: E731
         return {
             "probes": [age(t) for t in self.probes],
             "confirms": [age(t) for t in self.confirms],
             "paced": [age(t) for t in self.paced],
-            "can": self.can,
             "last_probe": None if self.last_probe == NEVER else age(self.last_probe),
             "missed_at": {k: age(t) for k, t in self.missed_at.items() if now - t < 3600},
         }
@@ -408,7 +415,6 @@ class Watcher:
             return [now - a for a in xs if ok(a)]
 
         self.probes, self.confirms, self.paced = times("probes"), times("confirms"), times("paced")
-        self.can = ages.get("can") is True
         if ok(ages.get("last_probe")):
             self.last_probe = now - ages["last_probe"]
         m = ages.get("missed_at") if isinstance(ages.get("missed_at"), dict) else {}
@@ -420,8 +426,10 @@ class Watcher:
         unreadable means a fresh start, with one log line, never a crash."""
         if isinstance(st, dict) and st.get("reboot") is True:  # a new boot: the record of missed drives, and
             self.missed = self._read_missed(st)  # this hour's 0100s (a reboot loop mustn't reset the battery caps)
-            self.rebooted = True
+            self.first = self.rebooted = st.get("same_boot") is not True  # same boot: a 0.6 watcher's (saved_state)
             self._restore_ages(st.get("ages"))
+            if "same_boot" in st:
+                self.log(f"Carried over from autodiag 0.6: {len(self.missed)} missed drives and the hour's requests.")
             return
         try:
             if not isinstance(st, dict):
@@ -543,6 +551,34 @@ class Watcher:
         self.surface = None  # a drive's own voltages say nothing about an earlier surface-charge line
         self.state, self.last_answer, self.off_since, self.row_id, self.last_row = "driving", t, None, None, None
 
+    def _lost(self, why):
+        """A poll found no adapter. A move to another car takes longer than GONE_S; a USB glitch doesn't, and forgetting
+        on one would start a drive again that the owner just stopped by hand."""
+        if self.lost_at is None:
+            self.lost_at = self.now()
+        elif self.now() - self.lost_at >= GONE_S:
+            self._forget_car(why)
+
+    def _forget_car(self, why):
+        """The adapter stopped answering or lost the car's power, so the next car may be another one: drop everything
+        learned about the last one. Kept, since they are the adapter's: this hour's requests with their caps and
+        pacing, the record of missed drives, and the question a stalled log left open (check_stall)."""
+        known = (self.last_volts, self.can, self.heard, self.recent, self.silent, self.blocked_v, not self.armed)
+        self.can = self.skip_class2 = self.heard = False
+        self.last_volts = self.prev_volts = self.peak = None
+        self.armed, self.rpm0_stop = True, False
+        self.recent.clear()
+        self.dips = self.below = 0
+        self.quiet_until = self.next_offcheck = self.next_charger_check = NEVER
+        self.silent, self.offs, self.session = [], [], set()
+        self.blocked_v = self.low_point = self.away = self.top_at = None
+        self.chg_dip = self.surface = self.dip_entry = None
+        self.missed_v, self.moved_at, self.event_v = {}, {}, (NEVER, None)
+        if not self.check_stall:
+            self.restarts, self.stalled = 0, False
+        if any(known):
+            self.log(f"{why}: forgetting the car it was on (its voltages, its protocol, waiting for engine off).")
+
     # ------------------------------------------------------------------ one poll
     def tick(self):
         """One step. Returns the seconds to wait before the next."""
@@ -566,12 +602,16 @@ class Watcher:
         try:
             e = self.open_adapter()
         except OSError as ex:  # busy (exclusive lock), unplugged mid-open, permission; SerialException is an OSError
-            return self._once("open", f"Can't open the adapter ({ex}); retrying.")
+            self._once("open", f"Can't open the adapter ({ex}); retrying.")
+            if ex.errno in GONE:
+                self._lost("The adapter is gone")
+            return
         if e is None:
+            self._lost("The adapter stopped answering")
             return self._once("none", "No answering adapter (unplugged, or its OBD plug isn't in the car).")
         trigger = None
         try:
-            g = Guarded(e, self.vehicle_dir)
+            g = Guarded(e)
             if self.heard:
                 found = getattr(e, "found", "")
                 if found.lstrip("A") not in ("", "0"):  # an adapter that lost power since names none: keep what we knew
@@ -579,7 +619,12 @@ class Watcher:
                 self.heard = False
             v = g.volts()
             if v is None:
+                self._lost("The adapter stopped answering")
                 return self._once("novolts", "The adapter didn't answer ATRV; retrying.")
+            self.lost_at = None
+            if v < NO_CAR_V:
+                self._forget_car(f"The adapter reads {v:.1f} V")
+                return self._once("nocar", f"The adapter reads {v:.1f} V: its OBD plug isn't in a car.")
             self._once("ok", f"Adapter answering: {v:.1f} V. Watching for key on.")
             self.prev_volts, self.last_volts = (None if self.stale else self.last_volts), v
             self.stale = False
@@ -591,6 +636,7 @@ class Watcher:
                     self.surface = None
         except OSError as ex:  # unplugged / I/O error mid-poll: drop this poll, keep watching
             self._once("io", f"The adapter stopped answering mid-poll ({ex}); retrying.")
+            self._lost("The adapter stopped answering")
             trigger = None
         finally:
             try:
@@ -604,7 +650,7 @@ class Watcher:
         """Ask the PCM whether the car is on, with at most `room` 0100s left to spend: one on a car known to be CAN,
         else a second one when the search finds nothing (protocol 2). With room for one, a remembered protocol 2 and the
         search take turns, so a remembered value that is wrong can't keep hiding a key on."""
-        remembered = session.remembered_protocol(self.vehicle_dir) is not None
+        remembered = session.remembered_protocol(self.home) is not None
         if room >= 2 and (remembered or not self.can):
             on = g.key_on()
         else:
@@ -1179,13 +1225,14 @@ class Watcher:
         """engine_off: RPM 0 for stop_after_s, or a hand stop: no new drive until the PCM is silent (key off).
         Otherwise (no data: key off, or the logger stalled) the next poll asks the PCM once: silent = key off;
         answering = the engine still runs, a new drive (max_restarts in a row)."""
-        self.state, self.first, self.stale = "parked", False, True
+        self.state, self.first, self.stale, self.lost_at = "parked", False, True, None
         if engine_off:
             self._disarm()
         elif key_off:
             self._key_off()
         else:
             self.check_stall = True
+            self.can = False  # nobody saw the adapter while the log stood still: it may be in another car
         self.quiet_until = self.now() + self.s["settle_s"]
         self.recent.clear()
         self.dips = 0
@@ -1193,14 +1240,16 @@ class Watcher:
 
     def run(self, state_path=None, boot=None):
         self.log("auto_drive watching: " + ", ".join(f"{k}={v}" for k, v in self.s.items()))
+        self._keep(state_path, boot)  # before the first poll, so this hour's requests are never lost
         while True:
             delay = self.tick()
-            if state_path:
-                try:
-                    write_state(Path(state_path), {**self.status(), "boot_id": boot})
-                except OSError:
-                    pass
+            self._keep(state_path, boot)
             self.sleep(delay)
+
+    def _keep(self, state_path, boot):
+        if state_path:
+            with contextlib.suppress(OSError):
+                control.write_state(Path(state_path), {**self.status(), "boot_id": boot})
 
 
 def num(x):
@@ -1278,26 +1327,47 @@ def port_busy(
     return any(p.strip() and p.strip() != me for p in r.stdout.splitlines())
 
 
-UNREADABLE = object()  # logs/.drive.json is there but won't read
+UNREADABLE = object()  # .drive.json is there but won't read
+
+
+def drive_folder(h):
+    """The folder a drive the watcher starts is written into: the configured car's ([defaults] vehicle). UserError when
+    none is configured or it isn't there. The one place that decides it (ticket 55 replaces it: the drive's own folder,
+    until the car is known)."""
+    name = config.get("defaults.vehicle", None, h)
+    if not name:
+        raise UsageError(
+            "no_vehicle",
+            "no car is set, so there is no folder to save the drive in.",
+            f'Set `vehicle = "<name>"` under [defaults] in {home.config_path(h)}.',
+        )
+    return home.resolve_vehicle(h, name, listings=True)
 
 
 class DriveControl:
-    """The normal `autodiag drive start` / `drive stop` for one vehicle folder, plus reading its state and CSV."""
+    """The normal `autodiag drive start` / `drive stop`, plus reading the running drive's state and CSV. home: the
+    data home."""
 
-    def __init__(self, vdir, drive_args=(), port=None, log=None):
-        self.vdir, self.args, self.port = Path(vdir), list(drive_args), port
+    def __init__(self, home, drive_args=(), port=None, log=None):
+        self.home, self.args, self.port = Path(home), list(drive_args), port
         self.log, self.said_unreadable = log, False
 
     def _drive(self, *args):
-        argv = [*control.AUTODIAG, "drive", *args, "--vehicle", self.vdir.name]
+        argv = [*control.AUTODIAG, "drive", *args]
         return subprocess.call(
             argv + (["--port", self.port] if self.port and args[0] == "start" else []),
-            cwd=str(self.vdir),
+            cwd=str(self.home),
             env=control.child_env(),
             stdout=sys.stderr,  # keep the watcher's own stdout for its result (`--json`)
         )
 
     def start(self, reason, at, note=""):
+        try:
+            folder = drive_folder(self.home)
+        except UserError as ex:
+            if self.log:
+                self.log(f"No drive started: {ex.cause} {ex.fix}")
+            return False
         return (
             self._drive(
                 "start",
@@ -1308,6 +1378,8 @@ class DriveControl:
                 at.strftime("%Y-%m-%d %H:%M:%S"),
                 "--trigger-note",
                 note,
+                "--vehicle",
+                folder.name,
             )
             == 0
         )
@@ -1317,7 +1389,7 @@ class DriveControl:
 
     def _state(self):
         try:
-            st = control.load(self.vdir)
+            st = control.load(self.home)
         except DataError as ex:
             if self.log and not self.said_unreadable:  # once until it reads again: the watcher would go quiet
                 self.log(f"{ex.cause} Leaving the port and the drive alone until it reads. {ex.fix}")
@@ -1332,7 +1404,7 @@ class DriveControl:
         st = self._state()
         if st is UNREADABLE:
             return True
-        return bool(st) and any(control.ours(st, k) for k in control.KEYS)
+        return bool(st) and control.is_live(st)
 
     def started_by_watcher(self):
         st = self._state() or {}
@@ -1344,7 +1416,7 @@ class DriveControl:
         st = self._state() or {}
         if st is UNREADABLE:
             return None
-        path = self.vdir / st.get("log", "")
+        path = self.home / st.get("log", "")
         try:
             with open(path, "rb") as f:
                 header = f.readline().decode("utf-8", "replace").strip().split(",")
@@ -1462,15 +1534,14 @@ def save_settings(h, over):
 
 
 # ---------------------------------------------------------------------------------------- commands
-def file_logger(vdir, out=print):
-    """The watcher's log: each line printed and appended to logs/auto_drive.log."""
-    path = Path(vdir) / LOG
+def file_logger(h, out=print):
+    """The watcher's log: each line printed and appended to auto_drive.log in the data home."""
+    path = Path(h) / LOG
 
     def log(msg):
         line = f"{datetime.now():%Y-%m-%d %H:%M:%S} {msg}"
         out(line, flush=True)
         try:
-            path.parent.mkdir(exist_ok=True)
             with open(path, "a", encoding="utf-8") as f:
                 f.write(line + "\n")
         except OSError:
@@ -1479,56 +1550,81 @@ def file_logger(vdir, out=print):
     return log
 
 
-def write_state(path, st):
-    """Atomically: a temp file, fsync, then os.replace (as capture.py does), so a brown-out mid-write leaves the
-    last whole state, never a torn one that would reset the hour's PCM-check count."""
-    tmp = path.with_name("." + path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(json.dumps(st, indent=2))
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
-
-
-def saved_state(vdir, boot):
-    """The last watcher's memory if it ran in this same boot; after a reboot only its record of missed drives."""
+def _read(path):
+    """A watcher's state file, or None: none there, unreadable, or not an object."""
     try:
-        st = json.loads((Path(vdir) / STATE).read_text(encoding="utf-8"))
+        st = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not isinstance(st, dict):
+    return st if isinstance(st, dict) else None
+
+
+def state_file(h):
+    """The watcher's state file: the data home's, or until a new watcher has written that, the last one a 0.6 watcher
+    wrote in a car's logs/ (that watcher runs until its service restarts). None if no watcher ever ran."""
+    if (Path(h) / STATE).exists():
+        return Path(h) / STATE
+    old = _old_state_files(h)
+    return old[0] if old else None
+
+
+def _old_state_files(h):
+    """The state files 0.6 watchers left in the cars' logs/, the last written first."""
+    found = []
+    for vdir in control.car_folders(h):
+        path = control.old_path(vdir, STATE)
+        with contextlib.suppress(OSError):
+            found.append((path.stat().st_mtime, path))
+    return [path for _, path in sorted(found, reverse=True)]
+
+
+def saved_state(h, boot):
+    """What the last watcher knew: all of it if it ran in this same boot, else its record of missed drives and the
+    hour's requests. The first time after autodiag 0.6, the record of missed drives from every car's old state file,
+    and the hour's requests from the last written one; what those say about a car is left behind."""
+    if (Path(h) / STATE).exists():
+        st = _read(Path(h) / STATE)
+        if st is None or boot and st.get("boot_id") == boot:
+            return st
+        # a new boot: timing starts fresh except the hour's 0100s (by age), and the record of misses stays
+        return {"reboot": True, "missed": st.get("missed"), "ages": st.get("ages")}
+    old = [st for st in map(_read, _old_state_files(h)) if st]
+    if not old:
         return None
-    if boot and st.get("boot_id") == boot:
-        return st
-    # a new boot: timing starts fresh except the hour's 0100s (by age), and the record of misses stays
-    return {"reboot": True, "missed": st.get("missed"), "ages": st.get("ages")}
+    missed = [m for st in old for m in Watcher._read_missed(st)]
+    same = bool(boot) and old[0].get("boot_id") == boot
+    return {"reboot": True, "same_boot": same, "missed": sorted(missed), "ages": old[0].get("ages")}
 
 
-def cmd_run(vdir, h, port=None, out=print):
+def cmd_run(h, port=None, out=print, vehicle=None):
     """The watcher, until Ctrl-C (or the service stops it). A bad setting is logged and raised before any poll
-    (DataError, exit 4: the Pi service doesn't restart-loop on it)."""
-    vdir = Path(vdir)
-    log = file_logger(vdir, out)
+    (DataError, exit 4: the Pi service doesn't restart-loop on it). vehicle: the car a service file from autodiag 0.6
+    still names; not used, only mentioned."""
+    log = file_logger(h, out)
     try:
         s = settings_of(h)
     except DataError as ex:
         log(f"{ex.cause} {ex.fix} Not starting.")
         raise
+    if vehicle:
+        log(
+            f"--vehicle {vehicle} is ignored: the watcher follows the adapter, whichever car it is in. "
+            "`autodiag pi install` writes a service without it."
+        )
     setting = config.get("adapter.port", port, h)
     lock_path = home.adapter_lock_path(h)
-    (vdir / "logs").mkdir(exist_ok=True)
     boot = control.boot_id()
     w = Watcher(
         s,
         open_adapter=lambda: open_port(setting, lock_path),
-        drive=DriveControl(vdir, s["drive_args"], port, log),
+        drive=DriveControl(h, s["drive_args"], port, log),
         log=log,
         port_busy=lambda: port_busy(setting=setting),
-        saved=saved_state(vdir, boot),
-        vehicle_dir=vdir,
+        saved=saved_state(h, boot),
+        home=h,
     )
     try:
-        w.run(state_path=vdir / STATE, boot=boot)
+        w.run(state_path=Path(h) / STATE, boot=boot)
     except KeyboardInterrupt:
         log("auto_drive stopped (a running drive keeps logging; `autodiag drive stop` ends it).")
     return w.status()
@@ -1570,14 +1666,12 @@ def start_stop_advice(log_text, stop_after_s):
     return f"Advice: {START_STOP_ADVICE} `autodiag drive auto settings stop_after_s=600`."
 
 
-def adapter_problem(vdir, st=None):
-    """{"since", "why"} when the watcher's last poll of this car couldn't reach the adapter, else None.
-    st: its saved state, if already read."""
+def adapter_problem(h, st=None):
+    """{"since", "why"} when the watcher's last poll couldn't reach the adapter, else None. st: its saved state, if
+    already read."""
     if st is None:
-        try:
-            st = json.loads((Path(vdir) / STATE).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
+        path = state_file(h)
+        st = _read(path) if path else None
     p = st.get("adapter_problem") if isinstance(st, dict) else None
     if not isinstance(p, dict) or not all(isinstance(p.get(k), str) for k in ("since", "why")):
         return None
@@ -1589,10 +1683,18 @@ def problem_text(p):
     return f"couldn't reach the adapter at its last check (since {p['since']}): {p['why']}"
 
 
-def cmd_status(vdir, h):
+def _last_drive_logs(h):
+    """The logs/ folder the last drive was written into, or None: no drive yet, or its state won't read."""
+    try:
+        folder = control.car_folder(control.load(h) or {})
+    except DataError:
+        return None
+    return folder / "logs" if folder else None
+
+
+def cmd_status(h):
     """Prints what the watcher is doing, why it couldn't reach the adapter if it couldn't, its held-back possible
     drives, its last log lines and any advice. Returns the same as data."""
-    vdir = Path(vdir)
     out = {
         "state": None,
         "armed": None,
@@ -1604,14 +1706,15 @@ def cmd_status(vdir, h):
         "advice": [],
     }
     try:
-        st = json.loads((vdir / STATE).read_text(encoding="utf-8"))
+        path = state_file(h)
+        st = json.loads(path.read_text(encoding="utf-8")) if path else {}
         v = st.get("last_volts")
         print(
             f"watcher: {st['state']}{'' if st.get('armed', True) else ' (waiting for engine off)'}, "
             f"last {v if v is not None else '?'} V, updated {st['updated']}"
         )
         out.update(state=st["state"], armed=st.get("armed", True), last_volts=v, updated=st["updated"])
-        out["adapter_problem"] = adapter_problem(vdir, st)
+        out["adapter_problem"] = adapter_problem(h, st)
         if out["adapter_problem"]:
             print(f"watcher: {problem_text(out['adapter_problem'])}")
         kept = [m for m in st.get("missed") or [] if isinstance(m, list) and len(m) in (2, 3)]
@@ -1624,7 +1727,7 @@ def cmd_status(vdir, h):
                 "missed (possible drives not logged):"
                 + (
                     f"\n  + {len(earlier)} earlier possible drives, from {earlier[0][0][11:16] or earlier[0][0]} "
-                    "(all in logs/auto_drive.log)"
+                    "(all in auto_drive.log)"
                     if earlier
                     else ""
                 )
@@ -1637,9 +1740,9 @@ def cmd_status(vdir, h):
                 )
             )
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        print("watcher: no state yet (not run for this vehicle)")
+        print("watcher: no state yet (never run)")
     try:
-        text = (vdir / LOG).read_text(encoding="utf-8")
+        text = (Path(h) / LOG).read_text(encoding="utf-8")
     except OSError:
         text = ""
     lines = text.splitlines()[-5:]
@@ -1649,8 +1752,9 @@ def cmd_status(vdir, h):
         cur = settings_of(h)
     except DataError:
         cur = DEFAULTS
+    logs = _last_drive_logs(h)
     for advice in (
-        alternator_advice(vdir / "logs") if not cur["probe_every_s"] else None,
+        alternator_advice(logs) if logs and not cur["probe_every_s"] else None,
         start_stop_advice(text, cur["stop_after_s"]),
     ):
         if advice:

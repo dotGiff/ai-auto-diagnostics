@@ -1,13 +1,13 @@
 # Written by `autodiag pi install`; removed by `autodiag pi uninstall`. Edits are lost at the next install.
 [Unit]
-Description=autodiag: start the drive log at key on, stop it at key off (${vehicle})
+Description=autodiag: start the drive log at key on, stop it at key off
 After=default.target
 
 [Service]
 Type=simple
 Environment="AUTODIAG_HOME=${home}"
 Environment=PYTHONUNBUFFERED=1
-ExecStart=${autodiag} drive auto run --vehicle ${vehicle}
+ExecStart=${autodiag} drive auto run
 Restart=on-failure
 RestartSec=10
 # Stopping or restarting the watcher never kills a drive it started; it picks that drive up again when it comes back.

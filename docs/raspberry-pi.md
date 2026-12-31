@@ -41,15 +41,15 @@ the serial port group, turning on linger, and the optional password-free power o
    ```
 
    Moving from car-diag instead: copy the old checkout to the Pi and run `autodiag migrate <old-checkout>`.
-7. Install the services, for that car:
+7. Install the services:
 
    ```sh
-   autodiag pi install --vehicle my-car
+   autodiag pi install
    ```
 
    Install starts the watcher and checks it is still running two seconds later; if not, it says so and how to see
-   why. With `--set-default` above, `autodiag pi install` alone picks the same car. `--no-drive` installs the agent
-   session only, with no drive log at key on.
+   why. It takes no car: the watcher follows the adapter, and saves its drives in the default car's folder (`--set-default`
+   above). `--no-drive` installs the agent session only, with no drive log at key on.
 8. Let your services start at boot without a login (install says so when it is still off):
 
    ```sh
@@ -74,7 +74,7 @@ Reboot. About a minute later the agent session shows up in your phone's agent ap
 | Upgrade autodiag now | `autodiag pi update`, then the restart it prints (`systemctl --user restart` and the services you have; the watcher and the phone server run the old version until they restart) |
 | Power off | `autodiag pi off` (unplug when the green light stops blinking) |
 | Reboot | `autodiag pi reboot` |
-| Change the car (one you own, or a listing) | `autodiag pi install --vehicle other-car` |
+| Change the car its drives are saved for (one you own, or a listing) | `vehicle = "other-car"` under `[defaults]` in `config.toml`; no restart needed |
 | Boot log | `~/.cache/autodiag/pi-boot.log` (the last line is in `autodiag pi status`) |
 | Watcher log | `journalctl --user -u autodiag-drive.service` |
 | Phone server log, when it is on | `journalctl --user -u autodiag-serve.service` |
@@ -126,10 +126,10 @@ running for you. It is off unless you turn it on.
    serve = true
    ```
 
-2. Run install again, the way you did the first time (`--vehicle my-car`, `--no-drive`, or neither):
+2. Run install again, the way you did the first time (with `--no-drive` if you used it):
 
    ```sh
-   autodiag pi install --vehicle my-car
+   autodiag pi install
    ```
 
 3. Check it:
@@ -281,6 +281,7 @@ git config core.sshCommand "ssh -i ~/.ssh/autodiag_data -o IdentitiesOnly=yes -o
 cat > .gitignore <<'EOF'
 /config.toml
 /.adapter.lock
+/.protocol.json
 .drive.json
 .auto_drive.json
 auto_drive.log
@@ -300,6 +301,7 @@ What the `.gitignore` leaves out, and why:
 | --- | --- | --- |
 | `config.toml` | each machine's own settings (the mic device, the agent command) | no: `autodiag init` writes a fresh one; redo your edits |
 | `.adapter.lock` | held while a command uses the adapter on this machine | no: nothing in it |
+| `.protocol.json` | the protocol this machine's adapter should try first | no: only a hint |
 | `.drive.json`, `.auto_drive.json` | what is running on this machine now; on the Mac it would look like a drive in progress | no: only live state |
 | `.*.tmp` | half-written state files autodiag renames into place a moment later | no: the finished file syncs |
 | `.DS_Store` | Finder's own files on the Mac | no: Finder makes them again |
@@ -525,7 +527,7 @@ Moving to a new, empty repo needs none of this: set origin to it and the next ru
 | car-diag | autodiag |
 | --- | --- |
 | `pi/autostart.sh install`, `uninstall`, `status` | `autodiag pi install`, `uninstall`, `status` |
-| `pi/autodrive.sh install <car>` | `autodiag pi install --vehicle <car>` (one install sets up both services) |
+| `pi/autodrive.sh install <car>` | `autodiag pi install` (one install sets up both services; it takes no car) |
 | `pi/autostart.sh run` | `autodiag pi boot` (the agent service runs it) |
 | `pi/autostart.sh update main` | `autodiag pi update` |
 | `pi/power.sh off`, `reboot` | `autodiag pi off`, `reboot` |

@@ -19,8 +19,8 @@ def test_the_server_reads_the_real_loggers_marks(data_home):
         """The server looks at the log just before each request to the car, as if it ran beside the logger."""
         log = next(iter(logs.glob("*.csv")), None)
         if log:
-            if not control.state_path(vdir).exists():
-                control.state_path(vdir).write_text(json.dumps({"log": str(log)}))
+            if not control.state_path(data_home).exists():
+                control.state_path(data_home).write_text(json.dumps({"log": str(log)}))
             f.tick()
             rows = max(0, log.read_bytes().count(b"\n") - 1)  # 0: no header yet, or only that
             answers.append((rows, car.clock.t, f.live()))

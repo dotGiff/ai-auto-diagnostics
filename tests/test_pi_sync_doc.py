@@ -138,6 +138,9 @@ def test_a_drive_log_written_on_the_pi_shows_up_on_the_mac(machines):
     write(logs / ".auto_drive.json", "{}")
     write(logs / "auto_drive.log", "watching\n")
     write(pi / "autodiag/.adapter.lock", "")
+    here = (".drive.json", ".auto_drive.json", "auto_drive.log", ".protocol.json")  # where they are now
+    for name in here:
+        write(pi / "autodiag" / name, "{}")
 
     r = sync(pi)
     assert r.returncode == 0, r.stderr
@@ -149,6 +152,7 @@ def test_a_drive_log_written_on_the_pi_shows_up_on_the_mac(machines):
     assert (got / "2026-01-02_test_drive_0930_memo_notes.csv").exists()
     for left_out in ("2026-01-02_test_drive_0930_memo.mka", ".drive.json", ".auto_drive.json", "auto_drive.log"):
         assert not (got / left_out).exists(), left_out
+    assert not any((mac / "autodiag" / name).exists() for name in here)
     # the Mac keeps the config.toml its own `autodiag init` wrote
     assert "# pi only" not in (mac / "autodiag/config.toml").read_text()
     assert git(mac, "ls-files", "config.toml").stdout == ""

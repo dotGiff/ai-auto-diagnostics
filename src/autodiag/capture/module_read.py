@@ -100,7 +100,7 @@ def run(elm, profile, vehicle_dir, kind, dids=None, today=None, stamp=None, chos
     todo, note = pick_dids(profile, vehicle_dir, kind, dids, all_=all_)
     bus = profile.default_bus()
 
-    r = connect(elm, vehicle_dir=vehicle_dir)
+    r = connect(elm)
     if not _answered_0100(r):
         sys.exit(f"{' '.join(no_ecu_text(elm))} Last reply: {r}.")
     dpn = " ".join(elm.cmd("ATDPN")).strip().upper()

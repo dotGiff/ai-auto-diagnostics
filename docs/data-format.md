@@ -16,6 +16,9 @@ like. It never goes inside a code checkout, and `autodiag init` refuses a folder
 <data home>/
   .autodiag-format     the data format version, one number: 1
   .adapter.lock        held while a command uses the OBD adapter, so only one process owns the port
+  .drive.json          the drive running now, or the last one
+  .auto_drive.json     the key-on watcher's memory, and auto_drive.log, its log
+  .protocol.json       which protocol the adapter should try first
   config.toml          settings (below)
   AGENTS.md            notes for any agent working here; written once by init, then the owner's
   CLAUDE.md            one line pointing to AGENTS.md
@@ -92,7 +95,15 @@ The car's saved next step, one plan per car (a car you own or a listing), writte
 - `.autodiag-format` holds one whole number. For now it is separate from the `format` key in `--json` output,
   which versions the JSON envelope; whether to tie the two is an open design question.
 - autodiag reads a data home of its own version or older. It refuses to write to a newer one and says to upgrade.
-- A change to this contract bumps the version and ships with an `autodiag migrate` step and a test.
+- What bumps the version: a change to where a file about a car is, or to its shape. Such a change ships with an
+  `autodiag migrate` step and a test. What autodiag needs only while it runs isn't about a car and doesn't bump it: the
+  adapter lock, the running drive's state, the key-on watcher's memory and log, the protocol hint.
+
+autodiag 0.6 and older kept three of those in a car's folder: `logs/.drive.json`, `logs/.auto_drive.json` with
+`logs/auto_drive.log`, and `protocol.json`. They stay where they are, unchanged, and you can delete them once no drive
+is running. A drive that was running during the upgrade is still found there and works until it ends, and a watcher that
+was running keeps its files there until it restarts. The first time the new watcher runs it copies the record of
+missed drives from there, and how many requests it sent the car in the last hour. The old `protocol.json` is never read.
 
 ## Vehicle names
 
@@ -134,8 +145,6 @@ commands find both.
 | `logs/<drive>_memo_notes.csv` | `autodiag drive stop` or `drive notes run`: the recording's remarks, one a row |
 | `logs/<drive>_annotated.csv` | `autodiag drive notes`: the drive log with a `note` column |
 | `reports/<date>_drive-notes.md` | `autodiag drive notes`: each remark against the data, and the readings |
-| `logs/.drive.json` | `autodiag drive`: what is running now, replaced by the next drive (written whole, never half) |
-| `logs/.auto_drive.json`, `logs/auto_drive.log` | `autodiag drive auto run`: the key-on watcher's memory and its log |
 | `photos/<name>.jpg` | `autodiag photo` (no EXIF, GPS, XMP or comments) |
 | `scorecard.json` | `autodiag scorecard`, `previsit` and `inspection` (the one file they update; each save replaces it whole, never half) |
 | `reports/<date>_purchase-report.html` | `autodiag scorecard render` |

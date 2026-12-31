@@ -6,7 +6,7 @@ import argparse
 import sys
 
 from autodiag import home
-from autodiag.commands._common import live_output, text_of, vehicle_dir
+from autodiag.commands._common import live_output, text_of
 from autodiag.contract import Result, UsageError
 from autodiag.drive import auto
 
@@ -38,14 +38,17 @@ def run(ns: argparse.Namespace) -> Result:
         return Result(
             data={"action": "auto", "details": {"sub": sub, "settings": details}}, text=text_of(tee), files=files
         )
-    vdir = vehicle_dir(ns, write=sub == "run", listings=True)
     h = home.require_home(write=sub == "run")
     if sub == "status":
         with live_output() as tee:
-            details = auto.cmd_status(vdir, h)
+            if ns.vehicle:
+                print("(--vehicle is not needed: there is one watcher, for the adapter, whichever car it is in)")
+            details = auto.cmd_status(h)
         return Result(data={"action": "auto", "details": {"sub": sub, **details}}, text=text_of(tee))
     # run: until Ctrl-C or the service stops it. Its log lines go to stderr as they happen (never kept in memory:
-    # it runs for days) and to logs/auto_drive.log.
-    status = auto.cmd_run(vdir, h, ns.port, out=lambda line, flush=True: print(line, file=sys.stderr, flush=flush))
-    files = [str(vdir / p) for p in (auto.STATE, auto.LOG) if (vdir / p).exists()]
+    # it runs for days) and to auto_drive.log in the data home.
+    status = auto.cmd_run(
+        h, ns.port, out=lambda line, flush=True: print(line, file=sys.stderr, flush=flush), vehicle=ns.vehicle
+    )
+    files = [str(h / p) for p in (auto.STATE, auto.LOG) if (h / p).exists()]
     return Result(data={"action": "auto", "details": {"sub": sub, "state": status.get("state")}}, files=files)

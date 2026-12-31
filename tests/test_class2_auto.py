@@ -3,6 +3,8 @@ caps, and a car known to be CAN is never asked twice. Made-up cars, fake clock."
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 import golden_cars
@@ -38,6 +40,8 @@ class TruckRig(Rig):
     def open_adapter(self):
         a = Truck(self.car, self.sent)
         a.can, a.found = self.can, self.found
+        if self.w.home:  # the hint is kept where the adapter's lock is
+            a.lock = SimpleNamespace(path=self.w.home / ".adapter.lock")
         self.adapters.append(a)
         return a
 
@@ -45,7 +49,7 @@ class TruckRig(Rig):
 def remembered(rig, folder):
     folder.mkdir(exist_ok=True)
     session.remember_protocol(folder)
-    rig.w.vehicle_dir = folder
+    rig.w.home = folder
     return rig
 
 
@@ -87,9 +91,9 @@ def test_every_0100_sent_is_counted():
     assert len(r.obd_requests_with_key_off()) == len(r.w.probes) + len(r.w.confirms) > 0
 
 
-def key_off_guard(folder=None):
+def key_off_guard():
     r = TruckRig([seg(10**6, OFF)])
-    return r, ad.Guarded(r.open_adapter(), folder)
+    return r, ad.Guarded(r.open_adapter())
 
 
 def test_one_try_left_asks_once():
@@ -101,8 +105,10 @@ def test_one_try_left_asks_once():
 
 def test_one_try_left_goes_to_the_remembered_protocol(tmp_path):
     session.remember_protocol(tmp_path)
-    e = TruckRig([seg(10**6, ON)]).open_adapter()
-    g = ad.Guarded(e, tmp_path)
+    r = TruckRig([seg(10**6, ON)])
+    r.w.home = tmp_path
+    e = r.open_adapter()
+    g = ad.Guarded(e)
     assert g.key_on(tries=1) is True and g.asked == 1 and e.protocol == "2"
 
 
@@ -157,14 +163,14 @@ def test_unplugged_during_the_second_0100_still_counts_the_first():
 def test_a_poll_on_the_real_session_layer_finds_the_truck_and_leaves_automatic_search(monkeypatch, tmp_path):
     hw = install(monkeypatch, Adapter(golden_cars.GMT800, gm.PROFILE))
     e = ad.open_port(FAKE_PORT, tmp_path / "lock")
-    g = ad.Guarded(e, tmp_path)
+    g = ad.Guarded(e)
     assert g.key_on() is True and g.asked == 2
     e.close()
     assert hw.saved == "0" and session.remembered_protocol(tmp_path) == "2"
 
 
 def stale(rig, folder):
-    """A CAN car whose folder wrongly remembers protocol 2."""
+    """A CAN car, and an adapter that wrongly remembers protocol 2."""
     rig.can, rig.found = True, "A6"
     return remembered(rig, folder)
 
@@ -181,9 +187,9 @@ def test_a_start_under_a_charger_is_caught_at_once(know, start, tmp_path):
 
 def test_a_wrong_remembered_value_does_not_hide_a_key_on_when_one_0100_is_left(tmp_path):
     r = stale(TruckRig([seg(10**6, ON)]), tmp_path / "car")
-    assert r.w._key_on(ad.Guarded(r.open_adapter(), r.w.vehicle_dir), 1) is False  # protocol 2's turn
-    assert r.w._key_on(ad.Guarded(r.open_adapter(), r.w.vehicle_dir), 1) is True  # the search's turn
-    assert session.remembered_protocol(r.w.vehicle_dir) is None
+    assert r.w._key_on(ad.Guarded(r.open_adapter()), 1) is False  # protocol 2's turn
+    assert r.w._key_on(ad.Guarded(r.open_adapter()), 1) is True  # the search's turn
+    assert session.remembered_protocol(r.w.home) is None
     assert len(r.sent) - sum(c.startswith("AT") for _t, c, _k in r.sent) == 2
 
 

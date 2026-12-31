@@ -3,7 +3,6 @@ systemd: not found on this machine (`autodiag pi` is for the Pi)
 autodiag-agent.service: not installed, unknown
 autodiag-drive.service: not installed, unknown
 autodiag-serve.service: not installed, unknown
-vehicle: none
 boot updates: off (change: `update = true` or `false` under [pi] in config.toml)
 phone server: off (change: `serve = true` or `false` under [pi] in config.toml, then autodiag pi install)
 agent: claude --remote-control autodiag

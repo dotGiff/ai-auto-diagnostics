@@ -2855,7 +2855,7 @@ exit 0
           "takes_value": true,
           "nargs": null,
           "metavar": "NAME",
-          "help": "install: the car or listing the key-on watcher logs (default: [defaults] vehicle)",
+          "help": "install: not used any more, the key-on watcher follows the adapter",
           "default": null,
           "choices": null
         },

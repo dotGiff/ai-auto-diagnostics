@@ -416,7 +416,7 @@ def run(elm, profile, vehicle_dir, today=None, stamp=None, chosen_by=""):
     try:
         try:
             elm.cmd("ATH1")
-            r = connect(elm, vehicle_dir=vehicle_dir)
+            r = connect(elm)
             if not modcmd._answered_0100(r):
                 stop = f"{' '.join(no_ecu_text(elm))} Last reply: {r}."
             else:

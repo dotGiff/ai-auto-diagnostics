@@ -45,8 +45,8 @@ Add `--json` for an agent. A start that fails (key off, a CAN truck) says what t
 ## If the truck won't connect
 
 Some adapters' automatic protocol search can miss a Class 2 truck even with the key on. When the search finds nothing,
-autodiag tries protocol 2 (GM Class 2) once by itself, and remembers it in the car's folder (`protocol.json`) if the
-truck answers. The next connection then starts with protocol 2 and falls back to the search.
+autodiag tries protocol 2 (GM Class 2) once by itself, and remembers it for the adapter (`.protocol.json` in the data
+home) if the truck answers. The next connection then starts with protocol 2 and falls back to the search.
 
 If it still says the engine computer did not answer, the message names what was tried. Check, in this order:
 

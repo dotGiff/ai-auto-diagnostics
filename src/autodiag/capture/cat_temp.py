@@ -173,13 +173,13 @@ def render(r):
     )
 
 
-def capture(e, cmds, f, vehicle_dir=None):
+def capture(e, cmds, f):
     """Send each command (all on the read-only allow-list) and write only `<cmd>: [replies]` lines."""
     bad = [c for c in cmds if guard.blocked(c)]
     if bad:
         raise SystemExit(f"refused (not read-only): {bad}")
     for c in cmds:
-        r = connect(e, vehicle_dir=vehicle_dir) if c == SESSION_START_REQUEST else e.cmd(c, wait=10)
+        r = connect(e) if c == SESSION_START_REQUEST else e.cmd(c, wait=10)
         f.write(f"{c}: {r}\n")
         f.flush()
 
@@ -190,5 +190,5 @@ def run(e, vehicle_dir, rounds=3):
     scans.mkdir(parents=True, exist_ok=True)
     f, path = home.open_new(scans / f"{dt.date.today()}_cat_temp_capture.txt")
     with f:
-        capture(e, commands(rounds), f, vehicle_dir)
+        capture(e, commands(rounds), f)
     return path, verdict(load_capture(path))

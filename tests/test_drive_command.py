@@ -40,7 +40,7 @@ def car(data_home, monkeypatch, capsys):
     capsys.readouterr()
     vdir = data_home / "vehicles" / "demo-car"
     yield vdir
-    st = control.load(vdir) or {}  # a failed test never leaves a logger or watcher running
+    st = control.load(vdir.parents[1]) or {}  # a failed test never leaves a logger or watcher running
     for k in control.KEYS:
         if control.ours(st, k):
             control.stop_pid(st[k + "_pid"], wait=3)
@@ -163,7 +163,7 @@ def test_start_status_stop_end_to_end(car, capsys):
     d = out["details"]
     assert d["processes"]["log"] in ("stopped", "already stopped")
     assert d["rows"] > 0 and str(log) in out["files"]
-    state = control.load(car)
+    state = control.load(car.parents[1])
     assert state["stopped"] and not any(k.endswith("_pid") for k in state)
     with open(log, newline="", encoding="utf-8") as f:
         header = next(csv.reader(f))
@@ -180,7 +180,7 @@ def test_a_second_stop_says_no_drive_is_running(car, capsys, monkeypatch):
     assert code == 0, out
     watch = Path(out["details"]["watch"])
     assert run(capsys, "stop")[0] == 0
-    state = control.load(car)
+    state = control.load(car.parents[1])
     spoken = []
     monkeypatch.setattr(control, "say_cue", lambda words, **k: spoken.append(words))
     code, out = run(capsys, "stop")
@@ -190,7 +190,7 @@ def test_a_second_stop_says_no_drive_is_running(car, capsys, monkeypatch):
     assert d["state"] == "stopped" and d["running"] == {} and d["stopped"] == state["stopped"]
     assert d == run(capsys, "status")[1]["details"]  # one shape for a stopped drive: stop again and status
     assert d["trigger"] == state["trigger"]
-    assert control.load(car) == state  # nothing rewritten
+    assert control.load(car.parents[1]) == state  # nothing rewritten
     assert watch.read_text(encoding="utf-8").count("ENDED ") == 1
     assert main(["drive", "stop", "--vehicle", "demo-car"]) == 0
     text = "".join(capsys.readouterr())
@@ -201,7 +201,7 @@ def test_logger_that_cannot_open_the_adapter_leaves_nothing_running(car, capsys)
     code, out = run(capsys, "start", "--port", "/dev/autodiag-no-such-port")
     assert code == 3 and out["error"] == "logger_failed"
     assert "autodiag probe" in out["fix"]
-    state = control.load(car)
+    state = control.load(car.parents[1])
     assert state["stopped"] == "start failed" and not any(k.endswith("_pid") for k in state)
 
 
@@ -216,7 +216,7 @@ def test_mic_without_ffmpeg_starts_nothing(car, capsys, monkeypatch):
     monkeypatch.setattr(control.shutil, "which", lambda exe: None)
     code, out = run(capsys, "start", "--mic")
     assert code == 2 and out["error"] == "no_ffmpeg" and "ffmpeg" in out["fix"]
-    assert control.load(car) is None
+    assert control.load(car.parents[1]) is None
     assert not list((car / "logs").glob("*_start.json")) if (car / "logs").exists() else True
 
 
@@ -258,7 +258,7 @@ def test_drive_env_vars_beat_config_and_flags_beat_both(car, capsys, monkeypatch
     assert run(capsys, "start")[0] == 0
     logger = next(c for c in calls if "log" in c)
     assert logger[logger.index("log") + 2] == "3600"
-    control.save(car, {**control.load(car), "stopped": "x"})
+    control.save(car.parents[1], {**control.load(car.parents[1]), "stopped": "x"})
     calls.clear()
     assert run(capsys, "start", "--hours", "0.5")[0] == 0
     logger = next(c for c in calls if "log" in c)
@@ -284,7 +284,7 @@ def test_mic_that_fails_is_an_error_while_the_drive_keeps_logging(car, capsys, m
     code, out = run(capsys, "start", "--mic", "9")
     assert code == 2 and out["error"] == "mic_failed" and "drive mics" in out["fix"]
     assert len(calls) == 3
-    state = control.load(car)
+    state = control.load(car.parents[1])
     assert state["log_pid"] and "stopped" not in state  # the drive itself runs on
     assert json.loads(Path(state["start_json"]).read_text())["recording_started"] == state["start_hms"]
 

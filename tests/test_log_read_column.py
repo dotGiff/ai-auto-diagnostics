@@ -290,7 +290,7 @@ def car(data_home, capsys):
         "wall,text,kind,label,polarity,checks\n08:05:00,Highway now and smooth.,remark,,neutral,\n", encoding="utf-8"
     )
     st = {"started": "2026-11-05 08:00:00", "stopped": "2026-11-05 08:15:00"}
-    control.save(d, {**st, "log": str(d / "logs" / "2026-11-05_test_drive_0800.csv")})
+    control.save(d.parents[1], {**st, "log": str(d / "logs" / "2026-11-05_test_drive_0800.csv")})
     return d
 
 
@@ -414,7 +414,7 @@ def test_a_cue_condition_reads_the_same_newest_row(car):
 def test_the_auto_drive_watcher_reads_the_same(car):
     seen = []
     for _ in range(2):
-        seen.append((auto.DriveControl(car).latest_row(), auto.alternator_advice(car / "logs")))
+        seen.append((auto.DriveControl(car.parents[1]).latest_row(), auto.alternator_advice(car / "logs")))
         add_read(car / "logs" / "2026-11-05_test_drive_0800.csv")
     assert seen[0] == seen[1] and seen[0][0]["rpm"] and seen[0][1]
 
@@ -422,7 +422,9 @@ def test_the_auto_drive_watcher_reads_the_same(car):
 def test_the_status_of_a_running_drive_is_the_same(car, capsys, monkeypatch):
     """`latest` holds every column of the newest row: `read` isn't one of them."""
     monkeypatch.setattr(control, "alive", lambda pid: True)
-    control.save(car, {**{k: v for k, v in control.load(car).items() if k != "stopped"}, "log_pid": 4242})
+    control.save(
+        car.parents[1], {**{k: v for k, v in control.load(car.parents[1]).items() if k != "stopped"}, "log_pid": 4242}
+    )
     said = []
     for _ in range(2):
         for flags in ([], ["--json"]):
@@ -435,11 +437,11 @@ def test_the_status_of_a_running_drive_is_the_same(car, capsys, monkeypatch):
 def test_drive_stop_and_notes_give_the_same(car, capsys, monkeypatch):
     monkeypatch.setattr(control, "say_cue", lambda *a, **k: None)
     log_csv = car / "logs" / "2026-11-05_test_drive_0800.csv"
-    state = control.load(car)
+    state = control.load(car.parents[1])
     got = []
     for _ in range(2):
-        control.save(car, {k: v for k, v in state.items() if k != "stopped"})
-        d = control.stop(car)
+        control.save(car.parents[1], {k: v for k, v in state.items() if k != "stopped"})
+        d = control.stop(car.parents[1])
         d.pop("stopped_at")
         assert main(["drive", "notes", "analyze", *V, "--notes", str(car / "logs" / "drive_notes.csv"), "--json"]) == 0
         out = capsys.readouterr().out
