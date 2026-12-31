@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`autodiag car which`** reads the VIN and says which saved car is plugged in. Not yet tried on a real car.
+- **VIN check:** when `profile.md` has no VIN ending, `scan`, `module`, `clear` and `active-test` now check the car
+  against the VIN from its last scan. If a listing's advertised VIN is another car's, they still run and say this may
+  not be the car they listed.
+
 ## 0.6.0 (2026-12-30)
 
 Live gauges for a phone app, and fixes from a real drive on 0.5.1. The Pi parts and the `--enhanced` fix are tested on
