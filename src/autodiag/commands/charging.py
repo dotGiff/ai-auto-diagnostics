@@ -11,6 +11,7 @@ import argparse
 import contextlib
 from pathlib import Path
 
+from autodiag import home
 from autodiag.adapter import add_port_argument, port_setting
 from autodiag.adapter.session import open_adapter, wait_for_adapter
 from autodiag.analysis import charging
@@ -78,7 +79,7 @@ def _run(ns: argparse.Namespace) -> Result:
         argv += ["--marks", existing(ns.marks, vdir, "logs")]
     fix = "Log one first (`autodiag charging log`, with `charging guide`), or pass a log's path."
     run = run_old(charging, argv, error="no_log", fix=fix, record="analyse")
-    return result(run, action="check", details=run.data, car=vdir.name, car_question=None)
+    return result(run, action="check", details=run.data, car=home.car_name(vdir), car_question=None)
 
 
 COMMAND = Command(

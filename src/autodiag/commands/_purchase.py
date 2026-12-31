@@ -23,10 +23,12 @@ INIT_FIX = "Start one with `autodiag scorecard init <name> --year <year> --make 
 
 
 def car_dir(arg: str, *, write: bool = False) -> Path:
-    """The folder of an existing purchase car: a path, or a name in the listings folder (then vehicles)."""
+    """The folder of an existing purchase car: a path, or a name in the listings folder (then vehicles). A name with
+    the folder in front, as `home.car_name` gives it, is that one."""
     h = home.require_home(write=write)
     p = Path(arg).expanduser()
-    tried = [p] if p.is_dir() else [home.listings_dir(h) / arg, home.vehicles_dir(h) / arg]
+    long = arg.startswith((f"{home.VEHICLES_DIR}/", f"{home.LISTINGS_DIR}/")) and (h / arg).is_dir()
+    tried = [h / arg] if long else [p] if p.is_dir() else [home.listings_dir(h) / arg, home.vehicles_dir(h) / arg]
     for d in tried:
         if (d / SCORECARD).is_file():
             return d.resolve()

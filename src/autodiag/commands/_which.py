@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shlex
 import shutil
 import sys
 from collections.abc import Callable
@@ -64,14 +65,14 @@ def ask_car(h: Path, question: dict, enter: str, listings: bool = True) -> Path 
     the end of input."""
     cars = {k: p for k, p in unfiled.cars(h).items() if listings or p.parent == home.vehicles_dir(h)}
     fits = question["cars"]
-    keys = sorted(cars, key=lambda k: unfiled.name_of(k) not in fits)  # stable: name order otherwise
+    keys = sorted(cars, key=lambda k: home.car_name(cars[k]) not in fits)  # stable: name order otherwise
     _say(question["question"])
     if not keys:
         _say("There are no saved cars yet.")
         return None
-    names = [unfiled.name_of(k) for k in keys]
+    names = [home.car_name(cars[k]) for k in keys]
     options = [
-        menus.Option(str(i), n + ("" if k.startswith(f"{home.VEHICLES_DIR}/") else " (listing)"), also=(n,))
+        menus.Option(str(i), n + ("" if k.startswith(f"{home.VEHICLES_DIR}/") else " (listing)"), also=(n, k))
         for i, (k, n) in enumerate(zip(keys, names, strict=True), 1)
     ]
     options.append(menus.Option("", enter))
@@ -84,8 +85,10 @@ def ask_car(h: Path, question: dict, enter: str, listings: bool = True) -> Path 
             return None
         if got.isdigit() and 1 <= int(got) <= len(keys):
             return cars[keys[int(got) - 1]]
-        if names.count(got) == 1:
+        if got in names:
             return cars[keys[names.index(got)]]
+        if got in cars:
+            return cars[got]
         _say(f"{got!r} isn't an answer here. Type a number from 1 to {len(keys)}, or press Enter.")
 
 
@@ -113,7 +116,7 @@ def settle(e, h: Path, typed: Path | None, ns: argparse.Namespace) -> Path:
             raise _not_settled(ns, q, typed)
         car.answer(picked)
     if car.verdict.folder.parent != home.vehicles_dir(h):
-        raise _is_listing(ns, h, car.verdict.folder)
+        raise _is_listing(ns, h, car.verdict.folder, car.facts.get("vin_ending"))
     car.save_ending()
     _say(car.said())
     if car.ending_saved:
@@ -138,13 +141,19 @@ def _only_advertised(h: Path, car: ForCar, typed: Path) -> bool:
     return bool(car.vin and against) and not own and not any(by_car(f) for f in against)
 
 
-def _is_listing(ns: argparse.Namespace, h: Path, folder: Path) -> DataError:
-    command = ns._command.name
+def _is_listing(ns: argparse.Namespace, h: Path, folder: Path, ending: str | None) -> DataError:
+    command, owned = ns._command.name, home.vehicles_dir(h) / folder.name
+    fix = f"If it is your car now, move {folder} to {home.vehicles_dir(h)} and run this again."
+    if owned.is_dir():  # looked at, then bought: it can't be moved there
+        fix = (
+            f"If it is your {folder.name}, put the line `- VIN ending: {ending}` in "
+            f"{owned / vin_check.PROFILE} and run this again with `--vehicle {shlex.quote(folder.name)}`."
+        )
     return DataError(
         "no_vehicle",
-        f"This car's VIN is that of {folder.name}, a listing, and `{command}` only works on a car under "
+        f"This car's VIN is that of {home.car_name(folder)}, a listing, and `{command}` only works on a car under "
         f"{home.vehicles_dir(h)}. It did nothing.",
-        f"If it is your car now, move {folder} to {home.vehicles_dir(h)} and run this again.",
+        fix,
     )
 
 
@@ -153,8 +162,8 @@ def _not_settled(ns: argparse.Namespace, q: dict, typed: Path | None) -> UsageEr
     fix = f"Pass the car: `autodiag {command} ... --vehicle <name>`."
     if typed and q["vin_ending"]:
         fix += (
-            f" If it is {typed.name}, put the line `- VIN ending: {q['vin_ending']}` in {typed / 'profile.md'} and "
-            "run it again."
+            f" If it is {home.car_name(typed)}, put the line `- VIN ending: {q['vin_ending']}` in "
+            f"{typed / 'profile.md'} and run it again."
         )
     if q["new_car_command"]:
         fix += f" For a car you haven't saved, first: `{q['new_car_command']}`."
@@ -223,8 +232,9 @@ def result(
             if filed := _filed_meanwhile(car):
                 done = [filed]
                 if picked and picked != filed.folder:
-                    move = f"autodiag car file {picked.name} {got.drive} --from {filed.folder.name}"
-                    lines.append(f"Another command filed it first. To move it to {picked.name}: `{move}`.")
+                    to, now = home.car_name(picked), home.car_name(filed.folder)
+                    move = home.command("car", "file", to, got.drive, "--from", now)
+                    lines.append(f"Another command filed it first. To move it to {to}: `{move}`.")
             elif picked:
                 done = unfiled.answer(car.home, got.drive, picked)
         got, folder = done[0], done[0].folder
@@ -236,5 +246,5 @@ def result(
             folder = got.held.verdict.folder
         lines += [line for one in done for line in unfiled.outcome_lines(car.home, one)]
     text = "\n".join(x for x in (text, *lines) if x)
-    data = {**data, "car": folder.name if folder else None, "car_question": question}
+    data = {**data, "car": home.car_name(folder) if folder else None, "car_question": question}
     return Result(data=data, text=text, files=files, view=(lambda: view(text)) if view else None)

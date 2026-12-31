@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from autodiag import home
 from autodiag.commands._common import live_output, text_of, vehicle_dir
 from autodiag.contract import Result, UsageError, UserError
 from autodiag.drive import notes, unfiled
@@ -208,7 +209,7 @@ def after_stop(h: Path, details: dict, ns: argparse.Namespace, written: list[str
             )
     except Exception as ex:  # noqa: BLE001  (the drive is stopped: report it, never lose the stop's result)
         memo, vdir = details["memo"], unfiled.known(h, details["log"])
-        car = f" --vehicle {vdir.name}" if vdir else ""
+        car = ("--vehicle", home.car_name(vdir)) if vdir else ()
         kept = written[before] if len(written) > before else None  # transcribed, then analyze failed
         if isinstance(ex, UserError):
             error, cause, fix = ex.error, ex.cause, ex.fix
@@ -216,21 +217,17 @@ def after_stop(h: Path, details: dict, ns: argparse.Namespace, written: list[str
             error, cause = "internal", f"{type(ex).__name__}: {ex}"
             fix = "If it fails again, file an issue."
         if held := unfiled.held_folder(h, details["log"]):  # its files move once it is filed, and the notes are a car's
-            file = "`autodiag car file`" if vdir else f"`autodiag car file <name> {held.name}`"
+            file = "`autodiag car file`" if vdir else f"`{home.command('car', 'file', '<name>', held.name)}`"
             fix = f"{fix.removesuffix(', then retry.').rstrip('.')}. The recording stays with the drive: {file} files "
             fix += "it and " + ("finishes the notes." if kept else "prints the command that makes the notes.")
             fix += " Add --apply to that command." if ns.apply and not kept else ""
         elif kept:
-            retry = f"`autodiag drive notes analyze --notes {kept} --log {details['log']}{car}`"
+            retry = f"`{home.command('drive', 'notes', 'analyze', '--notes', kept, '--log', details['log'], *car)}`"
             fix += f" The remarks were kept in {kept}: retry with {retry}."
         else:  # the drive is stopped, so retrying `drive stop` can't help: name the notes command to run
             start = details.get("recording_started")
-            retry = (
-                f"`autodiag drive notes run {memo}{car} --log {details['log']}"
-                + (f" --start {start}" if start else "")
-                + (" --apply" if ns.apply else "")
-                + "`"
-            )
+            more = [*(("--start", start) if start else ()), *(("--apply",) if ns.apply else ())]
+            retry = f"`{home.command('drive', 'notes', 'run', memo, *car, '--log', details['log'], *more)}`"
             if error == "internal":
                 fix = f"Retry with {retry}; if it fails again, file an issue."
             else:

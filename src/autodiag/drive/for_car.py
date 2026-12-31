@@ -130,7 +130,7 @@ class ForCar:
         if self.verdict.folder is None:
             return f"It isn't sure which car this is ({read})."
         named = {unfiled.BY_TYPED: ", named with --vehicle", unfiled.BY_ANSWER: ", as you said"}
-        return f"Car: {self.verdict.folder.name} ({read}{named.get(self.verdict.known_by, '')})."
+        return f"Car: {homes.car_name(self.verdict.folder)} ({read}{named.get(self.verdict.known_by, '')})."
 
     # ---------------------------------------------------------------------------------------- where to save
     @property

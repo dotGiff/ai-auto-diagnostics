@@ -249,17 +249,21 @@ def _car_dir(h: Path, name: str, listings: bool = False) -> Path:
     """An existing car's folder. Owned cars only, unless `listings`: then a listing too, and a name used by both an
     owned car and a listing is refused (the purchase commands look among listings first and the car commands
     among owned cars first, so the steps of one run would land in two folders). Unknown: an error naming the cars."""
-    home.check_vehicle_name(name)
-    owned, listing = home.vehicles_dir(h) / name, home.listings_dir(h) / name
-    if listings and owned.is_dir() and listing.is_dir():
+    kind, slash, rest = name.partition("/")
+    long = bool(slash) and kind in (home.VEHICLES_DIR, home.LISTINGS_DIR)  # says which of two folders of one name
+    plain = home.check_vehicle_name(rest if long else name)
+    owned, listing = home.vehicles_dir(h) / plain, home.listings_dir(h) / plain
+    is_owned = owned.is_dir() and not (long and kind == home.LISTINGS_DIR)
+    is_listing = listing.is_dir() and not (long and kind == home.VEHICLES_DIR)
+    if listings and is_owned and is_listing:
         raise DataError(
             "car_name_clash",
             f"{name!r} is both a car you own ({owned}) and a listing ({listing}), so the steps would use two folders.",
-            f"Rename the listing's folder to another name (like {name}-listing) and use that name.",
+            f"Say which one you mean: {home.VEHICLES_DIR}/{name} or {home.LISTINGS_DIR}/{name}.",
         )
-    if owned.is_dir():
+    if is_owned:
         return owned
-    if listing.is_dir():
+    if is_listing:
         if listings:
             return listing
         raise DataError(
@@ -284,9 +288,15 @@ def _listing_names(h: Path) -> list[str]:
 
 
 def _cars(h: Path, listings: bool = False) -> list[str]:
-    """Every car name: owned cars, then (with `listings`) listings not also owned."""
+    """Every car name: owned cars, then (with `listings`) listings. A name both have is given with its folder."""
     owned = home.list_vehicles(h)
-    return owned + ([n for n in _listing_names(h) if n not in owned] if listings else [])
+    if not listings:
+        return owned
+    looked = _listing_names(h)
+    both = set(owned) & set(looked)
+    return [f"{home.VEHICLES_DIR}/{n}" if n in both else n for n in owned] + [
+        f"{home.LISTINGS_DIR}/{n}" if n in both else n for n in looked
+    ]
 
 
 def _pick_runbook() -> Runbook:
@@ -320,7 +330,7 @@ def _pick_vehicle(h: Path, flag: str | None, listings: bool = False) -> str:
     say("Which car?")
     options = []
     for i, name in enumerate(cars, 1):
-        mark = "" if (home.vehicles_dir(h) / name).is_dir() else " (listing)"
+        mark = " (listing)" if _car_dir(h, name, listings).parent == home.listings_dir(h) else ""
         options.append(Option(str(i), f"{name}{mark}"))
     numbers = f"Type a number from 1 to {len(cars)}, or q to quit"
     prompt = f"Pick one [1-{len(cars)}, q to quit]: "

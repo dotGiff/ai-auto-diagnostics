@@ -11,6 +11,7 @@ import argparse
 import datetime as dt
 from pathlib import Path
 
+from autodiag import home
 from autodiag.analysis import lean_check
 from autodiag.commands import _which
 from autodiag.commands._analysis import add_vehicle_argument, existing, result, run_old, vehicle_dir
@@ -113,15 +114,17 @@ def _mark(ns: argparse.Namespace) -> Result:
         run = run_old(lean_check, argv, error="bad_mark", fix="Pass --at as HH:MM:SS.", vdir=folder)
         car = _car_of(h, log) if log else typed
     if log is None:
-        said = f"Car: {car.name}. No leak hunt of it is on record, so the mark is in the car's marks for today."
+        said = (
+            f"Car: {home.car_name(car)}. No leak hunt of it is on record, so the mark is in the car's marks for today."
+        )
     elif car:
-        said = f"Log: {log}\nCar: {car.name}"
+        said = f"Log: {log}\nCar: {home.car_name(car)}"
     elif unfiled.held_folder(h, log):
         said = f"Log: {log}\nIt isn't sure yet which car this is. The marks are filed with the log."
     else:
         said = f"Log: {log}"
     run.text += f"\n{said}"
-    details = {"label": " ".join(ns.args), "log": str(log) if log else None, "car": car.name if car else None}
+    details = {"label": " ".join(ns.args), "log": str(log) if log else None, "car": home.car_name(car) if car else None}
     return result(run, action="mark", details=details)
 
 

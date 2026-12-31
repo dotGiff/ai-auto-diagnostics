@@ -254,10 +254,14 @@ def _run(ns: argparse.Namespace) -> Result:
     wrote: list[str] = []
     with live_output() as tee:
         if asked and vdir and asked != vdir:
-            print(f"This drive is on {vdir.name}, not {asked.name}: there is one adapter, so one drive at a time.")
+            print(
+                f"This drive is on {home.car_name(vdir)}, not {home.car_name(asked)}: there is one adapter, so one "
+                "drive at a time."
+            )
         if asked and not vdir and unfiled.held_folder(h, (st or {}).get("log")):
             drive = unfiled.held_folder(h, st["log"]).name
-            print(f"To say this drive is of {asked.name}: `autodiag car file {asked.name} {drive}`.")
+            name = home.car_name(asked)
+            print(f"To say this drive is of {name}: `{home.command('car', 'file', name, drive)}`.")
         if ns.action == "status":
             details = control.status(h, wrote)
             files = wrote

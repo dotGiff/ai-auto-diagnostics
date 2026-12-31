@@ -22,7 +22,6 @@ Linux with systemd only. Attach to the agent: tmux attach -t autodiag (leave it 
 from __future__ import annotations
 
 import argparse
-import shlex
 from pathlib import Path
 
 from autodiag import home, pi
@@ -71,9 +70,7 @@ def _stop_drive() -> list[str]:
         else:
             print(f"Run `autodiag car file <name> {name}` after the restart to say which car it was.")
     elif details.get("memo"):
-        run = shlex.join(
-            ["autodiag", "drive", "notes", "run", details["memo"], "--log", details["log"], "--vehicle", name]
-        )
+        run = home.command("drive", "notes", "run", details["memo"], "--log", details["log"], "--vehicle", name)
         print(f"Run `{run}` after the restart for its voice notes.")
     return [name]
 
