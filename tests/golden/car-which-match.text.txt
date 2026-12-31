@@ -1,0 +1,4 @@
+exit 0
+This is demo-car (a car you own, <HOME>/vehicles/demo-car).
+This car's VIN ends 123456, as profile.md says.
+It is also saved as demo-listing (a listing, <HOME>/listings/demo-listing).

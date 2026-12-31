@@ -27,6 +27,7 @@ from autodiag.commands import active_test as cmd
 from autodiag.contract import AdapterError, DataError, GuardRefusal, StopSignal, UsageError
 from autodiag.makes import gm
 from fake_car import FakeCar
+from golden_cars import ascii_hex
 
 OS_HEX = "11223344"
 SWEEP_REQ = "AE 01020304050607"  # as the link writes it
@@ -699,7 +700,7 @@ class TestHandBack:
 
         car.read = read
         car.hooks[when] = lambda c: dead.append(1) if ae(c) else None
-        monkeypatch.setattr(session, "time", types.SimpleNamespace(time=car.clock.now))
+        monkeypatch.setattr(session, "time", types.SimpleNamespace(time=car.clock.now, monotonic=car.clock.now))
         with pytest.raises(AdapterError) as ex:
             drive(car, said=Said())
         assert ex.value.error == "active_not_handed_back"
@@ -927,6 +928,19 @@ class TestCommand:
         with pytest.raises(DataError, match="another car"):
             cmd.COMMAND.run(ns())
         assert ae(truck) == [] and "3C 0A" not in truck.written
+
+    def test_an_advertised_vin_that_differs_is_said_and_the_test_runs(self, truck, monkeypatch):
+        vin = "1FTFW1EF2EF123456"  # made up, allow-listed
+        parts = ["00 00 00 " + ascii_hex(vin[0]), *(ascii_hex(vin[i : i + 4]) for i in range(1, 17, 4))]
+        truck.car["replies"]["0902"] = {"10": [f"49 02 {n:02X} {p}" for n, p in enumerate(parts, 1)]}
+        card = {"vehicle": {"vin": "9ZZFAKE0XGA100023", "vin_source": "listing"}}
+        (cmd.vehicle_dir(None) / "scorecard.json").write_text(json.dumps(card), encoding="utf-8")
+        monkeypatch.setattr(sys, "stdin", Tty("yes\n"))
+        err = Tty()
+        monkeypatch.setattr(sys, "stderr", err)
+        assert cmd.COMMAND.run(ns()).data["result"]["handed_back"] is True
+        assert "the VIN ends 123456. That is not the advertised VIN (scorecard.json: it ends 100023)" in err.getvalue()
+        assert_handed_back(truck)
 
     def test_keys_typed_before_the_question_are_thrown_away(self, monkeypatch):
         main, term = os.openpty()

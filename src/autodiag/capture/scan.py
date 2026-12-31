@@ -77,6 +77,21 @@ def format_per_ecu(per_ecu):
     return "; ".join(parts) or "n/a"
 
 
+def late_lines(e, lines):
+    """The reply with its late lines. An ECU that said 7F <sid> 78 (response pending) is still working on its answer:
+    keep reading (Elm.more) for up to PENDING_WAIT, so the real reply is kept, never shown as a refusal (ticket 43)."""
+    more = getattr(e, "more", None)
+    end = time.monotonic() + PENDING_WAIT
+    while more and sd.awaiting_reply(lines) and time.monotonic() < end and not getattr(e, "out_of_time", False):
+        extra = more(min(1.0, max(end - time.monotonic(), 0.05)))
+        lines += extra
+        if not extra:
+            time.sleep(0.05)
+    if sd.awaiting_reply(lines) and hasattr(e, "_settled"):
+        e._settled = False  # its reply may still come: the next request syncs past it first
+    return lines
+
+
 class Recorder:
     """Sends OBD requests through the open session (so through the guard) with headers on, and keeps every request
     and its reply lines, in order, for the scan record's raw_replies. A request already sent this scan is answered
@@ -87,22 +102,8 @@ class Recorder:
 
     def cmd(self, c, wait=5):
         if c not in self.replies:
-            self.replies[c] = self._settle(list(self.e.cmd(c, wait=wait)))
+            self.replies[c] = late_lines(self.e, list(self.e.cmd(c, wait=wait)))
         return list(self.replies[c])
-
-    def _settle(self, lines):
-        """An ECU that said 7F <sid> 78 (response pending) is still working on its answer: keep reading its late
-        lines (Elm.more) for up to PENDING_WAIT, so the real reply is kept, never shown as a refusal (ticket 43)."""
-        more = getattr(self.e, "more", None)
-        end = time.monotonic() + PENDING_WAIT
-        while more and sd.awaiting_reply(lines) and time.monotonic() < end:
-            extra = more(min(1.0, max(end - time.monotonic(), 0.05)))
-            lines += extra
-            if not extra:
-                time.sleep(0.05)
-        if sd.awaiting_reply(lines) and hasattr(self.e, "_settled"):
-            self.e._settled = False  # its reply may still come: the next request syncs past it first
-        return lines
 
 
 UNANSWERED_MODES = ("03", "07")  # no answer here = codes unknown (dtc_undecoded); 0A = not supported

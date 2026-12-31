@@ -1,0 +1,45 @@
+exit 0
+{
+  "command": "car",
+  "format": 1,
+  "profile": null,
+  "year": null,
+  "make": null,
+  "model": null,
+  "trim": null,
+  "default_set": null,
+  "answer": "match",
+  "reason": null,
+  "vin_ending": "123456",
+  "car": "<HOME>/vehicles/demo-car",
+  "name": "demo-car",
+  "cars": [
+    {
+      "car": "<HOME>/vehicles/demo-car",
+      "name": "demo-car",
+      "owned": true,
+      "matched_by": [
+        "profile.md"
+      ],
+      "compared": "last 6",
+      "vin_endings": {
+        "profile.md": "123456"
+      }
+    },
+    {
+      "car": "<HOME>/listings/demo-listing",
+      "name": "demo-listing",
+      "owned": false,
+      "matched_by": [
+        "scorecard.json"
+      ],
+      "compared": "whole VIN",
+      "vin_endings": {
+        "scorecard.json": "123456"
+      }
+    }
+  ],
+  "disagree": [],
+  "adapter_restored": true,
+  "files": []
+}

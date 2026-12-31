@@ -61,24 +61,25 @@ Result keys: `command`, `format`, `files`, `details`.
 
 ## `autodiag car`
 
-Create a car you own: its folder in the vehicles folder and its profile.md. Never overwrites one.
+Create a car you own (new: its folder and profile.md, never overwriting one), or read the VIN and say which saved car is plugged in (which).
 
 ```
-autodiag car <action> [<name>] --year <year> --make <make> --model <model> [--trim <trim>] [--vin-ending <XXXXXX>] [--set-default] [--json]
+autodiag car <action> [<name>] [--year <year>] [--make <make>] [--model <model>] [--trim <trim>] [--vin-ending <XXXXXX>] [--set-default] [--port <port>] [--json]
 ```
 
 Arguments:
 
-- `action` (positional, required): new: create the car's folder and profile.md. Choices: `new`.
-- `name` (positional, optional): folder name (default: <year>-<make>-<model>, lowercase, hyphens).
-- `--year` (option, required): model year, like 2015.
-- `--make` (option, required): maker, like Example.
-- `--model` (option, required): model, like "Demo Wagon".
-- `--trim` (option, optional): trim, like Base (default: not set).
-- `--vin-ending` (option, optional): the last 6 characters of the VIN, never the full VIN (default: not set).
-- `--set-default` (option, optional): also set [defaults] vehicle in config.toml to this car.
+- `action` (positional, required): new: create the car's folder and profile.md; which: read the VIN and say which saved car is plugged in. Choices: `new`, `which`.
+- `name` (positional, optional): new: folder name (default: <year>-<make>-<model>, lowercase, hyphens).
+- `--year` (option, optional): new (required): model year, like 2015.
+- `--make` (option, optional): new (required): maker, like Example.
+- `--model` (option, optional): new (required): model, like "Demo Wagon".
+- `--trim` (option, optional): new: trim, like Base (default: not set).
+- `--vin-ending` (option, optional): new: the last 6 characters of the VIN, never the full VIN (default: not set).
+- `--set-default` (option, optional): new: also set [defaults] vehicle in config.toml to this car.
+- `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
-Result keys: `command`, `format`, `files`, `car`, `name`, `profile`, `year`, `make`, `model`, `trim`, `vin_ending`, `default_set`.
+Result keys: `command`, `format`, `files`, `car`, `name`, `vin_ending`, `profile`, `year`, `make`, `model`, `trim`, `default_set`, `answer`, `reason`, `cars`, `disagree`, `adapter_restored`.
 
 ## `autodiag cat-temp`
 
