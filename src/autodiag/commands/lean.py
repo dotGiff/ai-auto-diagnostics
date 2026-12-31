@@ -13,6 +13,7 @@ from pathlib import Path
 
 from autodiag import home
 from autodiag.analysis import lean_check
+from autodiag.capture import which_car
 from autodiag.commands import _which
 from autodiag.commands._analysis import add_vehicle_argument, existing, result, run_old, vehicle_dir
 from autodiag.contract import Command, DataError, ExitCode, Result, UsageError
@@ -54,6 +55,9 @@ def _is_of(h: Path, log: Path, typed: Path) -> bool:
     facts, key = unfiled.read_facts(log), unfiled.key_of(h, typed)
     if facts.get("typed") == key and unfiled.known(h, log) is None:
         return True
+    named = facts.get("vin") == which_car.MATCH and key in facts["cars"]
+    if unfiled.known(h, log) is None and facts.get("typed") and not named:
+        return False  # started for another car, and its VIN doesn't say it is this one
     # `unsure` (the car stopped answering partway) doesn't rule the car out
     car = unfiled.known(h, log) or unfiled.decide(h, {**facts, "typed": key, "unsure": None}).folder
     return car is not None and unfiled.key_of(h, car) == key

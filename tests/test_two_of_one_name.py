@@ -232,8 +232,9 @@ def test_a_vin_mismatch_names_the_listing(twins, plug, data_home, capsys):  # no
     assert f"{LISTED}'s profile.md" in got["cause"] and f"{LISTED}/profile.md is wrong" in got["fix"]
 
 
-def test_a_new_listing_by_its_longer_name_goes_in_the_data_home(data_home, tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("whole", [False, True])
+def test_a_new_listing_by_its_longer_name_goes_in_the_data_home(whole, data_home, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     car = ("--year", "2014", "--make", "Honda", "--model", "Accord")
-    run(capsys, "scorecard", "init", "listings/new-one", *car)
+    run(capsys, "scorecard", "init", f"{data_home}/listings/new-one" if whole else "listings/new-one", *car)
     assert (data_home / "listings" / "new-one" / "scorecard.json").is_file() and not (tmp_path / "listings").exists()

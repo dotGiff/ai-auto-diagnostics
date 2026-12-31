@@ -44,7 +44,7 @@ def started(home: Path, log: str | Path) -> None:
 
     try:
         key = _key(home, Path(log))
-        with unfiled.filing_lock(home):  # another command may be filing a log, and changes the record too
+        with unfiled.filing_lock(home, wait=1):  # a filing command changes the record too; the log mustn't wait long
             control.write_state(Path(home) / STATE, {"logs": [*(x for x in _load(home) if x != key), key][-KEEP:]})
     except (OSError, UserError) as ex:
         print(f"Couldn't note this log for `autodiag lean mark` ({ex}): name it with --log.", flush=True)

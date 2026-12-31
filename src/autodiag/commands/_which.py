@@ -110,15 +110,17 @@ def settle(e, h: Path, typed: Path | None, ns: argparse.Namespace) -> Path:
         if not typed and car.vin_read.reason == which_car.NO_ANSWER and not hexbytes(connect(e)):  # no car, or key off
             cause, fix = no_ecu_text(e)
             raise AdapterError("no_ecu", cause, fix)
-        if not car.verdict.folder and typed and _only_advertised(h, car, typed):
+        if picked:
+            if car.vin == before:
+                car.answer(picked)
+                break
+            _say("The car doesn't give the VIN it gave before you answered, so your answer isn't used.")
+            car.typed = None  # --vehicle was about the car before too: only a VIN or a new answer settles it now
+            car.judge(car.vin)
+        elif not car.verdict.folder and typed and _only_advertised(h, car, typed):
             car.answer(typed)
         if car.verdict.folder:
             break
-        if picked and car.vin == before:
-            car.answer(picked)
-            break
-        if picked:
-            _say("The car doesn't give the VIN it gave before you answered, so your answer isn't used.")
         q = car.question()
         picked = ask_car(h, q, "Stop, do nothing", listings=False) if can_ask(ns) else None
         if picked is None:

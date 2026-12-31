@@ -815,13 +815,16 @@ def test_a_log_reads_its_own_marks_and_the_days_but_not_another_logs(two_cars):
 
 
 # ------------------------------------------------------------------------------------------------ the last review round
-@pytest.mark.parametrize("again", ["", "car-b\n"])
-def test_the_adapter_moved_while_clear_asks(again, plug, data_home, capsys, monkeypatch):
+@pytest.mark.parametrize("typed", [(), ("--vehicle", A)])
+@pytest.mark.parametrize("again", ["", "car-c\n"])
+def test_the_adapter_moved_while_clear_asks(again, typed, plug, data_home, capsys, monkeypatch):
     """The answer was about the car that was plugged in then: it is asked again, and Enter stops."""
-    a, b = save(data_home, A), save(data_home, B)
+    a, c = save(data_home, A), save(data_home, "car-c")
+    b = save(data_home, B, profile=END) if typed else save(data_home, B)
     car = BUS["J1850 VPW"]()
     car["replies"].update({"0101": {"10": "41 01 00 07 E5 00"}, "010C": {"10": "41 0C 00 00"}, "04": {"10": "44"}})
     hw = plug(car)
+    hw.hook = lambda c: ["12.4V"] if c == "ATRV" else None
     real, asked = _which.ask_car, []
 
     def ask(*args, **kw):
@@ -833,15 +836,16 @@ def test_the_adapter_moved_while_clear_asks(again, plug, data_home, capsys, monk
         return got
 
     monkeypatch.setattr(_which, "ask_car", ask)
-    monkeypatch.setattr(sys, "stdin", Tty(f"car-a\n{again}"))
+    monkeypatch.setattr(sys, "stdin", Tty(f"car-b\n{again}"))
     monkeypatch.setattr(sys, "stderr", Tty())
-    code = main(["clear", "--yes"])
-    assert [q["why"] for q in asked] == ["which_or_new", "no_vin"]
+    code = main(["clear", "--yes", *typed])
+    assert [q["why"] for q in asked] == ["other_car" if typed else "which_or_new", "no_vin"]
+    assert not list((b / "scans").iterdir())
     assert not list((a / "scans").iterdir()) and END not in snapshot(a).get("profile.md", b"").decode()
     if not again:
-        assert code == ExitCode.USAGE and "04" not in hw.log and not list((b / "scans").iterdir())
+        assert code == ExitCode.USAGE and "04" not in hw.log and not list((c / "scans").iterdir())
     else:
-        assert code == 0 and list((b / "scans").iterdir())
+        assert code == 0 and list((c / "scans").iterdir())
 
 
 def test_an_advertised_vin_never_outweighs_the_typed_cars_own_ending(data_home):
@@ -874,6 +878,18 @@ def test_a_mark_goes_to_a_running_hunt_whose_car_stopped_answering(two_cars, dat
     )
     hunts.started(data_home, log)
     assert mark(capsys, "--vehicle", B)["details"]["log"] == str(log)
+
+
+def test_a_mark_stays_out_of_a_hunt_started_for_another_car(data_home, capsys):
+    """That hunt's car stopped answering, and its VIN names no saved car."""
+    save(data_home, A)
+    own = car_log(save(data_home, B), "2099-01-01_0730_leak_hunt")
+    hunts.started(data_home, own)
+    log = held_log(data_home, "leak_hunt")
+    facts = {"vin": "unknown", "vin_ending": END, "cars": [], "unsure": "lost", "typed": f"vehicles/{A}"}
+    unfiled.car_json(log).write_text(json.dumps(facts), encoding="utf-8")
+    hunts.started(data_home, log)
+    assert mark(capsys, "--vehicle", B)["details"]["log"] == str(own)
 
 
 def test_the_record_of_hunts_waits_for_a_command_that_files(two_cars, data_home, monkeypatch, capsys):

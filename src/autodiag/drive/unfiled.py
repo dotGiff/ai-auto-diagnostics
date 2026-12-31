@@ -349,12 +349,12 @@ def question(home: Path, d: Drive) -> list[str]:
 
 # ------------------------------------------------------------------------------------------- the folder
 @contextlib.contextmanager
-def filing_lock(home: Path):
+def filing_lock(home: Path, wait: float | None = None):
     """One autodiag command at a time starts a drive's folder or files drives. True when it is ours; False when another
-    command still had it after LOCK_WAIT_S."""
+    command still had it after `wait` seconds (LOCK_WAIT_S)."""
     root = homes.unfiled_dir(Path(home))
     root.mkdir(exist_ok=True)
-    lock, end = PortLock(root / LOCK), time.monotonic() + LOCK_WAIT_S
+    lock, end = PortLock(root / LOCK), time.monotonic() + (LOCK_WAIT_S if wait is None else wait)
     while not lock.held and time.monotonic() < end:
         try:
             lock.acquire()
