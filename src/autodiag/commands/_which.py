@@ -128,9 +128,17 @@ class Settled:
         new = vin_check.whole_vin(vin)
         if new and new != self.car.vin:
             if not self.asked:
-                vin_check.check(self.folder, new)  # VinMismatch
+                try:
+                    vin_check.check(self.folder, new)
+                except vin_check.VinMismatch as ex:
+                    if self.ending_saved:
+                        ex.cause = ex.cause.replace(vin_check.NOTHING, _ending_line(self.car))
+                    raise
             now = ForCar(self.home, self.typed)
             now.judge(new)
+            others = [k for k in now.facts["cars"] if k != unfiled.key_of(self.home, self.folder)]
+            if self.ending_saved and others:  # the folder had no VIN before this command: it is one of the others
+                now.fits_only(others)
             if self.typed and not now.verdict.folder and _only_advertised(self.home, now, self.typed):
                 now.answer(self.typed)
             same = now.verdict.folder == self.folder and not (self.asked and self.ending_saved)

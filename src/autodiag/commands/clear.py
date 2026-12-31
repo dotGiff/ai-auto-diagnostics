@@ -21,15 +21,15 @@ import contextlib
 import sys
 from pathlib import Path
 
+from autodiag import home, vin_check
 from autodiag import scan_data as sd
-from autodiag import vin_check
 from autodiag.adapter import add_port_argument, guard, port_setting
 from autodiag.adapter.session import open_adapter
 from autodiag.capture import clear, which_car
 from autodiag.commands import _which
 from autodiag.commands._common import ADAPTER_FIX, live_output, old_exits, text_of
 from autodiag.commands.scan import scan_file
-from autodiag.contract import Command, ExitCode, Result
+from autodiag.contract import Command, ExitCode, Result, UserError
 from autodiag.drive import unfiled
 from autodiag.drive.for_car import ForCar
 
@@ -40,17 +40,27 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
     add_port_argument(parser)
 
 
-def _hold(h: Path, saved: tuple[Path, Path]) -> str:
+def _hold(h: Path, saved: tuple[Path, Path]) -> Path | None:
     """Take a scan that got no VIN back out of the car's folder, into unfiled/, once another read says it may be of
-    another car. Its name there."""
-    with ForCar(h, None, "scan", scan_file) as held:
-        held.judge(None)
-        _, out = held.place()
-        out.parent.mkdir(exist_ok=True)
-        for old in saved:
-            old.rename(out.with_suffix(old.suffix))
-        print(*unfiled.outcome_lines(h, held.finish()), sep="\n")
-        return held.held.name
+    another car. Its folder there; None when it couldn't be moved and is still in the car's."""
+    moved = []
+    try:
+        with ForCar(h, None, "scan", scan_file) as held:
+            held.judge(None)
+            _, out = held.place()
+            try:
+                for old in saved:
+                    unfiled._move(old, out.with_suffix(old.suffix))
+                    moved.append(old)
+            except OSError:  # both files stay together
+                for old in moved:
+                    unfiled._move(out.with_suffix(old.suffix), old)
+                raise
+            print(*unfiled.outcome_lines(h, held.finish()), sep="\n")
+            return held.held
+    except (OSError, UserError) as ex:
+        print(f"The scan {saved[0]} may be of another car, but it couldn't be moved to {home.unfiled_dir(h)}: {ex}")
+        return None
 
 
 def _run(ns: argparse.Namespace) -> Result:
@@ -59,11 +69,12 @@ def _run(ns: argparse.Namespace) -> Result:
     setting, lock_path = port_setting(ns)
     with old_exits("clear_failed", ADAPTER_FIX), open_adapter(setting, lock_path) as e:
         car = _which.settle(e, h, typed, ns)
-        waiting: list[str] = []  # a scan that waits for the answer
+        waiting: list[tuple[str, str | None]] = []  # a scan that waits, and the VIN its answer has to be about
 
         def scan_and_clear(vdir):
             while waiting:
-                for got in unfiled.answer(h, waiting.pop(), vdir):
+                name, about = waiting.pop()
+                for got in unfiled.answer(h, name, vdir) if about == car.car.vin else ():
                     print(*unfiled.outcome_lines(h, got), sep="\n", file=sys.stderr)
             vins = []
 
@@ -77,9 +88,13 @@ def _run(ns: argparse.Namespace) -> Result:
                     vin = which_car.read_vin(e).vin
                 try:
                     car.seen(vin)
-                except Exception:
-                    if not any(vins):
-                        waiting.append(_hold(h, saved))
+                except Exception as ex:
+                    held = None if any(vins) else _hold(h, saved)
+                    if held:
+                        waiting.append((held.name, car.car.vin))
+                    if isinstance(ex, UserError):
+                        where = f"The scan it took first is in {held or saved[0].parent}."
+                        ex.cause = f"{ex.cause.replace(vin_check.NOTHING, 'Nothing was cleared.')} {where}"
                     raise
 
             with live_output() as tee:

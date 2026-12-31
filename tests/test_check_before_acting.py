@@ -110,7 +110,9 @@ def test_without_a_terminal_a_later_vin_ends_as_a_first_one(command, nth, whose,
         for name, was in start.items():
             (data_home / name).write_bytes(was)
         got = go(command, vins, None, "--vehicle", "car-a")
-        return got, (got.code, got.acted, got.out.get("error"), got.out.get("cause"), got.out.get("fix"))
+        cause = (got.out.get("cause") or "").replace("Nothing was saved or changed.", "Nothing was cleared.")
+        cause = cause.split(" The scan it took first is in ")[0]
+        return got, (got.code, got.acted, got.out.get("error"), cause, got.out.get("fix"))
 
     first, want = run([VIN])
     later, got = run([None] * (nth - 1) + [VIN])
@@ -195,6 +197,64 @@ def test_moved_while_that_question_is_open(command, nth, go, data_home):
     vins = [None] * (nth - 1) + [VIN, OTHER_VIN]
     got = go(command, vins, [*before(command, nth), "car-b", ""], "--vehicle", "car-a")
     assert got.code == ExitCode.USAGE and not got.acted and "your answer isn't used" in got.said
+
+
+@AT_EACH
+def test_another_vin_with_the_ending_this_command_saved(command, nth, go, data_home):
+    """The first VIN's ending was saved to car-a; the next one ends the same, and is car-b's own."""
+    save(data_home, "car-a")
+    save(data_home, "car-b", scans=[SAME_ENDING])
+    vins = [VIN] * (nth - 1) + [SAME_ENDING]
+    got = go(command, vins, [*before(command, nth), ""], "--vehicle", "car-a")
+    assert got.code == ExitCode.USAGE and not got.acted and f"ends {END}, and that is car-b" in got.said
+
+
+def test_a_held_scan_is_not_filed_by_an_answer_about_another_vin(go, data_home):
+    a, b, c = cars(data_home)
+    (c / "profile.md").write_text(f"- VIN ending: {OTHER_ENDING}\n")
+    got = go("clear", [None, None, VIN, OTHER_VIN], ["car-b", "car-c"], "--vehicle", "car-a")
+    assert got.code == 0 and got.acted and len(list((c / "scans").glob("*.json"))) == 1
+    (held,) = unfiled.waiting(data_home)
+    assert held.verdict.why == "no_vin" and not list((a / "scans").iterdir()) + list((b / "scans").iterdir())
+
+
+@pytest.mark.parametrize("how", ["another disk", "one file fails", "no folder"])
+def test_a_scan_that_cant_be_held(how, go, data_home, monkeypatch, capsys):
+    a, _, _ = cars(data_home)
+    if how == "another disk":
+        monkeypatch.setattr("os.link", lambda *x: (_ for _ in ()).throw(OSError(18, "Cross-device link")))
+        monkeypatch.setattr(type(a), "rename", lambda *x: (_ for _ in ()).throw(OSError(18, "Cross-device link")))
+    elif how == "one file fails":
+        real = unfiled._move
+
+        def move(old, new):
+            if old.suffix == ".json" and "unfiled" in new.parts:
+                raise OSError(28, "No space left on device")
+            real(old, new)
+
+        monkeypatch.setattr(unfiled, "_move", move)
+    else:
+        (data_home / "unfiled").mkdir(exist_ok=True)
+        (data_home / "unfiled").chmod(0o500)
+    try:
+        got = go("clear", [None, None, VIN], None, "--vehicle", "car-a")
+    finally:
+        (data_home / "unfiled").chmod(0o700)
+    left = {p.suffix for p in (a / "scans").iterdir()}
+    assert got.code == ExitCode.USAGE and not got.acted and got.out["error"] == "no_vehicle"
+    assert left == (set() if how == "another disk" else {".md", ".json"})
+    held = unfiled.waiting(data_home)
+    assert len(held) == (how == "another disk")
+    assert str(held[0].folder if held else a / "scans") in got.out["cause"]
+
+
+def test_what_was_saved_is_said(go, data_home):
+    a = save(data_home, "car-a")
+    for vins in ([VIN, OTHER_VIN], [VIN, VIN, OTHER_VIN]):
+        (a / "profile.md").unlink(missing_ok=True)
+        cause = go("clear", vins, None, "--vehicle", "car-a").out["cause"]
+        assert "Nothing was saved" not in cause and str(a / "profile.md") in cause
+        assert (str(a / "scans") in cause) == (len(vins) == 3)
 
 
 # ------------------------------------------------------------------------------------------- the order

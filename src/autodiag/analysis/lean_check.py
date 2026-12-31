@@ -63,6 +63,7 @@ import argparse
 import csv
 import datetime as dt
 import json
+import os
 import re
 import statistics
 import sys
@@ -776,20 +777,25 @@ def _take_marks(f, own, times):
     taken = [ln for ln in lines if (m := TIME_RE.search(ln)) and secs(m.group(0)) in times and not _is_note(ln)]
     had = own.read_bytes().decode("utf-8") if own.is_file() else ""
     new = [ln.strip() for ln in taken if ln.strip() not in {h.strip() for h in had.splitlines()}]
-    if new:
-        replace_text(own, had + ("" if had.endswith("\n") or not had else "\n") + "".join(f"{ln}\n" for ln in new))
     left = "".join(ln for ln in lines if ln not in taken)
+    rest = f.with_name(f".{f.name}.autodiag-tmp")
     try:
-        if left.strip():
-            replace_text(f, left)
-        else:
-            f.unlink()
-    except OSError:  # the marks stay where they were, and only there
-        if had:
-            replace_text(own, had)
-        else:
-            own.unlink(missing_ok=True)
-        raise
+        rest.write_text(left, encoding="utf-8")  # first: a full disk stops it before a mark is anywhere twice
+        if new:
+            replace_text(own, had + ("" if had.endswith("\n") or not had else "\n") + "".join(f"{ln}\n" for ln in new))
+        try:
+            if left.strip():
+                os.replace(rest, f)
+            else:
+                f.unlink()
+        except OSError:  # the marks stay where they were, and only there
+            if had:
+                replace_text(own, had)
+            else:
+                own.unlink(missing_ok=True)
+            raise
+    finally:
+        rest.unlink(missing_ok=True)
     return len(taken)
 
 

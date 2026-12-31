@@ -926,7 +926,10 @@ def answer(home: Path, name: str, car: Path) -> list[Outcome]:
             return [Outcome(name, "stuck", problem=f"{name} isn't in {homes.unfiled_dir(home)} any more.")]
         group = [name]
         if same_unknown(first):
-            group += [d.name for d in _all(home) if d.name != name and same_unknown(d, first)]
+            more = [d for d in _all(home) if d.name != name and same_unknown(d, first)]
+            if not one_unknown(more):  # scans of different cars: the answer can't be about both
+                more = [d for d in more if not _scan_vin(d)]
+            group += [d.name for d in more]
         out = []
         for n in group:
             folder = homes.unfiled_dir(home) / n
@@ -978,6 +981,11 @@ def same_unknown(d: Drive, other: Drive | None = None) -> bool:
         return unknown
     vins = {v for v in (_scan_vin(d), _scan_vin(other)) if v}  # whole VINs can differ before the last 6
     return d.vin_ending == other.vin_ending and d.verdict.why == "which_or_new" and len(vins) < 2
+
+
+def one_unknown(drives: list[Drive]) -> bool:
+    """Whether they all wait for the same unknown car, as far as their VINs say."""
+    return all(same_unknown(a, b) for a in drives for b in drives)
 
 
 def _scan_vin(d: Drive) -> str | None:

@@ -97,6 +97,11 @@ class ForCar:
         self._decide()
         return self.verdict
 
+    def fits_only(self, cars: list[str]) -> None:
+        """The VIN is of one of `cars` (their keys), whatever another folder has on file."""
+        self.facts.update(vin=which_car.MATCH if len(cars) == 1 else which_car.SEVERAL, cars=cars)
+        self._decide()
+
     def answer(self, car: Path) -> None:
         """The user says it is `car`."""
         self._decide(unfiled.key_of(self.home, car))

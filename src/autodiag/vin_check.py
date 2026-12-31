@@ -112,6 +112,9 @@ def _scan_vin(vehicle_dir: Path) -> SavedVin | None:
     return None
 
 
+NOTHING = "Nothing was saved or changed."
+
+
 def saved_vins(vehicle_dir: Path) -> list[SavedVin]:
     """Every VIN the car's folder has on file, profile.md's first. A folder's sources can disagree (disagree)."""
     vehicle_dir = Path(vehicle_dir)
@@ -253,7 +256,7 @@ def check(vehicle_dir: Path, vin: str | None) -> str:
         )
         raise VinMismatch(
             "vin_mismatch",
-            f"This car's VIN ends {ending}, but {name}'s {said(against)}.{tail} Nothing was saved or changed.",
+            f"This car's VIN ends {ending}, but {name}'s {said(against)}.{tail} {NOTHING}",
             "Pass the right car with --vehicle <name>, or make a folder for it with `autodiag car new <name> "
             f"--year <year> --make <make> --model <model> --vin-ending {ending}`. {wrong}",
         )

@@ -108,6 +108,16 @@ def test_an_answer_leaves_a_scan_of_another_car_with_the_same_ending(plug, data_
     assert {json.loads(p.read_text())["vin"] for p in (a / "scans").glob("*.json")} == {VIN}
 
 
+def test_a_drives_answer_is_not_about_two_scans_of_different_cars(plug, data_home, capsys):  # noqa: F811
+    a = save(data_home, "car-a")
+    d = made_up_drive(data_home, name="2020-01-02_test_drive_0730", vin="unknown", vin_ending=END)
+    scans = held_scans(plug, capsys, VIN, SAME_ENDING)
+    assert run(capsys, "car", "file", "car-a", code=ExitCode.USAGE)["error"] == "which_drive"
+    got = run(capsys, "car", "file", "car-a", d.name)
+    assert [f["drive"] for f in got["filed"]] == [d.name]
+    assert sorted(w["drive"] for w in got["waiting"]) == sorted(scans) and not list((a / "scans").glob("*"))
+
+
 def test_from_takes_a_scans_file_name(plug, data_home, capsys):  # noqa: F811
     a, b = save(data_home, "car-a"), save(data_home, "car-b")
     (drive,) = held_scans(plug, capsys, VIN)
@@ -218,45 +228,50 @@ def test_another_marks_file_of_that_name_is_never_added_to(old_hunt, capsys):
 def test_marks_cut_short_between_the_two_files(old_hunt, monkeypatch):
     """Written to the log's own file, then the power goes: the next try has each mark once."""
     a, _, day = old_hunt
-    log, real = a / "logs" / f"{HUNT}.csv", lean_check.replace_text
+    log, real = a / "logs" / f"{HUNT}.csv", os.replace
 
-    def cut(path, text):
-        if path == day:
+    def cut(old, new):
+        if Path(new) == day:
             raise KeyboardInterrupt
-        real(path, text)
+        real(old, new)
 
-    monkeypatch.setattr(lean_check, "replace_text", cut)
+    monkeypatch.setattr(os, "replace", cut)
     with pytest.raises(KeyboardInterrupt):
         lean_check.claim_marks(log)
-    monkeypatch.setattr(lean_check, "replace_text", real)
+    monkeypatch.setattr(os, "replace", real)
     assert day.read_text(encoding="utf-8") == MARKS
     lean_check.claim_marks(log)
     assert [m["label"] for m in lean_check.parse_marks(lean_check.default_marks(log))].count("intake front") == 1
 
 
-def test_marks_are_in_one_car_when_the_days_file_cant_be_written(old_hunt, monkeypatch, capsys):
+@pytest.mark.parametrize("own", ["", "07:30:40 mine\n"])
+@pytest.mark.parametrize("where", ["no room", "not replaced"])
+def test_marks_are_in_one_car_when_the_days_file_cant_be_written(where, own, old_hunt, monkeypatch, capsys):
+    """On a full disk nothing can be written from then on either, so nothing could be put back."""
     a, b, day = old_hunt
-    real = lean_check.replace_text
+    mine = a / "logs" / f"{HUNT}_marks.txt"
+    if own:
+        mine.write_text(own)
+    write, replace, stop = Path.write_text, os.replace, []
 
-    def full(path, text):
-        if path == day:
+    def full(path, *args, **kw):
+        if day.name in path.name or stop:
+            stop.append(path)
             raise OSError(28, "No space left on device")
-        real(path, text)
+        return write(path, *args, **kw)
 
-    monkeypatch.setattr(lean_check, "replace_text", full)
-    got = run(capsys, "car", "file", "car-b", HUNT, "--from", "car-a")
+    def kept(old, new):
+        if Path(new) == day:
+            raise PermissionError(13, "Permission denied")
+        return replace(old, new)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "write_text", full) if where == "no room" else m.setattr(os, "replace", kept)
+        got = run(capsys, "car", "file", "car-b", HUNT, "--from", "car-a")
     assert got["marks_left"] == [str(day)] and day.read_text(encoding="utf-8") == MARKS
-    assert not list(a.rglob(f"{HUNT}*")) and not (b / "logs" / f"{HUNT}_marks.txt").exists()
-
-
-def test_a_log_that_has_marks_keeps_them_when_the_days_file_cant_be_written(old_hunt, monkeypatch):
-    a, _, day = old_hunt
-    own = a / "logs" / f"{HUNT}_marks.txt"
-    own.write_text("07:30:40 mine\n")
-    real = lean_check.replace_text
-    monkeypatch.setattr(lean_check, "replace_text", lambda p, t: real(p, t) if p == own else os.stat(p / "no"))
-    assert lean_check.claim_marks(a / "logs" / f"{HUNT}.csv") == (0, [day])
-    assert own.read_text() == "07:30:40 mine\n" and day.read_text(encoding="utf-8") == MARKS
+    moved = b / "logs" / mine.name
+    assert not list(a.rglob(f"*{HUNT}*")) and (moved.read_text() if moved.exists() else "") == own
+    assert not list(a.rglob("*autodiag-tmp"))
 
 
 def test_a_mark_of_two_hunts_stays_unsure_after_one_was_moved(old_hunt, capsys):

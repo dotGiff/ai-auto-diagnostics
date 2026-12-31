@@ -482,7 +482,7 @@ def _one_drive(h: Path, car: Path) -> str:
             "To move a drive that is under the wrong car: "
             f"`{home.command('car', 'file', home.car_name(car), '<drive>', '--from', '<car>')}`.",
         )
-    if len(drives) > 1 and not all(unfiled.same_unknown(d, drives[0]) for d in drives):
+    if len(drives) > 1 and not unfiled.one_unknown(drives):
         listed = " ".join(f"{d.name}: {unfiled.question(h, d)[0]}" for d in drives)
         raise UsageError(
             "which_drive",
