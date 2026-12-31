@@ -279,6 +279,27 @@ def test_what_was_saved_is_said(go, data_home):
     assert "`clear` did nothing else. Saved the VIN ending" in error["cause"] and "put the line" not in error["fix"]
 
 
+def test_module_read_judges_the_vin_blocks_it_reads_itself(plug, data_home, monkeypatch, capsys):  # noqa: F811
+    """The adapter was moved after the last check: what is read is another car's, and isn't saved under this one."""
+    monkeypatch.setattr("autodiag.commands.module.makes.for_vehicle", lambda d: (PROFILE, "made up"))
+    a, _, _ = cars(data_home)
+    car = truck(None)
+    hw = plug(car)
+    hw.profile = PROFILE
+
+    def hook(c):
+        if c == "3C01" and hw.log.count("3C01") == 3:  # two checks, then the command's own read
+            new = truck(VIN)
+            car.clear()
+            car.update(new)
+
+    hw.hook = hook
+    start = snapshot(a)
+    assert main(["module", "read", "01", "02", "03", "--vehicle", "car-a", "--json"]) == ExitCode.USAGE
+    got = json.loads(capsys.readouterr().out)
+    assert got["error"] == "no_vehicle" and "car-b" in got["cause"] and snapshot(a) == start
+
+
 # ------------------------------------------------------------------------------------------- the order
 def test_clear_checks_the_engine_last(go, data_home):
     save(data_home, "car-a", profile=END)
