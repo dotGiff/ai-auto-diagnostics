@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from autodiag import home as homes
 from autodiag.adapter import session
 from autodiag.capture import which_car
 from autodiag.capture.log import OTHER_CAR
@@ -140,7 +141,8 @@ class LogCar:
         except OSError as ex:
             print(f"\nCouldn't write which car this is: {ex}", flush=True)
         ending = self.facts.get("vin_ending")
-        line = f"This drive is of {self.facts['car']}" if verdict.folder else "It isn't sure which car this is"
+        car = homes.car_name(verdict.folder) if verdict.folder else None
+        line = f"This drive is of {car}" if car else "It isn't sure which car this is"
         line += f" (the car's VIN ends {ending})." if ending else " (no VIN from the car)."
         if say and line != self.told:
             print(f"\n{line}", flush=True)

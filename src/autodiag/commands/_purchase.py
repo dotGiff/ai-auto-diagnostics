@@ -40,6 +40,8 @@ def new_car_dir(arg: str) -> Path:
     """The folder `scorecard init` creates: a name goes under listings/; a path is used as given. A name already used
     by a car you own is refused: the purchase commands would find the listing and the car commands the owned car."""
     h = home.require_home(write=True)
+    if (h / arg).parent == home.listings_dir(h):  # `listings/<name>`, wherever this is run from
+        arg = arg.partition("/")[2]
     path = Path(arg).expanduser().resolve() if "/" in arg or arg.startswith((".", "~")) else None
     name = path.name if path is not None else home.check_vehicle_name(arg)
     if path is not None:

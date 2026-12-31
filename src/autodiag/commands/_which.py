@@ -15,8 +15,9 @@ from typing import Any
 from autodiag import home, menus, term, vin_check
 from autodiag.adapter.session import connect, hexbytes, known_state, no_ecu_text
 from autodiag.capture import which_car
+from autodiag.commands._common import live_output, text_of
 from autodiag.contract import AdapterError, DataError, Result, StopSignal, UsageError
-from autodiag.drive import unfiled
+from autodiag.drive import notes, unfiled
 from autodiag.drive.for_car import ForCar, log_file
 
 VEHICLE_HELP = "the car's folder name (default: the saved car whose VIN the car gives; the setting is never used)"
@@ -98,23 +99,31 @@ def settle(e, h: Path, typed: Path | None, ns: argparse.Namespace) -> Path:
     Not sure: it asks; without a terminal it stops here. The command's own VIN check comes after, as always. These
     commands are for cars you own, not listings."""
     h = Path(h).absolute()
-    car = ForCar(h, typed)
-    try:
-        car.read(e, strict=True)
-    finally:  # the wrong car is named whatever the adapter answers
-        if typed and car.vin:
-            vin_check.check(typed, car.vin)  # VinMismatch
-    if not typed and car.vin_read.reason == which_car.NO_ANSWER and not hexbytes(connect(e)):  # no car, or key off
-        cause, fix = no_ecu_text(e)
-        raise AdapterError("no_ecu", cause, fix)
-    if not car.verdict.folder and typed and _only_advertised(h, car, typed):
-        car.answer(typed)
-    if not car.verdict.folder:
+    car, picked = ForCar(h, typed), None
+    while True:
+        before = car.vin
+        try:
+            car.read(e, strict=True)
+        finally:  # the wrong car is named whatever the adapter answers
+            if typed and car.vin:
+                vin_check.check(typed, car.vin)  # VinMismatch
+        if not typed and car.vin_read.reason == which_car.NO_ANSWER and not hexbytes(connect(e)):  # no car, or key off
+            cause, fix = no_ecu_text(e)
+            raise AdapterError("no_ecu", cause, fix)
+        if not car.verdict.folder and typed and _only_advertised(h, car, typed):
+            car.answer(typed)
+        if car.verdict.folder:
+            break
+        if picked and car.vin == before:
+            car.answer(picked)
+            break
+        if picked:
+            _say("The car doesn't give the VIN it gave before you answered, so your answer isn't used.")
         q = car.question()
         picked = ask_car(h, q, "Stop, do nothing", listings=False) if can_ask(ns) else None
         if picked is None:
             raise _not_settled(ns, q, typed)
-        car.answer(picked)
+        # The question can stay open for minutes: the VIN is read again, in case the adapter was moved meanwhile.
     if car.verdict.folder.parent != home.vehicles_dir(h):
         raise _is_listing(ns, h, car.verdict.folder, car.facts.get("vin_ending"))
     car.save_ending()
@@ -245,6 +254,11 @@ def result(
         elif got.state == "stuck" and got.held:
             folder = got.held.verdict.folder
         lines += [line for one in done for line in unfiled.outcome_lines(car.home, one)]
+        if others := [one for one in done[1:] if one.state == "filed"]:  # drives of the same car, filed by that answer
+            files = [*files, *(f for one in others for f in one.files)]
+            with live_output() as tee:
+                wrong = [w for one in others if (w := notes.finish(one.folder, one.drive, files))]
+            lines += [t for t in (text_of(tee), *wrong) if t]
     text = "\n".join(x for x in (text, *lines) if x)
     data = {**data, "car": home.car_name(folder) if folder else None, "car_question": question}
     return Result(data=data, text=text, files=files, view=(lambda: view(text)) if view else None)

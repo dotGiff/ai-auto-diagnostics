@@ -197,11 +197,10 @@ def decide(home: Path, facts: dict, answer: str | None = None) -> Verdict:
         on_file = _on_file(known[typed])
         if on_file == []:
             return Verdict(known[typed], BY_TYPED, ending=ending)
-        if on_file and all(s.advertised for s in on_file):  # what an advert says never outweighs the user
-            return Verdict(known[typed], BY_TYPED)
-        # an earlier drive of the same car was filed since, and saved the ending
-        since = bool(on_file) and all(s.vin == ending for s in on_file)
-        return Verdict(known[typed], BY_TYPED) if since else Verdict(why="other_vin")
+        # What an advert says never outweighs the user. The rest can fit by now: an earlier drive of the same car was
+        # filed since, and saved the ending.
+        fine = bool(on_file) and all(s.advertised or s.vin == ending for s in on_file)
+        return Verdict(known[typed], BY_TYPED) if fine else Verdict(why="other_vin")
     if vin in (which_car.SEVERAL, which_car.DISAGREE):
         if not typed:
             return Verdict(why="several")
@@ -299,7 +298,7 @@ def open_question(home: Path, log: object = None) -> dict | None:
             now, told = running(home), True
         # A folder that is gone by now was filed while it was read.
         asked = [d for d in _all(home) if d.name != now and d.verdict.folder is None and d.folder.is_dir()]
-        busy = {d.name for d in asked if in_use(d)}  # a log or a scan that another command still writes
+        busy = {d.name for d in asked if being_written(home, d)}  # a log or a scan that another command still writes
         asked = [d for d in asked if d.name not in busy or not unread(d)]
         asked.sort(key=lambda d: d.name in busy)
         live = get(home, now) if now else None
@@ -537,6 +536,17 @@ def in_use(d: Drive) -> bool:
         return ex.error == "port_busy"
     lock.release()
     return False
+
+
+def being_written(home: Path, d: Drive) -> bool:
+    """`in_use`, but not a drive that has ended and whose recording is being turned into text."""
+    if not in_use(d):
+        return False
+    with contextlib.suppress(UserError):
+        st = control.load(home)
+        ours = st and isinstance(st.get("log"), str) and Path(st["log"]).stem == d.name
+        return not ours or control.is_live(st)
+    return True
 
 
 def waiting(home: Path) -> list[Drive]:

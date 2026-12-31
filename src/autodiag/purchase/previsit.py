@@ -48,6 +48,7 @@ import re
 import shlex
 import sys
 
+from autodiag import home
 from autodiag.analysis import clear_check  # (FAIL_*/WARN_* thresholds: the one place)
 from autodiag.purchase import scorecard as S
 
@@ -732,7 +733,7 @@ def print_suggest(sc, d, text):
         if not flags:
             print("   (no fact found)")
         for f in flags:
-            print(f"   autodiag previsit answer {d} --from seller --quote {shlex.quote(c)} {f}")
+            print(f"   {home.command('previsit', 'answer', d)} --from seller --quote {shlex.quote(c)} {f}")
 
 
 # ----------------------------------------------------------------------------- CLI

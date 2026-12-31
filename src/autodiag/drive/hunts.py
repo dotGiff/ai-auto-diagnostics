@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 
 from autodiag import home as homes
+from autodiag.contract import UserError
 from autodiag.drive import control
 
 STATE = ".leak_hunt.json"
@@ -39,10 +40,13 @@ def _key(home: Path, log: Path) -> str:
 
 def started(home: Path, log: str | Path) -> None:
     """The hunt that writes `log` has started. A record that can't be written never stops the hunt."""
+    from autodiag.drive import unfiled  # (it imports this module)
+
     try:
         key = _key(home, Path(log))
-        control.write_state(Path(home) / STATE, {"logs": [*(x for x in _load(home) if x != key), key][-KEEP:]})
-    except OSError as ex:
+        with unfiled.filing_lock(home):  # another command may be filing a log, and changes the record too
+            control.write_state(Path(home) / STATE, {"logs": [*(x for x in _load(home) if x != key), key][-KEEP:]})
+    except (OSError, UserError) as ex:
         print(f"Couldn't note this log for `autodiag lean mark` ({ex}): name it with --log.", flush=True)
 
 

@@ -54,7 +54,8 @@ def _is_of(h: Path, log: Path, typed: Path) -> bool:
     facts, key = unfiled.read_facts(log), unfiled.key_of(h, typed)
     if facts.get("typed") == key and unfiled.known(h, log) is None:
         return True
-    car = unfiled.known(h, log) or unfiled.decide(h, {**facts, "typed": key}).folder
+    # `unsure` (the car stopped answering partway) doesn't rule the car out
+    car = unfiled.known(h, log) or unfiled.decide(h, {**facts, "typed": key, "unsure": None}).folder
     return car is not None and unfiled.key_of(h, car) == key
 
 
@@ -107,11 +108,16 @@ def _mark(ns: argparse.Namespace) -> Result:
         raise UsageError("no_label", "mark needs a label.", 'Pass what you sprayed, e.g. `lean mark "intake front"`.')
     at = ns.at or f"{dt.datetime.now():%H:%M:%S}"
     h, typed = _which.typed_car(ns)
-    with unfiled.filing_lock(h):  # so the log isn't filed between finding it and writing beside it
+    with unfiled.filing_lock(h) as ours:  # so the log isn't filed between finding it and writing beside it
+        if not ours:
+            raise DataError(
+                "busy", "Another autodiag command is filing a log just now.", f"Run this again with `--at {at}`."
+            )
         log = _named_log(h, ns.log, typed, at) if ns.log else _marked_log(h, typed, at)
         argv = ["mark", *ns.args, "--at", at, *(["--log", str(log)] if log else ["--dir", str(typed)])]
-        folder = log.parent if log else typed
-        run = run_old(lean_check, argv, error="bad_mark", fix="Pass --at as HH:MM:SS.", vdir=folder)
+        run = run_old(lean_check, argv, error="bad_mark", fix="Pass --at as HH:MM:SS.", vdir=None if log else typed)
+        if log:  # not a look at the whole folder: the log grows meanwhile, and `log --out` can be anywhere
+            run.files = [str(log.with_name(f"{log.stem}{lean_check.MARKS}"))]
         car = _car_of(h, log) if log else typed
     if log is None:
         said = (
@@ -128,10 +134,19 @@ def _mark(ns: argparse.Namespace) -> Result:
     return result(run, action="mark", details=details)
 
 
+def _folder_of(ns: argparse.Namespace) -> Path | None:
+    """For a log named by its path, in a car's folder or unfiled/: that folder, so the default car isn't used."""
+    log = Path(ns.args[0]).expanduser() if ns.args and not ns.vehicle else None
+    if log is None or not log.is_file():
+        return None
+    h, log = home.require_home(), log.absolute()
+    return log.parent.parent if unfiled.held_folder(h, log) else _car_of(h, log)
+
+
 def _run(ns: argparse.Namespace) -> Result:
     if ns.action == "mark":
         return _mark(ns)
-    vdir = vehicle_dir(ns)
+    vdir = _folder_of(ns) or vehicle_dir(ns)
     if len(ns.args) > 1:
         raise UsageError("too_many_logs", f"{ns.action} takes one log, got {len(ns.args)}.", "Pass one log.csv.")
     argv = [ns.action, str(vdir), *[existing(a, vdir, "logs") for a in ns.args]]

@@ -328,9 +328,9 @@ def _pick_vehicle(h: Path, flag: str | None, listings: bool = False) -> str:
             "Make one with `autodiag car new <name> --year ... --make ... --model ...`, then run this again.",
         )
     say("Which car?")
-    options = []
+    options, owned = [], home.list_vehicles(h)
     for i, name in enumerate(cars, 1):
-        mark = " (listing)" if _car_dir(h, name, listings).parent == home.listings_dir(h) else ""
+        mark = "" if name.removeprefix(f"{home.VEHICLES_DIR}/") in owned else " (listing)"
         options.append(Option(str(i), f"{name}{mark}"))
     numbers = f"Type a number from 1 to {len(cars)}, or q to quit"
     prompt = f"Pick one [1-{len(cars)}, q to quit]: "

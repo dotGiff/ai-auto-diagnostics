@@ -34,6 +34,7 @@ import re
 import sys
 from pathlib import Path
 
+from autodiag import home
 from autodiag.capture import photo  # (strip_jpeg_metadata)
 from autodiag.purchase import scorecard  # (load/save/resolve_dir/check_map, inspection_summary)
 
@@ -668,7 +669,7 @@ def cmd_plan(a):
 def need_plan(d):
     sc = scorecard.load(d)
     if not (sc.get("inspection") or {}).get("steps"):
-        sys.exit(f"no walkthrough yet: run `autodiag inspection plan {d}` first")
+        sys.exit(f"no walkthrough yet: run `{home.command('inspection', 'plan', d)}` first")
     return sc
 
 
@@ -699,7 +700,7 @@ def cmd_next(a):
     print(f"Ask: {s['ask']}")
     print(f"Look for: {s['look_for']}")
     print(
-        f"Record: autodiag inspection record {a.dir} {s['id']} --result pass|concern|fail|not-checked "
+        f"Record: {home.command('inspection', 'record', a.dir, s['id'])} --result pass|concern|fail|not-checked "
         f'--reason "..." --photo <photo.jpg>'
     )
 
@@ -712,7 +713,7 @@ def store_photo(d, step_id, src):
     try:
         clean = photo.strip_jpeg_metadata(data)
     except ValueError:
-        sys.exit(f"{src} isn't a JPEG. Convert it first: autodiag photo {src} <out.jpg>")
+        sys.exit(f"{src} isn't a JPEG. Convert it first: {home.command('photo', src, '<out.jpg>')}")
     folder = d / "inspection"
     folder.mkdir(parents=True, exist_ok=True)
     n, dst = 1, folder / f"{step_id}.jpg"

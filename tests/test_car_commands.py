@@ -14,19 +14,21 @@ import sys
 
 import pytest
 
+from autodiag import vin_check
 from autodiag.adapter import session
 from autodiag.analysis import charging as charging_mod
 from autodiag.analysis import lean_check
 from autodiag.capture import active_test, charging_log, which_car
 from autodiag.cli import main
 from autodiag.commands import _which
+from autodiag.commands._analysis import OldRun
 from autodiag.contract import AdapterError, ExitCode
-from autodiag.drive import for_car, hunts, unfiled
+from autodiag.drive import control, for_car, hunts, unfiled
 from autodiag.makes import gm
 from class2_adapter import Adapter, install
 from fake_car import render
 from test_active_tests import PROFILE as TEST_PROFILE
-from test_unfiled import BUS, END, OTHER_VIN, can, facts_of, quick, snapshot  # noqa: F401 (quick: a fixture)
+from test_unfiled import BUS, END, OTHER_VIN, can, facts_of, made_up_drive, quick, snapshot  # noqa: F401 (quick: a fixture)
 from test_which_car import OTHER_ENDING, VIN, save
 
 SECRET = (VIN[:11], OTHER_VIN[:11])
@@ -792,7 +794,7 @@ def test_a_typed_car_wins_over_a_hunt_of_another(two_cars, data_home, capsys):
     hunts.started(data_home, car_log(b, "2099-01-02_0730_leak_hunt"))
     got = mark(capsys, "--vehicle", "car-a")
     assert (got["details"]["log"], got["details"]["car"]) == (None, "car-a")
-    assert got["files"][0].startswith(str(a / "logs")) and got["files"][0].endswith("_spray_marks.txt")
+    assert got["files"][0].startswith(str(a / "logs")) and got["files"][0].endswith("_marks.txt")
 
 
 def test_a_held_hunt_that_may_be_the_typed_car_takes_the_mark(two_cars, data_home, capsys):
@@ -810,3 +812,99 @@ def test_a_log_reads_its_own_marks_and_the_days_but_not_another_logs(two_cars):
     names = [p.name.removeprefix("2099-01-02_") for p in lean_check.default_marks(one)]
     assert names == ["0730_leak_hunt_marks.txt", "press_test_marks.txt", "spray_marks.txt"]
     assert two.stem + "_marks.txt" in [p.name for p in lean_check.default_marks(two)]
+
+
+# ------------------------------------------------------------------------------------------------ the last review round
+@pytest.mark.parametrize("again", ["", "car-b\n"])
+def test_the_adapter_moved_while_clear_asks(again, plug, data_home, capsys, monkeypatch):
+    """The answer was about the car that was plugged in then: it is asked again, and Enter stops."""
+    a, b = save(data_home, A), save(data_home, B)
+    car = BUS["J1850 VPW"]()
+    car["replies"].update({"0101": {"10": "41 01 00 07 E5 00"}, "010C": {"10": "41 0C 00 00"}, "04": {"10": "44"}})
+    hw = plug(car)
+    real, asked = _which.ask_car, []
+
+    def ask(*args, **kw):
+        asked.append(args[1])
+        got = real(*args, **kw)
+        car["replies"]["0902"] = "NO DATA"
+        for block in ("3C01", "3C02", "3C03"):
+            car["modules"]["10"].pop(block, None)
+        return got
+
+    monkeypatch.setattr(_which, "ask_car", ask)
+    monkeypatch.setattr(sys, "stdin", Tty(f"car-a\n{again}"))
+    monkeypatch.setattr(sys, "stderr", Tty())
+    code = main(["clear", "--yes"])
+    assert [q["why"] for q in asked] == ["which_or_new", "no_vin"]
+    assert not list((a / "scans").iterdir()) and END not in snapshot(a).get("profile.md", b"").decode()
+    if not again:
+        assert code == ExitCode.USAGE and "04" not in hw.log and not list((b / "scans").iterdir())
+    else:
+        assert code == 0 and list((b / "scans").iterdir())
+
+
+def test_an_advertised_vin_never_outweighs_the_typed_cars_own_ending(data_home):
+    advertised = VIN[:3] + ("A" if VIN[3] != "A" else "C") + VIN[4:]
+    advertised = next(v for c in "0123456789X" if vin_check.whole_vin(v := advertised[:8] + c + advertised[9:]))
+    mine = save(data_home, A, profile=END, card=advertised)
+    facts = {**unfiled.facts_of(data_home, VIN), "typed": f"vehicles/{A}"}
+    assert unfiled.decide(data_home, facts).folder == mine
+
+
+def test_an_answer_that_files_a_waiting_drive_finishes_its_notes(plug, data_home, capsys, monkeypatch):
+    save(data_home, A)
+    drive = made_up_drive(data_home, vin="unknown", vin_ending=END)
+    (drive / "logs" / f"{drive.name}_memo_notes.csv").write_text("made up", encoding="utf-8")
+    done = []
+    monkeypatch.setattr(_which.notes, "finish", lambda car, name, files: done.append((car.name, name)) or "Not made.")
+    plug(can())
+    monkeypatch.setattr(sys, "stdin", Tty("car-a\n"))
+    monkeypatch.setattr(sys, "stderr", Tty())
+    assert main(["scan"]) == 0
+    assert done == [(A, drive.name)] and "Not made." in capsys.readouterr().out and held(data_home) == []
+
+
+def test_a_mark_goes_to_a_running_hunt_whose_car_stopped_answering(two_cars, data_home, capsys):
+    b = two_cars[1]
+    hunts.started(data_home, car_log(b, "2099-01-01_0730_leak_hunt"))
+    log = held_log(data_home, "leak_hunt")
+    unfiled.car_json(log).write_text(
+        json.dumps({"vin": "match", "vin_ending": END, "cars": [f"vehicles/{B}"], "unsure": "lost"}), encoding="utf-8"
+    )
+    hunts.started(data_home, log)
+    assert mark(capsys, "--vehicle", B)["details"]["log"] == str(log)
+
+
+def test_the_record_of_hunts_waits_for_a_command_that_files(two_cars, data_home, monkeypatch, capsys):
+    monkeypatch.setattr(unfiled, "LOCK_WAIT_S", 0.2)
+    log = car_log(two_cars[1], "2099-01-01_0730_leak_hunt")
+    hunts.started(data_home, log)
+    with unfiled.filing_lock(data_home):
+        got = mark(capsys, code=ExitCode.DATA)
+    assert got["error"] == "busy" and "--at 12:00:01" in got["fix"]
+
+
+def test_moving_a_log_named_spray_leaves_the_days_marks(two_cars, data_home, capsys):
+    a, b = two_cars
+    day = mark(capsys, "--vehicle", B)["files"][0]
+    name = f"{os.path.basename(day)[:10]}_spray"
+    car_log(b, name)
+    run(capsys, "car", "file", A, name, "--from", B)
+    assert os.path.isfile(day) and (a / "logs" / f"{name}.csv").is_file()
+
+
+def test_lean_spray_on_a_named_log_does_not_use_the_default_car(two_cars, data_home, capsys, monkeypatch):
+    log = car_log(two_cars[1], "2099-01-01_0730_leak_hunt")
+    seen = []
+    monkeypatch.setattr("autodiag.commands.lean.run_old", lambda m, argv, **kw: seen.append(argv) or OldRun(0, "x", {}))
+    got = run(capsys, "lean", "spray", str(log))
+    assert seen == [["spray", str(two_cars[1]), str(log)]] and not got.get("default_vehicle")
+
+
+def test_a_drive_whose_recording_becomes_text_has_ended(data_home, capsys):
+    folder = made_up_drive(data_home, vin="no_vin")
+    log = folder / "logs" / f"{folder.name}.csv"
+    control.save(data_home, {"started": "x", "stopped": "y", "log": str(log)})
+    with unfiled.using(folder):
+        assert run(capsys, "brief", "cold-start")["car_question"]["running"] is False

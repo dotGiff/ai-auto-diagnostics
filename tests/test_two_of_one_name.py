@@ -195,7 +195,7 @@ def test_the_commands_for_voice_notes_quote_it_too(data_home):
 
 # ----------------------------------------------------------------------------------- a log another command still writes
 def test_a_held_log_still_being_written_is_said_to_run(data_home, capsys):
-    folder = wait(data_home)
+    folder = made_up_drive(data_home, name=NAME, vin="no_vin")
     with unfiled.using(folder):
         q = run(capsys, "brief", "cold-start")["car_question"]
         assert (q["drive"], q["running"]) == (NAME, True)
@@ -203,7 +203,7 @@ def test_a_held_log_still_being_written_is_said_to_run(data_home, capsys):
 
 
 def test_a_log_whose_vin_is_not_read_yet_asks_nothing(data_home, capsys):
-    folder = wait(data_home, vin=None)
+    folder = made_up_drive(data_home, name=NAME)
     with unfiled.using(folder):
         assert run(capsys, "brief", "cold-start")["car_question"] is None
     assert run(capsys, "brief", "cold-start")["car_question"]["why"] == "no_vin"
@@ -217,3 +217,23 @@ def test_go_takes_the_longer_name(twins, data_home, capsys):
     assert got["vehicle"] == LISTED
     clash = run(capsys, "next", "show", "--vehicle", "twin", code=ExitCode.DATA)
     assert OWNED in clash["fix"] and LISTED in clash["fix"]
+
+
+def test_a_listing_that_is_not_there_is_not_offered_as_a_new_car(twins, data_home, capsys):
+    wait(data_home)
+    fix = run(capsys, "car", "file", "listings/none", NAME, code=ExitCode.DATA)["fix"]
+    assert "car new" not in fix and LISTED in fix
+
+
+def test_a_vin_mismatch_names_the_listing(twins, plug, data_home, capsys):  # noqa: F811
+    (twins[1] / "profile.md").write_text(f"- VIN ending: {OTHER_ENDING}\n", encoding="utf-8")
+    plug(can())
+    got = run(capsys, "scan", "--vehicle", LISTED, code=ExitCode.GUARD)
+    assert f"{LISTED}'s profile.md" in got["cause"] and f"{LISTED}/profile.md is wrong" in got["fix"]
+
+
+def test_a_new_listing_by_its_longer_name_goes_in_the_data_home(data_home, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    car = ("--year", "2014", "--make", "Honda", "--model", "Accord")
+    run(capsys, "scorecard", "init", "listings/new-one", *car)
+    assert (data_home / "listings" / "new-one" / "scorecard.json").is_file() and not (tmp_path / "listings").exists()

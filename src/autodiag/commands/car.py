@@ -456,7 +456,7 @@ def _run(ns: argparse.Namespace) -> Result:
 def _waits(h: Path, d: unfiled.Drive) -> list[str]:
     """What `car file` prints for one drive that waits."""
     rows = f" ({unfiled.rows(d.log)} rows)" if d.log.is_file() else ""  # a scan has none
-    now = ", still running" if unfiled.in_use(d) else ""
+    now = ", still running" if unfiled.being_written(h, d) else ""
     return [f"{d.name}{rows}{now}", *(f"  {line}" for line in unfiled.question(h, d))]
 
 
@@ -496,10 +496,14 @@ def _car_for(h: Path, ns: argparse.Namespace) -> Path:
         drives = [d for d in _open_drives(h) if ns.drive in (None, d.name)]
         endings = {d.vin_ending for d in drives if d.verdict.why in ("which_or_new", "other_vin")}
         ending = f" --vin-ending {next(iter(endings))}" if len(drives) == 1 and None not in endings and endings else ""
+        saved = ", ".join(home.car_name(p) for p, _ in home.car_folders(h)) or "none"
+        if ns.name.startswith(f"{home.LISTINGS_DIR}/"):  # `car new` makes a car you own
+            ex.fix = f"Name one of the saved cars: {saved}."
+            raise
         new = ns.name.rpartition("/")[2]
         ex.fix = (
             f"To add it: `autodiag car new {new} --year <year> --make <make> --model <model>{ending}`, then run "
-            f"this again. Saved cars: {', '.join(home.car_name(p) for p, _ in home.car_folders(h)) or 'none'}."
+            f"this again. Saved cars: {saved}."
         )
         raise
 

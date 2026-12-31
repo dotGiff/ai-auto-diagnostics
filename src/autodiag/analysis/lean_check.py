@@ -52,7 +52,7 @@ spray   Carb-cleaner spray test at warm idle. Default log: the newest logs/*leak
 mark    Appends `HH:MM:SS LABEL` (now, or --at) to <log>_marks.txt beside the log of the leak hunt that runs, or the
         last one (`autodiag leak-hunt`, or `autodiag log` with `spray` in its name), wherever that log is: under its
         car, or in unfiled/ while it isn't sure which car it is. The marks move with the log. --vehicle: the last hunt
-        of that car; with none, its logs/YYYY-MM-DD_spray_marks.txt. --log: that log. Run it right after each SPRAY cue
+        of that car; with none, its logs/YYYY-MM-DD_marks.txt. --log: that log. Run it right after each SPRAY cue
         so `spray` can line the sprays up with the data.
 
 --json prints a machine-readable result: {"kind": "lean_check.trims"|"lean_check.spray", "version": 1,
@@ -1140,7 +1140,7 @@ def add_mark(label, at=None, d=None, log=None):
         f = Path(log).with_name(f"{Path(log).stem}{MARKS}")
     else:
         (d / "logs").mkdir(exist_ok=True)
-        f = d / "logs" / f"{now:%Y-%m-%d}_spray{MARKS}"
+        f = d / "logs" / f"{now:%Y-%m-%d}{MARKS}"  # no log has that name: a log's marks move with it
     with f.open("a", encoding="utf-8") as fh:
         fh.write(f"{when} {label}\n")
     print(f"MARK {when} {label}  → {f.relative_to(d) if f.is_relative_to(d) else f}")

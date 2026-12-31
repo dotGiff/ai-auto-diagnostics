@@ -24,7 +24,7 @@ from pathlib import Path
 from autodiag import obd_values
 from autodiag import scan_data as sd
 from autodiag.contract import GuardRefusal
-from autodiag.home import replace_text
+from autodiag.home import car_name, replace_text
 
 PROFILE = "profile.md"
 SCORECARD = "scorecard.json"
@@ -230,8 +230,8 @@ def check(vehicle_dir: Path, vin: str | None) -> str:
     saved = saved_vins(vehicle_dir)
     if not saved:
         return (
-            f"VIN check: skipped, {vehicle_dir.name}/{PROFILE} has no VIN ending. Add a line `- VIN ending: <last 6>` "
-            "so autodiag can check it is the right car."
+            f"VIN check: skipped, {car_name(vehicle_dir)}/{PROFILE} has no VIN ending. Add a line "
+            "`- VIN ending: <last 6>` so autodiag can check it is the right car."
         )
     by_profile = saved[0].source == PROFILE
     against = saved[:1] if by_profile else [s for s in saved if not s.advertised]
@@ -240,7 +240,7 @@ def check(vehicle_dir: Path, vin: str | None) -> str:
     if read is None:
         return f"VIN check: skipped, the car did not give its VIN ({said(against or saved)})."
     fits = [s for s in against if (s.ending == read[-6:] if by_profile else s.fits(read))]
-    name, ending = vehicle_dir.name, read[-6:]
+    name, ending = car_name(vehicle_dir), read[-6:]
     if against and not fits:
         tail = " They differ before the last 6 characters." if ending in [s.ending for s in against] else ""
         if any(s.advertised and s.fits(read) for s in saved):

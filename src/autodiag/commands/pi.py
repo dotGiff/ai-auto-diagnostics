@@ -56,7 +56,7 @@ def _stop_drive() -> list[str]:
         if not (st and control.is_live(st)):
             return []
         car = unfiled.known(h, st["log"]) if control.car_folder(st) else None
-        name = car.name if car else name
+        name = home.car_name(car) if car else name
         print(f"A drive is running for {name}: stopping it first.")
         details = control.stop(h)
         waits = bool(details.get("waiting"))

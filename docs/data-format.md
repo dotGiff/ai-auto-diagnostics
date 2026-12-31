@@ -200,7 +200,7 @@ measures at the OBD port, read only while the car answers.
 
 Marks made while a log runs are beside it in `<log>_marks.txt`, one per line, a time and a label: `autodiag lean mark`
 during a leak hunt, `autodiag charging guide` during a charging log. They move with the log. `lean mark` for a car with no
-leak hunt on record, and older autodiags, write `<date>_spray_marks.txt`.
+leak hunt on record writes `<date>_marks.txt`; older autodiags wrote `<date>_spray_marks.txt`.
 
 Logs keep car-diag's names, date first, so logs moved by `autodiag migrate` sort with new ones and the analysis
 commands find both.
