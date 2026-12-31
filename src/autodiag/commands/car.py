@@ -6,7 +6,8 @@ scorecard init` instead.
 
 `autodiag car which`: read the VIN of the car the adapter is plugged into and say which saved car has it, owned or a
 listing. Read-only, and it saves nothing. A saved car is known by the VIN in its profile.md, its scorecard.json or its
-newest scan. `answer` is one of:
+newest scan. Once a scan gave the car's own VIN, an advertised one (from a listing, seller or title) no longer counts.
+`answer` is one of:
   match     one saved car has this VIN (`car`)
   unknown   no saved car has it; the text names the command that adds the car
   no_vin    the car gave no VIN; `reason` is no_answer, refused or garbled
@@ -339,8 +340,9 @@ def _shown(car: which_car.SavedCar) -> str:
 
 def _differ(car: which_car.SavedCar) -> str:
     """One line for a folder whose files give different VINs."""
-    says = " and ".join(f"{source} says it ends {ending}" for source, ending in car.sources)
-    same = " (they differ before the last 6 characters)" if len({end for _, end in car.sources}) == 1 else ""
+    sources = [(source, ending) for source, ending in car.sources if source not in car.left_out]
+    says = " and ".join(f"{source} says it ends {ending}" for source, ending in sources)
+    same = " (they differ before the last 6 characters)" if len({end for _, end in sources}) == 1 else ""
     return f"{_shown(car)}: its files give different VINs, {says}{same}. Fix the wrong one."
 
 
@@ -364,6 +366,12 @@ def _which_text(got: which_car.WhichCar) -> str:
         lines += [f"It is also saved as {_shown(c)}." for c in got.cars[1:]]
     elif got.answer == which_car.UNKNOWN:
         lines = [f"{read}. No saved car has that VIN.", add]
+        if got.advertised:
+            lines[0] = f"{read}. No saved car is known to be this one."
+            lines[1:1] = [
+                f"It is the VIN advertised for {_shown(c)}, but the last scan saved there read another car's."
+                for c in got.advertised
+            ]
     elif got.answer == which_car.SEVERAL:
         lines = [f"{read}. More than one saved car has that VIN:", *(f"- {_shown(c)}" for c in got.cars)]
         lines.append("Pass the right one with --vehicle <name>.")

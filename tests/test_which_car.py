@@ -13,6 +13,7 @@ from autodiag import vin_check
 from autodiag.adapter import session
 from autodiag.capture import which_car as wc
 from autodiag.cli import main
+from autodiag.commands import car as car_command
 from autodiag.contract import ExitCode
 from autodiag.makes import gm
 from class2_adapter import Adapter, install
@@ -221,7 +222,8 @@ def test_no_vin_on_can(reply, reason, refused, ask, data_home):
         (["7E9 03 7F 09 11", "7E8 21 46 57 31 45 46 32 45"], wc.GARBLED, False),  # the VIN's first frame lost
         (["7E8 10 14 49 02 01 31 46 54 <RX ERROR", "7E9 03 7F 09 11"], wc.GARBLED, False),
         (["7E9 03 7F 09 11", "CAN ERROR"], wc.NO_ANSWER, False),
-        (["48 6B 10 7F 09 02 78", "48 6B 10 7F 09 02 11"], wc.REFUSED, True),
+        (["48 6B 10 7F 09 02 78 5A", "48 6B 10 7F 09 02 11 5A"], wc.REFUSED, True),  # J1850: a checksum at the end
+        (["48 6B 10 7F 09 02 22 5A"], wc.NO_ANSWER, False),  # not now
     ],
 )
 def test_what_a_mixed_plain_reply_means(lines, reason, refused, plug, data_home):
@@ -645,7 +647,7 @@ def test_an_earlier_scans_vin_decides_over_the_advertised_one(tmp_path):
     d = save(tmp_path, "a", card=ADVERTISED, card_source="listing", scans=[VIN])
     note = vin_check.check(d, VIN)
     assert "ends 123456, as scans/" in note and NOT_AS_LISTED in note
-    with pytest.raises(vin_check.VinMismatch):  # the advertised car, but not the one scanned here before
+    with pytest.raises(vin_check.VinMismatch, match="It is the VIN advertised for a"):  # not the car scanned here
         vin_check.check(d, ADVERTISED)
 
 
@@ -658,7 +660,18 @@ def test_which_car_goes_by_the_scan_over_the_advertised_vin(source, data_home):
     got = wc.find(data_home, VIN)
     assert (got.answer, got.car.folder, got.disagree) == (wc.MATCH, d, ())
     got = wc.find(data_home, ADVERTISED)
-    assert (got.answer, got.disagree) == (wc.UNKNOWN, ())
+    assert (got.answer, got.cars, got.disagree) == (wc.UNKNOWN, (), ())
+    assert [c.folder for c in got.advertised] == [d]
+    text = car_command._which_text(got)
+    assert "No saved car has that VIN" not in text and "It is the VIN advertised for a (a listing" in text
+
+
+def test_the_disagree_text_leaves_out_an_advertised_vin_that_does_not_count(data_home):
+    d = save(data_home, "a", card=ADVERTISED, card_source="listing", scans=[VIN])
+    (d / "profile.md").write_text(f"# Demo\n- VIN: {SAME_ENDING}\n", encoding="utf-8")
+    got = wc.find(data_home, VIN)
+    text = car_command._which_text(got)
+    assert got.answer == wc.DISAGREE and "differ before the last 6" in text and "scorecard.json" not in text
 
 
 def test_a_listing_whose_advertised_vin_is_another_cars(plug, data_home, capsys):
@@ -681,7 +694,6 @@ def test_a_listing_whose_advertised_vin_is_another_cars(plug, data_home, capsys)
 
 @pytest.mark.parametrize("argv", [("module", "read", "1940"), ("clear", "--yes")])
 def test_module_and_clear_run_and_say_so_on_an_advertised_vin(argv, plug, data_home, capsys):
-    """active-test makes its check with module's (commands.module.check_car)."""
     d = save(data_home, "demo-truck", card=ADVERTISED, card_source="title")
     (d / "profile.md").write_text("# Demo\n- Make: Chevrolet\n", encoding="utf-8")
     car = class2_car()

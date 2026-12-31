@@ -225,6 +225,8 @@ def check(vehicle_dir: Path, vin: str | None) -> str:
     name, ending = vehicle_dir.name, read[-6:]
     if against and not fits:
         tail = " They differ before the last 6 characters." if ending in [s.ending for s in against] else ""
+        if any(s.advertised and s.fits(read) for s in saved):
+            tail += f" It is the VIN advertised for {name}."
         wrong = (
             f"If {name}/{PROFILE} is wrong, fix its VIN ending."
             if by_profile

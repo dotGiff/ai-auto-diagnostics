@@ -20,14 +20,14 @@ joins once its bytes have a source; see [Active tests](#active-tests).
 2. **Nobody operates the laptop while driving.** Start a log before driving and stop it after parking, or let a
    passenger run it. Run the engine only outdoors or with ventilation. When spraying carb cleaner on a hot engine
    (`autodiag leak-hunt`), use short bursts, away from exhaust manifolds and belts.
-3. **The VIN is checked in code.** `scan`, `module`, `clear` and `active-test` read the car's VIN and stop, saving and sending
-   nothing, when it doesn't match the VIN on file for the vehicle: the ending in its `profile.md`, else the VIN its
-   newest scan read. An advertised VIN (the scorecard's, from a listing, seller or title) stops nothing: the output says
-   when the car's VIN is another one, because it may not be the car they listed. A car with no VIN on file is not checked, so add an ending. `autodiag car which`
-   says which saved car is plugged in. A GM Class 2 truck that refuses the usual VIN request (Mode 09) is checked by the VIN
-   blocks in its engine computer (`3C 01` to `03`). A car that gives no VIN either way is not checked, and the
-   output says so. Take the odometer from the owner or the dash when the car doesn't report it, and
-   never guess it.
+3. **The VIN is checked in code.** `scan`, `module`, `clear` and `active-test` read the car's VIN and stop, saving
+   and sending nothing, when it doesn't match the VIN on file for the vehicle: the ending in its `profile.md`, else the
+   VIN its newest scan read (or the scorecard's copy of one). An advertised VIN (the scorecard's, from a listing, seller
+   or title) stops nothing: the output says when the car's VIN is another one, because it may not be the car they
+   listed. A car with no VIN on file is not checked, so add an ending. `autodiag car which` says which saved car is
+   plugged in. A GM Class 2 truck that refuses the usual VIN request (Mode 09) is checked by the VIN blocks in its
+   engine computer (`3C 01` to `03`). A car that gives no VIN either way is not checked, and the output says so. Take
+   the odometer from the owner or the dash when the car doesn't report it, and never guess it.
 
 ## How the guard works
 

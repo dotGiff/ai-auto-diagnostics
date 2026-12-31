@@ -55,20 +55,23 @@ class VinRead:
 @dataclass(frozen=True)
 class SavedCar:
     """A saved car that has the VIN read. `sources`: (file, last 6 of the VIN in it) for each VIN its folder has on
-    file; `matched_by`: the files whose VIN fits; `whole`: a whole VIN was compared, not only the last 6."""
+    file; `left_out`: the file with an advertised VIN that a scan's outranks; `matched_by`: the files whose VIN fits;
+    `whole`: a whole VIN was compared, not only the last 6."""
 
     folder: Path
     owned: bool  # under the vehicles folder; False: a listing
     sources: tuple[tuple[str, str], ...]
     matched_by: tuple[str, ...]
     whole: bool
+    left_out: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class WhichCar:
     """The answer. `car` is set only when the answer is MATCH. `cars`: every saved car that fits (for a match, the
     match first, then its own listing if it has one). `disagree`: folders with this VIN in one file and another VIN in
-    a second file. `refused`: the car said no to the plain request, whether or not its VIN blocks then gave the VIN.
+    a second file. `advertised`: folders whose advertised VIN this is, though a scan saved there read another car's: no
+    match. `refused`: the car said no to the plain request, whether or not its VIN blocks then gave the VIN.
     `restored`: the adapter confirmed it is back as it was; when False, call session.known_state (or reopen the
     adapter) before anything else is asked."""
 
@@ -77,6 +80,7 @@ class WhichCar:
     car: SavedCar | None = None
     cars: tuple[SavedCar, ...] = ()
     disagree: tuple[SavedCar, ...] = ()
+    advertised: tuple[SavedCar, ...] = ()
     reason: str | None = None
     refused: bool = False
     restored: bool = True
@@ -168,25 +172,30 @@ def _put_back(e, headers_on: bool, search: bool) -> bool:
 
 def find(home: Path, vin: str) -> WhichCar:
     """Which car in the data home has the whole VIN `vin`. Reads files only."""
-    fits, unsure = [], []
+    fits, unsure, advertised = [], [], []
     for folder, owned in homes.car_folders(home):
         try:
             saved = vin_check.saved_vins(folder)
         except OSError:  # a profile.md that can't be read
             continue
         deciding = vin_check.without_advertised(saved)
+        left_out = [s for s in saved if s not in deciding]
         matched = [s for s in deciding if s.fits(vin)]
         conflict = vin_check.disagree(deciding)
-        if not matched or (len(matched) < len(deciding) and not conflict):  # not conflict: a whole VIN rules it out
-            continue
+        out = not matched or (len(matched) < len(deciding) and not conflict)  # not conflict: a whole VIN rules it out
+        if out:
+            matched = [s for s in left_out if s.fits(vin)]
+            if not matched:
+                continue
         car = SavedCar(
             folder,
             owned,
             sources=tuple((s.source, s.ending) for s in saved),
             matched_by=tuple(s.source for s in matched),
             whole=any(len(s.vin) == len(vin) for s in matched),
+            left_out=tuple(s.source for s in left_out),
         )
-        (unsure if conflict else fits).append(car)
+        (advertised if out else unsure if conflict else fits).append(car)
     owned_fits = [c for c in fits if c.owned]
     one = len(fits) == 1 or (len(fits) == 2 and len(owned_fits) == 1)  # an owned car and its own listing: the owned one
     if unsure and not owned_fits and (not fits or any(c.owned for c in unsure)):
@@ -195,4 +204,5 @@ def find(home: Path, vin: str) -> WhichCar:
         answer = UNKNOWN
     else:
         answer = MATCH if one else SEVERAL
-    return WhichCar(answer, vin[-6:], fits[0] if answer == MATCH else None, tuple(fits), tuple(unsure))
+    car = fits[0] if answer == MATCH else None
+    return WhichCar(answer, vin[-6:], car, tuple(fits), tuple(unsure), tuple(advertised))
