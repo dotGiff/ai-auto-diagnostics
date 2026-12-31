@@ -48,7 +48,8 @@ stop   Stops all three cleanly (the logger saves its file), says "Drive stopped"
        time): --apply also saves the remarks into scorecard.json, --model picks the speech model, --no-notes skips
        it. Without the voice extra the drive still stops, and the result's notes say how to install it.
        `stop` with no drive started is error no_drive (exit 2, a usage error: start one first). `stop` again after
-       a drive stopped says no drive is running (details state "stopped", exit 0) and changes nothing.
+       a drive stopped says no drive is running (details state "stopped", exit 0) and changes nothing, except that
+       it files a drive whose stop was cut short before that.
        With --json, `status` and `stop` give `car_question` in `details` while a drive's car isn't sure: the question,
        the saved cars that fit and the command that answers. Ask the user once the car is parked.
 status What's running, drive (moving) time since the car first moved (logging time apart), the latest log row and

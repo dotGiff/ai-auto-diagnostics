@@ -747,7 +747,7 @@ def _say_car(home, d, held):
         print(f"  Log: {d['log']}")
     if held is None:
         print(f"  Car: {d['car']}" if d["car"] else "  Car: not known")
-    elif unfiled.unread(held):
+    elif unfiled.unread(held) and any(d["running"].values()):
         print("  Car: its VIN hasn't been read yet")
     elif d["car"] and any(d["running"].values()):
         print(f"  Car: {d['car']}. The drive is filed there when it ends.")

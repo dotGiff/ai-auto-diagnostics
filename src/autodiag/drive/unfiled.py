@@ -216,7 +216,8 @@ def car_question(home: Path, d: Drive, running: bool | None = False, also: list[
     read = f"The car's VIN ends {d.vin_ending}"
     either = " or ".join(fits)
     if d.verdict.why in ("which_or_new", "other_vin") and d.vin_ending:  # a car added since the drive read its VIN
-        now = [f.name for f in cars(home).values() if (on := _on_file(f)) and all(s.fits(d.vin_ending) for s in on)]
+        has_it = [f for f in cars(home).values() if (on := _on_file(f)) and all(s.fits(d.vin_ending) for s in on)]
+        now = [f.name for f in has_it if _is_named(home, f)]
         if now:
             fits, why = now, ON_FILE_NOW
     has = (
@@ -254,6 +255,14 @@ def car_question(home: Path, d: Drive, running: bool | None = False, also: list[
         "new_car_command": new_car,
         "also_waiting": also or [],
     }
+
+
+def _is_named(home: Path, folder: Path) -> bool:
+    """The command with this folder's name takes this folder, not another of the same name (vehicles/ and listings/)."""
+    try:
+        return _same_folder(homes.resolve_vehicle(home, folder.name, listings=True), folder)
+    except UserError:
+        return False
 
 
 def question_lines(q: dict) -> list[str]:
