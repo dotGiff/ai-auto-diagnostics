@@ -11,7 +11,7 @@ Every autodiag skill follows this, at the start of the session and at its end. O
   plan's `saved` stamp. Partway: leave the plan as it is.
 - **Which car:** `next show --json`, `brief --json`, and `drive status` and `drive stop --json` (in `details`) have a
   `car_question` while a drive waits until the owner says which car it was; the drive's `_watch.txt` then has a
-  `WATCH ... car not known` line. Once they are parked, ask them its `question`, then run its `command` with their
+  `WATCH ... car not known` line. Once they are parked (`drive status` shows whether any drive runs), ask them its `question`, then run its `command` with their
   answer (for a car that isn't saved, `new_car_command` first). Never pick the car yourself.
 - **Where:** run plan steps from the data home, the `run_from` folder in `next show --json`, so a bare file name
   in a step can't pick up a file from the folder you happen to be in.

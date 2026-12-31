@@ -140,6 +140,18 @@ def test_a_start_that_logged_nothing_is_no_question(cars, capsys):
     assert "Nothing was logged" in text and "Which car" not in text
 
 
+def test_a_damaged_car_file_stops_no_command(cars, capsys):
+    folder = held(cars)
+    unfiled.car_json(log_of(folder)).write_text('{"vin": "no_vin", "unsure": ["x"], "cars": 3}')
+    assert [asked(capsys, p)["why"] for p in ASKS] == ["no_vin"] * 4
+
+
+def test_a_drive_whose_cars_folder_is_gone_can_get_a_new_car(cars, capsys):
+    held(cars, vin="match", vin_ending=END, cars=["vehicles/car-z"])
+    q = asked(capsys, "drive status")
+    assert q["why"] == "gone" and q["new_car_command"].startswith("autodiag car new <name>")
+
+
 def test_a_broken_state_file_stops_no_brief(cars, capsys):
     held(cars)
     control.state_path(cars).write_text("{")
@@ -291,6 +303,42 @@ def test_the_app_hears_that_the_car_is_unknown_and_nothing_of_its_vin(cars, monk
     now = look(6)
     assert (now["message"], now["car"], now["drive"]["id"]) == ("Live", {"name": "car-a"}, was["drive"]["id"])
     assert now["gauges_id"] != was["gauges_id"]
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        {"vin": "no_vin"},
+        {"vin": "several", "vin_ending": END, "cars": [A, "vehicles/car-b"]},
+        {"typed": A, "vin": "match", "vin_ending": END, "cars": ["vehicles/car-b"]},
+    ],
+)
+def test_the_first_name_a_drive_gets_keeps_its_id(facts, cars, monkeypatch, capsys):
+    running(cars, monkeypatch, **facts)
+    t = [0.0]
+    f = gauges.Follower(cars, clock=lambda: t[0], running=lambda st: True)
+    f.tick()
+    was = f.live()
+    out(capsys, "car", "file", "car-a", NAME)
+    t[0] += 3
+    f.tick()
+    now = f.live()
+    assert (was["car"], now["car"]) == (None, {"name": "car-a"})
+    assert now["drive"]["id"] == was["drive"]["id"] and now["gauges_id"] != was["gauges_id"]
+
+
+def test_a_name_that_was_shown_before_the_car_was_lost_gets_another_id(cars, monkeypatch, capsys):
+    folder = running(cars, monkeypatch, vin="match", vin_ending=END, cars=[A])
+    t = [0.0]
+    f = gauges.Follower(cars, clock=lambda: t[0], running=lambda st: True)
+    f.tick()
+    was = f.live()
+    learn(folder, unsure="lost")
+    out(capsys, "car", "file", "car-b", NAME)
+    t[0] += 3
+    f.tick()
+    now = f.live()
+    assert (was["car"]["name"], now["car"]["name"]) == ("car-a", "car-b") and now["drive"]["id"] != was["drive"]["id"]
 
 
 def test_an_answer_given_during_a_look_never_puts_the_old_name_on_the_new_drive(cars, monkeypatch):

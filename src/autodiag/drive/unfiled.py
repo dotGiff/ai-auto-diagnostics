@@ -158,7 +158,7 @@ def decide(home: Path, facts: dict, answer: str | None = None) -> Verdict:
     user's answer afterwards. The first line that fits wins."""
     known = cars(home)
     vin, ending, fits = facts.get("vin"), _text(facts, "vin_ending"), facts.get("cars") or []
-    unsure, typed = facts.get("unsure"), _text(facts, "typed")
+    unsure, typed = _text(facts, "unsure"), _text(facts, "typed")
     if answer in known:  # the user decides, whatever the VIN says
         folder = known[answer]
         fresh = vin == which_car.UNKNOWN and not unsure and _on_file(folder) == []
@@ -228,7 +228,7 @@ def car_question(home: Path, d: Drive, running: bool = False, also: list[str] | 
         "gone": "The folder of the car it belongs to isn't there any more. Which car is it?",
     }
     new_car = None
-    if why in ("which_or_new", "no_vin", "other_vin", LOST, AFTER_GAP):
+    if why in ("which_or_new", "no_vin", "other_vin", "gone", LOST, AFTER_GAP):
         sure = d.vin_ending and why in ("which_or_new", "other_vin")
         new_car = NEW_CAR + (f" --vin-ending {d.vin_ending}" if sure else "")
     return {
@@ -275,7 +275,7 @@ def open_question(home: Path, log: object = None) -> dict | None:
         mine = Path(log).stem if isinstance(log, str | Path) else None
         d = next((d for d in asked if d.name == mine), asked[-1])
         return car_question(home, d, running=d is live, also=[o.name for o in asked if o is not d])
-    except (UserError, OSError):
+    except (UserError, OSError, TypeError, ValueError):  # the last two: a damaged file
         return None
 
 
@@ -817,8 +817,11 @@ def answer(home: Path, name: str, car: Path) -> list[Outcome]:
 def _answer(d: Drive, folder: Path, car: str) -> dict:
     """answer.json. `corrected`: another car's name may have been shown for this drive, so for the phone app it is
     another drive from now on. `told`: what the logger knew about the car when the user answered."""
-    old = _read(folder / ANSWER)
-    shown = {_text(d.facts, "typed"), _text(old, "car"), *(d.facts.get("cars") or [])} - {None, car}
+    old, typed, fits = _read(folder / ANSWER), _text(d.facts, "typed"), d.facts.get("cars") or []
+    named = d.facts.get("vin") == which_car.MATCH and (not typed or typed in fits)
+    if not named and not d.facts.get("unsure"):  # the VIN never settled it, so none of these was shown
+        fits = []
+    shown = {typed, _text(old, "car"), *fits} - {None, car}
     return {"car": car, "corrected": bool(shown or old.get("corrected")), "told": _known_now(d.facts)}
 
 

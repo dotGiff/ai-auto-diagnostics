@@ -17,7 +17,8 @@ writes it. Code lives elsewhere; nothing here is code.
   vehicle folder's `runs/`.
 - autodiag never assumes which car it is plugged into, and neither do you. When a `--json` result has a
   `car_question` (`drive status` and `drive stop` in `details`, `brief`, `next show`), or a drive's alert stream has a
-  `WATCH ... car not known` line, a drive doesn't know its car. Once the car is parked (never while they drive), ask
+  `WATCH ... car not known` line, a drive doesn't know its car. Once the car is parked (never while they drive:
+  `drive status` shows whether any drive runs), ask
   the owner `question`, naming the `cars` that fit, else the `saved_cars`. Then run its `command` with their answer.
   For a car that isn't saved, ask its year, make and model and run `new_car_command` first. Never answer for them,
   from the default car or anything else. A null `car_question` means nothing is waiting.
