@@ -77,10 +77,10 @@ def _info_data(profile, how, vdir) -> dict:
     }
 
 
-def check_car(e, vdir) -> str:
+def check_car(e, vdir, check=None) -> str:
     """Read the car's VIN (Mode 09, headers on; a GM Class 2 truck that gives none there: its engine computer's VIN
     blocks) and check it against the VIN the folder has on file: the note for the output, or VinMismatch
-    before any module is asked for anything else."""
+    before any module is asked for anything else. check(vin): who judges it (_which.Settled.seen) instead."""
     e.cmd("ATH1")
     try:
         vin = scan_vin_text(connect(e, "0902"))
@@ -93,7 +93,7 @@ def check_car(e, vdir) -> str:
         if back is False:
             known_state(e)  # AdapterError when even a reset isn't confirmed: nothing more can be asked
     finally:  # the wrong car is named whatever the adapter answers
-        note = vin_check.check(vdir, vin)
+        note = check(vin) if check else vin_check.check(vdir, vin)
     return note
 
 
@@ -149,16 +149,22 @@ def _run(ns: argparse.Namespace) -> Result:
     setting, lock_path = port_setting(ns)
     started = time.time() - 1
     with open_adapter(setting, lock_path) as e, old_exits("module_" + ns.action + "_failed", ADAPTER_FIX):
-        vdir = _which.settle(e, h, typed, ns)
-        profile, how, pid_range = _checked(ns, vdir)
-        with live_output() as tee:
-            print(check_car(e, vdir))  # the wrong car stops here, before anything reaches a module (C-3)
-            if ns.action == "discover" and profile.class2:
-                md, js = class2_probe.run(e, profile, vdir, chosen_by=how, sweep=ns.sweep, pid_range=pid_range)
-            elif ns.action == "discover":
-                md, js = discover.run(e, profile, vdir, chosen_by=how)
-            else:
-                md, js = module_read.run(e, profile, vdir, ns.action, dids=ns.dids, chosen_by=how, all_=ns.all)
+        car = _which.settle(e, h, typed, ns)
+
+        def ask_modules(vdir):
+            profile, how, pid_range = _checked(ns, vdir)
+            with live_output() as tee:
+                print(check_car(e, vdir, car.seen))  # the wrong car stops here, before anything reaches a module (C-3)
+                if ns.action == "discover" and profile.class2:
+                    saved = class2_probe.run(e, profile, vdir, chosen_by=how, sweep=ns.sweep, pid_range=pid_range)
+                elif ns.action == "discover":
+                    saved = discover.run(e, profile, vdir, chosen_by=how)
+                else:
+                    more = {"dids": ns.dids, "all_": ns.all, "check": car.seen}
+                    saved = module_read.run(e, profile, vdir, ns.action, chosen_by=how, **more)
+            return vdir, profile, how, tee, *saved
+
+        vdir, profile, how, tee, md, js = car.act(e, ask_modules)
     files = [str(md), str(js)]
     state = vdir / (discover.INVENTORY_FILE if ns.action == "discover" else module_read.ml.SUPPORT_FILE)
     if state.is_file() and state.stat().st_mtime >= started:

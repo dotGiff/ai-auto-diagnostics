@@ -143,7 +143,8 @@ or `autodiag drive stop` files drives. A drive whose car isn't sure waits here u
 
 `autodiag scan`, `log`, `leak-hunt`, `charging log` and `cat-temp` save straight to the car's folder once they know the
 car. While they don't, what they save goes to `unfiled/<date>_<HHMM>_<what>/` the same way, with the same `_car.json`,
-and is answered with the same `autodiag car file`. `charging log` reads the VIN again at its end, as the key may be off
+and is answered with the same `autodiag car file`. A scan that `clear` saved waits there too when it got no VIN and the next read, just before
+clearing, says it may be another car. `charging log` reads the VIN again at its end, as the key may be off
 at its start. In `--json` they all give `car`, the car's folder name or null, and `car_question` (below).
 
 `logs/<drive>_car.json` stays with the drive:

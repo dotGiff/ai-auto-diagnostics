@@ -60,14 +60,25 @@ def _own_header(e, scan):
         ) from ex
 
 
-def run(e, confirmed, vehicle_dir):
+def run(e, confirmed, vehicle_dir, check=None, last_check=None):
     """Save a scan, clear on an open adapter and verify. Returns a dict: permit readings, the saved scan (.md path;
     its .json twin sits next to it), per-ECU result, what is left. Raises GuardRefusal (from Elm.clear_codes) when
-    any check fails or the scan wasn't saved; nothing that clears is sent then."""
+    any check fails or the scan wasn't saved; nothing that clears is sent then. check(vin): judges the VIN the scan
+    reads (scan's argument). last_check(e, saved): called once the scan is saved with its codes, before the readings
+    that come right before 04. What either raises stops the clear and is raised as it is."""
+    stops = []
+
+    def judge(fn, *args):
+        try:
+            return fn(*args)
+        except Exception as ex:
+            stops.append(ex)  # clear_codes makes any error of the save step "not saved"
+            raise
 
     def save(s):
         try:
-            saved = scan_mod.scan(s, vehicle_dir, taken_by="clear")
+            by = (lambda vin: judge(check, vin)) if check else None
+            saved = scan_mod.scan(s, vehicle_dir, taken_by="clear", check=by)
         except scan_mod.ScanStopped as st:  # saved with what it read; Ctrl-C is not caught (no clear, exit 130)
             raise guard.clear_scan_stopped(st.cause, str(st.paths[0]), st.not_read) from st
         if saved:  # saved either way (a capture); cleared only when its codes were read
@@ -77,11 +88,18 @@ def run(e, confirmed, vehicle_dir):
             if "03" in unanswered and sd.silent_03_is_none(rec):  # an older car's silence, and its own count of 0
                 unanswered.remove("03")
             guard.clear_codes_known(rec.get("dtc_undecoded"), unanswered, str(saved[0]))
+            if last_check:
+                judge(last_check, s, saved)
             if s.header is not None:  # the VIN blocks were read: the adapter still holds the car's header by name
                 _own_header(s, str(saved[0]))
         return saved
 
-    permit, (md, _js), lines = e.clear_codes(confirmed, save)
+    try:
+        permit, (md, _js), lines = e.clear_codes(confirmed, save)
+    except GuardRefusal:
+        if stops:
+            raise stops[0] from None
+        raise
     print(f"\nKey-on check: RPM {permit.rpm:g}, battery {permit.volts:g} V; scan saved before clearing: {md}")
     res = parse_clear_reply(lines)
     if res and all(v == "pending" for v in res.values()):  # ECU said "busy, wait" (7F 04 78)

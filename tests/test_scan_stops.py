@@ -478,7 +478,7 @@ def test_clear_refusal_fix_follows_what_stopped_its_scan(tmp_path, no_sleep, mon
 
 
 def test_clear_refuses_a_stop_after_everything_was_read_without_claiming_unread_data(tmp_path, no_sleep, monkeypatch):
-    def stopped_last(e, vdir, taken_by=None):
+    def stopped_last(e, vdir, taken_by=None, check=None):
         raise scan_mod.ScanStopped(OSError("device gone"), (tmp_path / "scan_x.md", tmp_path / "scan_x.json"), [], "x")
 
     monkeypatch.setattr(scan_mod, "scan", stopped_last)

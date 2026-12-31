@@ -4,7 +4,7 @@ Every step is here, in code, in this order:
 1. Read speed, RPM, battery voltage and the module's OS ID from the car. Refuse on anything the test doesn't allow.
 2. Show what will happen, the readings and the disclaimer. The person types yes, for this run only. Park is not read
    from the car: the person confirms it.
-3. Read the OS ID and the state again, then build the permit (guard.active_permit).
+3. Read the VIN (check_car), the OS ID and the state again, in that order, then build the permit (guard.active_permit).
 4. Send the test's bytes, read the state again, and send the bytes again every RESEND_EVERY seconds (never more than
    guard.ACTIVE_RESEND_S apart) until the test's time is up. A refusal, a lost reply, a changed or unreadable state,
    or a stop signal ends it early.
@@ -115,9 +115,10 @@ def _notice(test, mod, variant, state):
     return "\n".join(lines)
 
 
-def run(elm, profile, test, *, ask, say, try_unconfirmed=False, now=None, sleep=None):
-    """Run `test` once on the open adapter. `ask(prompt)` returns what the person typed (None: nothing). -> the result
-    dict; raises GuardRefusal (nothing was sent), AdapterError, or the stop signal's exception after the hand-back."""
+def run(elm, profile, test, *, ask, say, try_unconfirmed=False, now=None, sleep=None, check_car=None):
+    """Run `test` once on the open adapter. `ask(prompt)` returns what the person typed (None: nothing). `check_car()`:
+    called after the yes, with the adapter on its own header; raises when it is another car now. -> the result dict;
+    raises GuardRefusal (nothing was sent), AdapterError, or the stop signal's exception after the hand-back."""
     now, sleep = now or time.monotonic, sleep or time.sleep
     mod = profile.module(test.module)
     guard.active_precheck(test, try_unconfirmed)
@@ -131,6 +132,9 @@ def run(elm, profile, test, *, ask, say, try_unconfirmed=False, now=None, sleep=
             say(_notice(test, mod, variant, state))
             typed = ask(f"In Park, parking brake set, and you accept that? Type yes to run {test.name}: ")
             guard.active_yes(test, typed)
+            if check_car:
+                link.restore()
+                check_car()
             os_id = _read_os_id(link, mod)
             if os_id != guard.norm(variant.os_id):
                 raise GuardRefusal(

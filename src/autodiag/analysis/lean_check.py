@@ -731,17 +731,20 @@ def _times(log):
     return (walls[0], walls[-1]) if walls and walls == sorted(walls) else None
 
 
-def claim_marks(log, take=True):
+def claim_marks(log, take=True, rivals=()):
     """Put the marks that fall in the log's time from the day's own files (autodiag 0.6 kept every mark of a day in
     <date>_spray_marks.txt) in the log's own file, so they move with it. Only marks that no other log of that day can
-    have, and none with take=False. -> (how many, the files with marks that may be its own but aren't surely)."""
+    have, and none with take=False. rivals: logs in other folders that may have them too. -> (how many, the files with
+    marks that may be its own but aren't surely)."""
     log, day = Path(log), log_date(log)
     if not day or not log.is_file():  # a scan has no log
         return 0, []
     own = log.with_name(f"{log.stem}{MARKS}")
     mine = _times(log)
     others = [
-        _times(p) for p in log.parent.glob(f"{day}_*.csv") if p != log and not p.stem.endswith(("_annotated", "_notes"))
+        _times(p)
+        for p in (*log.parent.glob(f"{day}_*.csv"), *rivals)
+        if p != log and not p.stem.endswith(("_annotated", "_notes"))
     ]
 
     def fits(s, span):
@@ -776,10 +779,17 @@ def _take_marks(f, own, times):
     if new:
         replace_text(own, had + ("" if had.endswith("\n") or not had else "\n") + "".join(f"{ln}\n" for ln in new))
     left = "".join(ln for ln in lines if ln not in taken)
-    if left.strip():
-        replace_text(f, left)
-    else:
-        f.unlink()
+    try:
+        if left.strip():
+            replace_text(f, left)
+        else:
+            f.unlink()
+    except OSError:  # the marks stay where they were, and only there
+        if had:
+            replace_text(own, had)
+        else:
+            own.unlink(missing_ok=True)
+        raise
     return len(taken)
 
 

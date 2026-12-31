@@ -520,21 +520,27 @@ def _move(h: Path, ns: argparse.Namespace, car: Path) -> tuple[list[unfiled.Outc
             "same_car", f"--from names the same car, {home.car_name(car)}.", "Pass the car it is under now."
         )
     logs = _filed(source)
-    if ns.drive not in logs:
+    drive = ns.drive if ns.drive in logs else _named(source, ns.drive)
+    if drive not in logs:
+        if (source / "scans" / f"{Path(drive).stem}.md").is_file():
+            raise _straight(source, drive, car)
         raise DataError(
             "no_drive",
-            f"{home.car_name(source)} has no drive {ns.drive}.",
+            f"{home.car_name(source)} has no drive {drive}.",
             f"Its newest: {', '.join(logs[-5:]) or 'none'}. Pass one of the names in {source / 'logs'}.",
         )
-    facts = unfiled.read_facts(source / "logs" / f"{ns.drive}.csv")
+    facts = unfiled.read_facts(source / "logs" / f"{drive}.csv")
     marks, unsure, more = 0, [], []
 
     def with_marks(folder: Path) -> None:
         nonlocal marks, unsure
-        taken = (car / "logs" / f"{ns.drive}{lean_check.MARKS}").exists()  # never add to another log's file
-        marks, unsure = lean_check.claim_marks(folder / "logs" / f"{ns.drive}.csv", take=not taken)
+        taken = (car / "logs" / f"{drive}{lean_check.MARKS}").exists()  # never add to another log's file
+        # A hunt of the same time that was moved out before can still have them, so every car's logs count.
+        others = [f for f, _ in home.car_folders(h) if f != folder] + list(home.unfiled_dir(h).glob("*"))
+        rivals = [p for f in others for p in (f / "logs").glob(f"{drive[:10]}_*.csv") if p.stem != drive]
+        marks, unsure = lean_check.claim_marks(folder / "logs" / f"{drive}.csv", take=not taken, rivals=rivals)
 
-    got = unfiled.move(h, ns.drive, source, car, before=with_marks)
+    got = unfiled.move(h, drive, source, car, before=with_marks)
     if got.state == "filed":
         ending = facts.get("vin_ending")
         if ending and vin_check.profile_ending(source) == ending:
@@ -544,10 +550,10 @@ def _move(h: Path, ns: argparse.Namespace, car: Path) -> tuple[list[unfiled.Outc
                 f"{marks} {'mark' if marks == 1 else 'marks'} made during it went with it, from the day's marks."
             )
         for f in unsure:
-            log = car / "logs" / f"{ns.drive}.csv"
+            log = car / "logs" / f"{drive}.csv"
             use = home.command("lean", "spray", str(log), "--marks", str(f))
             more.append(f"{f} has marks that may be this log's, and stays there. To use them with it: `{use}`.")
-        if list((source / "reports").glob(f"{ns.drive[:10]}_drive-notes*")):
+        if list((source / "reports").glob(f"{drive[:10]}_drive-notes*")):
             more.append(f"The voice notes report of that day stays in {source / 'reports'}.")
     return [got], more, [str(f) for f in unsure] if got.state == "filed" else []
 
@@ -645,6 +651,18 @@ def _file(ns: argparse.Namespace) -> Result:
     )
 
 
+def _straight(folder: Path, drive: str, car: Path) -> UsageError:
+    """The user named a scan that was saved straight to its car, so it never waited."""
+    scan = Path(drive).stem
+    fix = "There is nothing to do."
+    if folder != car:
+        fix = (
+            f"`car file` can't move it, as it never waited for its car. If it is of {home.car_name(car)}, move "
+            f"{scan}.md and {scan}.json to {car / 'scans'}."
+        )
+    return UsageError("already_filed", f"{scan} is a scan under {home.car_name(folder)}.", fix)
+
+
 def _not_waiting(h: Path, drive: str, car: Path) -> UserError:
     """The drive the user named isn't in unfiled/: say where it is."""
     for folder, _ in home.car_folders(h):
@@ -660,15 +678,8 @@ def _not_waiting(h: Path, drive: str, car: Path) -> UserError:
                 f"{drive} is under {home.car_name(folder)}.",
                 f"To move it: `{home.command('car', 'file', *names)}`.",
             )
-        scan = folder / "scans" / f"{Path(drive).stem}.md"
-        if scan.is_file():  # saved straight to its car, so it never waited
-            fix = "There is nothing to do."
-            if folder != car:
-                fix = (
-                    f"`car file` can't move it, as it never waited for its car. If it is of {home.car_name(car)}, move "
-                    f"{scan.name} and {scan.stem}.json to {car / 'scans'}."
-                )
-            return UsageError("already_filed", f"{scan.stem} is a scan under {home.car_name(folder)}.", fix)
+        if (folder / "scans" / f"{Path(drive).stem}.md").is_file():
+            return _straight(folder, drive, car)
     names = ", ".join(d.name for d in _open_drives(h)) or "none"
     return DataError("no_drive", f"There is no drive {drive}.", f"Waiting now: {names}.")
 

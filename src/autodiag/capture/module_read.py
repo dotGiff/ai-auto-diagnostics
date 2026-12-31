@@ -28,7 +28,7 @@ from autodiag.adapter import guard
 from autodiag.adapter import link as ml
 from autodiag.adapter.session import connect, no_ecu_text
 from autodiag.capture import discover as module_discover
-from autodiag.capture import module_codes
+from autodiag.capture import module_codes, vin_read
 from autodiag.capture import parts as mp
 from autodiag.home import open_new
 
@@ -91,9 +91,10 @@ def show(value, unit):
     return f"{sd.number(value)} {unit}".rstrip()
 
 
-def run(elm, profile, vehicle_dir, kind, dids=None, today=None, stamp=None, chosen_by="", all_=False):
+def run(elm, profile, vehicle_dir, kind, dids=None, today=None, stamp=None, chosen_by="", all_=False, check=None):
     """Probe or read through an open adapter -> (markdown path, json path). Exits (SystemExit) before any
-    header is set when the car isn't on the profile's default bus protocol or a DID isn't in the profile."""
+    header is set when the car isn't on the profile's default bus protocol or a DID isn't in the profile.
+    check(vin): given the VIN when the reads themselves hold it, before anything is saved; may raise."""
     vehicle_dir = Path(vehicle_dir)
     today = today or dt.date.today().isoformat()
     stamp = stamp or dt.datetime.now().strftime(STAMP)
@@ -132,6 +133,8 @@ def run(elm, profile, vehicle_dir, kind, dids=None, today=None, stamp=None, chos
         error = str(ex)
         print(f"\nStopped: {error}")
 
+    if check and (vin := vin_read.in_reads(results)):
+        check(vin)
     for (module, did), found in mp.decode(profile, results).items():
         print(f"  {module} {did}, decoded. Layout {profile.did(did, module).source}:")
         for x in found:

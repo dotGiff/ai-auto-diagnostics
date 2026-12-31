@@ -15,7 +15,7 @@ from autodiag.cli import main
 from autodiag.contract import ExitCode
 from autodiag.drive import unfiled
 from test_car_commands import plug, run  # noqa: F401 (plug: a fixture)
-from test_unfiled import END, PowerCut, can, facts_of, made_up_drive, quick, snapshot  # noqa: F401 (quick: a fixture)
+from test_unfiled import END, OTHER_VIN, PowerCut, can, facts_of, made_up_drive, quick, snapshot  # noqa: F401 (quick: a fixture)
 from test_which_car import SAME_ENDING, VIN, save
 
 
@@ -88,6 +88,49 @@ def test_car_file_on_a_scan_saved_straight_to_its_car(plug, data_home, capsys): 
     scan = Path(run(capsys, "scan")["files"][0]).stem
     got = run(capsys, "car", "file", "car-b", scan, code=ExitCode.USAGE)
     assert "is a scan under car-a" in got["cause"] and f"{scan}.json" in got["fix"]
+
+
+def held_scans(plug, capsys, *vins):  # noqa: F811
+    out = []
+    for vin in vins:
+        plug(can(vin))
+        out.append(run(capsys, "scan")["car_question"]["drive"])
+    return out
+
+
+def test_an_answer_leaves_a_scan_of_another_car_with_the_same_ending(plug, data_home, capsys):  # noqa: F811
+    a = save(data_home, "car-a")
+    one, two, same = held_scans(plug, capsys, VIN, SAME_ENDING, VIN)
+    got = run(capsys, "car", "file", "car-a", code=ExitCode.USAGE)
+    assert got["error"] == "which_drive" and one in got["cause"] and two in got["cause"]
+    got = run(capsys, "car", "file", "car-a", one)
+    assert {f["drive"] for f in got["filed"]} == {one, same} and [w["drive"] for w in got["waiting"]] == [two]
+    assert {json.loads(p.read_text())["vin"] for p in (a / "scans").glob("*.json")} == {VIN}
+
+
+def test_from_takes_a_scans_file_name(plug, data_home, capsys):  # noqa: F811
+    a, b = save(data_home, "car-a"), save(data_home, "car-b")
+    (drive,) = held_scans(plug, capsys, VIN)
+    run(capsys, "car", "file", "car-a", drive)
+    (file,) = (a / "scans").glob("*.md")
+    run(capsys, "car", "file", "car-b", file.name, "--from", "car-a")
+    assert (b / "scans" / file.name).is_file() and not list(a.rglob(f"{file.stem}*")) + list(a.rglob(f"{drive}*"))
+
+
+def test_from_with_a_scan_saved_straight_to_its_car(plug, data_home, capsys):  # noqa: F811
+    save(data_home, "car-a", profile=END)
+    save(data_home, "car-b")
+    plug(can())
+    scan = Path(run(capsys, "scan")["files"][0]).stem
+    want = run(capsys, "car", "file", "car-b", scan, code=ExitCode.USAGE)
+    assert run(capsys, "car", "file", "car-b", scan, "--from", "car-a", code=ExitCode.USAGE) == want
+
+
+def test_an_advert_never_makes_an_answer_a_disagreement(data_home, capsys):
+    c = save(data_home, "car-c", profile=END, card=OTHER_VIN, scans=[VIN])
+    d = made_up_drive(data_home, vin="unknown", vin_ending=END)
+    run(capsys, "car", "file", "car-c", d.name)
+    assert "car_disagreement" not in json.loads((c / "logs" / f"{d.name}_start.json").read_text())
 
 
 # ------------------------------------------------------------------------------- the marks 0.6 kept in one file a day
@@ -189,6 +232,43 @@ def test_marks_cut_short_between_the_two_files(old_hunt, monkeypatch):
     assert day.read_text(encoding="utf-8") == MARKS
     lean_check.claim_marks(log)
     assert [m["label"] for m in lean_check.parse_marks(lean_check.default_marks(log))].count("intake front") == 1
+
+
+def test_marks_are_in_one_car_when_the_days_file_cant_be_written(old_hunt, monkeypatch, capsys):
+    a, b, day = old_hunt
+    real = lean_check.replace_text
+
+    def full(path, text):
+        if path == day:
+            raise OSError(28, "No space left on device")
+        real(path, text)
+
+    monkeypatch.setattr(lean_check, "replace_text", full)
+    got = run(capsys, "car", "file", "car-b", HUNT, "--from", "car-a")
+    assert got["marks_left"] == [str(day)] and day.read_text(encoding="utf-8") == MARKS
+    assert not list(a.rglob(f"{HUNT}*")) and not (b / "logs" / f"{HUNT}_marks.txt").exists()
+
+
+def test_a_log_that_has_marks_keeps_them_when_the_days_file_cant_be_written(old_hunt, monkeypatch):
+    a, _, day = old_hunt
+    own = a / "logs" / f"{HUNT}_marks.txt"
+    own.write_text("07:30:40 mine\n")
+    real = lean_check.replace_text
+    monkeypatch.setattr(lean_check, "replace_text", lambda p, t: real(p, t) if p == own else os.stat(p / "no"))
+    assert lean_check.claim_marks(a / "logs" / f"{HUNT}.csv") == (0, [day])
+    assert own.read_text() == "07:30:40 mine\n" and day.read_text(encoding="utf-8") == MARKS
+
+
+def test_a_mark_of_two_hunts_stays_unsure_after_one_was_moved(old_hunt, capsys):
+    a, b, day = old_hunt
+    other = f"{DAY}_0730_leak_hunt_2"
+    hunt(a, other, "07:30:03", "07:30:55")
+    for name in (HUNT, other):
+        got = run(capsys, "car", "file", "car-b", name, "--from", "car-a")
+        assert got["marks_left"] == [str(day)] and day.read_text(encoding="utf-8") == MARKS
+        assert not list((b / "logs").glob("*_marks.txt"))
+    assert main(["lean", "spray", str(b / "logs" / f"{HUNT}.csv"), "--marks", str(day)]) in (0, ExitCode.DATA)
+    assert "07:30:10" in day.read_text(encoding="utf-8")
 
 
 # ----------------------------------------------------------------------------- the car of `go` and `next`, by its name

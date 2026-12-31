@@ -230,7 +230,8 @@ def _against(home: Path, facts: dict, folder: Path, answer: str) -> str | None:
     vin, ending, fits = facts.get("vin"), _text(facts, "vin_ending"), facts.get("cars") or []
     if vin == which_car.UNKNOWN:
         on_file = _on_file(folder)
-        if not on_file or _fits_now(facts, answer, on_file):
+        own = [s for s in on_file or [] if not s.advertised] or on_file  # an advert never outweighs the car's own
+        if not own or _fits_now(facts, answer, own):
             return None
         other = f"{homes.car_name(folder)} has another VIN on file"
     elif vin in (which_car.MATCH, which_car.SEVERAL, which_car.DISAGREE) and answer not in fits:
@@ -973,7 +974,19 @@ def corrected(home: Path, log: str | Path) -> str:
 def same_unknown(d: Drive, other: Drive | None = None) -> bool:
     """The drive waits because no saved car has its VIN (the one `other` has)."""
     unknown = d.facts.get("vin") == which_car.UNKNOWN and not d.facts.get("unsure") and bool(d.vin_ending)
-    return unknown and (other is None or (d.vin_ending == other.vin_ending and d.verdict.why == "which_or_new"))
+    if not unknown or other is None:
+        return unknown
+    vins = {v for v in (_scan_vin(d), _scan_vin(other)) if v}  # whole VINs can differ before the last 6
+    return d.vin_ending == other.vin_ending and d.verdict.why == "which_or_new" and len(vins) < 2
+
+
+def _scan_vin(d: Drive) -> str | None:
+    """The whole VIN in the scan a held scan is; None for a drive, or a scan that has none."""
+    files = d.facts.get("files")
+    for f in files if isinstance(files, list) else []:
+        if isinstance(f, str) and f.endswith(".json"):
+            return vin_check.whole_vin(_read(d.folder / f).get("vin"))
+    return None
 
 
 def move(
