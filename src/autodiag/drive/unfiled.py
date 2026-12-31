@@ -205,9 +205,10 @@ def _against(facts: dict, folder: Path, answer: str) -> str | None:
     return f"The VIN read from the car ends {ending}, and {other}. The user said this drive is of {folder.name}."
 
 
-def car_question(home: Path, d: Drive, running: bool = False, also: list[str] | None = None) -> dict:
+def car_question(home: Path, d: Drive, running: bool | None = False, also: list[str] | None = None) -> dict:
     """The question about a drive whose car isn't sure, as every `--json` result gives it (docs/data-format.md).
-    running: it hasn't ended, so the user may be driving. also: the names of others that wait."""
+    running: it hasn't ended, so the user may be driving; None when that can't be told.
+    also: the names of others that wait."""
     fits = [name_of(c) for c in d.facts.get("cars") or []]
     typed, why = name_of(_text(d.facts, "typed") or ""), d.verdict.why or "no_vin"
     read = f"The car's VIN ends {d.vin_ending}"
@@ -262,11 +263,11 @@ def open_question(home: Path, log: object = None) -> dict | None:
     Never raises: the command that shows it has something else to do."""
     try:
         home = Path(home).absolute()
-        try:
-            now = running(home)
-        except UserError:  # which drive runs can't be told
-            now = None
-        asked = [d for d in _all(home) if d.name != now and d.verdict.folder is None]
+        now, told = None, False
+        with contextlib.suppress(UserError):
+            now, told = running(home), True
+        # A folder that is gone by now was filed while it was read.
+        asked = [d for d in _all(home) if d.name != now and d.verdict.folder is None and d.folder.is_dir()]
         live = get(home, now) if now else None
         if live and live.verdict.folder is None and not unread(live):
             asked.append(live)
@@ -274,7 +275,7 @@ def open_question(home: Path, log: object = None) -> dict | None:
             return None
         mine = Path(log).stem if isinstance(log, str | Path) else None
         d = next((d for d in asked if d.name == mine), asked[-1])
-        return car_question(home, d, running=d is live, also=[o.name for o in asked if o is not d])
+        return car_question(home, d, running=d is live if told else None, also=[o.name for o in asked if o is not d])
     except (UserError, OSError, TypeError, ValueError):  # the last two: a damaged file
         return None
 
@@ -283,7 +284,12 @@ def open_question_lines(q: dict | None) -> list[str]:
     """`open_question` as text, for a command that is about something else."""
     if not q:
         return []
-    first = f"The drive {q['drive']} {'runs, and its car is not known yet' if q['running'] else 'waits for its car'}."
+    state = {
+        True: "runs, and its car is not known yet",
+        False: "waits for its car",
+        None: "may still run; its car is not known",
+    }
+    first = f"The drive {q['drive']} {state[q['running']]}."
     more = len(q["also_waiting"])
     also = [f"{more} more {'waits' if more == 1 else 'wait'}: `autodiag car file` lists them all."] if more else []
     return [first, *question_lines(q), *also]
@@ -818,8 +824,10 @@ def _answer(d: Drive, folder: Path, car: str) -> dict:
     """answer.json. `corrected`: another car's name may have been shown for this drive, so for the phone app it is
     another drive from now on. `told`: what the logger knew about the car when the user answered."""
     old, typed, fits = _read(folder / ANSWER), _text(d.facts, "typed"), d.facts.get("cars") or []
-    named = d.facts.get("vin") == which_car.MATCH and (not typed or typed in fits)
-    if not named and not d.facts.get("unsure"):  # the VIN never settled it, so none of these was shown
+    said = _text(read_facts(folder / "logs" / f"{d.name}.csv"), "typed")  # d.facts can have an earlier answer there
+    named = d.facts.get("vin") == which_car.MATCH and (not said or said in fits)
+    unsure = d.facts.get("unsure")
+    if unsure == AFTER_GAP or (not named and not unsure):  # the VIN never settled it, so none of these was shown
         fits = []
     shown = {typed, _text(old, "car"), *fits} - {None, car}
     return {"car": car, "corrected": bool(shown or old.get("corrected")), "told": _known_now(d.facts)}

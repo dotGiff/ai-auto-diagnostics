@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -155,7 +156,21 @@ def test_a_drive_whose_cars_folder_is_gone_can_get_a_new_car(cars, capsys):
 def test_a_broken_state_file_stops_no_brief(cars, capsys):
     held(cars)
     control.state_path(cars).write_text("{")
-    assert asked(capsys, "brief")["drive"] == NAME
+    q = asked(capsys, "brief")
+    assert q["drive"] == NAME and q["running"] is None
+    assert "may still run" in out(capsys, "brief", "cold-start")
+
+
+def test_a_drive_filed_while_it_is_looked_at_is_no_question(cars, monkeypatch):
+    folder, real = held(cars), unfiled._all
+
+    def late(home):
+        got = real(home)
+        shutil.rmtree(folder)
+        return got
+
+    monkeypatch.setattr(unfiled, "_all", late)
+    assert unfiled.open_question(cars) is None
 
 
 def test_next_show_asks_whatever_the_plan_is(cars, capsys):
@@ -311,6 +326,7 @@ def test_the_app_hears_that_the_car_is_unknown_and_nothing_of_its_vin(cars, monk
         {"vin": "no_vin"},
         {"vin": "several", "vin_ending": END, "cars": [A, "vehicles/car-b"]},
         {"typed": A, "vin": "match", "vin_ending": END, "cars": ["vehicles/car-b"]},
+        {"unsure": "after_gap", "vin": "match", "vin_ending": END, "cars": ["vehicles/car-b"]},
     ],
 )
 def test_the_first_name_a_drive_gets_keeps_its_id(facts, cars, monkeypatch, capsys):
@@ -325,6 +341,14 @@ def test_the_first_name_a_drive_gets_keeps_its_id(facts, cars, monkeypatch, caps
     now = f.live()
     assert (was["car"], now["car"]) == (None, {"name": "car-a"})
     assert now["drive"]["id"] == was["drive"]["id"] and now["gauges_id"] != was["gauges_id"]
+
+
+def test_a_name_shown_while_an_answer_was_saved_is_not_forgotten(cars, monkeypatch, capsys):
+    folder = running(cars, monkeypatch)
+    out(capsys, "car", "file", "car-b", NAME)
+    learn(folder, vin="match", vin_ending=END, cars=[A])  # the second try, which the app can have seen
+    out(capsys, "car", "file", "car-b", NAME)
+    assert unfiled.corrected(cars, log_of(folder)) == "car-b"
 
 
 def test_a_name_that_was_shown_before_the_car_was_lost_gets_another_id(cars, monkeypatch, capsys):

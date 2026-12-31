@@ -164,7 +164,7 @@ running one, else the newest. The drive's `logs/<drive>_watch.txt` gets one `WAT
 | Key | Meaning |
 | --- | --- |
 | `drive` | The drive's name |
-| `running` | true while this drive hasn't ended: ask once the car is parked. False says nothing of another drive: `drive status` shows whether one runs |
+| `running` | true while this drive hasn't ended: ask once the car is parked. Null when the state file is damaged, so that can't be told. False says nothing of another drive: `drive status` shows whether one runs |
 | `why` | `no_vin`, `which_or_new` (no saved car has the VIN), `several` (more than one car fits), `other_car`, `other_vin` or `not_among` (the VIN speaks against the car the user named), `lost` or `after_gap` (`unsure`, above), or `gone` (its car's folder isn't there any more) |
 | `question` | The question in plain words |
 | `vin_ending` | The last 6 characters of the VIN read from the car, or null |
