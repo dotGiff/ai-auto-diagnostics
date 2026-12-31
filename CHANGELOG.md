@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+autodiag no longer assumes which car it is plugged into: it reads the VIN, or asks you. Tested on made-up cars only so
+far.
+
+- **Every drive is filed by its VIN.** It starts in `unfiled/` and moves to its car's folder when it ends, by the VIN
+  read before the first row (at most 5 s). If the car isn't sure, the drive waits and `autodiag car file` asks which car
+  it was. The same command moves a drive that is under the wrong car.
+- **The key-on watcher follows the adapter, not a car.** Move the adapter to another car and it starts fresh there.
+  `drive auto run` and `pi install` no longer need a car, and an old service's `--vehicle` is ignored.
+- **Fixed in the watcher:** the hourly limits on requests now hold through failed reads, clock changes and restarts, and
+  a drive stopped by hand while the service was down stays stopped.
+- **Car names:** any saved car's folder can be named, such as `My Car`, in upper or lower case.
 - **`autodiag car which`** reads the VIN and says which saved car is plugged in. Not yet tried on a real car.
 - **VIN check:** when `profile.md` has no VIN ending, `scan`, `module`, `clear` and `active-test` now check the car
   against the VIN from its last scan. If a listing's advertised VIN is another car's, they still run and say this may
