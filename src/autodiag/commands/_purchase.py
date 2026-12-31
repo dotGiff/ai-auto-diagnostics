@@ -23,10 +23,12 @@ INIT_FIX = "Start one with `autodiag scorecard init <name> --year <year> --make 
 
 
 def car_dir(arg: str, *, write: bool = False) -> Path:
-    """The folder of an existing purchase car: a path, or a name in the listings folder (then vehicles)."""
+    """The folder of an existing purchase car: a path, or a name in the listings folder (then vehicles). A name with
+    the folder in front, as `home.car_name` gives it, is that one."""
     h = home.require_home(write=write)
     p = Path(arg).expanduser()
-    tried = [p] if p.is_dir() else [home.listings_dir(h) / arg, home.vehicles_dir(h) / arg]
+    long = arg.startswith((f"{home.VEHICLES_DIR}/", f"{home.LISTINGS_DIR}/")) and (h / arg).is_dir()
+    tried = [h / arg] if long else [p] if p.is_dir() else [home.listings_dir(h) / arg, home.vehicles_dir(h) / arg]
     for d in tried:
         if (d / SCORECARD).is_file():
             return d.resolve()
@@ -38,6 +40,10 @@ def new_car_dir(arg: str) -> Path:
     """The folder `scorecard init` creates: a name goes under listings/; a path is used as given. A name already used
     by a car you own is refused: the purchase commands would find the listing and the car commands the owned car."""
     h = home.require_home(write=True)
+    if arg.startswith(f"{home.LISTINGS_DIR}/") and (h / arg).parent == home.listings_dir(
+        h
+    ):  # `listings/<name>`, wherever this is run from
+        arg = arg.partition("/")[2]
     path = Path(arg).expanduser().resolve() if "/" in arg or arg.startswith((".", "~")) else None
     name = path.name if path is not None else home.check_vehicle_name(arg)
     if path is not None:

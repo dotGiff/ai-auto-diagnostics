@@ -70,5 +70,7 @@ exit 0
     "volts_column": "module_V",
     "step_source": "inferred"
   },
+  "car": "demo-car",
+  "car_question": null,
   "files": []
 }

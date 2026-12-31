@@ -132,22 +132,16 @@ def test_a_car_saved_since_is_asked_about(cars, capsys):
     assert f"`autodiag car file 'my car' {NAME}`" in out(capsys, "brief", "cold-start")
 
 
-def test_a_car_whose_name_another_folder_takes_is_not_suggested(cars, capsys):
+def test_a_car_whose_name_another_folder_takes_is_named_with_its_folder(cars, capsys):
     """`car file twin` would take vehicles/twin, which isn't the one with the VIN."""
     held(cars, vin="unknown", vin_ending=END)
     save(cars, "twin")
-    (cars / "listings" / "twin").mkdir(parents=True)
-    (cars / "listings" / "twin" / "profile.md").write_text((save(cars, "x", profile=END) / "profile.md").read_text())
-    shutil.rmtree(cars / "vehicles" / "x")
-    assert unfiled._on_file(cars / "listings" / "twin")
+    save(cars, "twin", profile=END, listing=True)
     q = asked(capsys, "drive status")
-    assert (q["why"], q["cars"]) == ("which_or_new", [])
-    assert "listings/twin has that VIN on file, but another folder has the same name" in q["question"]
-    assert "no saved car" not in q["question"] and "file twin" not in out(capsys, "drive", "status")
+    assert (q["why"], q["cars"]) == ("on_file_now", ["listings/twin"])
+    assert f"`autodiag car file listings/twin {NAME}`" in out(capsys, "drive", "status")
     save(cars, "zed", profile=END)
-    q = asked(capsys, "drive status")
-    assert (q["why"], q["cars"]) == ("on_file_now", ["zed"])
-    assert "listings/twin has that VIN on file too, but" in q["question"]
+    assert asked(capsys, "drive status")["cars"] == ["zed", "listings/twin"]
 
 
 def test_a_drive_that_ended_before_its_vin_was_read_is_asked_about(cars, capsys):

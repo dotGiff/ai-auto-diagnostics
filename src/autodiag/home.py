@@ -9,11 +9,12 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
+import shlex
 import unicodedata
 from pathlib import Path
 from typing import IO, Any
 
-from autodiag.contract import DataError, UsageError
+from autodiag.contract import DataError, UsageError, UserError
 
 ENV_HOME = "AUTODIAG_HOME"
 DEFAULT_HOME = "~/autodiag"
@@ -161,9 +162,11 @@ def resolve_vehicle(home: Path, name: str | None, *, listings: bool = False) -> 
     """The existing folder for vehicle `name`. `None` means no vehicle was given on the command line or in config.
 
     `listings`: a name with no folder under vehicles/ may be a car you are looking at, under listings/. Only the
-    commands that read the car (scan, log, cold, clear-check, drive) and `pi install` ask for this; vehicles/ wins
-    over a listing that fits as well. Every saved car can be named, a folder like `My Car` too, in any case when only
-    one fits: the answer is the folder's own name, the same on every system.
+    commands that read the car (scan, log, leak-hunt, drive and so on, not clear or module), cold, clear-check and `pi
+    install` ask for this; vehicles/ wins over a listing that fits as well. Every saved car can be named, a folder like
+    `My Car` too, in any case when only one fits: the answer is the folder's own name, the same on every system. When a
+    car you own and a listing have the same name, `listings/<name>` is the listing. `vehicles/<name>` always is the
+    owned car.
     """
     if not name:
         raise UsageError(
@@ -171,9 +174,20 @@ def resolve_vehicle(home: Path, name: str | None, *, listings: bool = False) -> 
             "No vehicle given, and config.toml sets no default vehicle.",
             'Pass a vehicle name, or set `vehicle = "<name>"` under [defaults] in config.toml.',
         )
+    kind, slash, rest = name.partition("/")
+    kinds = {VEHICLES_DIR: True, LISTINGS_DIR: False}
+    long = bool(slash) and kind in kinds and bool(rest.strip("/"))
+    want = rest.strip("/") if long else name
     for same in (str, _fold):  # the exact name first
-        for own in (True, False) if listings else (True,):
-            fits = [p for p, owned in car_folders(home) if owned == own and same(p.name) == same(name)]
+        for own in (kinds[kind],) if long else (True, False) if listings else (True,):
+            fits = [p for p, owned in car_folders(home) if owned == own and same(p.name) == same(want)]
+            if fits and not own and not listings:
+                raise DataError(
+                    "no_vehicle",
+                    f"{name} is a listing, a car you are looking at, and this command only works on a car under "
+                    f"{vehicles_dir(home)}.",
+                    f"If it is your car now, move {fits[0]} there, or name the car you own.",
+                )
             if len(fits) == 1:
                 return fits[0]
             if fits:
@@ -181,13 +195,14 @@ def resolve_vehicle(home: Path, name: str | None, *, listings: bool = False) -> 
                 raise UsageError(
                     "which_vehicle", f"{name!r} fits {both}.", "Type the name exactly as the folder has it."
                 )
-    path = vehicle_dir(home, name)
-    if not path.is_dir():
-        known = [p.name for p, owned in car_folders(home) if owned]
+    path = vehicle_dir(home, want)
+    if not path.is_dir() or long:
+        known = [p.name for p, owned in car_folders(home) if owned == (kinds[kind] if long else True)]
         listed = ", ".join(known) if known else "none yet"
+        where = home / kind if long else vehicles_dir(home)
         raise DataError(
             "no_vehicle",
-            f"There is no vehicle named {name!r} in {vehicles_dir(home)} (vehicles: {listed}).",
+            f"There is no vehicle named {want!r} in {where} (vehicles: {listed}).",
             "Check the name, or create the vehicle folder first.",
         )
     return path
@@ -195,6 +210,27 @@ def resolve_vehicle(home: Path, name: str | None, *, listings: bool = False) -> 
 
 def _fold(name: str) -> str:
     return unicodedata.normalize("NFC", name).casefold()
+
+
+def car_name(folder: Path) -> str:
+    """The name of a saved car's folder as `--vehicle` and `car file` take it: its own name, or `listings/<name>`
+    (`vehicles/<name>`) when the plain name would reach the other folder of that name."""
+    home = folder.parent.parent
+    if folder.parent.name not in (VEHICLES_DIR, LISTINGS_DIR):
+        return folder.name
+    try:
+        found = resolve_vehicle(home, folder.name, listings=True)
+    except UserError:  # no folder has that name (any more), so nothing else is reached by it
+        return folder.name
+    return folder.name if found == folder else f"{folder.parent.name}/{folder.name}"
+
+
+_BLANK = re.compile(r"<[^<>]+>")  # `<name>`: for the user to fill in
+
+
+def command(*words: object) -> str:
+    """An autodiag command to print, as a shell takes it: a name with a space is quoted."""
+    return " ".join(["autodiag", *(w if _BLANK.fullmatch(w) else shlex.quote(w) for w in map(str, words))])
 
 
 def list_vehicles(home: Path) -> list[str]:

@@ -865,12 +865,13 @@ class Tty(io.StringIO):
 
 
 @pytest.fixture
-def truck(tmp_path, monkeypatch):
-    vdir = tmp_path / "truck"
+def truck(data_home, monkeypatch):
+    vdir = data_home / "vehicles" / "truck"
     vdir.mkdir()
     (vdir / "profile.md").write_text("- Make: Chevrolet\n", encoding="utf-8")
     car = TimedCar()
     monkeypatch.setattr(cmd, "vehicle_dir", lambda ns, write=False: vdir)
+    monkeypatch.setattr(cmd._which, "typed_car", lambda ns, listings=True: (data_home, vdir))
     monkeypatch.setattr(cmd.makes, "for_vehicle", lambda v: (PROFILE, "made up"))
     monkeypatch.setattr(cmd, "port_setting", lambda ns: ("fake", None))
 
@@ -997,7 +998,7 @@ class TestCommand:
         code = (
             "import sys, types; from test_active_tests import PROFILE, cmd, ns\n"
             "def opened(*a): print('PORT OPENED')\n"
-            "cmd.vehicle_dir = lambda n, write=False: None\n"
+            "cmd._which.typed_car = lambda n, listings=True: (None, 'truck')\n"
             "cmd.makes.for_vehicle = lambda v: (PROFILE, 'made up')\n"
             "cmd.port_setting = lambda n: ('fake', None)\n"
             "cmd.open_adapter = opened\n"

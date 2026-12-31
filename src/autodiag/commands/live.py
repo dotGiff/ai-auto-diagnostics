@@ -9,13 +9,13 @@ import argparse
 from autodiag.adapter import add_port_argument, port_setting
 from autodiag.adapter.session import open_adapter
 from autodiag.capture import log as log_mod
-from autodiag.commands._common import ADAPTER_FIX, add_vehicle_argument, live_output, old_exits, text_of
+from autodiag.commands._common import ADAPTER_FIX, live_output, old_exits, text_of
 from autodiag.contract import Command, ExitCode, Result, UsageError
 
 
 def _add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("seconds", nargs="?", type=float, help="how long to watch (default: until Ctrl-C)")
-    add_vehicle_argument(parser)
+    parser.add_argument("--vehicle", metavar="NAME", help="not used: `live` saves nothing and reads any car")
     add_port_argument(parser)
 
 

@@ -55,6 +55,7 @@ import statistics as st
 import sys
 from pathlib import Path
 
+from autodiag import home
 from autodiag.analysis.clock import MidnightUnwrap, nearest_day
 from autodiag.contract import DataError, UsageError
 from autodiag.purchase import scorecard as S
@@ -1030,7 +1031,7 @@ def analyze(vdir, notes_path, log_path=None, align="auto", apply=False, written=
         if todo:
             print(
                 f"{todo} remark × check reading(s) not decided yet: they change nothing until decided. Next: "
-                f"autodiag drive notes pending --vehicle {vdir.name}"
+                f"{home.command('drive', 'notes', 'pending', '--vehicle', home.car_name(vdir))}"
             )
     return results
 
@@ -1215,7 +1216,7 @@ def pending(vdir):
             if cid in (n.get("decisions") or {}):
                 continue
             cmd = (
-                f"autodiag drive notes decide --vehicle {shlex.quote(d.name)} --at {n['wall']} --check {cid} "
+                f"autodiag drive notes decide --vehicle {shlex.quote(home.car_name(d))} --at {n['wall']} --check {cid} "
                 f"--as {AS.get(sug, 'neutral')} --quote {shlex.quote(n['text'])}"
             )
             rows.append({"wall": n["wall"], "text": n["text"], "check": cid, "suggested": sug, "command": cmd})
@@ -1268,8 +1269,8 @@ def _untold(car: Path, memo: Path, log: Path) -> str | None:
     except (OSError, ValueError, AttributeError):
         start = None
     at = ["--start", str(start)] if start else []
-    run = ["autodiag", "drive", "notes", "run", str(memo), "--log", str(log), *at, "--vehicle", car.name]
-    return f"Its recording isn't turned into text yet. To do that: `{shlex.join(run)}`."
+    run = home.command("drive", "notes", "run", memo, "--log", log, *at, "--vehicle", home.car_name(car))
+    return f"Its recording isn't turned into text yet. To do that: `{run}`."
 
 
 def finish(car: Path, drive: str, written: list[str]) -> str | None:
@@ -1284,7 +1285,7 @@ def finish(car: Path, drive: str, written: list[str]) -> str | None:
     try:
         analyze(car, remarks, log, "auto", False, written)
     except Exception as ex:  # noqa: BLE001  (the drive is filed: report it, never lose that result)
-        run = ["autodiag", "drive", "notes", "analyze", "--notes", str(remarks), "--log", str(log)]
-        retry = shlex.join([*run, "--vehicle", car.name])
+        again = ("--notes", remarks, "--log", log, "--vehicle", home.car_name(car))
+        retry = home.command("drive", "notes", "analyze", *again)
         return f"Voice notes not made: {getattr(ex, 'cause', ex)} Retry with `{retry}`."
     return None

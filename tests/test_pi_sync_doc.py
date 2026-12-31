@@ -138,7 +138,13 @@ def test_a_drive_log_written_on_the_pi_shows_up_on_the_mac(machines):
     write(logs / ".auto_drive.json", "{}")
     write(logs / "auto_drive.log", "watching\n")
     write(pi / "autodiag/.adapter.lock", "")
-    here = (".drive.json", ".auto_drive.json", "auto_drive.log", ".protocol.json")  # where they are now
+    here = (
+        ".drive.json",
+        ".auto_drive.json",
+        "auto_drive.log",
+        ".protocol.json",
+        ".leak_hunt.json",
+    )  # where they are now
     for name in here:
         write(pi / "autodiag" / name, "{}")
 

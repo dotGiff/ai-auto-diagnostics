@@ -27,8 +27,10 @@ def say(msg):
     say_cue(msg)  # prints `CUE HH:MM:SS msg`, then speaks it when voice is on (#103)
 
 
-def run(e, vehicle_dir, minutes=30.0):
-    """Hunt for `minutes` on an open adapter; the caller closes it. Returns (log path, rows written, hits)."""
+def run(e, vehicle_dir, minutes=30.0, place=None, opened=None):
+    """Hunt for `minutes` on an open adapter; the caller closes it. Returns (log path, rows written, hits). place():
+    (the folder, the file or None for the usual name), asked once the car is known to have what this needs. opened(the
+    log): told once it is there."""
     e.cmd("ATH1")
     first = connect(e)
     need = [0x0C, 0x10, 0x06, 0x08, 0x34, 0x38]  # rpm, MAF, STFT B1/B2, wideband λ B1/B2
@@ -41,10 +43,12 @@ def run(e, vehicle_dir, minutes=30.0):
             f"{' '.join(missing)}. Run `autodiag log` instead and read STFT around each spray."
         )
     per = pids_per_request(e.cmd("0100", wait=2))  # 1 on J1850 / ISO 9141 / KWP, 6 on CAN
-    logs = Path(vehicle_dir) / "logs"
-    logs.mkdir(parents=True, exist_ok=True)
-    # timestamped, and _2, _3 ... on a same-minute restart: never overwrite
-    f, path = home.open_new(logs / f"{dt.datetime.now():%Y-%m-%d_%H%M}_leak_hunt.csv", newline="")
+    vehicle_dir, out = place() if place else (vehicle_dir, None)
+    out = out or Path(vehicle_dir) / "logs" / f"{dt.datetime.now():%Y-%m-%d_%H%M}_leak_hunt.csv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    f, path = home.open_new(out, newline="")  # _2, _3 ... on a same-minute restart: never overwrite
+    if opened:
+        opened(path)
     rows = hits = 0
     hist1, hist2, histm, hl1, hl2 = (deque(maxlen=40) for _ in range(5))  # ~10 s of baseline
     last_alert, low1, low2, quiet_until = 0, 0, 0, 0

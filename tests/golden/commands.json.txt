@@ -51,7 +51,7 @@ exit 0
           "takes_value": true,
           "nargs": null,
           "metavar": "NAME",
-          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "help": "the car's folder name (run: default the saved car whose VIN the car gives; list: [defaults] vehicle in config.toml)",
           "default": null,
           "choices": null
         },
@@ -305,7 +305,7 @@ exit 0
           "takes_value": true,
           "nargs": null,
           "metavar": "NAME",
-          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "help": "the car's folder name (default: the saved car whose VIN the car gives; the setting is never used)",
           "default": null,
           "choices": null
         },
@@ -330,7 +330,9 @@ exit 0
         "rounds",
         "paired",
         "singles",
-        "reason"
+        "reason",
+        "car",
+        "car_question"
       ],
       "error_keys": [
         "error",
@@ -460,7 +462,7 @@ exit 0
           "takes_value": true,
           "nargs": null,
           "metavar": "NAME",
-          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "help": "the car's folder name (log: default the saved car whose VIN the car gives; guide: default whichever car is being logged; check: default [defaults] vehicle in config.toml)",
           "default": null,
           "choices": null
         },
@@ -481,7 +483,9 @@ exit 0
         "format",
         "files",
         "action",
-        "details"
+        "details",
+        "car",
+        "car_question"
       ],
       "error_keys": [
         "error",
@@ -512,7 +516,7 @@ exit 0
           "takes_value": true,
           "nargs": null,
           "metavar": "NAME",
-          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "help": "the car's folder name (default: the saved car whose VIN the car gives; the setting is never used)",
           "default": null,
           "choices": null
         },
@@ -838,7 +842,7 @@ exit 0
           "takes_value": true,
           "nargs": null,
           "metavar": "GLOB",
-          "help": "wait until a file matching GLOB (in the vehicle folder) exists",
+          "help": "wait until a file matching GLOB (in a car's folder) exists",
           "default": null,
           "choices": null
         },
@@ -948,7 +952,7 @@ exit 0
           "takes_value": true,
           "nargs": null,
           "metavar": "NAME",
-          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "help": "the car's folder name (--when: default every car, and logs whose car isn't sure yet; --stats: default [defaults] vehicle in config.toml)",
           "default": null,
           "choices": null
         }
@@ -1585,7 +1589,7 @@ exit 0
           "takes_value": true,
           "nargs": null,
           "metavar": "NAME",
-          "help": "vehicle folder name (default: [defaults] vehicle)",
+          "help": "the car's folder name (default: it asks)",
           "default": null,
           "choices": null
         },
@@ -1807,7 +1811,7 @@ exit 0
           "takes_value": true,
           "nargs": null,
           "metavar": "NAME",
-          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "help": "the car's folder name (default: the saved car whose VIN the car gives; the setting is never used)",
           "default": null,
           "choices": null
         },
@@ -1829,7 +1833,9 @@ exit 0
         "files",
         "log",
         "rows",
-        "hits"
+        "hits",
+        "car",
+        "car_question"
       ],
       "error_keys": [
         "error",
@@ -1840,7 +1846,7 @@ exit 0
     {
       "name": "lean",
       "summary": "Lean and vacuum-leak verdicts from saved logs: test B trims, spray-test hits, spray marks.",
-      "usage": "autodiag lean <action> [<ARG>...] [--marks <FILE>] [--at <HH:MM:SS>] [--vehicle <NAME>]",
+      "usage": "autodiag lean <action> [<ARG>...] [--marks <FILE>] [--at <HH:MM:SS>] [--log <FILE>] [--vehicle <NAME>]",
       "arguments": [
         {
           "name": "action",
@@ -1887,6 +1893,17 @@ exit 0
           "nargs": null,
           "metavar": "HH:MM:SS",
           "help": "mark: the time of the mark (default now)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--log",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "FILE",
+          "help": "mark: the log it belongs to (default: the leak hunt that runs, or the last one)",
           "default": null,
           "choices": null
         },
@@ -1938,7 +1955,7 @@ exit 0
           "takes_value": true,
           "nargs": null,
           "metavar": "NAME",
-          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "help": "not used: `live` saves nothing and reads any car",
           "default": null,
           "choices": null
         },
@@ -2045,7 +2062,7 @@ exit 0
           "takes_value": true,
           "nargs": null,
           "metavar": "NAME",
-          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "help": "the car's folder name (default: the saved car whose VIN the car gives; the setting is never used)",
           "default": null,
           "choices": null
         },
@@ -2068,7 +2085,9 @@ exit 0
         "log",
         "rows",
         "seconds",
-        "captures"
+        "captures",
+        "car",
+        "car_question"
       ],
       "error_keys": [
         "error",
@@ -2466,7 +2485,7 @@ exit 0
           "takes_value": true,
           "nargs": null,
           "metavar": "NAME",
-          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "help": "the car's folder name (default: the saved car whose VIN the car gives; info: [defaults] vehicle in config.toml)",
           "default": null,
           "choices": null
         },
@@ -3386,7 +3405,7 @@ exit 0
           "takes_value": true,
           "nargs": null,
           "metavar": "NAME",
-          "help": "vehicle folder name (default: [defaults] vehicle in config.toml)",
+          "help": "the car's folder name (default: the saved car whose VIN the car gives; the setting is never used)",
           "default": null,
           "choices": null
         },
@@ -3406,7 +3425,9 @@ exit 0
         "command",
         "format",
         "files",
-        "scan"
+        "scan",
+        "car",
+        "car_question"
       ],
       "error_keys": [
         "error",

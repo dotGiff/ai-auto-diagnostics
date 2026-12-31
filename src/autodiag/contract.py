@@ -34,7 +34,10 @@ class ExitCode(IntEnum):
 
 class StopSignal(KeyboardInterrupt):
     """SIGTERM or SIGHUP, raised where a Ctrl-C would be (cli.stop_signals_as_ctrl_c), so every `with` block
-    restores the adapter and frees the port and the lock exactly as on Ctrl-C. `signum`: the signal."""
+    restores the adapter and frees the port and the lock exactly as on Ctrl-C. `signum`: the signal. `came`: one came
+    during this command, even if the command ended its work normally after it."""
+
+    came = False
 
     def __init__(self, name: str, signum: int) -> None:
         super().__init__(name)

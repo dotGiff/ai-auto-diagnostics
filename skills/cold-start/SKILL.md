@@ -22,6 +22,9 @@ plan, last save a next test this session decided.
   cold start.
 - **One command owns the adapter.** The order is fixed: probe, key-on scan (it exits and frees the port), logger.
   While the logger runs, no probe, scan or raw read; answer from `autodiag cold` or the log file.
+- **Whose result is it?** A result goes to the car whose VIN was read, not to the default car. If a command says it
+  isn't sure (`car_question` in its JSON), ask the owner, run its `autodiag car file` command with their answer, and
+  only then judge the result, naming that car in the command.
 - **Read-only.** Never clear codes, command a part or write to the car.
 - **Safety:** outdoors or the door wide open, parking brake on, in Park (manual: neutral, clutch in), nobody in
   front, hands and hair away from belts and fan. Thick sweet white smoke, a knock that doesn't fade, the oil or

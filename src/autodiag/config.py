@@ -64,7 +64,14 @@ class Setting:
 SETTINGS: dict[str, Setting] = {
     s.key: s
     for s in (
-        Setting("defaults.vehicle", "AUTODIAG_VEHICLE", str, None, _parse_str, "vehicle used when a command gets none"),
+        Setting(
+            "defaults.vehicle",
+            "AUTODIAG_VEHICLE",
+            str,
+            None,
+            _parse_str,
+            "vehicle for commands that read saved files, when they get none",
+        ),
         Setting("voice.enabled", "AUTODIAG_VOICE", bool, True, _parse_bool, "speak cues out loud"),
         Setting("adapter.port", "AUTODIAG_PORT", str, "auto", _parse_str, "serial port, or `auto` to search"),
         Setting(

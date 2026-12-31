@@ -45,6 +45,7 @@ Stdlib only, except `log` (pyserial, via autodiag.adapter).
 import argparse
 import csv
 import datetime as dt
+import glob as globmod
 import json
 import math
 import re
@@ -123,22 +124,31 @@ def marks_path(log):
 def guide_cmd(glob="logs/*charging*.csv", speed=1.0, poll=0.5, vdir=None):
     from autodiag import cue as cue_mod
 
-    vdir = Path.cwd() if vdir is None else Path(vdir)
+    vdir = Path.cwd() if vdir is None else vdir  # or a list of glob patterns, as cue.matches takes
 
     print(f"Waiting for the charging logger ({glob})...", flush=True)
     if not cue_mod.wait_for(vdir, glob, [], True, time.time() + 300 / speed, poll):
         sys.exit("No charging log being written: start `autodiag charging log --vehicle <vehicle>` first (background).")
-    log = cue_mod.matches(vdir, glob)[0]
-    mp = marks_path(log)
-    print(f"Log {log.name}; marks → {mp.name}", flush=True)
+    log = cue_mod.matches(vdir, glob)[0].resolve()
+    print(f"Log {log.name}; marks → {marks_path(log).name}", flush=True)
+
+    def here():
+        """The log, wherever it is now: once its car is known it is moved there."""
+        nonlocal log
+        if not log.exists():
+            log = next(iter(cue_mod.matches(vdir, f"logs/{globmod.escape(log.name)}")), log).resolve()
+        return log
 
     def mark(label):
+        mp = marks_path(here())
+        if not mp.parent.is_dir():
+            sys.exit(f"STOPPED at {label}: the log {log} isn't there any more.")
         with mp.open("a", encoding="utf-8") as f:
             f.write(f"{label} {dt.datetime.now():%H:%M:%S}\n")
 
     def wait_cond(cond, timeout):
         return cue_mod.wait_for(
-            vdir, str(log.resolve()), [cue_mod.parse_cond(cond)], False, time.time() + timeout / speed, poll
+            vdir, globmod.escape(str(here())), [cue_mod.parse_cond(cond)], False, time.time() + timeout / speed, poll
         )
 
     for label, text, how in GUIDE:
@@ -164,7 +174,7 @@ def guide_cmd(glob="logs/*charging*.csv", speed=1.0, poll=0.5, vdir=None):
                         flush=True,
                     )
                     return 1
-                if time.time() - log.stat().st_mtime > STALE_S / speed:
+                if not here().exists() or time.time() - log.stat().st_mtime > STALE_S / speed:
                     print(
                         f"STOPPED at {label}: the log stopped updating (no new row for {STALE_S} s). "
                         "Is the logger still running? Is the adapter still plugged in?",
@@ -176,7 +186,7 @@ def guide_cmd(glob="logs/*charging*.csv", speed=1.0, poll=0.5, vdir=None):
                     last = time.time()
         if "hold" in how:
             cue_mod.countdown(how["hold"] / speed, how.get("then") or "Next")
-    print(f"Marks saved: {mp}", flush=True)
+    print(f"Marks saved: {marks_path(here())}", flush=True)
     return 0
 
 
@@ -890,6 +900,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     gd = sub.add_parser("guide", help="spoken steps + marks file")
     gd.add_argument("--log", default="logs/*charging*.csv", metavar="GLOB")
+    gd.add_argument("--in", dest="folders", action="append", metavar="FOLDER")  # glob patterns; default: here
     gd.add_argument("--speed", type=float, default=1.0, help=argparse.SUPPRESS)  # tests: run N times faster
     ck = sub.add_parser("check", help="offline verdicts from a saved log")
     ck.add_argument("paths", nargs="*", help="[vehicle dir] [log.csv]")
@@ -897,7 +908,7 @@ def main(argv=None):
     ck.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     if a.cmd == "guide":
-        return guide_cmd(a.log, a.speed)
+        return guide_cmd(a.log, a.speed, vdir=a.folders)
     f = pick(a.paths)
     marks = Path(a.marks).expanduser() if a.marks else marks_path(f)
     if a.marks and not marks.exists():

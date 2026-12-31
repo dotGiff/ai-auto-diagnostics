@@ -2,7 +2,7 @@
 
     autodiag lean trims [log.csv] [--vehicle NAME] [--json]
     autodiag lean spray [log.csv] [--marks FILE ...] [--vehicle NAME] [--json]
-    autodiag lean mark "LABEL" [--at HH:MM:SS] [--vehicle NAME]
+    autodiag lean mark "LABEL" [--at HH:MM:SS] [--log FILE] [--vehicle NAME]
 
 <dir> is a vehicle directory (a path, a car's name in the data home, or
 omitted when run from inside it). Safe to run on a log that is still being written.
@@ -45,11 +45,15 @@ spray   Carb-cleaner spray test at warm idle. Default log: the newest logs/*leak
         that recovery, not a hit. A drop longer than 12 s (λ) or 30 s (STFT) is the level moving: its window
         reads MASKED. A second drop after the trim came back a full threshold is a separate event (repeat
         spray). Each event belongs to one mark: a hit after the mark first, else an unclaimed
-        hit up to 30 s before it. With marks (`HH:MM:SS label` per line, any order; default: logs/<log date>_*marks*.txt),
+        hit up to 30 s before it. With marks (`HH:MM:SS label` per line, any order; default: <log>_marks.txt
+        and the day's logs/<log date>_*marks*.txt that aren't another log's own),
         each spray gets HIT / no response / MASKED (an airflow jump covered it: spray again).
 
-mark    Appends `HH:MM:SS LABEL` to logs/YYYY-MM-DD_spray_marks.txt (now, or --at). Run it right after
-        each SPRAY cue so `spray` can line the sprays up with the data.
+mark    Appends `HH:MM:SS LABEL` (now, or --at) to <log>_marks.txt beside the log of the leak hunt that runs, or the
+        last one (`autodiag leak-hunt`, or `autodiag log` with `spray` in its name), wherever that log is: under its
+        car, or in unfiled/ while it isn't sure which car it is. The marks move with the log. --vehicle: the last hunt
+        of that car; with none, its logs/YYYY-MM-DD_marks.txt. --log: that log. Run it right after each SPRAY cue
+        so `spray` can line the sprays up with the data.
 
 --json prints a machine-readable result: {"kind": "lean_check.trims"|"lean_check.spray", "version": 1,
 "verdict": {...}, ...}. Thresholds follow CLAUDE.md "Analysis rules" and the /lean-vacuum skill. Stdlib only.
@@ -676,6 +680,9 @@ def _analyse_trims(path):
 
 
 # ------------------------------------------------------------------------------------- spray
+MARKS = "_marks.txt"  # a log's own marks file: its name, then this
+
+
 def parse_marks(files):
     marks = []
     for f in files:
@@ -697,8 +704,12 @@ def parse_marks(files):
 
 
 def default_marks(log):
-    d, day = Path(log).parent, log_date(log)
-    return sorted(p for p in d.glob(f"{day}_*marks*.txt")) if day else []
+    """The log's own <log>_marks.txt, and the day's marks files that aren't another log's own."""
+    log, day = Path(log), log_date(log)
+    own = log.with_name(f"{log.stem}{MARKS}")
+    others = {f"{p.stem}{MARKS}" for p in log.parent.glob("*.csv")} - {own.name, f"{day}_spray{MARKS}"}
+    days = sorted(p for p in log.parent.glob(f"{day}_*marks*.txt") if p.name not in others) if day else []
+    return [own, *(p for p in days if p != own)] if own.is_file() else days
 
 
 def detect(rows, banks, wide):
@@ -1118,14 +1129,18 @@ def analyse_spray(path, mark_files=None):
 
 
 # ------------------------------------------------------------------------------------- mark
-def add_mark(label, at=None, d=None):
-    d = Path(d or Path.cwd())
+def add_mark(label, at=None, d=None, log=None):
+    """log: the log the mark belongs to; without one, the day's marks file in the car's folder `d`."""
+    d = Path(log).parent.parent if log else Path(d or Path.cwd())
     now = dt.datetime.now()
     when = at or now.strftime("%H:%M:%S")
     if not TIME_RE.fullmatch(when):
         sys.exit(f"--at wants HH:MM:SS, got {when!r}")
-    (d / "logs").mkdir(exist_ok=True)
-    f = d / "logs" / f"{now:%Y-%m-%d}_spray_marks.txt"
+    if log:
+        f = Path(log).with_name(f"{Path(log).stem}{MARKS}")
+    else:
+        (d / "logs").mkdir(exist_ok=True)
+        f = d / "logs" / f"{now:%Y-%m-%d}{MARKS}"  # no log has that name: a log's marks move with it
     with f.open("a", encoding="utf-8") as fh:
         fh.write(f"{when} {label}\n")
     print(f"MARK {when} {label}  → {f.relative_to(d) if f.is_relative_to(d) else f}")
@@ -1195,13 +1210,14 @@ def main(argv=None):
     s.add_argument("paths", nargs="*", help="[vehicle dir] [log.csv]")
     s.add_argument("--marks", action="append", metavar="FILE", help="marks file(s): HH:MM:SS label per line")
     s.add_argument("--json", action="store_true")
-    m = sub.add_parser("mark", help="append HH:MM:SS LABEL to logs/YYYY-MM-DD_spray_marks.txt")
+    m = sub.add_parser("mark", help="append HH:MM:SS LABEL to the marks file")
     m.add_argument("label", nargs="+")
     m.add_argument("--at", metavar="HH:MM:SS")
+    m.add_argument("--log", help="the log the mark belongs to: goes to <log>_marks.txt beside it")
     m.add_argument("--dir", help="vehicle dir (default: current dir)")
     a = ap.parse_args(argv)
     if a.cmd == "mark":
-        add_mark(" ".join(a.label), a.at, resolve_dir(a.dir) if a.dir else None)
+        add_mark(" ".join(a.label), a.at, resolve_dir(a.dir) if a.dir else None, a.log)
         return
     if a.cmd == "trims":
         f = pick_log(a.paths, ("2500",), "run test B first: `autodiag log warm_idle_2500 330 --vehicle <vehicle>`")

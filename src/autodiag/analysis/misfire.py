@@ -79,6 +79,7 @@ import re
 import sys
 from pathlib import Path
 
+from autodiag import home
 from autodiag.analysis import clear_check
 from autodiag.home import home_dir, replace_text, vehicles_dir
 from autodiag.scan_data import (
@@ -515,8 +516,8 @@ def build_steps(cyl, moves, layout, coil_type="unknown", veh="<vehicle>"):
             "cue": "Drive now. About fifteen minutes.",
         },
         {
-            "text": f"Park, engine off, key ON. Re-scan: `autodiag scan --vehicle {veh}`, then "
-            f"`autodiag misfire verdict --vehicle {veh}`.",
+            "text": f"Park, engine off, key ON. Re-scan: `{home.command('scan', '--vehicle', veh)}`, then "
+            f"`{home.command('misfire', 'verdict', '--vehicle', veh)}`.",
             "cue": "Park. Key on, engine off. Scan.",
         },
     ]

@@ -26,7 +26,8 @@ from autodiag.adapter import add_port_argument, guard, port_setting
 from autodiag.adapter.session import open_adapter
 from autodiag.capture import active_test
 from autodiag.capture.discover import restored_line
-from autodiag.commands._common import ADAPTER_FIX, add_vehicle_argument, old_exits, vehicle_dir
+from autodiag.commands import _which
+from autodiag.commands._common import ADAPTER_FIX, old_exits, vehicle_dir
 from autodiag.commands.module import check_car
 from autodiag.contract import Command, ExitCode, GuardRefusal, Result, UsageError
 
@@ -39,7 +40,12 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="run a test nobody has confirmed on a real truck yet; every safety step still runs",
     )
-    add_vehicle_argument(parser)
+    parser.add_argument(
+        "--vehicle",
+        metavar="NAME",
+        help="the car's folder name (run: default the saved car whose VIN the car gives; list: [defaults] vehicle in "
+        "config.toml)",
+    )
     add_port_argument(parser)
 
 
@@ -93,21 +99,20 @@ def _list_text(make: str | None, how: str, tests: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def _run(ns: argparse.Namespace) -> Result:
-    vdir = vehicle_dir(ns)
+def _profile(vdir):
+    """(the car's make profile or None, how it was chosen, its make, its tests as the result lists them)."""
     profile, how = makes.for_vehicle(vdir)
-    make = profile.make if profile else None
-    tests = [_describe(t) for t in profile.active_tests] if profile else []
-    if ns.action == "list":
-        if ns.name or ns.try_unconfirmed:
-            raise UsageError(
-                "active_list_takes_no_test",
-                "`active-test list` takes no test name and no --try-unconfirmed.",
-                "Run `autodiag active-test list`, or `autodiag active-test run NAME`.",
-            )
-        return Result(
-            data={"action": "list", "make": make, "tests": tests, "result": None}, text=_list_text(make, how, tests)
-        )
+    return (
+        profile,
+        how,
+        profile.make if profile else None,
+        [_describe(t) for t in profile.active_tests] if profile else [],
+    )
+
+
+def _checked(ns: argparse.Namespace, vdir):
+    """The test named, once the car's profile has it and it may run (guard.active_precheck)."""
+    profile, _, _, tests = _profile(vdir)
     test = next((t for t in profile.active_tests if t.name == ns.name), None) if profile else None
     if test is None:
         names = ", ".join(t["name"] for t in tests) or "none"
@@ -118,7 +123,25 @@ def _run(ns: argparse.Namespace) -> Result:
             else f"Name the test to run. This car's make profile has: {names}.",
             "Run `autodiag active-test list` to see each one.",
         )
-    guard.active_precheck(test, ns.try_unconfirmed)  # refuse before the port is even opened
+    guard.active_precheck(test, ns.try_unconfirmed)
+    return test
+
+
+def _run(ns: argparse.Namespace) -> Result:
+    if ns.action == "list":
+        _, how, make, tests = _profile(vehicle_dir(ns))
+        if ns.name or ns.try_unconfirmed:
+            raise UsageError(
+                "active_list_takes_no_test",
+                "`active-test list` takes no test name and no --try-unconfirmed.",
+                "Run `autodiag active-test list`, or `autodiag active-test run NAME`.",
+            )
+        return Result(
+            data={"action": "list", "make": make, "tests": tests, "result": None}, text=_list_text(make, how, tests)
+        )
+    h, typed = _which.typed_car(ns, listings=False)
+    if typed:  # the car is named: refuse before the port is even opened
+        _checked(ns, typed)
     need_terminal()
     setting, lock_path = port_setting(ns)
     with (
@@ -127,6 +150,9 @@ def _run(ns: argparse.Namespace) -> Result:
         open_adapter(setting, lock_path) as e,
     ):
         e.start_session()
+        vdir = _which.settle(e, h, typed, ns)
+        test = _checked(ns, vdir)  # again: what it may do comes from the profile of the car that is plugged in
+        profile, _, make, tests = _profile(vdir)
         _say(check_car(e, vdir))
         out = active_test.run(e, profile, test, ask=_ask, say=_say, try_unconfirmed=ns.try_unconfirmed)
     text = (

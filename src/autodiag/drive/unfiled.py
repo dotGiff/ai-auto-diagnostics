@@ -2,6 +2,9 @@
 folder, and is filed under its car when it ends. When it isn't sure which car that is, the drive waits there until the
 user says (`autodiag car file`). autodiag never picks the car itself: the VIN says it, or the user does.
 
+What another command saves (a scan, a log, a cat-temp capture) is held here the same way while its car isn't sure
+(drive.for_car). It is a "drive" here too, named <date>_<HHMM>_<what>.
+
     unfiled/<drive>/logs/<drive>.csv ...   the drive's files, as in a car's logs/
     unfiled/<drive>/logs/<drive>_car.json  what is known about the car (docs/data-format.md); moves with the drive
     unfiled/<drive>/answer.json            the user's answer, until the drive is filed
@@ -20,7 +23,6 @@ import filecmp
 import json
 import os
 import re
-import shlex
 import shutil
 import time
 from dataclasses import dataclass, field
@@ -31,7 +33,7 @@ from autodiag import vin_check
 from autodiag.adapter.lock import PortLock
 from autodiag.capture import triggers, which_car
 from autodiag.contract import DataError, UserError
-from autodiag.drive import control
+from autodiag.drive import control, hunts
 
 CAR = "_car.json"
 FILING = "filing.json"
@@ -127,6 +129,11 @@ def name_of(key: str) -> str:
     return key.rsplit("/", 1)[-1]
 
 
+def shown(home: Path, key: str) -> str:
+    """The car `key` names, as the user is told it and can type it back."""
+    return homes.car_name(Path(home).absolute() / key)
+
+
 def car_json(log: str | Path) -> Path:
     return Path(log).with_name(Path(log).stem + CAR)
 
@@ -155,6 +162,14 @@ def _on_file(folder: Path) -> list | None:
         return None
 
 
+def facts_of(home: Path, vin: str) -> dict:
+    """What the whole VIN `vin`, read from the car, says about which saved car it is: the part of `<drive>_car.json`
+    that `decide` goes by. Holds only its last 6."""
+    got = which_car.find(home, vin)
+    fits = [*got.cars, *got.disagree] if got.answer != which_car.MATCH else got.cars
+    return {"vin": got.answer, "vin_ending": got.vin_ending, "cars": [key_of(home, c.folder) for c in fits]}
+
+
 def decide(home: Path, facts: dict, answer: str | None = None) -> Verdict:
     """The car, from what the logger read (`facts`), a `--vehicle` typed for this drive (`typed` in it) and the
     user's answer afterwards. The first line that fits wins."""
@@ -164,7 +179,7 @@ def decide(home: Path, facts: dict, answer: str | None = None) -> Verdict:
     if answer in known:  # the user decides, whatever the VIN says
         folder = known[answer]
         fresh = vin == which_car.UNKNOWN and not unsure and _on_file(folder) == []
-        return Verdict(folder, BY_ANSWER, note=_against(facts, folder, answer), ending=ending if fresh else None)
+        return Verdict(folder, BY_ANSWER, note=_against(home, facts, folder, answer), ending=ending if fresh else None)
     if unsure == AFTER_GAP and vin == which_car.MATCH and typed in fits and typed in known:
         return Verdict(known[typed], BY_VIN)
     if unsure:
@@ -182,9 +197,10 @@ def decide(home: Path, facts: dict, answer: str | None = None) -> Verdict:
         on_file = _on_file(known[typed])
         if on_file == []:
             return Verdict(known[typed], BY_TYPED, ending=ending)
-        # an earlier drive of the same car was filed since, and saved the ending
-        since = bool(on_file) and all(s.vin == ending for s in on_file)
-        return Verdict(known[typed], BY_TYPED) if since else Verdict(why="other_vin")
+        # What an advert says never outweighs the user. The rest can fit by now: an earlier drive of the same car was
+        # filed since, and saved the ending.
+        fine = bool(on_file) and all(s.advertised or s.vin == ending for s in on_file)
+        return Verdict(known[typed], BY_TYPED) if fine else Verdict(why="other_vin")
     if vin in (which_car.SEVERAL, which_car.DISAGREE):
         if not typed:
             return Verdict(why="several")
@@ -192,35 +208,34 @@ def decide(home: Path, facts: dict, answer: str | None = None) -> Verdict:
     return Verdict(known[typed], BY_TYPED) if typed else Verdict(why="no_vin")
 
 
-def _against(facts: dict, folder: Path, answer: str) -> str | None:
+def _against(home: Path, facts: dict, folder: Path, answer: str) -> str | None:
     """What speaks against the car the user named, for the drive's start record; None when nothing does."""
     vin, ending, fits = facts.get("vin"), _text(facts, "vin_ending"), facts.get("cars") or []
     if vin == which_car.UNKNOWN:
         on_file = _on_file(folder)
         if not on_file or all(s.vin == ending for s in on_file):
             return None
-        other = f"{folder.name} has another VIN on file"
+        other = f"{homes.car_name(folder)} has another VIN on file"
     elif vin in (which_car.MATCH, which_car.SEVERAL, which_car.DISAGREE) and answer not in fits:
-        other = f"that is the VIN of {' or '.join(map(name_of, fits))}"
+        other = f"that is the VIN of {' or '.join(shown(home, f) for f in fits)}"
     else:
         return None
-    return f"The VIN read from the car ends {ending}, and {other}. The user said this drive is of {folder.name}."
+    said = f"The user said this drive is of {homes.car_name(folder)}."
+    return f"The VIN read from the car ends {ending}, and {other}. {said}"
 
 
 def car_question(home: Path, d: Drive, running: bool | None = False, also: list[str] | None = None) -> dict:
     """The question about a drive whose car isn't sure, as every `--json` result gives it (docs/data-format.md).
     running: it hasn't ended, so the user may be driving; None when that can't be told.
     also: the names of others that wait."""
-    fits = [name_of(c) for c in d.facts.get("cars") or []]
-    typed, why = name_of(_text(d.facts, "typed") or ""), d.verdict.why or "no_vin"
+    fits = [shown(home, c) for c in d.facts.get("cars") or []]
+    typed, why = shown(home, _text(d.facts, "typed") or ""), d.verdict.why or "no_vin"
     read = f"The car's VIN ends {d.vin_ending}"
-    either, hidden = " or ".join(fits), []
+    either = " or ".join(fits)
     if d.verdict.why in ("which_or_new", "other_vin") and d.vin_ending:  # a car added since the drive read its VIN
         has_it = [f for f in cars(home).values() if (on := _on_file(f)) and all(s.fits(d.vin_ending) for s in on)]
-        now = [f.name for f in has_it if _is_named(home, f)]
-        hidden = [key_of(home, f) for f in has_it if not _is_named(home, f)]
-        if now:
-            fits, why = now, ON_FILE_NOW
+        if has_it:
+            fits, why = [homes.car_name(f) for f in has_it], ON_FILE_NOW
     has = (
         "has that VIN on file now. Is it that car?" if len(fits) == 1 else "have that VIN on file now. Which one is it?"
     )
@@ -240,16 +255,6 @@ def car_question(home: Path, d: Drive, running: bool | None = False, also: list[
         "the drive may be another car's. Which car is it?",
         "gone": "The folder of the car it belongs to isn't there any more. Which car is it?",
     }
-    asks = said.get(why, said["no_vin"])
-    if hidden:  # two folders of one name, made by hand: naming it would file the drive under the other
-        there = " and ".join(hidden)
-        also_has = f"{there} {'has' if len(hidden) == 1 else 'have'} that VIN on file"
-        rename = "but another folder has the same name and would get the drive. Rename one of the two first"
-        asks = (
-            f"{asks} {also_has} too, {rename}."
-            if why == ON_FILE_NOW
-            else f"{read}. {also_has}, {rename}, or say which car it is."
-        )
     new_car = None
     if why in ("which_or_new", "no_vin", "other_vin", "gone", LOST, AFTER_GAP):
         sure = d.vin_ending and why in ("which_or_new", "other_vin")
@@ -258,29 +263,21 @@ def car_question(home: Path, d: Drive, running: bool | None = False, also: list[
         "drive": d.name,
         "running": running,
         "why": why,
-        "question": asks,
+        "question": said.get(why, said["no_vin"]),
         "vin_ending": d.vin_ending,
         "cars": fits,
-        "saved_cars": [name_of(c) for c in cars(home)],
-        "command": f"autodiag car file <name> {d.name}",
+        "saved_cars": [homes.car_name(f) for f in cars(home).values()],
+        "command": homes.command("car", "file", "<name>", d.name),
         "new_car_command": new_car,
         "also_waiting": also or [],
     }
-
-
-def _is_named(home: Path, folder: Path) -> bool:
-    """The command with this folder's name takes this folder, not a listing's or an owned car's of the same name."""
-    try:
-        return _same_folder(homes.resolve_vehicle(home, folder.name, listings=True), folder)
-    except UserError:
-        return False
 
 
 def question_lines(q: dict) -> list[str]:
     """A `car_question` as text."""
     lines = [q["question"]]
     if q["why"] == ON_FILE_NOW:
-        each = " or ".join(f"`{shlex.join(['autodiag', 'car', 'file', n, q['drive']])}`" for n in q["cars"])
+        each = " or ".join(f"`{homes.command('car', 'file', n, q['drive'])}`" for n in q["cars"])
         return [*lines, f"To file the drive there: {each}."]
     if q["saved_cars"] and q["why"] != "several":
         lines.append(f"Saved cars: {', '.join(q['saved_cars'])}.")
@@ -301,6 +298,9 @@ def open_question(home: Path, log: object = None) -> dict | None:
             now, told = running(home), True
         # A folder that is gone by now was filed while it was read.
         asked = [d for d in _all(home) if d.name != now and d.verdict.folder is None and d.folder.is_dir()]
+        busy = {d.name for d in asked if being_written(home, d)}  # a log or a scan that another command still writes
+        asked = [d for d in asked if d.name not in busy or not unread(d)]
+        asked.sort(key=lambda d: d.name in busy)
         live = get(home, now) if now else None
         if live and live.verdict.folder is None and not unread(live):
             asked.append(live)
@@ -308,7 +308,12 @@ def open_question(home: Path, log: object = None) -> dict | None:
             return None
         mine = Path(log).stem if isinstance(log, str | Path) else None
         d = next((d for d in asked if d.name == mine), asked[-1])
-        return car_question(home, d, running=d is live if told else None, also=[o.name for o in asked if o is not d])
+        return car_question(
+            home,
+            d,
+            running=d is live or d.name in busy or (False if told else None),
+            also=[o.name for o in asked if o is not d],
+        )
     except (UserError, OSError, TypeError, ValueError):  # the last two: a damaged file
         return None
 
@@ -344,12 +349,12 @@ def question(home: Path, d: Drive) -> list[str]:
 
 # ------------------------------------------------------------------------------------------- the folder
 @contextlib.contextmanager
-def filing_lock(home: Path):
+def filing_lock(home: Path, wait: float | None = None):
     """One autodiag command at a time starts a drive's folder or files drives. True when it is ours; False when another
-    command still had it after LOCK_WAIT_S."""
+    command still had it after `wait` seconds (LOCK_WAIT_S)."""
     root = homes.unfiled_dir(Path(home))
     root.mkdir(exist_ok=True)
-    lock, end = PortLock(root / LOCK), time.monotonic() + LOCK_WAIT_S
+    lock, end = PortLock(root / LOCK), time.monotonic() + (LOCK_WAIT_S if wait is None else wait)
     while not lock.held and time.monotonic() < end:
         try:
             lock.acquire()
@@ -365,13 +370,20 @@ def filing_lock(home: Path):
         lock.release()
 
 
-def create(home: Path, now, typed: Path | None) -> Path:
+def create(home: Path, now, typed: Path | None, what: str | None = None, file=None) -> Path:
     """A new drive's folder, unfiled/<date>_test_drive_<HHMM>/, or _2, _3 ... when a car or another drive has that
-    name. typed: the car named with `--vehicle` for this drive."""
+    name. typed: the car named with `--vehicle` for this drive. what: another command's result instead, in
+    unfiled/<date>_<HHMM>_<what>/. file(name): where in a car's folder that goes; no car may have it already."""
     root = homes.unfiled_dir(home)
     root.mkdir(exist_ok=True)
     while True:
-        drive = control.free_stem([root, *(root / d / "logs" for d in _names(root)), *_logs(home)], now)
+        folders = [*(root / d for d in _names(root)), *(p for p, _ in homes.car_folders(home))]
+        drive = control.free_stem(
+            [root, *(p / "logs" for p in folders)],
+            now,
+            f"{homes.stamp(now)}_{what}" if what else None,
+            (lambda name, folders=folders: any((p / file(name)).exists() for p in folders)) if file else None,
+        )
         folder = root / drive
         try:
             folder.mkdir()
@@ -382,10 +394,6 @@ def create(home: Path, now, typed: Path | None) -> Path:
         facts["typed"] = key_of(home, typed) if typed else None
         control.write_state(car_json(folder / "logs" / f"{drive}.csv"), facts)
         return folder
-
-
-def _logs(home: Path) -> list[Path]:
-    return [p / "logs" for p, _ in homes.car_folders(home)]
 
 
 def _names(root: Path) -> list[str]:
@@ -492,13 +500,13 @@ def about(home: Path, log: str | Path | None) -> tuple[dict, Drive | None]:
     held = held_folder(home, log)
     facts = read_facts(log)
     if held is None:
-        car = Path(log).absolute().parent.parent.name
+        car = homes.car_name(Path(log).absolute().parent.parent)
         return {"car": car, "known_by": _text(facts, "known_by"), "vin_ending": _text(facts, "vin_ending")}, None
     d = get(home, held.name)
     if d is None:
         return {"car": None, "known_by": None, "vin_ending": None}, None
     v = d.verdict
-    car = v.folder.name if v.folder else None
+    car = homes.car_name(v.folder) if v.folder else None
     return {"car": car, "known_by": v.known_by, "vin_ending": d.vin_ending}, d
 
 
@@ -515,6 +523,30 @@ def sure(home: Path, log: str | Path) -> Path | None:
         return Path(log).parent.parent
     d = get(home, held.name)
     return None if d is None or unread(d) else d.verdict.folder
+
+
+def in_use(d: Drive) -> bool:
+    """A command still writes in the drive's folder, or works on its files."""
+    if not (d.folder / BUSY_LOCK).is_file():
+        return False
+    lock = PortLock(d.folder / BUSY_LOCK)
+    try:
+        lock.acquire()
+    except UserError as ex:
+        return ex.error == "port_busy"
+    lock.release()
+    return False
+
+
+def being_written(home: Path, d: Drive) -> bool:
+    """`in_use`, but not a drive that has ended and whose recording is being turned into text."""
+    if not in_use(d):
+        return False
+    with contextlib.suppress(UserError):
+        st = control.load(home)
+        ours = st and isinstance(st.get("log"), str) and Path(st["log"]).stem == d.name
+        return not ours or control.is_live(st)
+    return True
 
 
 def waiting(home: Path) -> list[Drive]:
@@ -553,11 +585,21 @@ def _moves(home: Path, drive: str, held: Path, source: Path | None, to: Path) ->
     """(from, to) for each file of the drive, its CSV last. source: the car whose logs/ has it; None: `held` does."""
     if source:
         with contextlib.suppress(OSError):
-            return _csv_last([(p, to / "logs" / p.name) for p in _own_files(source / "logs", drive)], drive)
+            own = [*_own_files(source / "logs", drive), *(source / f for f in _elsewhere(drive, source, to))]
+            return _csv_last([(p, to / p.relative_to(source)) for p in own if p.is_file()], drive)
         return []
     own = {held / n for n in (FILING, ANSWER, BUSY_LOCK)}
     files = [Path(d) / f for d, _, names in os.walk(held) for f in names if f not in JUNK and not _half_written(f)]
     return _csv_last([(p, to / p.relative_to(held)) for p in files if p not in own], drive)
+
+
+def _elsewhere(drive: str, *folders: Path) -> list[str]:
+    """The drive's files outside logs/ (a scan's), as its `_car.json` lists them, wherever that file is now."""
+    for folder in folders:
+        got = read_facts(folder / "logs" / f"{drive}.csv").get("files")
+        if isinstance(got, list):
+            return [f for f in got if isinstance(f, str) and re.fullmatch(r"scans/[^/\\]+", f)]
+    return []
 
 
 def _csv_last(moves, drive):
@@ -658,10 +700,11 @@ def _carry_on(home: Path, held: Path) -> Outcome:
     for old, new in _moves(home, drive, held, source, to):
         _move(old, new)
     _follow_state(home, source or held, to, drive)
+    hunts.moved(home, (source or held) / "logs" / f"{drive}.csv", to / "logs" / f"{drive}.csv")
     for name in (ANSWER, BUSY_LOCK, FILING):
         (held / name).unlink(missing_ok=True)
     _remove_empty(held)
-    files = [str(p) for p in _own_files(to / "logs", drive)]
+    files = [str(p) for p in (*(to / f for f in _elsewhere(drive, to)), *_own_files(to / "logs", drive)) if p.exists()]
     return Outcome(drive, "filed", to, files=files, ending_saved=saved)
 
 
@@ -842,12 +885,14 @@ def _carry_on_move(home: Path, held: Path, drive: str) -> Outcome | None:
 def outcome_lines(home: Path, got: Outcome) -> list[str]:
     """What to tell the user about one drive."""
     if got.state == "filed":
-        lines = [f"Filed {got.drive} under {got.folder.name} ({got.folder / 'logs'})."]
+        where = Path(got.files[0]).parent if got.files else got.folder / "logs"
+        lines = [f"Filed {got.drive} under {homes.car_name(got.folder)} ({where})."]
         if got.ending_saved:
             lines.append(f"Saved the VIN ending {got.ending_saved} in {got.folder / vin_check.PROFILE}.")
         return lines
     if got.state == "saved":
-        return [f"{got.drive} is of {got.folder.name}. It is filed there once it has ended and nothing uses its files."]
+        when = "It is filed there once it has ended and nothing uses its files."
+        return [f"{got.drive} is of {homes.car_name(got.folder)}. {when}"]
     if got.state == "held":
         return [f"{got.drive} waits in {got.held.folder}.", *question(home, got.held)]
     return [f"{got.drive}: {got.problem}"]

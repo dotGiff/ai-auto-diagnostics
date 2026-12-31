@@ -13,7 +13,8 @@ from autodiag.adapter import add_port_argument, port_setting
 from autodiag.adapter.session import connect, known_state, open_adapter
 from autodiag.capture import class2_probe, discover, module_read, vin_read
 from autodiag.capture.scan import vin_text as scan_vin_text
-from autodiag.commands._common import ADAPTER_FIX, add_vehicle_argument, live_output, old_exits, text_of, vehicle_dir
+from autodiag.commands import _which
+from autodiag.commands._common import ADAPTER_FIX, live_output, old_exits, text_of, vehicle_dir
 from autodiag.contract import Command, DataError, ExitCode, Result, UsageError
 
 RANGE_FIX = "Give --range as two 4-digit hex parameter IDs, first to last, e.g. --range 1100-11FF."
@@ -52,7 +53,12 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
         f"or {class2_probe.SILENT_STOP} silent answers in a row)",
     )
     parser.add_argument("--range", metavar="FIRST-LAST", help="with --sweep: the parameter range, e.g. 1100-11FF")
-    add_vehicle_argument(parser)
+    parser.add_argument(
+        "--vehicle",
+        metavar="NAME",
+        help="the car's folder name (default: the saved car whose VIN the car gives; info: [defaults] vehicle in "
+        "config.toml)",
+    )
     add_port_argument(parser)
 
 
@@ -91,8 +97,8 @@ def check_car(e, vdir) -> str:
     return note
 
 
-def _run(ns: argparse.Namespace) -> Result:
-    vdir = vehicle_dir(ns, write=ns.action != "info")
+def _checked(ns: argparse.Namespace, vdir):
+    """(the car's make profile, how it was chosen, the sweep's range), once the arguments fit that profile."""
     profile, how = makes.for_vehicle(vdir)
     if profile is None:
         raise DataError(
@@ -113,44 +119,53 @@ def _run(ns: argparse.Namespace) -> Result:
         pid_range = parse_range(ns.range)
     if ns.sweep:
         class2_probe.sweep_pids(profile, pid_range)  # refuse a too-big sweep before the port opens
-    started = time.time() - 1
-    files: list[str] = []
-    details: dict = {}
-    restored = None
-    with live_output() as tee:
-        if ns.action == "info":
+    if ns.action == "read" and ns.dids:  # refuse an unknown DID before opening the port
+        with old_exits("unknown_did", "Pick DIDs from `autodiag module info`.", ExitCode.USAGE):
+            module_read.pick_dids(profile, vdir, "read", ns.dids)
+    return profile, how, pid_range
+
+
+def _result(ns: argparse.Namespace, profile, how, details, restored, text: str, files: list[str]) -> Result:
+    data = {
+        "action": ns.action,
+        "make": profile.make,
+        "chosen_by": how,
+        "adapter_restored": restored,
+        "details": details,
+    }
+    return Result(data=data, text=text, files=files)
+
+
+def _run(ns: argparse.Namespace) -> Result:
+    if ns.action == "info":
+        vdir = vehicle_dir(ns)
+        profile, how, _ = _checked(ns, vdir)
+        with live_output() as tee:
             module_read.info(profile, how, vdir)
-            details = _info_data(profile, how, vdir)
-        else:
-            if ns.action == "read" and ns.dids:  # refuse an unknown DID before opening the port
-                with old_exits("unknown_did", "Pick DIDs from `autodiag module info`.", ExitCode.USAGE):
-                    module_read.pick_dids(profile, vdir, "read", ns.dids)
-            setting, lock_path = port_setting(ns)
-            with open_adapter(setting, lock_path) as e, old_exits("module_" + ns.action + "_failed", ADAPTER_FIX):
-                print(check_car(e, vdir))  # the wrong car stops here, before anything reaches a module (C-3)
-                if ns.action == "discover" and profile.class2:
-                    md, js = class2_probe.run(e, profile, vdir, chosen_by=how, sweep=ns.sweep, pid_range=pid_range)
-                elif ns.action == "discover":
-                    md, js = discover.run(e, profile, vdir, chosen_by=how)
-                else:
-                    md, js = module_read.run(e, profile, vdir, ns.action, dids=ns.dids, chosen_by=how, all_=ns.all)
-            files = [str(md), str(js)]
-            state = vdir / (discover.INVENTORY_FILE if ns.action == "discover" else module_read.ml.SUPPORT_FILE)
-            if state.is_file() and state.stat().st_mtime >= started:
-                files.append(str(state))
-            details = vin_check.masked_modules(json.loads(js.read_text(encoding="utf-8")))
-            restored = details.get("adapter_restored", details.get("restored"))
-    return Result(
-        data={
-            "action": ns.action,
-            "make": profile.make,
-            "chosen_by": how,
-            "adapter_restored": restored,
-            "details": details,
-        },
-        text=text_of(tee),
-        files=files,
-    )
+        return _result(ns, profile, how, _info_data(profile, how, vdir), None, text_of(tee), [])
+    h, typed = _which.typed_car(ns, listings=False)
+    if typed:  # the car is named: refuse what its profile can't do before the port opens
+        _checked(ns, typed)
+    setting, lock_path = port_setting(ns)
+    started = time.time() - 1
+    with open_adapter(setting, lock_path) as e, old_exits("module_" + ns.action + "_failed", ADAPTER_FIX):
+        vdir = _which.settle(e, h, typed, ns)
+        profile, how, pid_range = _checked(ns, vdir)
+        with live_output() as tee:
+            print(check_car(e, vdir))  # the wrong car stops here, before anything reaches a module (C-3)
+            if ns.action == "discover" and profile.class2:
+                md, js = class2_probe.run(e, profile, vdir, chosen_by=how, sweep=ns.sweep, pid_range=pid_range)
+            elif ns.action == "discover":
+                md, js = discover.run(e, profile, vdir, chosen_by=how)
+            else:
+                md, js = module_read.run(e, profile, vdir, ns.action, dids=ns.dids, chosen_by=how, all_=ns.all)
+    files = [str(md), str(js)]
+    state = vdir / (discover.INVENTORY_FILE if ns.action == "discover" else module_read.ml.SUPPORT_FILE)
+    if state.is_file() and state.stat().st_mtime >= started:
+        files.append(str(state))
+    details = vin_check.masked_modules(json.loads(js.read_text(encoding="utf-8")))
+    restored = details.get("adapter_restored", details.get("restored"))
+    return _result(ns, profile, how, details, restored, text_of(tee), files)
 
 
 COMMAND = Command(

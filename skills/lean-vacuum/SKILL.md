@@ -68,10 +68,11 @@ Warm idle, Park, brake on, hood up, cleaner with the straw. **One spot per burst
 10 s for the reading. Order: the spray map in reference §Where to spray, closest to the scope first.
 - **Wideband on both banks** (the profile lists PIDs 34 and 38): `autodiag leak-hunt` in the background says "Hit,
   bank N" itself. Cue each spray after a fan or idle-up cycle ends (a background `autodiag cue` can wait for that
-  row, plus about 3 s), then `autodiag lean mark` with the spot's name right away.
+  row, plus about 3 s), then `autodiag lean mark` with the spot's name right away. It says which log and car the mark
+  went to: check it once.
 - **Other cars** (one bank, or narrowband O2): a plain `autodiag log` named `spray_hunt` in the background, cue
-  each spray with `autodiag cue`, mark it at once, and about 10 to 15 s later read the marks with `autodiag lean spray`
-  (a drop of 8+ points in short-term trim with MAF steady). Details: reference §No wideband.
+  each spray with `autodiag cue`, mark it at once, and about 10 to 15 s later read the marks with `autodiag lean spray` on
+  the log `lean mark` named (a drop of 8+ points in short-term trim with MAF steady). Details: reference §No wideband.
 - After each spray tell the owner HIT, no response, or MASKED ("a fan cycle covered it, spray again").
 - **A hit isn't a leak until it passes the drift checks** (reference §Spray drift), cheapest first: repeat the
   same spot; aim away at the neighbours; press or wiggle the joint with no spray (cue "Press the joint now", then

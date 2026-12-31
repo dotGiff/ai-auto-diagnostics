@@ -5,6 +5,8 @@ exit 0
   "log": "<HOME>/vehicles/demo-car/logs/<NOW>_leak_hunt.csv",
   "rows": <N>,
   "hits": 0,
+  "car": "demo-car",
+  "car_question": null,
   "files": [
     "<HOME>/vehicles/demo-car/logs/<NOW>_leak_hunt.csv"
   ]

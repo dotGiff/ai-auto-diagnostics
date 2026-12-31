@@ -40,7 +40,7 @@ Arguments:
 - `action` (positional, required): list this car's tests, or run one. Choices: `list`, `run`.
 - `name` (positional, optional): the test to run (from `active-test list`).
 - `--try-unconfirmed` (option, optional): run a test nobody has confirmed on a real truck yet; every safety step still runs.
-- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--vehicle` (option, optional): the car's folder name (run: default the saved car whose VIN the car gives; list: [defaults] vehicle in config.toml).
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
 Result keys: `command`, `format`, `files`, `action`, `make`, `tests`, `result`.
@@ -95,10 +95,10 @@ Arguments:
 
 - `--rounds` (option, optional): rounds of 013C, 013D, 013C3D (default 3). Default: `3`.
 - `--verdict` (option, optional): read a saved capture instead (no adapter).
-- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--vehicle` (option, optional): the car's folder name (default: the saved car whose VIN the car gives; the setting is never used).
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
-Result keys: `command`, `format`, `files`, `capture`, `verdict`, `rounds`, `paired`, `singles`, `reason`.
+Result keys: `command`, `format`, `files`, `capture`, `verdict`, `rounds`, `paired`, `singles`, `reason`, `car`, `car_question`.
 
 ## `autodiag catalyst`
 
@@ -131,10 +131,10 @@ Arguments:
 - `--wait` (option, optional): log: wait up to S s for the adapter. Default: `0`.
 - `--marks` (option, optional): check: step marks (default <log>_marks.txt beside the log).
 - `--log` (option, optional): guide: the log to follow. Default: `logs/*charging*.csv`.
-- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--vehicle` (option, optional): the car's folder name (log: default the saved car whose VIN the car gives; guide: default whichever car is being logged; check: default [defaults] vehicle in config.toml).
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
-Result keys: `command`, `format`, `files`, `action`, `details`.
+Result keys: `command`, `format`, `files`, `action`, `details`, `car`, `car_question`.
 
 ## `autodiag clear`
 
@@ -147,7 +147,7 @@ autodiag clear [--yes] [--vehicle <NAME>] [--port <port>] [--json]
 Arguments:
 
 - `--yes` (option, optional): the owner approved clearing this car's codes.
-- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--vehicle` (option, optional): the car's folder name (default: the saved car whose VIN the car gives; the setting is never used).
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
 Result keys: `command`, `format`, `files`, `rpm`, `volts`, `saved_scan`, `result`, `left`, `mil_on`.
@@ -244,7 +244,7 @@ Arguments:
 
 - `text` (positional, optional): what to say.
 - `--stats` (option, optional): say a summary of the newest (key-on) scan (read-only).
-- `--when` (option, optional): wait until a file matching GLOB (in the vehicle folder) exists.
+- `--when` (option, optional): wait until a file matching GLOB (in a car's folder) exists.
 - `--active` (option, optional): ...and was written in the last 15 s.
 - `--until` (option, optional): ...and its last row meets COND. Default: `[]`.
 - `--timeout` (option, optional): give up after S seconds. Default: `0`.
@@ -254,7 +254,7 @@ Arguments:
 - `--confirm` (option, optional): repeat TEXT until COND. Default: `[]`.
 - `--repeat` (option, optional): seconds between repeats (--confirm). Default: `10`.
 - `--poll` (option, optional): seconds between file checks. Default: `0.5`.
-- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--vehicle` (option, optional): the car's folder name (--when: default every car, and logs whose car isn't sure yet; --stats: default [defaults] vehicle in config.toml).
 
 Result keys: `command`, `format`, `files`, `cues`.
 
@@ -355,7 +355,7 @@ autodiag go [<runbook>] [--vehicle <NAME>] [--plan] [--no-agent] [--json]
 Arguments:
 
 - `runbook` (positional, optional): which runbook (runbooks: after-repair, buy, compare, continue, drain, friend, light, new-car, sell, shop).
-- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle).
+- `--vehicle` (option, optional): the car's folder name (default: it asks).
 - `--plan` (option, optional): print the steps and run nothing.
 - `--no-agent` (option, optional): save the agent prompt but don't offer to open it.
 
@@ -407,17 +407,17 @@ autodiag leak-hunt [<minutes>] [--vehicle <NAME>] [--port <port>] [--json]
 Arguments:
 
 - `minutes` (positional, optional): how long to hunt (default 30). Default: `30.0`.
-- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--vehicle` (option, optional): the car's folder name (default: the saved car whose VIN the car gives; the setting is never used).
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
-Result keys: `command`, `format`, `files`, `log`, `rows`, `hits`.
+Result keys: `command`, `format`, `files`, `log`, `rows`, `hits`, `car`, `car_question`.
 
 ## `autodiag lean`
 
 Lean and vacuum-leak verdicts from saved logs: test B trims, spray-test hits, spray marks.
 
 ```
-autodiag lean <action> [<ARG>...] [--marks <FILE>] [--at <HH:MM:SS>] [--vehicle <NAME>] [--json]
+autodiag lean <action> [<ARG>...] [--marks <FILE>] [--at <HH:MM:SS>] [--log <FILE>] [--vehicle <NAME>] [--json]
 ```
 
 Arguments:
@@ -426,6 +426,7 @@ Arguments:
 - `args` (positional, optional): trims/spray: a log.csv (default: the newest matching log); mark: label.
 - `--marks` (option, optional): spray: a marks file (repeatable).
 - `--at` (option, optional): mark: the time of the mark (default now).
+- `--log` (option, optional): mark: the log it belongs to (default: the leak hunt that runs, or the last one).
 - `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
 
 Result keys: `command`, `format`, `files`, `action`, `details`.
@@ -441,7 +442,7 @@ autodiag live [<seconds>] [--vehicle <NAME>] [--port <port>] [--json]
 Arguments:
 
 - `seconds` (positional, optional): how long to watch (default: until Ctrl-C).
-- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--vehicle` (option, optional): not used: `live` saves nothing and reads any car.
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
 Result keys: `command`, `format`, `files`, `readings`, `last`.
@@ -462,10 +463,10 @@ Arguments:
 - `--cue` (option, optional): say TEXT once the first row is saved.
 - `--out` (option, optional): write exactly this CSV (refuses to overwrite).
 - `--enhanced` (option, optional): also log the make profile's Mode 22 columns.
-- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--vehicle` (option, optional): the car's folder name (default: the saved car whose VIN the car gives; the setting is never used).
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
-Result keys: `command`, `format`, `files`, `log`, `rows`, `seconds`, `captures`.
+Result keys: `command`, `format`, `files`, `log`, `rows`, `seconds`, `captures`, `car`, `car_question`.
 
 ## `autodiag maintenance`
 
@@ -543,7 +544,7 @@ Arguments:
 - `--all` (option, optional): probe/read: also ask modules discovery found silent.
 - `--sweep` (option, optional): discover on Class 2 only: also sweep the profile's sweep module with 22 reads (named parameters, then a range; read only, at most 512 parameters, 180 s, 10 a second; stops on 8 refusals or errors in a row, or 24 silent answers in a row).
 - `--range` (option, optional): with --sweep: the parameter range, e.g. 1100-11FF.
-- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--vehicle` (option, optional): the car's folder name (default: the saved car whose VIN the car gives; info: [defaults] vehicle in config.toml).
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
 Result keys: `command`, `format`, `files`, `action`, `make`, `chosen_by`, `adapter_restored`, `details`.
@@ -742,10 +743,10 @@ Arguments:
 
 - `--modules` (option, optional): also read trouble codes from every module the make profile lists (UDS 19 02, read-only).
 - `--all` (option, optional): with --modules: also ask modules discovery found silent.
-- `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
+- `--vehicle` (option, optional): the car's folder name (default: the saved car whose VIN the car gives; the setting is never used).
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
-Result keys: `command`, `format`, `files`, `scan`.
+Result keys: `command`, `format`, `files`, `scan`, `car`, `car_question`.
 
 ## `autodiag scorecard`
 

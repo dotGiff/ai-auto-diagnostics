@@ -15,14 +15,14 @@ newest scan. Once a scan gave the car's own VIN, an advertised one (from a listi
   disagree  a folder has this VIN in one file and another VIN in a second file (`disagree`)
 Its `--json` keys: answer, reason, vin_ending, car, name, cars, disagree, adapter_restored.
 
-`autodiag car file`: say which car a drive is of. Each drive is filed under its car by itself when it ends; one whose
-car isn't sure waits in the data home's unfiled folder.
+`autodiag car file`: say which car a drive, a log or a scan is of. Each drive is filed under its car by itself when it
+ends; one whose car isn't sure waits in the data home's unfiled folder.
   car file                             list the drives that wait and what is known about each, and file any that are
                                        ready
   car file <name> [<drive>]            file the drive under this car (owned or a listing). During the drive it is saved
                                        and filed when the drive ends. Without <drive>: the one that waits. The other
                                        drives with the same VIN, when no saved car has it, go along
-  car file <name> <drive> --from <car> move a drive that is under the wrong car: its files in logs/, nothing else
+  car file <name> <drive> --from <car> move a drive that is under the wrong car: its own files, nothing else
 A file is never replaced. Its `--json` keys: waiting (each drive's name, path, rows, vin_ending, cars and question),
 filed (drive, car, path), saved (drives filed once they end).
 
@@ -351,7 +351,7 @@ def _check_action(ns: argparse.Namespace) -> None:
             raise UsageError(
                 "bad_usage",
                 "--from needs the car the drive belongs to and the drive.",
-                f"Run `autodiag car file <name> <drive> --from {ns.from_car}`.",
+                f"Run `{home.command('car', 'file', '<name>', '<drive>', '--from', ns.from_car)}`.",
             )
         return
     if given:
@@ -365,7 +365,7 @@ def _check_action(ns: argparse.Namespace) -> None:
 def _car_data(car: which_car.SavedCar) -> dict:
     return {
         "car": str(car.folder),
-        "name": car.folder.name,
+        "name": home.car_name(car.folder),
         "owned": car.owned,
         "matched_by": list(car.matched_by),
         "compared": "whole VIN" if car.whole else "last 6",
@@ -374,7 +374,7 @@ def _car_data(car: which_car.SavedCar) -> dict:
 
 
 def _shown(car: which_car.SavedCar) -> str:
-    return f"{car.folder.name} ({'a car you own' if car.owned else 'a listing'}, {car.folder})"
+    return f"{home.car_name(car.folder)} ({'a car you own' if car.owned else 'a listing'}, {car.folder})"
 
 
 def _differ(car: which_car.SavedCar) -> str:
@@ -439,7 +439,7 @@ def _which(ns: argparse.Namespace) -> Result:
             "reason": got.reason,
             "vin_ending": got.vin_ending,
             "car": str(got.car.folder) if got.car else None,
-            "name": got.car.folder.name if got.car else None,
+            "name": home.car_name(got.car.folder) if got.car else None,
             "cars": [_car_data(c) for c in got.cars],
             "disagree": [_car_data(c) for c in got.disagree],
             "adapter_restored": got.restored,
@@ -455,7 +455,9 @@ def _run(ns: argparse.Namespace) -> Result:
 
 def _waits(h: Path, d: unfiled.Drive) -> list[str]:
     """What `car file` prints for one drive that waits."""
-    return [f"{d.name} ({unfiled.rows(d.log)} rows)", *(f"  {line}" for line in unfiled.question(h, d))]
+    rows = f" ({unfiled.rows(d.log)} rows)" if d.log.is_file() else ""  # a scan has none
+    now = ", still running" if unfiled.being_written(h, d) else ""
+    return [f"{d.name}{rows}{now}", *(f"  {line}" for line in unfiled.question(h, d))]
 
 
 def _open_drives(h: Path) -> list[unfiled.Drive]:
@@ -474,14 +476,15 @@ def _one_drive(h: Path, car: Path) -> str:
         raise UsageError(
             "nothing_waiting",
             "No drive is waiting to be filed.",
-            f"To move a drive that is under the wrong car: `autodiag car file {car.name} <drive> --from <car>`.",
+            "To move a drive that is under the wrong car: "
+            f"`{home.command('car', 'file', home.car_name(car), '<drive>', '--from', '<car>')}`.",
         )
     if len(drives) > 1 and not all(unfiled.same_unknown(d, drives[0]) for d in drives):
         listed = " ".join(f"{d.name}: {unfiled.question(h, d)[0]}" for d in drives)
         raise UsageError(
             "which_drive",
             f"{len(drives)} drives are waiting. {listed}",
-            f"Name the one you mean: `autodiag car file {car.name} <drive>`.",
+            f"Name the one you mean: `{home.command('car', 'file', home.car_name(car), '<drive>')}`.",
         )
     return drives[0].name
 
@@ -493,9 +496,14 @@ def _car_for(h: Path, ns: argparse.Namespace) -> Path:
         drives = [d for d in _open_drives(h) if ns.drive in (None, d.name)]
         endings = {d.vin_ending for d in drives if d.verdict.why in ("which_or_new", "other_vin")}
         ending = f" --vin-ending {next(iter(endings))}" if len(drives) == 1 and None not in endings and endings else ""
+        saved = ", ".join(home.car_name(p) for p, _ in home.car_folders(h)) or "none"
+        if ns.name.startswith(f"{home.LISTINGS_DIR}/"):  # `car new` makes a car you own
+            ex.fix = f"Name one of the saved cars: {saved}."
+            raise
+        new = ns.name.rpartition("/")[2]
         ex.fix = (
-            f"To add it: `autodiag car new {ns.name} --year <year> --make <make> --model <model>{ending}`, then run "
-            f"this again. Saved cars: {', '.join(p.name for p, _ in home.car_folders(h)) or 'none'}."
+            f"To add it: `autodiag car new {new} --year <year> --make <make> --model <model>{ending}`, then run "
+            f"this again. Saved cars: {saved}."
         )
         raise
 
@@ -504,12 +512,16 @@ def _move(h: Path, ns: argparse.Namespace, car: Path) -> tuple[list[unfiled.Outc
     """Move a drive from the car it is under now. (outcomes, extra lines to show)"""
     source = home.resolve_vehicle(h, ns.from_car, listings=True)
     if source == car:
-        raise UsageError("same_car", f"--from names the same car, {car.name}.", "Pass the car it is under now.")
-    logs = sorted(p.stem for p in (source / "logs").glob("*.csv") if not p.stem.endswith(("_annotated", "_notes")))
+        raise UsageError(
+            "same_car", f"--from names the same car, {home.car_name(car)}.", "Pass the car it is under now."
+        )
+    logs = {p.stem for p in (source / "logs").glob("*.csv") if not p.stem.endswith(("_annotated", "_notes"))}
+    held = {p.name.removesuffix(unfiled.CAR) for p in (source / "logs").glob(f"*{unfiled.CAR}")}  # a scan has no CSV
+    logs = sorted(logs | held)
     if ns.drive not in logs:
         raise DataError(
             "no_drive",
-            f"{source.name} has no drive {ns.drive}.",
+            f"{home.car_name(source)} has no drive {ns.drive}.",
             f"Its newest: {', '.join(logs[-5:]) or 'none'}. Pass one of the names in {source / 'logs'}.",
         )
     facts = unfiled.read_facts(source / "logs" / f"{ns.drive}.csv")
@@ -538,7 +550,7 @@ def _file(ns: argparse.Namespace) -> Result:
             done = unfiled.answer(h, drive, car)
         if done[0].state == "stuck":
             also = [got for got in done if got.state == "filed"]
-            others = [f"{got.drive} was filed under {got.folder.name}." for got in also]
+            others = [f"{got.drive} was filed under {home.car_name(got.folder)}." for got in also]
             with live_output():
                 others += [w for got in also if (w := notes.finish(got.folder, got.drive, []))]
             raise DataError(
@@ -569,14 +581,14 @@ def _file(ns: argparse.Namespace) -> Result:
         data={
             **dict.fromkeys((*NEW_KEYS, *WHICH_KEYS, "vin_ending")),
             "car": str(car) if car else None,
-            "name": car.name if car else None,
+            "name": home.car_name(car) if car else None,
             "waiting": [
                 {
                     "drive": d.name,
                     "path": str(d.folder),
                     "rows": unfiled.rows(d.log),
                     "vin_ending": d.vin_ending,
-                    "cars": [unfiled.name_of(c) for c in d.facts.get("cars") or []],
+                    "cars": [unfiled.shown(h, c) for c in d.facts.get("cars") or []],
                     "question": " ".join(unfiled.question(h, d)),
                 }
                 for d in left
@@ -592,7 +604,7 @@ def _file(ns: argparse.Namespace) -> Result:
                 }
                 for got in stuck
             ],
-            "filed": [{"drive": g.drive, "car": g.folder.name, "path": str(g.folder)} for g in filed],
+            "filed": [{"drive": g.drive, "car": home.car_name(g.folder), "path": str(g.folder)} for g in filed],
             "saved": [g.drive for g in [*done, *later] if g.state == "saved"],
         },
         text="\n".join(lines),
@@ -605,11 +617,14 @@ def _not_waiting(h: Path, drive: str, car: Path) -> UserError:
     for folder, _ in home.car_folders(h):
         if drive in {p.stem for p in (folder / "logs").glob("*.csv")}:
             if folder == car:
-                return UsageError("already_filed", f"{drive} is already under {car.name}.", "There is nothing to do.")
+                return UsageError(
+                    "already_filed", f"{drive} is already under {home.car_name(car)}.", "There is nothing to do."
+                )
+            names = (home.car_name(car), drive, "--from", home.car_name(folder))
             return UsageError(
                 "already_filed",
-                f"{drive} is under {folder.name}.",
-                f"To move it: `autodiag car file {car.name} {drive} --from {folder.name}`.",
+                f"{drive} is under {home.car_name(folder)}.",
+                f"To move it: `{home.command('car', 'file', *names)}`.",
             )
     names = ", ".join(d.name for d in _open_drives(h)) or "none"
     return DataError("no_drive", f"There is no drive {drive}.", f"Waiting now: {names}.")

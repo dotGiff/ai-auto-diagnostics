@@ -75,7 +75,8 @@ autodiag fix-check status --vehicle demo-car   # did the last repair work yet?
 ## Your own car
 
 1. Make the car's folder and profile, with your car's year, make, model and the last 6 of its VIN (never the full
-   VIN). `--set-default` makes it the car commands use when you don't pass `--vehicle`.
+   VIN). `--set-default` makes it the car that commands on saved files use when you don't pass `--vehicle`. Commands
+   that read a car go by its VIN.
 
    ```
    autodiag car new my-car --year 2015 --make Example --model "Demo Wagon" --vin-ending 100023 --set-default

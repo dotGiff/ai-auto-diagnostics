@@ -220,16 +220,19 @@ def stop_one(st, key, wait=12):
         return f"couldn't stop ({ex})"
 
 
-def free_stem(folders, now):
-    """<date>_test_drive_<HHMM>, plus _2, _3 ... if any of `folders` already has a file or folder of that drive (a
-    restart in the same minute, or a clock that is wrong, must never lead to two drives with one name)."""
-    base = f"{now:%Y-%m-%d}_test_drive_{now:%H%M}"
+def free_stem(folders, now, base=None, taken=None):
+    """<date>_test_drive_<HHMM> (or `base`), plus _2, _3 ... if any of `folders` already has a file or folder of that
+    drive (a restart in the same minute, or a clock that is wrong, must never lead to two drives with one name).
+    taken(stem): also passed over when it says so."""
+    base = base or f"{now:%Y-%m-%d}_test_drive_{now:%H%M}"
     n = 1
     exts = (".csv", "_obd.out", "_watch.txt", "_watch.err", ".summary.txt", "_memo.mka", "_mic.out", "_start.json")
     exts = ("", *exts, "_car.json")
     while True:
         stem = base + (f"_{n}" if n > 1 else "")
-        if not any((Path(folder) / f"{stem}{ext}").exists() for folder in folders for ext in exts):
+        if not any((Path(folder) / f"{stem}{ext}").exists() for folder in folders for ext in exts) and not (
+            taken and taken(stem)
+        ):
             return stem
         n += 1
 

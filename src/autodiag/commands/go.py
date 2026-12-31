@@ -33,6 +33,7 @@ from typing import Any
 
 from autodiag import config, home, menus, plans, report, runbooks, term
 from autodiag.contract import Command, DataError, ExitCode, GuardRefusal, Result, StopSignal, UsageError, UserError
+from autodiag.drive import unfiled
 from autodiag.menus import Option
 from autodiag.runbooks import Runbook, Step
 from autodiag.skill_files import skills_dir
@@ -52,7 +53,7 @@ class _Quit(Exception):
 
 def _add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("runbook", nargs="?", help=f"which runbook (runbooks: {', '.join(runbooks.names())})")
-    parser.add_argument("--vehicle", metavar="NAME", help="vehicle folder name (default: [defaults] vehicle)")
+    parser.add_argument("--vehicle", metavar="NAME", help="the car's folder name (default: it asks)")
     parser.add_argument("--plan", action="store_true", help="print the steps and run nothing")
     parser.add_argument("--no-agent", action="store_true", help="save the agent prompt but don't offer to open it")
 
@@ -248,17 +249,21 @@ def _car_dir(h: Path, name: str, listings: bool = False) -> Path:
     """An existing car's folder. Owned cars only, unless `listings`: then a listing too, and a name used by both an
     owned car and a listing is refused (the purchase commands look among listings first and the car commands
     among owned cars first, so the steps of one run would land in two folders). Unknown: an error naming the cars."""
-    home.check_vehicle_name(name)
-    owned, listing = home.vehicles_dir(h) / name, home.listings_dir(h) / name
-    if listings and owned.is_dir() and listing.is_dir():
+    kind, slash, rest = name.partition("/")
+    long = bool(slash) and kind in (home.VEHICLES_DIR, home.LISTINGS_DIR)  # says which of two folders of one name
+    plain = home.check_vehicle_name(rest if long else name)
+    owned, listing = home.vehicles_dir(h) / plain, home.listings_dir(h) / plain
+    is_owned = owned.is_dir() and not (long and kind == home.LISTINGS_DIR)
+    is_listing = listing.is_dir() and not (long and kind == home.VEHICLES_DIR)
+    if listings and is_owned and is_listing:
         raise DataError(
             "car_name_clash",
             f"{name!r} is both a car you own ({owned}) and a listing ({listing}), so the steps would use two folders.",
-            f"Rename the listing's folder to another name (like {name}-listing) and use that name.",
+            f"Say which one you mean: {home.VEHICLES_DIR}/{name} or {home.LISTINGS_DIR}/{name}.",
         )
-    if owned.is_dir():
+    if is_owned:
         return owned
-    if listing.is_dir():
+    if is_listing:
         if listings:
             return listing
         raise DataError(
@@ -283,9 +288,15 @@ def _listing_names(h: Path) -> list[str]:
 
 
 def _cars(h: Path, listings: bool = False) -> list[str]:
-    """Every car name: owned cars, then (with `listings`) listings not also owned."""
+    """Every car name: owned cars, then (with `listings`) listings. A name both have is given with its folder."""
     owned = home.list_vehicles(h)
-    return owned + ([n for n in _listing_names(h) if n not in owned] if listings else [])
+    if not listings:
+        return owned
+    looked = _listing_names(h)
+    both = set(owned) & set(looked)
+    return [f"{home.VEHICLES_DIR}/{n}" if n in both else n for n in owned] + [
+        f"{home.LISTINGS_DIR}/{n}" if n in both else n for n in looked
+    ]
 
 
 def _pick_runbook() -> Runbook:
@@ -305,12 +316,10 @@ def _in_range(answer: str, low: int, high: int) -> bool:
 
 
 def _pick_vehicle(h: Path, flag: str | None, listings: bool = False) -> str:
-    chosen = config.get("defaults.vehicle", flag, h)
-    if chosen:
-        _car_dir(h, chosen, listings)  # an unknown name is an error that lists the cars
-        source = "--vehicle" if flag else "the default vehicle"
-        say(f"Car: {chosen} (from {source}).")
-        return chosen
+    if flag:  # never the default vehicle: a runbook passes this name on to commands that read the car
+        _car_dir(h, flag, listings)  # an unknown name is an error that lists the cars
+        say(f"Car: {flag} (from --vehicle).")
+        return flag
     cars = _cars(h, listings)
     if not cars:
         raise UsageError(
@@ -319,9 +328,9 @@ def _pick_vehicle(h: Path, flag: str | None, listings: bool = False) -> str:
             "Make one with `autodiag car new <name> --year ... --make ... --model ...`, then run this again.",
         )
     say("Which car?")
-    options = []
+    options, owned = [], home.list_vehicles(h)
     for i, name in enumerate(cars, 1):
-        mark = "" if (home.vehicles_dir(h) / name).is_dir() else " (listing)"
+        mark = "" if name.removeprefix(f"{home.VEHICLES_DIR}/") in owned else " (listing)"
         options.append(Option(str(i), f"{name}{mark}"))
     numbers = f"Type a number from 1 to {len(cars)}, or q to quit"
     prompt = f"Pick one [1-{len(cars)}, q to quit]: "
@@ -626,6 +635,7 @@ class _Run:
         that writes to the car (`car_writes`) is retried only on a typed r: no menu, so a stray Enter can't."""
         while True:
             say(f"$ {shown}")
+            before = self.elsewhere()
             try:
                 code = run_command(argv, self.home)
             except StopSignal as ex:
@@ -644,7 +654,7 @@ class _Run:
                 self.record(step, "stopped (Ctrl-C)", shown)
                 return
             if code == 0:
-                self.record(step, "ran", shown)
+                self.record(step, self.ran(before), shown)
                 if step.kind == "car":
                     self.take_car(step)
                 return
@@ -661,6 +671,23 @@ class _Run:
             if answer == "q":
                 self.record(step, f"failed (exit {code}), then quit", shown)
                 raise _Quit
+
+    def elsewhere(self) -> set[str]:
+        """What waits for its car, or was filed under a car that isn't this run's."""
+        if self.vdir is None:
+            return set()
+        held = [p for p in home.unfiled_dir(self.home).glob("*") if p.is_dir() and not p.name.startswith(".")]
+        others = [p for p, _ in home.car_folders(self.home) if p != self.vdir]
+        return {f.name for d in [*held, *others] for f in (d / "logs").glob(f"*{unfiled.CAR}")}
+
+    def ran(self, before: set[str]) -> str:
+        """How a command that worked ended. What it saved can be of another car than this run's, or not be settled: the
+        steps after it don't use it, so say so."""
+        if not (self.elsewhere() - before):
+            return "ran"
+        say(f"  What that step saved is not under {self.vehicle}, so the steps after it don't use it: they go by what")
+        say(f"  {self.vehicle} already had. To file it under another car: `autodiag car file --help`.")
+        return f"ran, but what it saved is not under {self.vehicle}"
 
     def take_car(self, step: Step, failed: bool = False) -> None:
         """After a `car` step (run, or failed and skipped): its car is the run's car from here on. Only a folder of
@@ -691,6 +718,8 @@ class _Run:
     def old_scan_note(self) -> str:
         scan = _newest_scan(self.vdir)
         which = f"the scan from {_scan_date(scan)} ({scan.name})" if scan else "no scan at all"
+        if self.scan_status.startswith("ran"):
+            return f"Today's scan is not under {self.vehicle}, so this uses {which}."
         return f"Today's scan did not run ({self.scan_status}), so this uses {which}."
 
     def choose(self, step: Step) -> None:
@@ -1142,7 +1171,7 @@ def _run(ns: argparse.Namespace) -> Result:
                 f"Run `autodiag go <runbook> --plan`. Runbooks: {', '.join(runbooks.names())}.",
             )
         if rb.car == "pick":
-            vehicle = config.get("defaults.vehicle", ns.vehicle, h)
+            vehicle = ns.vehicle
             if vehicle:
                 _car_dir(h, vehicle, rb.listings)  # the same check as a run: a known, well-formed car name
         else:

@@ -10,6 +10,10 @@ Claude (started with `claude --plugin-dir ~/personal/ai-auto-diagnostics` from `
 skill runs the commands and asks for each physical step. Read-only throughout: nothing here clears codes, except a
 saved `clear` step the owner types "yes" to in `autodiag go continue`.
 
+A command that reads the car saves under the car whose VIN it is, whatever your default vehicle is. When it isn't sure,
+it says so and keeps what it read in `unfiled/`: answer with `autodiag car file` before the next command, which only
+judges what is saved under its car. Commands on saved files use your default vehicle unless you add `--vehicle`.
+
 ---
 
 ## 1. A used car: is it worth a test drive, then the test drive
@@ -111,7 +115,8 @@ wants it gone (see Leave out).
 
 ### Setup (5 minutes)
 1. `autodiag car new <friend-car> --year Y --make M --model N --vin-ending XXXXXX`
-   (no `--set-default`, so your own car stays the default; add `--vehicle <friend-car>` to every command below.)
+   (no `--set-default`, so your own car stays the default for commands on saved files; add `--vehicle <friend-car>` to every
+   command below.)
 2. Adapter in, key ON, engine off. `autodiag ports`, `autodiag probe` (shows battery volts).
 3. `autodiag scan --vehicle <friend-car>`. Add `--modules` for the deeper read once the adapter is stable.
 
