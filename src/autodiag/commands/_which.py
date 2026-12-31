@@ -94,60 +94,148 @@ def ask_car(h: Path, question: dict, enter: str, listings: bool = True) -> Path 
 
 
 # ---------------------------------------------------------------------------------------------- before acting
-def settle(e, h: Path, typed: Path | None, ns: argparse.Namespace) -> Path:
-    """The car's folder, for a command that needs the right car's records before it acts (clear, active-test, module).
-    Not sure: it asks; without a terminal it stops here. The command's own VIN check comes after, as always. These
-    commands are for cars you own, not listings."""
-    h = Path(h).absolute()
-    car, picked = ForCar(h, typed), None
-    while True:
-        before = car.vin
+class AskAgain(Exception):
+    """A VIN read after the car was settled asks for a person's answer. At a terminal only; `Settled.act` asks."""
+
+
+class Settled:
+    """The car, for a command that needs the right car's records before it acts (clear, active-test, module): `folder`.
+    Every VIN such a command reads goes through `seen`, whenever it reads it, and counts as much as the first."""
+
+    def __init__(self, h: Path, typed: Path | None, ns: argparse.Namespace) -> None:
+        self.home, self.typed, self.ns = Path(h).absolute(), typed, ns
+        self.car = ForCar(self.home, typed)
+        self.asked = False  # a person was asked: a VIN alone never settles it from then on
+        self.ending_saved = ""  # the line that says this command saved it: the folder had no VIN on file before
+
+    @property
+    def folder(self) -> Path:
+        return self.car.verdict.folder
+
+    def act(self, e, do: Callable[[Path], Any]) -> Any:
+        """`do(folder)`, from its start again each time a VIN it read needed an answer first."""
+        while True:
+            try:
+                return do(self.folder)
+            except AskAgain:
+                pass
+            self.settle(e, self._ask())
+
+    def seen(self, vin: str | None) -> str:
+        """A VIN the command read later, as the car gave it: vin_check's note. No VIN, or the one that is known, changes
+        nothing. Another one is judged as if it had come first; when that needs an answer, AskAgain, or without a
+        terminal the error `settle` stops with."""
+        new = vin_check.whole_vin(vin)
+        if new and new != self.car.vin:
+            if not self.asked:
+                self._check(new)  # VinMismatch
+            now = ForCar(self.home, self.typed)
+            now.judge(new)
+            others = [k for k in now.facts["cars"] if k != unfiled.key_of(self.home, self.folder)]
+            if self.ending_saved and _by_car(self.home, others, new):  # not the folder's: it had none
+                now.fits_only(others)
+            if self.typed and not now.verdict.folder and _only_advertised(self.home, now, self.typed):
+                now.answer(self.typed)
+            same = now.verdict.folder == self.folder and not (self.asked and self.ending_saved)
+            self.car = now
+            if not same:
+                if not can_ask(self.ns):
+                    raise self._stopped()
+                _say("The car gives another VIN now than when it was settled which car it is.")
+                raise AskAgain
+            self._known()
+        return self._check(vin)
+
+    def _check(self, vin: str | None) -> str:
         try:
-            car.read(e, strict=True)
-        finally:  # the wrong car is named whatever the adapter answers
-            if typed and car.vin:
-                vin_check.check(typed, car.vin)  # VinMismatch
-        if not typed and car.vin_read.reason == which_car.NO_ANSWER and not hexbytes(connect(e)):  # no car, or key off
-            cause, fix = no_ecu_text(e)
-            raise AdapterError("no_ecu", cause, fix)
-        if picked:
-            # Once a person was asked, a VIN alone never settles it: only an answer about the VIN that is still there,
-            # or one that names the car whose VIN it is now.
-            same = car.vin == before
-            if same:
-                car.answer(picked)
+            return vin_check.check(self.folder, vin)
+        except vin_check.VinMismatch as ex:
+            if self.ending_saved:
+                ex.cause = ex.cause.replace(vin_check.NOTHING, self.ending_saved)
+            raise
+
+    def _question(self) -> dict:
+        return self.car.question() or _other_car_now(self.car)
+
+    def _stopped(self) -> UsageError | DataError:
+        folder = self.car.verdict.folder
+        if folder and folder.parent != home.vehicles_dir(self.home):
+            ex = _is_listing(self.ns, self.home, folder, self.car.facts.get("vin_ending"))
+        else:  # (the line to add by hand is there once the ending was saved)
+            ex = _not_settled(self.ns, self._question(), None if self.ending_saved else self.car.typed)
+        if self.ending_saved:
+            ex.cause = ex.cause.replace("did nothing.", f"did nothing else. {self.ending_saved}")
+        return ex
+
+    def _ask(self) -> Path:
+        self.asked = True
+        q = self._question()
+        picked = ask_car(self.home, q, "Stop, do nothing", listings=False) if can_ask(self.ns) else None
+        if picked is None:
+            raise self._stopped()
+        return picked
+
+    def settle(self, e, picked: Path | None = None) -> None:
+        """Read the VIN and settle the car. Not sure: it asks; without a terminal it stops here. picked: the answer to
+        a question about `car.vin`."""
+        car = self.car
+        while True:
+            before = car.vin
+            try:
+                car.read(e, strict=True)
+            finally:  # the wrong car is named whatever the adapter answers
+                if self.typed and car.vin:
+                    vin_check.check(self.typed, car.vin)  # VinMismatch
+            no_answer = car.vin_read.reason == which_car.NO_ANSWER
+            if not self.typed and no_answer and not hexbytes(connect(e)):  # no car, or key off
+                cause, fix = no_ecu_text(e)
+                raise AdapterError("no_ecu", cause, fix)
+            if picked:
+                # Once a person was asked, a VIN alone never settles it: only an answer about the VIN that is still
+                # there, or one that names the car whose VIN it is now.
+                same = car.vin == before
+                if same:
+                    car.answer(picked)
+                    if car.verdict.folder:
+                        break
+                    _say(f"The folder {picked} isn't there any more.")
+                car.typed = None  # --vehicle was about the car before too
+                car.judge(car.vin)
+                if not same:
+                    if car.verdict.folder == picked:
+                        break
+                    _say("The car doesn't give the VIN it gave before you answered, so your answer isn't used.")
+            else:
+                if not car.verdict.folder and self.typed and _only_advertised(self.home, car, self.typed):
+                    car.answer(self.typed)
                 if car.verdict.folder:
                     break
-                _say(f"The folder {picked} isn't there any more.")
-            car.typed = None  # --vehicle was about the car before too
-            car.judge(car.vin)
-            if not same:
-                if car.verdict.folder == picked:
-                    break
-                _say("The car doesn't give the VIN it gave before you answered, so your answer isn't used.")
-        else:
-            if not car.verdict.folder and typed and _only_advertised(h, car, typed):
-                car.answer(typed)
-            if car.verdict.folder:
-                break
-        q = car.question() or _other_car_now(car)
-        picked = ask_car(h, q, "Stop, do nothing", listings=False) if can_ask(ns) else None
-        if picked is None:
-            if car.verdict.folder and car.verdict.folder.parent != home.vehicles_dir(h):
-                break  # a listing: it stops below
-            raise _not_settled(ns, q, car.typed)
-        # The question can stay open for minutes: the VIN is read again, in case the adapter was moved meanwhile.
-    if car.verdict.folder.parent != home.vehicles_dir(h):
-        raise _is_listing(ns, h, car.verdict.folder, car.facts.get("vin_ending"))
-    car.save_ending()
-    _say(car.said())
-    if car.ending_saved:
-        _say(_ending_line(car))
-    # The adapter back on its own header, as a new session has it: the VIN may have come from the engine computer's own
-    # blocks (GM Class 2), and a clear refuses any other header.
-    if e.header is not None or e.maybe_every_node:
-        known_state(e)
-    return car.verdict.folder
+            picked = self._ask()
+            # The question can stay open for minutes: the VIN is read again, in case the adapter was moved meanwhile.
+        if car.verdict.folder.parent != home.vehicles_dir(self.home):
+            raise self._stopped()
+        if self.asked:
+            self.typed = None
+        self._known()
+        # The adapter back on its own header, as a new session has it: the VIN may have come from the engine computer's
+        # own blocks (GM Class 2), and a clear refuses any other header.
+        if e.header is not None or e.maybe_every_node:
+            known_state(e)
+
+    def _known(self) -> None:
+        self.car.save_ending()
+        _say(self.car.said())
+        if self.car.ending_saved:
+            self.ending_saved = _ending_line(self.car)
+            _say(self.ending_saved)
+
+
+def settle(e, h: Path, typed: Path | None, ns: argparse.Namespace) -> Settled:
+    """The car plugged in, settled before the command does anything. These commands are for cars you own, not
+    listings."""
+    car = Settled(h, typed, ns)
+    car.settle(e)
+    return car
 
 
 def _other_car_now(car: ForCar) -> dict:
@@ -168,13 +256,16 @@ def _only_advertised(h: Path, car: ForCar, typed: Path) -> bool:
     """The only thing against the car named with --vehicle is a VIN that others' adverts give. That never stops a
     command (ticket 53)."""
 
-    def by_car(folder: Path) -> bool:
-        return any(not s.advertised and s.fits(car.vin) for s in vin_check.saved_vins(folder))
-
-    saved = unfiled.cars(h)
-    against = [saved[k] for k in car.facts["cars"] if k in saved]
+    against = car.facts["cars"]
     own = [s for s in vin_check.saved_vins(typed) if not s.advertised]
-    return bool(car.vin and against) and not own and not any(by_car(f) for f in against)
+    return bool(car.vin and against) and not own and not _by_car(h, against, car.vin)
+
+
+def _by_car(h: Path, keys: list[str], vin: str) -> bool:
+    """Whether one of these cars has `vin` on file from more than an advert."""
+    saved = unfiled.cars(h)
+    vins = [s for k in keys if k in saved for s in vin_check.saved_vins(saved[k])]
+    return any(not s.advertised and s.fits(vin) for s in vins)
 
 
 def _is_listing(ns: argparse.Namespace, h: Path, folder: Path, ending: str | None) -> DataError:

@@ -150,11 +150,24 @@ def _run(ns: argparse.Namespace) -> Result:
         open_adapter(setting, lock_path) as e,
     ):
         e.start_session()
-        vdir = _which.settle(e, h, typed, ns)
-        test = _checked(ns, vdir)  # again: what it may do comes from the profile of the car that is plugged in
-        profile, _, make, tests = _profile(vdir)
-        _say(check_car(e, vdir))
-        out = active_test.run(e, profile, test, ask=_ask, say=_say, try_unconfirmed=ns.try_unconfirmed)
+        car = _which.settle(e, h, typed, ns)
+
+        def run_test(vdir):
+            test = _checked(ns, vdir)  # again: what it may do comes from the profile of the car that is plugged in
+            profile, _, make, tests = _profile(vdir)
+            _say(check_car(e, vdir, car.seen))
+            out = active_test.run(
+                e,
+                profile,
+                test,
+                ask=_ask,
+                say=_say,
+                try_unconfirmed=ns.try_unconfirmed,
+                check_car=lambda: check_car(e, vdir, car.seen),  # the question for the yes can stay open for minutes
+            )
+            return test, make, tests, out
+
+        test, make, tests, out = car.act(e, run_test)
     text = (
         f"{out['test']}: ran for {out['seconds']:g} s, sent {out['times_sent']} times, "
         f"{out['module']} confirmed it is back to normal.\n"

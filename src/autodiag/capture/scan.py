@@ -271,12 +271,13 @@ class ScanStopped(Exception):
         self.cause, self.paths, self.not_read, self.reading = cause, paths, list(not_read), reading
 
 
-def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None, car=None):
+def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None, car=None, check=None):
     """Scan through the open session `e` -> (markdown path, json path), or None when the ECU didn't answer 0100.
     modules: also read every make-profile module's trouble codes (#80), after the engine codes. taken_by: the
     command that took this scan when it is not `autodiag scan` (e.g. "clear"), kept as `taken_by` in the record
     and said under the title. car: a drive.for_car.ForCar that says where the scan goes once the VIN is read;
-    vehicle_dir is then only the car named with --vehicle, or None.
+    vehicle_dir is then only the car named with --vehicle, or None. check(vin): judges the VIN instead of
+    vin_check.check, and returns its note; what it raises stops the scan with nothing saved.
 
     A stop at any request (Ctrl-C, the adapter going away, any error) saves the scan with everything read up to
     then: each value or section not read says sd.NOT_READ (never "none" or "not supported"), not_read lists the
@@ -293,6 +294,7 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None, c
     step = "start"  # a step outside the sections being read (SECTION_TEXT): what a stop message names over at[0]
     said = set()  # the sections (at[0]) a line was said in: a stop there leaves "the rest" of it unread
     raw, mres, stop = {}, None, None
+    judged = True  # False while `check` decides
     rd = Recorder(e)  # every OBD request from Mode 09 on goes through it (headers on): saved as raw_replies
 
     def say(s=""):
@@ -431,7 +433,12 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None, c
             if back is False:
                 known_state(e)  # AdapterError when even a reset isn't confirmed: the scan stops here
         finally:  # the wrong car stops here, before anything is saved (C-3), whatever the adapter answers
-            vin_note = vin_check.check(vehicle_dir, vin or blocks_vin) if vehicle_dir else None
+            if check:
+                judged = False
+                vin_note = check(vin or blocks_vin)
+                judged = True
+            else:
+                vin_note = vin_check.check(vehicle_dir, vin or blocks_vin) if vehicle_dir else None
             if car:
                 car.judge(vin or blocks_vin)
                 vehicle_dir, out = car.place()
@@ -508,6 +515,8 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None, c
     except vin_check.VinMismatch:  # not this folder's car: nothing is saved
         raise
     except (KeyboardInterrupt, Exception) as ex:  # noqa: BLE001  (any stop: save what was read, then raise it)
+        if not judged:
+            raise
         stop = ex
 
     reading = SECTION_TEXT[step or at[0]]

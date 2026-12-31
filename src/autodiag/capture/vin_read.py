@@ -27,6 +27,15 @@ def whole(parts: list[bytes]) -> str | None:
     return vin if VIN.fullmatch(vin) and vin_check_digit_ok(vin) else None
 
 
+def in_reads(results) -> str | None:
+    """The VIN in a module read's results (link.read_did's), when all three blocks are among them."""
+    got = {r["did"]: r["raw"] for r in results if r["module"] == MODULE and r["status"] == "ok" and r["raw"]}
+    try:
+        return whole([bytes.fromhex(got[b]).strip(FILL) for b, _ in BLOCKS])
+    except (KeyError, ValueError):
+        return None
+
+
 def from_engine_computer(e, vehicle_dir) -> tuple[str | None, bool | None]:
     """(the VIN or None, is the adapter back on the car's own header) for a car whose Mode 09 gave no VIN. Asks the
     car nothing (None, None) unless the car's make profile is GM Class 2 with the VIN blocks and the adapter is on

@@ -30,7 +30,7 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
     add_port_argument(parser)
 
 
-def _file(name: str) -> str:
+def scan_file(name: str) -> str:
     """<date>_<HHMM>_scan -> scans/scan_<date>_<HHMM>.md, as a scan is named in a car's folder."""
     stamp, _, n = name.partition("_scan")
     return f"scans/scan_{stamp}{n}.md"
@@ -38,7 +38,7 @@ def _file(name: str) -> str:
 
 def _run(ns: argparse.Namespace) -> Result:
     h, typed = _which.typed_car(ns)
-    with ForCar(h, typed, "scan", _file) as car:
+    with ForCar(h, typed, "scan", scan_file) as car:
         return _scan(ns, car)
 
 

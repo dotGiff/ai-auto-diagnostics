@@ -920,7 +920,7 @@ class TestCommand:
         assert ex.value.error == "active_needs_terminal" and not truck.opened
 
     def test_the_vin_is_checked_before_anything_else(self, truck, monkeypatch):
-        def other_car(e, vdir):
+        def other_car(e, vdir, check):
             raise DataError("vin_mismatch", "This is another car.", "Pick the right one.")
 
         monkeypatch.setattr(sys, "stdin", Tty("yes\n"))

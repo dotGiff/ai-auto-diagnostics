@@ -163,6 +163,12 @@ def _on_file(folder: Path) -> list | None:
         return None
 
 
+def _own(folder: Path) -> list | None:
+    """`_on_file` without the adverts' VINs when there are others: an advert never outweighs those."""
+    on_file = _on_file(folder)
+    return [s for s in on_file or [] if not s.advertised] or on_file
+
+
 def facts_of(home: Path, vin: str) -> dict:
     """What the whole VIN `vin`, read from the car, says about which saved car it is: the part of `<drive>_car.json`
     that `decide` goes by. Holds only its last 6."""
@@ -229,8 +235,8 @@ def _against(home: Path, facts: dict, folder: Path, answer: str) -> str | None:
     """What speaks against the car the user named, for the drive's start record; None when nothing does."""
     vin, ending, fits = facts.get("vin"), _text(facts, "vin_ending"), facts.get("cars") or []
     if vin == which_car.UNKNOWN:
-        on_file = _on_file(folder)
-        if not on_file or _fits_now(facts, answer, on_file):
+        own = _own(folder)
+        if not own or _fits_now(facts, answer, own):
             return None
         other = f"{homes.car_name(folder)} has another VIN on file"
     elif vin in (which_car.MATCH, which_car.SEVERAL, which_car.DISAGREE) and answer not in fits:
@@ -250,7 +256,9 @@ def car_question(home: Path, d: Drive, running: bool | None = False, also: list[
     read = f"The car's VIN ends {d.vin_ending}"
     either = " or ".join(fits)
     if d.verdict.why in ("which_or_new", "other_vin") and d.vin_ending:  # a car added since the drive read its VIN
-        has_it = [f for k, f in cars(home).items() if _fits_now(d.facts, k, _on_file(f))]
+        whole = _scan_vin(d) or d.vin_ending
+        saved = [(k, f, _own(f)) for k, f in cars(home).items()]
+        has_it = [f for k, f, own in saved if _fits_now(d.facts, k, own) and all(s.fits(whole) for s in own)]
         if has_it:
             fits, why = [homes.car_name(f) for f in has_it], ON_FILE_NOW
     has = (
@@ -657,9 +665,13 @@ def _move(old: Path, new: Path) -> None:
     except FileExistsError:
         raise
     except OSError:  # no hard links here, or the car's folder is on another disk
-        shutil.copy2(old, part)
-        with open(part, "rb+") as f:
-            os.fsync(f.fileno())
+        try:
+            shutil.copy2(old, part)
+            with open(part, "rb+") as f:
+                os.fsync(f.fileno())
+        except OSError:
+            part.unlink(missing_ok=True)
+            raise
         if new.exists():
             part.unlink()
             raise FileExistsError(17, "File exists", str(new)) from None
@@ -925,7 +937,10 @@ def answer(home: Path, name: str, car: Path) -> list[Outcome]:
             return [Outcome(name, "stuck", problem=f"{name} isn't in {homes.unfiled_dir(home)} any more.")]
         group = [name]
         if same_unknown(first):
-            group += [d.name for d in _all(home) if d.name != name and same_unknown(d, first)]
+            more = [d for d in _all(home) if d.name != name and same_unknown(d, first)]
+            if not one_unknown(more):  # scans of different cars: the answer can't be about both
+                more = [d for d in more if not _scan_vin(d)]
+            group += [d.name for d in more]
         out = []
         for n in group:
             folder = homes.unfiled_dir(home) / n
@@ -973,7 +988,24 @@ def corrected(home: Path, log: str | Path) -> str:
 def same_unknown(d: Drive, other: Drive | None = None) -> bool:
     """The drive waits because no saved car has its VIN (the one `other` has)."""
     unknown = d.facts.get("vin") == which_car.UNKNOWN and not d.facts.get("unsure") and bool(d.vin_ending)
-    return unknown and (other is None or (d.vin_ending == other.vin_ending and d.verdict.why == "which_or_new"))
+    if not unknown or other is None:
+        return unknown
+    vins = {v for v in (_scan_vin(d), _scan_vin(other)) if v}  # whole VINs can differ before the last 6
+    return d.vin_ending == other.vin_ending and d.verdict.why == "which_or_new" and len(vins) < 2
+
+
+def one_unknown(drives: list[Drive]) -> bool:
+    """Whether they all wait for the same unknown car, as far as their VINs say."""
+    return all(same_unknown(a, b) for a in drives for b in drives)
+
+
+def _scan_vin(d: Drive) -> str | None:
+    """The whole VIN in the scan a held scan is; None for a drive, or a scan that has none."""
+    files = d.facts.get("files")
+    for f in files if isinstance(files, list) else []:
+        if isinstance(f, str) and f.endswith(".json"):
+            return vin_check.whole_vin(_read(d.folder / f).get("vin"))
+    return None
 
 
 def move(

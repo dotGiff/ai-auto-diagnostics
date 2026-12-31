@@ -134,7 +134,7 @@ def test_clear_goes_to_the_car_after_the_vin_blocks_were_read(plug, folder, caps
 
 def test_clear_is_refused_when_the_adapter_will_not_confirm_its_own_header(plug, folder, capsys):
     hw = plug(vin_truck())
-    hw.hook = lambda c: ["?"] if c == "ATD" and hw.log.count("3C01") == 2 else None  # after the scan's own read
+    hw.hook = lambda c: ["?"] if c == "ATD" and hw.log.count("3C01") == 3 else None  # after the last VIN read
     assert go("clear", "--yes", "--json") == 5
     assert "clear_header_set" in capsys.readouterr().out
     assert "04" not in hw.log and record(folder)["taken_by"] == "clear"
