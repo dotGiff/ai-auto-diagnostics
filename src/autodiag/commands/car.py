@@ -456,7 +456,8 @@ def _run(ns: argparse.Namespace) -> Result:
 def _waits(h: Path, d: unfiled.Drive) -> list[str]:
     """What `car file` prints for one drive that waits."""
     rows = f" ({unfiled.rows(d.log)} rows)" if d.log.is_file() else ""  # a scan has none
-    return [f"{d.name}{rows}", *(f"  {line}" for line in unfiled.question(h, d))]
+    now = ", still running" if unfiled.in_use(d) else ""
+    return [f"{d.name}{rows}{now}", *(f"  {line}" for line in unfiled.question(h, d))]
 
 
 def _open_drives(h: Path) -> list[unfiled.Drive]:

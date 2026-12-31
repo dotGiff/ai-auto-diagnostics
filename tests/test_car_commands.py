@@ -4,17 +4,19 @@ up and on the allow-list."""
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import sys
 
 import pytest
 
+from autodiag.adapter import session
 from autodiag.analysis import charging as charging_mod
-from autodiag.capture import active_test
+from autodiag.capture import active_test, which_car
 from autodiag.cli import main
 from autodiag.commands import _which
-from autodiag.contract import ExitCode
+from autodiag.contract import AdapterError, ExitCode
 from autodiag.drive import for_car, unfiled
 from autodiag.makes import gm
 from class2_adapter import Adapter, install
@@ -103,6 +105,7 @@ def two_cars(data_home, monkeypatch):
     for d in (a, b):
         with open(d / "profile.md", "a", encoding="utf-8") as f:
             f.write("- Make: Chevrolet\n")
+        (d / "maintenance.json").write_text('{"items": []}', encoding="utf-8")
     (data_home / "config.toml").write_text('[defaults]\nvehicle = "car-a"\n', encoding="utf-8")
     monkeypatch.setenv("AUTODIAG_VEHICLE", "car-a")
     return a, b
@@ -147,7 +150,9 @@ def test_an_unknown_car_is_held_not_saved_under_the_setting(bus, name, plug, two
     assert snapshot(a) == {k.removeprefix("car-a/"): v for k, v in before.items() if k.startswith("car-a/")}
 
 
-@pytest.mark.parametrize("argv", [("clear", "--yes"), ("module", "read", "1940"), ("module", "discover")])
+@pytest.mark.parametrize(
+    "argv", [("clear", "--yes"), ("module", "read", "1940"), ("module", "discover"), ("module", "probe")]
+)
 def test_clear_and_module_go_to_the_car_plugged_in(argv, plug, two_cars, capsys):
     a, b = two_cars
     car = BUS["J1850 VPW"]()
@@ -440,6 +445,79 @@ def test_a_command_that_saved_nothing_leaves_nothing(name, plug, data_home, caps
     plug(can(), key=False)
     run(capsys, *SAVES[name][0], code=ExitCode.ADAPTER)
     assert held(data_home) == []
+
+
+@pytest.mark.parametrize("name", ["log", "leak-hunt", "charging", "cat-temp"])
+@pytest.mark.parametrize("typed", [(), ("--vehicle", A)])
+def test_an_adapter_that_cannot_be_put_back_after_the_vin_stops_nothing(
+    typed, name, plug, data_home, capsys, monkeypatch
+):
+    """These ran before they read the VIN, so a VIN read that goes wrong must not stop them."""
+    save(data_home, A, profile=END)
+    plug(can())
+
+    def no(e):
+        raise AdapterError("adapter_setup_failed", "It didn't confirm.", "Unplug it.")
+
+    real = which_car.read_vin
+    monkeypatch.setattr(which_car, "read_vin", lambda *a, **k: dataclasses.replace(real(*a, **k), restored=False))
+    monkeypatch.setattr(session, "known_state", no)
+    assert run(capsys, *SAVES[name][0], *typed)["car"] == A
+
+
+def test_the_real_cause_is_said_when_the_folder_cannot_be_made(plug, data_home, capsys, monkeypatch):
+    plug(can())
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(unfiled, "create", full)
+    assert main(["scan"]) != 0
+    err = capsys.readouterr().err
+    assert "No space left on device" in err and "TypeError" not in err
+
+
+def test_a_scan_cut_off_before_it_was_done_can_still_be_moved(plug, data_home, capsys, monkeypatch):
+    save(data_home, A)
+    save(data_home, B)
+    plug(can())
+    with monkeypatch.context() as m:
+        m.setattr(
+            for_car.ForCar, "finish", lambda self: unfiled.Outcome("x", "held", held=unfiled.waiting(data_home)[0])
+        )
+        run(capsys, "scan")
+    (folder,) = held(data_home)
+    run(capsys, "car", "file", A, folder)
+    run(capsys, "car", "file", B, folder, "--from", A)
+    assert len(list((data_home / "vehicles" / B / "scans").iterdir())) == 2
+    assert not list((data_home / "vehicles" / A / "scans").iterdir())
+
+
+def test_car_file_says_when_a_held_log_still_runs(data_home, capsys):
+    save(data_home, A)
+    log = held_log(data_home, "charging")
+    folder = log.parent.parent
+    with unfiled.using(folder):
+        assert main(["car", "file"]) == 0
+        assert f"{folder.name} (1 rows), still running" in capsys.readouterr().out
+        assert run(capsys, "car", "file", A, folder.name)["saved"] == [folder.name] and log.is_file()
+    assert run(capsys, "car", "file")["filed"][0]["car"] == A
+    assert main(["car", "file"]) == 0 and "still running" not in capsys.readouterr().out
+
+
+def test_a_log_with_no_rows_asks_nothing(plug, data_home, capsys, monkeypatch):
+    save(data_home, A)
+    plug(can())
+    from autodiag.capture import leak_hunt
+
+    def nothing(e, vdir, minutes, place):
+        path = place()[1]
+        path.write_text("t_s,rpm\n", encoding="utf-8")
+        return path, 0, []
+
+    monkeypatch.setattr(leak_hunt, "run", nothing)
+    got = run(capsys, "leak-hunt", "0.001")
+    assert (got["car_question"], got["log"], got["files"]) == (None, None, []) and held(data_home) == []
 
 
 def test_log_out_writes_exactly_there(plug, data_home, capsys, tmp_path):

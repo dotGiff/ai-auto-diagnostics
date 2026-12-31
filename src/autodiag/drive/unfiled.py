@@ -452,6 +452,19 @@ def sure(home: Path, log: str | Path) -> Path | None:
     return None if d is None or unread(d) else d.verdict.folder
 
 
+def in_use(d: Drive) -> bool:
+    """A command still writes in the drive's folder, or works on its files."""
+    if not (d.folder / BUSY_LOCK).is_file():
+        return False
+    lock = PortLock(d.folder / BUSY_LOCK)
+    try:
+        lock.acquire()
+    except UserError as ex:
+        return ex.error == "port_busy"
+    lock.release()
+    return False
+
+
 def waiting(home: Path) -> list[Drive]:
     """The drives that have ended and need the user, in name order."""
     now = running(home)

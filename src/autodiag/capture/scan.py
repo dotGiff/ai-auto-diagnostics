@@ -559,8 +559,9 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None, c
         say(line)
     report.extend(lines[cut:])  # saved, not printed: one line per request
     print("(Raw replies to every request are in the saved scan.)")
-    if car and not car.facts:  # it stopped before the VIN was read
-        car.judge(None)
+    if car and (vehicle_dir is None or not car.facts):  # it stopped before it knew where to save
+        if not car.facts:
+            car.judge(None)
         vehicle_dir, out = car.place()
     out = out or vehicle_dir / "scans" / f"scan_{stamp}.md"
     out.parent.mkdir(parents=True, exist_ok=True)

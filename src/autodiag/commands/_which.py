@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -25,10 +26,10 @@ def add_car_argument(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--vehicle", metavar="NAME", help=VEHICLE_HELP)
 
 
-def typed_car(ns: argparse.Namespace, listings: bool = True) -> tuple[Path, Path | None]:
+def typed_car(ns: argparse.Namespace, listings: bool = True, write: bool = True) -> tuple[Path, Path | None]:
     """(the data home, the folder of the car named with `--vehicle` on this command or None). No setting counts.
-    listings: a listing's name works too."""
-    h = home.require_home(write=True)
+    listings: a listing's name works too. write: the command saves something."""
+    h = home.require_home(write=write)
     return h, home.resolve_vehicle(h, ns.vehicle, listings=listings) if ns.vehicle else None
 
 
@@ -95,7 +96,7 @@ def settle(e, h: Path, typed: Path | None, ns: argparse.Namespace) -> Path:
     h = Path(h).absolute()
     car = ForCar(h, typed)
     try:
-        car.read(e)
+        car.read(e, strict=True)
     finally:  # the wrong car is named whatever the adapter answers
         if typed and car.vin:
             vin_check.check(typed, car.vin)  # VinMismatch
@@ -188,6 +189,11 @@ def result(
     folder = car.verdict.folder
     if car.ending_saved:
         lines.append(_ending_line(car))
+    if car.held and unfiled.empty(car.held):
+        shutil.rmtree(car.held, ignore_errors=True)
+        data = {k: None if k == "log" else v for k, v in data.items()}
+        data.update(car=None, car_question=None)
+        return Result(data=data, text=f"{text}\nNothing was logged, so nothing is kept.", files=[])
     got = car.finish()
     if got is None and car.typed is None and folder:
         lines.insert(0, car.said())

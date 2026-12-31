@@ -43,7 +43,7 @@ def _run(ns: argparse.Namespace) -> Result:
     # Only --stats and --when (which --until, --active and --confirm need) read the vehicle folder; a plain cue
     # just speaks, so it needs no vehicle or data home.
     vdir = vehicle_dir(ns) if ns.stats else None
-    logs = running_logs(*_which.typed_car(ns)) if ns.when else None
+    logs = running_logs(*_which.typed_car(ns, write=False)) if ns.when else None
     # The CUE lines go to stderr as they happen; the module's own failure line is held back for the error.
     with live_output() as tee, contextlib.redirect_stderr(io.StringIO()) as err:
         rc = cue_mod.run(ns, vdir, logs)

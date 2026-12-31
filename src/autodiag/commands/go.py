@@ -52,7 +52,7 @@ class _Quit(Exception):
 
 def _add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("runbook", nargs="?", help=f"which runbook (runbooks: {', '.join(runbooks.names())})")
-    parser.add_argument("--vehicle", metavar="NAME", help="vehicle folder name (default: [defaults] vehicle)")
+    parser.add_argument("--vehicle", metavar="NAME", help="the car's folder name (default: it asks)")
     parser.add_argument("--plan", action="store_true", help="print the steps and run nothing")
     parser.add_argument("--no-agent", action="store_true", help="save the agent prompt but don't offer to open it")
 

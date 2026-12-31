@@ -1588,7 +1588,7 @@ exit 0
           "takes_value": true,
           "nargs": null,
           "metavar": "NAME",
-          "help": "vehicle folder name (default: [defaults] vehicle)",
+          "help": "the car's folder name (default: it asks)",
           "default": null,
           "choices": null
         },

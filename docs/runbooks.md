@@ -111,7 +111,8 @@ wants it gone (see Leave out).
 
 ### Setup (5 minutes)
 1. `autodiag car new <friend-car> --year Y --make M --model N --vin-ending XXXXXX`
-   (no `--set-default`, so your own car stays the default; add `--vehicle <friend-car>` to every command below.)
+   (no `--set-default`, so your own car stays the default for commands on saved files; add `--vehicle <friend-car>` to every
+   command below.)
 2. Adapter in, key ON, engine off. `autodiag ports`, `autodiag probe` (shows battery volts).
 3. `autodiag scan --vehicle <friend-car>`. Add `--modules` for the deeper read once the adapter is stable.
 

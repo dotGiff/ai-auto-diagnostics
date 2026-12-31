@@ -26,6 +26,7 @@ from autodiag import home as homes
 from autodiag import vin_check
 from autodiag.adapter import session
 from autodiag.capture import which_car
+from autodiag.contract import AdapterError
 from autodiag.drive import control, unfiled
 
 LOGGER_READ_S = 5.0  # the most a logger's first row waits for the VIN
@@ -50,7 +51,7 @@ class ForCar:
         self.ending_saved: str | None = None
         self._using = None
         self._busy = None
-        self.now = dt.datetime.now()  # the time in the name of what is held
+        self.now = dt.datetime.now()  # the time in the name of what is held: when the car was asked
 
     def __enter__(self) -> ForCar:
         return self
@@ -70,12 +71,19 @@ class ForCar:
             self._using = None
 
     # ---------------------------------------------------------------------------------------- which car
-    def read(self, e, seconds: float | None = None, running: bool = False) -> unfiled.Verdict:
-        """Read the VIN on the open adapter `e` (which_car.read_vin's arguments) and decide."""
+    def read(self, e, seconds: float | None = None, running: bool = False, strict: bool = False) -> unfiled.Verdict:
+        """Read the VIN on the open adapter `e` (which_car.read_vin's arguments) and decide. strict: AdapterError when
+        the adapter can't be put back as it was; otherwise the command goes on, as it did before ticket 56."""
+        self.now = dt.datetime.now()
         got = self.vin_read = which_car.read_vin(e, seconds=seconds, running=running)
         self.judge(got.vin)
         if not got.restored:
-            session.known_state(e)  # AdapterError when even that isn't confirmed: nothing it says can be trusted
+            try:
+                session.known_state(e)
+            except AdapterError as ex:
+                if strict:
+                    raise
+                print(f"After the VIN was read: {ex.cause}", flush=True)
             if running:
                 e.cmd("ATH1")
         return self.verdict
@@ -138,19 +146,18 @@ class ForCar:
         self.held = unfiled.create(self.home, self.now, self.typed, self.what, self.file)
         self._using = unfiled.using(self.held)
         self._busy = self._using.__enter__()
+        file = self.file(self.held.name)
+        if not file.startswith("logs/"):  # written first, so `car file --from` finds it whatever stops this command
+            self.facts["files"] = [file, *([file[:-3] + ".json"] if file.endswith(".md") else [])]
         control.write_state(unfiled.car_json(self.log), self.facts)
         print(f"{self.said()} Saving in {self.held} for now.")
-        return self.held, self.held / self.file(self.held.name)
+        return self.held, self.held / file
 
     def finish(self) -> unfiled.Outcome | None:
         """When the command is done, and the adapter closed: file what was held if its car is known now. None when it
         went straight to the car's folder."""
         if self.held is None:
             return None
-        scans = sorted(f"scans/{p.name}" for p in self.held.glob("scans/*") if p.is_file())
-        if scans:  # so `car file --from` can find them again
-            self.facts["files"] = scans
-            control.write_state(unfiled.car_json(self.log), self.facts)
         return unfiled.file_drive(self.home, self.held.name, busy=self._busy)
 
 
