@@ -39,7 +39,7 @@ from autodiag import home as home_mod
 from autodiag.capture import triggers as capture
 from autodiag.contract import AdapterError, DataError, UsageError, UserError
 from autodiag.drive import clock as drive_clock
-from autodiag.drive import unfiled
+from autodiag.drive import notes, unfiled
 from autodiag.drive import watch as drive_watch
 from autodiag.readers import newest_row
 from autodiag.voice import say_cue
@@ -99,7 +99,7 @@ def child_env():
     (a relative AUTODIAG_HOME would resolve inside the car's folder)."""
     env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
     if os.environ.get("AUTODIAG_HOME"):
-        env["AUTODIAG_HOME"] = str(Path(os.environ["AUTODIAG_HOME"]).resolve())
+        env["AUTODIAG_HOME"] = str(Path(os.environ["AUTODIAG_HOME"]).absolute())
     return env
 
 
@@ -731,6 +731,9 @@ def _file(home, d, busy):
         left = []
     for line in (line for o in (got, *left) for line in unfiled.outcome_lines(home, o)):
         print(f"  {line}")
+    for o in left:
+        if o.state == "filed" and (wrong := notes.finish(o.folder, o.drive, [])):
+            print(f"  {wrong}")
     return d
 
 
@@ -749,7 +752,7 @@ def stop(home):
         return {"state": "stopped", "stopped": st["stopped"], **d}  # the shape `status` gives a stopped drive
     held = unfiled.held_folder(home, st.get("log"))
     with unfiled.using(held) as busy:  # the watcher mustn't file it halfway
-        if held and not held.is_dir():  # it just did: the state says where the files are now
+        if held and not Path(st["log"]).exists():  # it just did: the state says where the files are now
             path, st = find(home)
         return _end(home, path, st, busy)
 

@@ -40,10 +40,9 @@ from autodiag import config, home, vin_check
 from autodiag.adapter import add_port_argument, port_setting
 from autodiag.adapter.session import open_adapter
 from autodiag.capture import which_car
-from autodiag.commands import _drive_notes
 from autodiag.commands._common import live_output, text_of
 from autodiag.contract import Command, DataError, ExitCode, Result, UsageError, UserError
-from autodiag.drive import unfiled
+from autodiag.drive import notes, unfiled
 from autodiag.makes import MAKE_LINE
 from autodiag.vin_check import vin_check_digit_ok
 
@@ -545,11 +544,14 @@ def _file(ns: argparse.Namespace) -> Result:
     lines = [line for got in done if got.state != "stuck" for line in unfiled.outcome_lines(h, got)] + more
     if filed and ns.from_car is None:
         with live_output() as tee:
-            wrong = [w for got in filed if (w := _drive_notes.finish(got.folder, got.drive, files))]
+            wrong = [w for got in filed if (w := notes.finish(got.folder, got.drive, files))]
         lines += [t for t in (text_of(tee), *wrong) if t]
     left = _open_drives(h)
+    stuck = [got for got in done if got.state == "stuck" and got.drive not in {d.name for d in left}]
     for d in left:
         lines += _waits(h, d)
+    for got in stuck:  # on its way from one car to another
+        lines += unfiled.outcome_lines(h, got)
     if not lines:
         lines = ["No drive is waiting: each one is under its car."]
     car = done[0].folder if ns.name is not None else None
@@ -568,6 +570,17 @@ def _file(ns: argparse.Namespace) -> Result:
                     "question": " ".join(unfiled.question(h, d)),
                 }
                 for d in left
+            ]
+            + [
+                {
+                    "drive": got.drive,
+                    "path": str(home.unfiled_dir(h) / got.drive),
+                    "rows": None,
+                    "vin_ending": None,
+                    "cars": [],
+                    "question": got.problem,
+                }
+                for got in stuck
             ],
             "filed": [{"drive": g.drive, "car": g.folder.name, "path": str(g.folder)} for g in filed],
             "saved": [g.drive for g in done if g.state == "saved"],

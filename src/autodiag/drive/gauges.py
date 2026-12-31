@@ -173,8 +173,8 @@ class _Drive:
 
     def is_drive(self, corrected):
         """corrected: the car's name when the user corrected it. That is another drive for the app, since within one id
-        the name never changes to another. Salted: without it the date and time in the file name could be found by trying
-        them all."""
+        the name never changes to another."""
+        # salted: without it the date and time in the file name could be found by trying them all
         self.id = _short_hash("d", self.salt, self.folder.name, self.log.name, corrected)
 
     def is_of(self, car, corrected):

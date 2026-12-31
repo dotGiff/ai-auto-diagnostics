@@ -66,8 +66,9 @@ def _stop_drive() -> list[str]:
         return []
     if waits:
         print(f"Run `autodiag car file <name> {name}` after the restart to say which car it was.")
-    elif details.get("car"):
-        print(f"Run `autodiag drive notes --vehicle {name}` after the restart for its notes.")
+    elif details.get("memo"):
+        run = f"autodiag drive notes run {details['memo']} --log {details['log']} --vehicle {name}"
+        print(f"Run `{run}` after the restart for its voice notes.")
     return [name]
 
 

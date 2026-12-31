@@ -169,23 +169,6 @@ def _held(h: Path, held: Path, details: dict, ns: argparse.Namespace, model: str
     return {"status": "held", "notes": str(out), "applied": False, "files": [str(out)]}
 
 
-def finish(car: Path, drive: str, written: list[str]) -> str | None:
-    """Line up the remarks of a drive that was filed after its recording was turned into text. Returns what went wrong,
-    if anything: the drive is filed either way."""
-    logs = car / "logs"
-    remarks, log = logs / f"{drive}_memo_notes.csv", logs / f"{drive}.csv"
-    if not remarks.exists() or (logs / f"{drive}_annotated.csv").exists():
-        return None
-    try:
-        notes.analyze(car, remarks, log, "auto", False, written)
-    except Exception as ex:  # noqa: BLE001  (the drive is filed: report it, never lose that result)
-        return (
-            f"Voice notes not made: {getattr(ex, 'cause', ex)} Retry with `autodiag drive notes analyze --notes "
-            f"{remarks} --log {log} --vehicle {car.name}`."
-        )
-    return None
-
-
 def after_stop(h: Path, details: dict, ns: argparse.Namespace, written: list[str]) -> dict | None:
     """What `drive stop` does with the cabin recording: transcribe it and line it up with the log (the old
     `drive stop` behaviour; --no-notes skips it, --apply saves the remarks, --model picks the speech model).

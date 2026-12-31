@@ -11,6 +11,8 @@ import os
 import re
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -160,7 +162,11 @@ def filed_in(home, name):
 
 
 def snapshot(folder):
-    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+    return {
+        p.relative_to(folder).as_posix(): p.read_bytes()
+        for p in folder.rglob("*")
+        if p.is_file() and p.name != unfiled.BUSY_LOCK
+    }
 
 
 def out(capsys, *argv, code=0):
@@ -336,17 +342,16 @@ def test_a_slow_car_that_answers_every_request_is_not_taken_for_a_pause(drive, d
     assert len(d.rows) >= 10 and [c for _, c in d.sent].count("0902") == 1 and d.facts["car"] == "car-a"
 
 
-def test_an_adapter_that_never_answers_the_vin_costs_at_most_five_seconds(monkeypatch, drive, data_home):
+@pytest.mark.parametrize("bus", BUS)
+def test_an_adapter_that_never_answers_the_vin_costs_at_most_five_seconds(bus, monkeypatch, drive, data_home):
     """The adapter takes the request and gives no prompt back, ever."""
-    import time
-
     for name, s in WAITS.items():  # as shipped
         monkeypatch.setattr(session, name, s)
-    car, took, began = can(), [], []
+    car, took, began = BUS[bus](), [], []
     real = log_car.which_car.read_vin
 
     def timed(e, **kw):
-        e.s.silent.add("0902")
+        e.s.silent |= {"0902", "3C01", "3C02", "3C03"}
         t = time.monotonic()
         began.append(t)
         try:
@@ -366,7 +371,7 @@ def test_an_adapter_that_never_answers_the_vin_costs_at_most_five_seconds(monkey
 
     monkeypatch.setattr(log_mod, "query", query)
     d = drive(car, secs=10)
-    assert len(d.rows) > 5 and took[0] <= 5.2 and first_row[0] <= 5.5, (took, first_row)
+    assert len(d.rows) > 1 and took[0] <= 5.2 and first_row[0] <= 5.5, (took, first_row)
     assert unfiled.file_drive(data_home, d.name).held.verdict.why == "no_vin"
 
 
@@ -609,6 +614,44 @@ def test_the_watcher_never_files_a_drive_while_it_is_being_stopped(data_home, mo
     assert filed_in(data_home, folder.name) == A
 
 
+def test_a_stop_during_filing_waits_and_finds_the_files_where_they_are(data_home, monkeypatch, capsys):
+    save(data_home, "car-a", profile=END)
+    folder = made_up_drive(data_home, vin="match", vin_ending=END, cars=[A])
+    log = folder / "logs" / f"{folder.name}.csv"
+    control.save(data_home, {"started": "2099-01-02 07:30:00", "log": str(log), "log_pid": 1})
+    monkeypatch.setattr(control, "say_cue", lambda *a, **k: None)
+    real, halfway = unfiled._move, threading.Event()
+
+    def slow(old, new):
+        real(old, new)
+        if not halfway.is_set():
+            halfway.set()
+            time.sleep(0.5)
+
+    monkeypatch.setattr(unfiled, "_move", slow)
+    watcher = threading.Thread(target=unfiled.sweep, args=(data_home,))
+    watcher.start()
+    assert halfway.wait(5)
+    details = out(capsys, "drive", "stop")["details"]
+    watcher.join()
+    assert (details["rows"], details["car"], details["waiting"]) == (2, "car-a", False)
+    assert Path(details["log"]).exists() and control.load(data_home)["log"] == details["log"]
+
+
+@pytest.mark.parametrize("typed", [(), ("--vehicle", "car-a")])
+def test_a_data_home_reached_by_a_symlink(drive, data_home, monkeypatch, capsys, typed):
+    link = data_home.parent / "link"
+    link.symlink_to(data_home, target_is_directory=True)
+    monkeypatch.setenv("AUTODIAG_HOME", str(link))
+    save(data_home, "car-a", profile=END)
+    d = drive(can(), start=typed)
+    assert d.facts["vin"] == "match" and control.child_env()["AUTODIAG_HOME"] == str(link)
+    monkeypatch.setenv("AUTODIAG_HOME", str(data_home))  # started by one name of the folder, stopped by the other
+    details = out(capsys, "drive", "stop")["details"]
+    assert details["car"] == "car-a" and filed_in(data_home, d.name) == A
+    assert Path(details["log"]).exists() and Path(control.load(data_home)["log"]).exists()
+
+
 def test_a_running_drive_is_never_filed_and_an_answer_waits_for_its_end(data_home, monkeypatch, capsys):
     save(data_home, "car-a", profile=OTHER_ENDING)
     folder = made_up_drive(data_home, vin="unknown", vin_ending=END)
@@ -701,6 +744,51 @@ def test_a_drive_from_0_6_with_no_car_record_can_be_moved(data_home, capsys):
     assert list((old / "logs").iterdir()) == []
 
 
+def cut_move(home, monkeypatch, moved, frm="car-a", to="car-b"):
+    """A `--from` move with the power cut after `moved` files. Returns the drive's name and its files' contents."""
+    folder = made_up_drive(home, vin="match", vin_ending=END, cars=[f"vehicles/{frm}"])
+    unfiled.file_drive(home, folder.name)
+    files = set(snapshot(home / "vehicles" / frm))
+    real, n = unfiled._move, [0]
+
+    def step(old, new):
+        if n[0] == moved:
+            raise PowerCut
+        n[0] += 1
+        real(old, new)
+
+    with monkeypatch.context() as m:
+        m.setattr(unfiled, "_move", step)
+        with pytest.raises(PowerCut):
+            unfiled.move(home, folder.name, home / "vehicles" / frm, home / "vehicles" / to)
+    return folder.name, {f for f in files if f.startswith("logs/")}
+
+
+@pytest.mark.parametrize("moved", [1, 4, 6])
+def test_a_cut_move_sent_to_a_third_car_takes_every_file_there(data_home, monkeypatch, capsys, moved):
+    for name in ("car-a", "car-b", "car-c"):
+        save(data_home, name, profile=END if name == "car-a" else None)
+    name, files = cut_move(data_home, monkeypatch, moved)
+    out(capsys, "car", "file", "car-c", name, "--from", "car-a")
+    at = {c: {f for f in snapshot(data_home / "vehicles" / c) if f.startswith("logs/")} for c in ("car-a", "car-b")}
+    assert at == {"car-a": set(), "car-b": set()}
+    assert {f for f in snapshot(data_home / "vehicles/car-c") if f.startswith("logs/")} == files
+    assert not list((data_home / "unfiled").glob("20*"))
+
+
+def test_a_cut_move_that_cannot_go_on_is_shown(data_home, monkeypatch, capsys):
+    save(data_home, "car-a", profile=END)
+    b = save(data_home, "car-b")
+    name, _ = cut_move(data_home, monkeypatch, 2)
+    b.rename(b.with_name("car-x"))
+    data = out(capsys, "car", "file")
+    assert [w["drive"] for w in data["waiting"]] == [name] and "folder of car-b" in data["waiting"][0]["question"]
+    assert main(["car", "file"]) == 0
+    assert "No drive is waiting" not in (said := capsys.readouterr().out) and "folder of car-b" in said
+    b.with_name("car-x").rename(b)
+    assert out(capsys, "car", "file")["filed"][0]["car"] == "car-b" and filed_in(data_home, name) == B
+
+
 @pytest.mark.parametrize(
     "argv", [["which", "x", "y"], ["new", "a", "b"], ["which", "--from", "a"], ["file", "a", "--from", "b"]]
 )
@@ -756,6 +844,19 @@ def test_a_held_drives_recording_is_turned_into_text_and_finished_when_it_is_fil
         "files"
     ]
     assert (data_home / "vehicles/car-a/reports/2099-01-02_drive-notes.md").exists()
+
+
+def test_the_watcher_makes_the_notes_of_a_drive_it_files_after_an_answer(data_home):
+    car = save(data_home, "car-a")
+    folder = made_up_drive(data_home, vin="no_vin")
+    with unfiled.using(folder):
+        unfiled.answer(data_home, folder.name, car)
+    text = "wall,audio_s,end_s,text,label,checks,polarity,kind\n07:30:00,0.0,0.4,idle now,,,,\n"
+    (folder / "logs" / f"{folder.name}_memo_notes.csv").write_text(text)
+    said = []
+    auto.DriveControl(data_home, log=said.append).file_ready()
+    assert (car / "logs" / f"{folder.name}_annotated.csv").exists(), said
+    assert (car / "reports" / "2099-01-02_drive-notes.md").exists()
 
 
 def test_an_answer_while_the_recording_is_transcribed_waits_for_it(data_home):

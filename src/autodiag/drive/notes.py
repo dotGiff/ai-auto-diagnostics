@@ -1252,3 +1252,20 @@ def run(vdir, audio, start=None, log=None, model="small.en", align="auto", apply
     if written is not None:
         written.append(str(notes))
     return notes, analyze(vdir, notes, log, align, apply, written)
+
+
+def finish(car: Path, drive: str, written: list[str]) -> str | None:
+    """Line up the remarks of a drive that was filed after its recording was turned into text. Returns what went wrong,
+    if anything: the drive is filed either way."""
+    logs = car / "logs"
+    remarks, log = logs / f"{drive}_memo_notes.csv", logs / f"{drive}.csv"
+    if not remarks.exists() or (logs / f"{drive}_annotated.csv").exists():
+        return None
+    try:
+        analyze(car, remarks, log, "auto", False, written)
+    except Exception as ex:  # noqa: BLE001  (the drive is filed: report it, never lose that result)
+        return (
+            f"Voice notes not made: {getattr(ex, 'cause', ex)} Retry with `autodiag drive notes analyze --notes "
+            f"{remarks} --log {log} --vehicle {car.name}`."
+        )
+    return None

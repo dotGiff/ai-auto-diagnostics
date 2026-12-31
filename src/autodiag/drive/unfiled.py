@@ -114,7 +114,10 @@ def cars(home: Path) -> dict[str, Path]:
 
 
 def key_of(home: Path, folder: Path) -> str:
-    return Path(folder).absolute().relative_to(Path(home).absolute()).as_posix()
+    try:
+        return Path(folder).absolute().relative_to(Path(home).absolute()).as_posix()
+    except ValueError:  # one of them by way of a symlink
+        return Path(folder).resolve().relative_to(Path(home).resolve()).as_posix()
 
 
 def name_of(key: str) -> str:
@@ -136,8 +139,8 @@ def held_folder(home: Path, log: object) -> Path | None:
     """unfiled/<drive>/ for the log of a drive that is there, else None (a drive in a car's folder)."""
     if not isinstance(log, str | Path) or not log:
         return None
-    folder = Path(log).absolute().parent.parent
-    return folder if folder.parent == homes.unfiled_dir(Path(home).absolute()) else None
+    folder, root = Path(log).absolute().parent.parent, homes.unfiled_dir(Path(home).absolute())
+    return root / folder.name if folder.parent.resolve() == root.resolve() else None  # (the home may be a symlink)
 
 
 # ------------------------------------------------------------------------------------------- which car
@@ -304,8 +307,10 @@ def drop_failed(home: Path) -> None:
     """Remove the folders of starts that logged nothing. Called by the next start, when no drive runs."""
     root = homes.unfiled_dir(home)
     for name in _names(root):
-        if empty(root / name) and not _in_use(home, root / name, name):
+        lock = _take(home, root / name, name) if empty(root / name) else None
+        if lock:
             shutil.rmtree(root / name, ignore_errors=True)
+            lock.release()
 
 
 def _recording(log: Path) -> bool:
@@ -467,6 +472,7 @@ def _move(old: Path, new: Path) -> None:
     part = new.with_name(f".{new.name}.autodiag-part")
     part.unlink(missing_ok=True)  # from a copy that was cut short
     if new.exists() and _same(old, new):  # an interrupted run got this far
+        _keep(new.parent)
         old.unlink()
         return
     try:
@@ -481,7 +487,19 @@ def _move(old: Path, new: Path) -> None:
             part.unlink()
             raise FileExistsError(17, "File exists", str(new)) from None
         os.rename(part, new)
+    _keep(new.parent)
     old.unlink()
+
+
+def _keep(folder: Path) -> None:
+    """The names in `folder` on the disk itself, so a power cut never keeps the removal of a file and loses its new
+    name."""
+    with contextlib.suppress(OSError):
+        fd = os.open(folder, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
 
 def _record(old: Path, to: Path, drive: str, plan: dict) -> None:
@@ -497,12 +515,14 @@ def _record(old: Path, to: Path, drive: str, plan: dict) -> None:
 
 
 def _carry_on(home: Path, held: Path) -> Outcome:
-    """File the drive as filing.json says, from wherever an earlier run stopped."""
+    """File the drive as filing.json says, from wherever an earlier run stopped. The caller has its lock (`_take`)."""
     plan, known_cars = _read(held / FILING), cars(home)
     drive, to = _text(plan, "drive") or held.name, known_cars.get(_text(plan, "to") or "")
     source = known_cars.get(_text(plan, "from") or "") if plan.get("from") else None
     if to is None or (plan.get("from") and source is None):
-        return Outcome(drive, "stuck", problem="The folder of the car it goes to, or comes from, isn't there any more.")
+        gone = name_of(_text(plan, "from" if to else "to") or "")
+        text = f"It was being moved when the folder of {gone} went. Put that folder back, then run `autodiag car file`."
+        return Outcome(drive, "stuck", problem=text)
     moves = _moves(home, drive, held, source, to)
     if taken := _taken(moves):
         return Outcome(drive, "stuck", problem=_taken_text(taken))
@@ -538,45 +558,43 @@ def _follow_state(home: Path, old: Path, new: Path, drive: str) -> None:
         st = control.read_state(path)
     except DataError:
         return
-    if not st or not isinstance(st.get("log"), str) or Path(st["log"]) != old / "logs" / f"{drive}.csv":
+    if not st or not isinstance(st.get("log"), str):
+        return
+    if Path(st["log"]).resolve() != (old / "logs" / f"{drive}.csv").resolve():
         return
     control.write_state(path, moved_paths(st, old, new))
 
 
 def moved_paths(d: dict, old: Path, new: Path) -> dict:
     """`d` with every path under `old` now under `new`."""
+    there = old.resolve()
 
     def one(v):
-        if isinstance(v, str) and v.startswith(f"{old}{os.sep}"):
-            return str(new) + v[len(str(old)) :]
+        if isinstance(v, str) and v.startswith(os.sep) and "\n" not in v:
+            up = next((p for p in Path(v).parents if p.name == old.name and p.resolve() == there), None)
+            return str(new / Path(v).relative_to(up)) if up else v
         return [one(x) for x in v] if isinstance(v, list) else v
 
     return {k: one(v) for k, v in d.items()}
 
 
-def _in_use(home: Path, folder: Path, drive: str) -> bool:
-    """The drive runs, or a command works on its files, or whether it runs can't be told."""
-    try:
-        if running(home) == drive:
-            return True
-    except DataError:
-        return True
+def _take(home: Path, folder: Path, drive: str) -> PortLock | None:
+    """The drive's lock, to be released by the caller. None when it runs, another command works on its files, or
+    whether it runs can't be told."""
     lock = PortLock(folder / BUSY_LOCK)
-    if not lock.path.exists():
-        return False
     try:
-        lock.acquire().release()
+        return None if running(home) == drive else lock.acquire()
     except UserError:
-        return True
-    return False
+        return None
 
 
 def _file(home: Path, d: Drive) -> Outcome:
     """File one drive if its car is known and nothing uses it. The filing lock is held."""
-    if _in_use(home, d.folder, d.name):
-        return Outcome(d.name, "saved" if d.verdict.folder else "held", d.verdict.folder, held=d)
     if d.verdict.folder is None:
         return Outcome(d.name, "held", held=d)
+    lock = _take(home, d.folder, d.name)
+    if lock is None:
+        return Outcome(d.name, "saved", d.verdict.folder, held=d)
     try:
         if not _read(d.folder / FILING):
             if taken := _taken(_moves(home, d.name, d.folder, None, d.verdict.folder)):
@@ -589,6 +607,8 @@ def _file(home: Path, d: Drive) -> Outcome:
     except OSError as ex:
         problem = f"Its files couldn't all be moved: {ex}. Run `autodiag car file` to carry on."
         return Outcome(d.name, "stuck", problem=problem, held=d)
+    finally:
+        lock.release()
 
 
 def _finish(log: Path) -> None:
@@ -627,7 +647,12 @@ def sweep(home: Path) -> list[Outcome]:
                 out.append(_file(home, d))
         out += _sweep_moves(home)
         for name in _names(homes.unfiled_dir(home)):  # filed, and cut off just before its folder was removed
-            _remove_empty(homes.unfiled_dir(home) / name)
+            folder = homes.unfiled_dir(home) / name
+            if all(f in (BUSY_LOCK, *JUNK) for _, _, names in os.walk(folder) for f in names):
+                if lock := _take(home, folder, name):
+                    lock.path.unlink(missing_ok=True)
+                    _remove_empty(folder)
+                    lock.release()
     return [o for o in out if o.state in ("filed", "stuck")]
 
 
@@ -637,12 +662,23 @@ def _sweep_moves(home: Path) -> list[Outcome]:
     for name in _names(root):
         plan = _read(root / name / FILING)
         drive = _text(plan, "drive") or name
-        if plan.get("from") and not _in_use(home, root / name, drive):
-            try:
-                out.append(_carry_on(home, root / name))
-            except OSError as ex:
-                out.append(Outcome(drive, "stuck", problem=f"Its files couldn't all be moved: {ex}."))
+        if plan.get("from") and (got := _carry_on_move(home, root / name, drive)):
+            out.append(got)
     return out
+
+
+def _carry_on_move(home: Path, held: Path, drive: str) -> Outcome | None:
+    """`_carry_on` for a move between two cars; None while the drive is in use."""
+    lock = _take(home, held, drive)
+    if lock is None:
+        return None
+    try:
+        return _carry_on(home, held)
+    except OSError as ex:
+        problem = f"Its files couldn't all be moved: {ex}. Run `autodiag car file` to carry on."
+        return Outcome(drive, "stuck", problem=problem)
+    finally:
+        lock.release()
 
 
 def outcome_lines(home: Path, got: Outcome) -> list[str]:
@@ -715,6 +751,16 @@ def move(home: Path, drive: str, source: Path, to: Path) -> Outcome:
     with filing_lock(home) as ours:
         if not ours:
             return Outcome(drive, "stuck", problem="Another autodiag command is filing drives. Try again in a moment.")
+        n, held = 1, root / drive
+        while held.exists() and _read(held / FILING).get("from") != key_of(home, source):
+            n += 1
+            held = root / f"{drive}_{n}"
+        begun = cars(home).get(_text(_read(held / FILING), "to") or "")
+        if begun and begun != to:  # a move to another car was cut short: finish it, then move the whole drive on
+            got = _carry_on_move(home, held, drive)
+            if got and got.state != "filed":
+                return got
+            source = begun if got else source
         if taken := _taken(_moves(home, drive, source, source, to)):
             text = (
                 f"{taken[0]} already exists and autodiag never replaces a file, so nothing was moved. Rename it first."
@@ -723,19 +769,9 @@ def move(home: Path, drive: str, source: Path, to: Path) -> Outcome:
         facts, key = read_facts(source / "logs" / f"{drive}.csv"), key_of(home, to)
         verdict = decide(home, facts, key)
         plan = {"drive": drive, "from": key_of(home, source), "to": key, "known_by": BY_ANSWER}
-        n, held = 1, root / drive
-        while held.exists() and _read(held / FILING).get("from") != plan["from"]:
-            n += 1
-            held = root / f"{drive}_{n}"
         held.mkdir(exist_ok=True)
         control.write_state(held / FILING, {**plan, "note": verdict.note, "ending": verdict.ending})
-        if _in_use(home, held, drive):
-            return Outcome(drive, "saved", to)
-        try:
-            return _carry_on(home, held)
-        except OSError as ex:
-            problem = f"Its files couldn't all be moved: {ex}. Run `autodiag car file` to carry on."
-            return Outcome(drive, "stuck", problem=problem)
+        return _carry_on_move(home, held, drive) or Outcome(drive, "saved", to)
 
 
 @contextlib.contextmanager

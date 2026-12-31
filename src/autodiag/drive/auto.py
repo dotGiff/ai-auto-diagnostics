@@ -90,7 +90,7 @@ from autodiag.adapter import session
 from autodiag.adapter.ports import IS_LINUX, IS_WIN, find_ports
 from autodiag.capture.log import ECU_OK
 from autodiag.contract import AdapterError, DataError, UsageError, UserError
-from autodiag.drive import control, unfiled
+from autodiag.drive import control, notes, unfiled
 from autodiag.readers import newest_row
 
 # Thresholds (issue #85). 13.2 / 12.8 V fit the repo: the clear guard treats >= 13.0 V as running and
@@ -1461,6 +1461,8 @@ class DriveControl:
             done = [unfiled.Outcome("Filing drives", "stuck", problem=getattr(ex, "cause", None) or str(ex))]
         for got in done:
             line = " ".join(unfiled.outcome_lines(self.home, got))
+            if got.state == "filed" and (wrong := notes.finish(got.folder, got.drive, [])):
+                line += f" {wrong}"
             if self.log and line not in self.told:  # one that is stuck is said once
                 self.log(line)
                 self.told.add(line)
