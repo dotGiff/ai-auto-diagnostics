@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import re
+from functools import partial
 
 from autodiag import home
 from autodiag.adapter import add_port_argument, port_setting
@@ -14,7 +15,7 @@ from autodiag.capture import triggers
 from autodiag.commands import _which
 from autodiag.commands._common import ADAPTER_FIX, live_output, old_exits, text_of
 from autodiag.contract import Command, ExitCode, Result, UsageError
-from autodiag.drive import log_car, unfiled
+from autodiag.drive import hunts, log_car, unfiled
 from autodiag.drive.for_car import LOGGER_READ_S, ForCar
 
 TEST_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
@@ -51,7 +52,7 @@ def _run(ns: argparse.Namespace) -> Result:
     h = home.require_home(write=True)
     held = unfiled.held_folder(h, ns.out)  # `drive start`'s logger: which car it is, is read from the car
     if held:
-        path, data, text = _log(ns, held, lambda e: (held, ns.out, log_car.LogCar(e, h, held)))
+        path, data, text = _log(ns, h, held, lambda e: (held, ns.out, log_car.LogCar(e, h, held)))
         about, d = unfiled.about(h, path)
         question = unfiled.car_question(h, d) if d and about["car"] is None else None
         data = {**data, "car": about["car"], "car_question": question}
@@ -66,11 +67,11 @@ def _run(ns: argparse.Namespace) -> Result:
             folder, out = car.place()
             return folder, out, log_car.LogCar(e, h, folder, read=car.vin_read) if out else None
 
-        path, data, text = _log(ns, typed, settle)
+        path, data, text = _log(ns, h, typed, settle)
         return _which.result(ns, car, data, text, [data["log"], *data["captures"]])
 
 
-def _log(ns: argparse.Namespace, vdir, settle):
+def _log(ns: argparse.Namespace, h, vdir, settle):
     """(the CSV, the result's data, what was printed). settle(e): log_mod.run's, on the open adapter."""
     setting, lock_path = port_setting(ns)
     with live_output() as tee, old_exits("log_failed", ADAPTER_FIX):
@@ -88,6 +89,7 @@ def _log(ns: argparse.Namespace, vdir, settle):
                 enhanced=ns.enhanced,
                 primed=bool(ns.wait),
                 settle=lambda: settle(e),
+                opened=partial(hunts.started, h) if hunts.is_hunt(ns.test) else None,
             )
     caps = [str(p) for p in triggers.captures_for(path)]
     data = {"log": str(path), "rows": rows, "seconds": round(secs, 1), "captures": caps}

@@ -1,16 +1,21 @@
 """`autodiag lean`: lean and vacuum-leak verdicts from saved logs (no adapter). `trims` judges test B (warm idle, then
 about 2,500 RPM, then idle; a log from `autodiag log`) by where the fuel trims go: a vacuum leak is lean at idle and
 near zero at 2,500. `spray` lists the hits in a leak-hunt or spray log (wideband lambda, else fuel trims) and, with
-marks files, what each marked spot did. `mark LABEL` appends the time and a label to today's
-logs/<date>_spray_marks.txt while you spray. See autodiag.analysis.lean_check."""
+marks files, what each marked spot did. `mark LABEL` writes the time and a label beside the log of the leak hunt that
+runs, or of the last one, and says which log and car that is: the default vehicle is never used for it. The marks stay
+with the log when it is filed or moved to another car. See autodiag.analysis.lean_check."""
 
 from __future__ import annotations
 
 import argparse
+import datetime as dt
+from pathlib import Path
 
 from autodiag.analysis import lean_check
+from autodiag.commands import _which
 from autodiag.commands._analysis import add_vehicle_argument, existing, result, run_old, vehicle_dir
-from autodiag.contract import Command, ExitCode, Result, UsageError
+from autodiag.contract import Command, DataError, ExitCode, Result, UsageError
+from autodiag.drive import hunts, unfiled
 
 FIX = "Record the log first (`autodiag log` for test B, `autodiag leak-hunt` to hunt), or pass the log's path."
 
@@ -26,19 +31,104 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--marks", action="append", metavar="FILE", help="spray: a marks file (repeatable)")
     parser.add_argument("--at", metavar="HH:MM:SS", help="mark: the time of the mark (default now)")
+    parser.add_argument(
+        "--log", metavar="FILE", help="mark: the log it belongs to (default: the leak hunt that runs, or the last one)"
+    )
     add_vehicle_argument(parser)
 
 
+def _car_of(h: Path, log: Path) -> Path | None:
+    """The saved car `log` is of, None when that isn't sure or it is in no car's folder."""
+    if unfiled.held_folder(h, log):
+        return unfiled.known(h, log)
+    folder = log.resolve().parent.parent
+    return next((p for p in unfiled.cars(h).values() if p.resolve() == folder), None)
+
+
+def _is_of(h: Path, log: Path, typed: Path) -> bool:
+    """Does `log` belong to the car the user typed? Also one that waits in unfiled/, when that car may be its car."""
+    if not unfiled.held_folder(h, log):
+        car = _car_of(h, log)
+        return car is not None and car.resolve() == typed.resolve()
+    facts, key = unfiled.read_facts(log), unfiled.key_of(h, typed)
+    if facts.get("typed") == key and unfiled.known(h, log) is None:
+        return True
+    car = unfiled.known(h, log) or unfiled.decide(h, {**facts, "typed": key}).folder
+    return car is not None and unfiled.key_of(h, car) == key
+
+
+def _ask_for_log(logs: list[Path], why: str, at: str) -> DataError:
+    listed = ", ".join(map(str, logs[:8])) + (f" and {len(logs) - 8} more" if len(logs) > 8 else "")
+    fix = f"Name it: `autodiag lean mark <label> --at {at} --log <file>`. The logs: {listed}."
+    return DataError("which_leak_hunt", why, fix)
+
+
+def _named_log(h: Path, name: str, typed: Path | None, at: str) -> Path:
+    """The log `--log` names: a path, or the name of a log in a car's folder or unfiled/."""
+    path = Path(name).expanduser()
+    if path.is_file():
+        return path.absolute()
+    found = hunts.named(h, path.name if path.suffix == ".csv" else f"{path.name}.csv")
+    found = [p for p in found if typed is None or _is_of(h, p, typed)]
+    if len(found) > 1:
+        raise _ask_for_log(found, f"{len(found)} logs are named {found[0].name}.", at)
+    if not found:
+        raise DataError("file_not_found", f"No log {name}.", "Pass the log's path, or leave --log out.")
+    return found[0]
+
+
+def _marked_log(h: Path, typed: Path | None, at: str) -> Path | None:
+    """The leak hunt a mark belongs to: the last one that started, which is the one that runs if one does. None: the
+    car named with `--vehicle` has none on record."""
+    for logs in hunts.noted(h):
+        if logs := [p for p in logs if typed is None or _is_of(h, p, typed)]:
+            if len(logs) > 1:
+                raise _ask_for_log(
+                    logs, f"The last leak hunt is {logs[0].name}, and {len(logs)} logs have that name.", at
+                )
+            return logs[0]
+    if typed:
+        return None
+    logs = hunts.on_disk(h)
+    if len(logs) > 1:
+        raise _ask_for_log(logs, f"There are {len(logs)} leak hunts, and nothing says which was the last one.", at)
+    if not logs:
+        raise DataError(
+            "no_leak_hunt",
+            "There is no leak hunt to add a mark to.",
+            "Start one first (`autodiag leak-hunt`, or `autodiag log spray_hunt`), or name the car with --vehicle.",
+        )
+    return logs[0]
+
+
+def _mark(ns: argparse.Namespace) -> Result:
+    if not ns.args:
+        raise UsageError("no_label", "mark needs a label.", 'Pass what you sprayed, e.g. `lean mark "intake front"`.')
+    at = ns.at or f"{dt.datetime.now():%H:%M:%S}"
+    h, typed = _which.typed_car(ns)
+    with unfiled.filing_lock(h):  # so the log isn't filed between finding it and writing beside it
+        log = _named_log(h, ns.log, typed, at) if ns.log else _marked_log(h, typed, at)
+        argv = ["mark", *ns.args, "--at", at, *(["--log", str(log)] if log else ["--dir", str(typed)])]
+        folder = log.parent if log else typed
+        run = run_old(lean_check, argv, error="bad_mark", fix="Pass --at as HH:MM:SS.", vdir=folder)
+        car = _car_of(h, log) if log else typed
+    if log is None:
+        said = f"Car: {car.name}. No leak hunt of it is on record, so the mark is in the car's marks for today."
+    elif car:
+        said = f"Log: {log}\nCar: {car.name}"
+    elif unfiled.held_folder(h, log):
+        said = f"Log: {log}\nIt isn't sure yet which car this is. The marks are filed with the log."
+    else:
+        said = f"Log: {log}"
+    run.text += f"\n{said}"
+    details = {"label": " ".join(ns.args), "log": str(log) if log else None, "car": car.name if car else None}
+    return result(run, action="mark", details=details)
+
+
 def _run(ns: argparse.Namespace) -> Result:
-    vdir = vehicle_dir(ns, write=ns.action == "mark")
     if ns.action == "mark":
-        if not ns.args:
-            raise UsageError(
-                "no_label", "mark needs a label.", 'Pass what you sprayed, e.g. `lean mark "intake front"`.'
-            )
-        argv = ["mark", *ns.args, "--dir", str(vdir), *(["--at", ns.at] if ns.at else [])]
-        run = run_old(lean_check, argv, error="bad_mark", fix="Pass --at as HH:MM:SS.", vdir=vdir)
-        return result(run, action="mark", details={"label": " ".join(ns.args)})
+        return _mark(ns)
+    vdir = vehicle_dir(ns)
     if len(ns.args) > 1:
         raise UsageError("too_many_logs", f"{ns.action} takes one log, got {len(ns.args)}.", "Pass one log.csv.")
     argv = [ns.action, str(vdir), *[existing(a, vdir, "logs") for a in ns.args]]

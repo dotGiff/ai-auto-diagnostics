@@ -486,11 +486,23 @@ def watch(e, seconds=None):
 WATCH = [0x05, 0x0C, 0x06, 0x07, 0x08, 0x09]  # coolant, rpm, short and long trims both banks
 
 
-def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=False, primed=False, car=None, settle=None):
+def run(
+    e,
+    vehicle_dir,
+    test="test",
+    secs=300,
+    out=None,
+    cue=None,
+    enhanced=False,
+    primed=False,
+    car=None,
+    settle=None,
+    opened=None,
+):
     """Log `test` for `secs` seconds (Ctrl-C stops early) on the open adapter `e` into the vehicle folder's logs/.
     primed: ATH1 and the first 0100 were already sent (wait_for_car). car: a drive's log_car.LogCar, which reads the
     VIN before the first row and says when the adapter is in another car. settle(): (vehicle_dir, out, car), asked once
-    the car has something to log. Returns (csv path, rows, seconds)."""
+    the car has something to log. opened(the CSV): told once it is there. Returns (csv path, rows, seconds)."""
     if not primed:
         e.cmd("ATH1")
         connect(e)  # first request triggers protocol search; absorb it here
@@ -514,6 +526,8 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
         car.first(time.monotonic)
 
     f, path = log_path(vehicle_dir, test, out)  # never overwrites an earlier run
+    if opened:
+        opened(path)
     cols = ["t_s", "wall"] + columns(pri) + columns(sec)
     turns = Turns(pri, sec) if per == 1 and "drive" in test else None
     port_volts = per == 1 and 0x42 not in sup  # module_V from the adapter (ATRV)

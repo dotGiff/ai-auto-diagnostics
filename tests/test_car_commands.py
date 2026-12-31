@@ -4,6 +4,7 @@ up and on the allow-list."""
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import io
 import json
@@ -15,11 +16,12 @@ import pytest
 
 from autodiag.adapter import session
 from autodiag.analysis import charging as charging_mod
+from autodiag.analysis import lean_check
 from autodiag.capture import active_test, charging_log, which_car
 from autodiag.cli import main
 from autodiag.commands import _which
 from autodiag.contract import AdapterError, ExitCode
-from autodiag.drive import for_car, unfiled
+from autodiag.drive import for_car, hunts, unfiled
 from autodiag.makes import gm
 from class2_adapter import Adapter, install
 from fake_car import render
@@ -516,7 +518,7 @@ def test_a_log_with_no_rows_asks_nothing(plug, data_home, capsys, monkeypatch):
         path.write_text("t_s,rpm\n", encoding="utf-8")
         return path, 0
 
-    monkeypatch.setattr(leak_hunt, "run", lambda e, vdir, minutes, place: (*nothing(place()[1]), []))
+    monkeypatch.setattr(leak_hunt, "run", lambda e, vdir, minutes, place, opened: (*nothing(place()[1]), []))
     got = run(capsys, "leak-hunt", "0.001")
     assert (got["car_question"], got["log"], got["files"]) == (None, None, []) and held(data_home) == []
     monkeypatch.setattr(charging_log, "run", lambda e, vdir, secs, out: nothing(out))
@@ -689,3 +691,122 @@ def test_no_car_command_reads_the_setting():
     import inspect
 
     assert "config" not in inspect.getsource(_which) and "config" not in inspect.getsource(for_car)
+
+
+# ------------------------------------------------------------------------------- a mark goes with its leak hunt's log
+def car_log(car, name, row="1,07:30:00,900"):
+    log = car / "logs" / f"{name}.csv"
+    log.parent.mkdir(exist_ok=True)
+    log.write_text(f"t_s,wall,rpm\n{row}\n", encoding="utf-8")
+    return log
+
+
+def mark(capsys, *argv, code=0):
+    return run(capsys, "lean", "mark", "intake front", "--at", "12:00:01", *argv, code=code)
+
+
+def lines_of(got):
+    (path,) = got["files"]
+    return open(path, encoding="utf-8").read().splitlines()
+
+
+@pytest.mark.parametrize("name", ["leak-hunt", "spray"])
+def test_a_mark_during_a_held_hunt_is_filed_with_its_log(name, plug, two_cars, data_home, capsys, monkeypatch):
+    a, b = two_cars
+    (b / "profile.md").unlink()
+    plug(can())
+    marked = []
+    real = hunts.started
+
+    def started(home, log):  # what the user types in another terminal while it runs
+        real(home, log)
+        (d,) = held(home)
+        assert unfiled.in_use(unfiled.get(home.absolute(), d))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            assert main(["lean", "mark", "intake front", "--at", "12:00:01", "--json"]) == 0
+        marked.append(json.loads(out.getvalue()))
+
+    monkeypatch.setattr(hunts, "started", started)
+    argv = ("leak-hunt", "0.003") if name == "leak-hunt" else ("log", "spray_hunt", "0.2")
+    before = snapshot(a)
+    got = run(capsys, *argv)
+    (m,) = marked
+    log = got["log"]
+    assert m["details"] == {"label": "intake front", "log": log, "car": None}
+    (folder,) = held(data_home)
+    filed = run(capsys, "car", "file", "car-b", folder)
+    marks = b / "logs" / f"{folder}_marks.txt"
+    assert marks.read_text(encoding="utf-8") == "12:00:01 intake front\n" and str(marks) in filed["files"]
+    assert held(data_home) == [] and snapshot(a) == before
+    # the last hunt, now under its car; then moved to another one
+    again = mark(capsys)
+    assert again["details"]["car"] == "car-b" and again["files"] == [str(marks)] and len(lines_of(again)) == 2
+    run(capsys, "car", "file", "car-a", folder, "--from", "car-b")
+    assert not marks.exists()
+    moved = mark(capsys)
+    assert moved["details"]["car"] == "car-a" and len(lines_of(moved)) == 3
+
+
+def test_a_mark_goes_to_the_running_hunt_under_its_car(plug, two_cars, capsys):
+    a, b = two_cars
+    plug(can())
+    log = run(capsys, "leak-hunt", "0.003")["log"]
+    before = snapshot(a)
+    got = mark(capsys)
+    assert got["details"]["log"] == log and got["files"] == [log.replace(".csv", "_marks.txt")]
+    assert snapshot(a) == before
+    assert main(["lean", "mark", "x"]) == 0
+    out = capsys.readouterr()
+    assert f"Log: {log}" in out.out + out.err and "Car: car-b" in out.out + out.err
+
+
+def test_the_last_hunt_is_the_last_one_started_whatever_the_clock_said(two_cars, data_home, capsys):
+    a, b = two_cars
+    first, last = car_log(a, "2099-05-05_0800_leak_hunt"), car_log(b, "2001-01-01_0000_leak_hunt")
+    os.utime(last, (1000, 1000))
+    for log in (first, last):
+        hunts.started(data_home, log)
+    assert mark(capsys)["details"]["log"] == str(last)
+    assert mark(capsys, "--vehicle", "car-a")["details"]["log"] == str(first)
+    assert mark(capsys, "--log", first.name)["details"]["log"] == str(first)
+    last.unlink()
+    assert mark(capsys)["details"]["log"] == str(first)
+
+
+def test_hunts_nobody_noted_are_asked_about(two_cars, data_home, capsys):
+    a, b = two_cars
+    before = snapshot(data_home / "vehicles")
+    assert mark(capsys, code=4)["error"] == "no_leak_hunt"  # the default car is never the answer
+    one = car_log(b, "2099-01-02_0730_leak_hunt")
+    assert mark(capsys)["details"]["log"] == str(one)
+    two = car_log(a, "2099-01-02_spray_hunt")
+    got = mark(capsys, code=4)
+    assert got["error"] == "which_leak_hunt" and str(one) in got["fix"] and str(two) in got["fix"]
+    assert "--at 12:00:01 --log" in got["fix"]
+    assert mark(capsys, "--log", str(two))["details"]["car"] == "car-a"
+    assert before.items() <= snapshot(data_home / "vehicles").items()
+
+
+def test_a_typed_car_wins_over_a_hunt_of_another(two_cars, data_home, capsys):
+    a, b = two_cars
+    hunts.started(data_home, car_log(b, "2099-01-02_0730_leak_hunt"))
+    got = mark(capsys, "--vehicle", "car-a")
+    assert (got["details"]["log"], got["details"]["car"]) == (None, "car-a")
+    assert got["files"][0].startswith(str(a / "logs")) and got["files"][0].endswith("_spray_marks.txt")
+
+
+def test_a_held_hunt_that_may_be_the_typed_car_takes_the_mark(two_cars, data_home, capsys):
+    log = held_log(data_home, "leak_hunt")
+    hunts.started(data_home, log)
+    got = mark(capsys, "--vehicle", "car-b")  # it gave no VIN
+    assert (got["details"]["log"], got["details"]["car"]) == (str(log), None)
+
+
+def test_a_log_reads_its_own_marks_and_the_days_but_not_another_logs(two_cars):
+    logs = two_cars[1] / "logs"
+    one, two = (car_log(two_cars[1], f"2099-01-02_{n}") for n in ("0730_leak_hunt", "0800_leak_hunt"))
+    for n in ("0730_leak_hunt", "0800_leak_hunt", "spray", "press_test"):
+        (logs / f"2099-01-02_{n}_marks.txt").write_text("07:30:01 x\n", encoding="utf-8")
+    names = [p.name.removeprefix("2099-01-02_") for p in lean_check.default_marks(one)]
+    assert names == ["0730_leak_hunt_marks.txt", "press_test_marks.txt", "spray_marks.txt"]
+    assert two.stem + "_marks.txt" in [p.name for p in lean_check.default_marks(two)]

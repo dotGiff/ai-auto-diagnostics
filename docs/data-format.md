@@ -19,6 +19,7 @@ like. It never goes inside a code checkout, and `autodiag init` refuses a folder
   .drive.json          the drive running now, or the last one
   .auto_drive.json     the key-on watcher's memory, and auto_drive.log, its log
   .protocol.json       which protocol the adapter should try first
+  .leak_hunt.json      the logs of the last leak hunts, in the order they started, for `autodiag lean mark`
   config.toml          settings (below)
   AGENTS.md            notes for any agent working here; written once by init, then the owner's
   CLAUDE.md            one line pointing to AGENTS.md
@@ -100,7 +101,7 @@ The car's saved next step, one plan per car (a car you own or a listing), writte
 - autodiag reads a data home of its own version or older. It refuses to write to a newer one and says to upgrade.
 - What bumps the version: a change to where a file about a car is, or to its shape. Such a change ships with an
   `autodiag migrate` step and a test. What autodiag needs only while it runs isn't about a car and doesn't bump it: the
-  adapter lock, the running drive's state, the key-on watcher's memory and log, the protocol hint, and `unfiled/`, where
+  adapter lock, the running drive's state, the key-on watcher's memory and log, the protocol hint, the list of last leak hunts, and `unfiled/`, where
   a drive is until its car is known. An older autodiag still reads every car, but doesn't see `unfiled/`: file what
   waits there (`autodiag car file`) before you go back to 0.6.
 
@@ -194,6 +195,10 @@ ISO 9141-2, KWP) a drive log reads RPM, speed and throttle every row and the res
 reading until the next one, but `coolant_C`, `module_V`, the fuel trims, wideband λ and the O2 voltages (`o2_...`) are
 filled only on the rows that read them. When such a car doesn't report PID 42, `module_V` is the voltage the adapter
 measures at the OBD port, read only while the car answers.
+
+Marks made while a log runs are beside it in `<log>_marks.txt`, one per line, a time and a label: `autodiag lean mark`
+during a leak hunt, `autodiag charging guide` during a charging log. They move with the log. `lean mark` for a car with no
+leak hunt on record, and older autodiags, write `<date>_spray_marks.txt`.
 
 Logs keep car-diag's names, date first, so logs moved by `autodiag migrate` sort with new ones and the analysis
 commands find both.

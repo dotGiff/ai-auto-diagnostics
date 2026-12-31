@@ -39,7 +39,7 @@ Write each check in the spray table with its result.
 1. In the background, `autodiag log` with the test name `spray_hunt`, long enough for the session (it reads
    short-term trim, MAF and RPM every row).
 2. For each spot: `autodiag cue` "Spray <spot> now", then `autodiag lean mark` with the spot's name right after.
-3. 10 to 15 s later, `autodiag lean spray`. It lines each mark up with the log: HIT (grade, trim before and after),
+3. 10 to 15 s later, `autodiag lean spray` on the log `lean mark` named. It lines each mark up with the log: HIT (grade, trim before and after),
    no response, or MASKED (an airflow jump covered the window: spray again).
 4. A pinned short-term trim (near +50%) can't rise and barely falls: a real hit may show only on the other bank,
    or not at all. Dips right after a fan cycle are the trim climbing back and are skipped. Repeat a spot whose

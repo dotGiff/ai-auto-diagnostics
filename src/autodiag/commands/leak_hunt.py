@@ -7,6 +7,7 @@ See autodiag.capture.leak_hunt."""
 from __future__ import annotations
 
 import argparse
+from functools import partial
 
 from autodiag.adapter import add_port_argument, port_setting
 from autodiag.adapter.session import open_adapter
@@ -14,6 +15,7 @@ from autodiag.capture import leak_hunt
 from autodiag.commands import _which
 from autodiag.commands._common import ADAPTER_FIX, live_output, old_exits, text_of
 from autodiag.contract import Command, ExitCode, Result, UsageError
+from autodiag.drive import hunts
 from autodiag.drive.for_car import ForCar
 
 
@@ -31,7 +33,7 @@ def _run(ns: argparse.Namespace) -> Result:
     with ForCar(h, typed, "leak_hunt") as car:
         with live_output() as tee, old_exits("leak_hunt_failed", ADAPTER_FIX), open_adapter(setting, lock_path) as e:
             car.read(e)
-            path, rows, hits = leak_hunt.run(e, typed, ns.minutes, place=car.place)
+            path, rows, hits = leak_hunt.run(e, typed, ns.minutes, place=car.place, opened=partial(hunts.started, h))
         data = {"log": str(path), "rows": rows, "hits": hits}
         return _which.result(ns, car, data, text_of(tee), [str(path)])
 

@@ -33,7 +33,7 @@ from autodiag import vin_check
 from autodiag.adapter.lock import PortLock
 from autodiag.capture import triggers, which_car
 from autodiag.contract import DataError, UserError
-from autodiag.drive import control
+from autodiag.drive import control, hunts
 
 CAR = "_car.json"
 FILING = "filing.json"
@@ -616,6 +616,7 @@ def _carry_on(home: Path, held: Path) -> Outcome:
     for old, new in _moves(home, drive, held, source, to):
         _move(old, new)
     _follow_state(home, source or held, to, drive)
+    hunts.moved(home, (source or held) / "logs" / f"{drive}.csv", to / "logs" / f"{drive}.csv")
     for name in (ANSWER, BUSY_LOCK, FILING):
         (held / name).unlink(missing_ok=True)
     _remove_empty(held)

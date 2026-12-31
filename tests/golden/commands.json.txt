@@ -1845,7 +1845,7 @@ exit 0
     {
       "name": "lean",
       "summary": "Lean and vacuum-leak verdicts from saved logs: test B trims, spray-test hits, spray marks.",
-      "usage": "autodiag lean <action> [<ARG>...] [--marks <FILE>] [--at <HH:MM:SS>] [--vehicle <NAME>]",
+      "usage": "autodiag lean <action> [<ARG>...] [--marks <FILE>] [--at <HH:MM:SS>] [--log <FILE>] [--vehicle <NAME>]",
       "arguments": [
         {
           "name": "action",
@@ -1892,6 +1892,17 @@ exit 0
           "nargs": null,
           "metavar": "HH:MM:SS",
           "help": "mark: the time of the mark (default now)",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--log",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "FILE",
+          "help": "mark: the log it belongs to (default: the leak hunt that runs, or the last one)",
           "default": null,
           "choices": null
         },

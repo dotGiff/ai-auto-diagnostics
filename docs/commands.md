@@ -417,7 +417,7 @@ Result keys: `command`, `format`, `files`, `log`, `rows`, `hits`, `car`, `car_qu
 Lean and vacuum-leak verdicts from saved logs: test B trims, spray-test hits, spray marks.
 
 ```
-autodiag lean <action> [<ARG>...] [--marks <FILE>] [--at <HH:MM:SS>] [--vehicle <NAME>] [--json]
+autodiag lean <action> [<ARG>...] [--marks <FILE>] [--at <HH:MM:SS>] [--log <FILE>] [--vehicle <NAME>] [--json]
 ```
 
 Arguments:
@@ -426,6 +426,7 @@ Arguments:
 - `args` (positional, optional): trims/spray: a log.csv (default: the newest matching log); mark: label.
 - `--marks` (option, optional): spray: a marks file (repeatable).
 - `--at` (option, optional): mark: the time of the mark (default now).
+- `--log` (option, optional): mark: the log it belongs to (default: the leak hunt that runs, or the last one).
 - `--vehicle` (option, optional): vehicle folder name (default: [defaults] vehicle in config.toml).
 
 Result keys: `command`, `format`, `files`, `action`, `details`.
