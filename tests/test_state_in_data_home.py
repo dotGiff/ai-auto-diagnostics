@@ -152,6 +152,29 @@ def test_a_0_6_drive_that_ended_is_not_the_last_drive(cars, capsys):
     assert code == 0 and out["details"] == {"state": "none"}
 
 
+def test_stop_finishes_a_0_6_drive_whose_logger_already_ended(cars, capsys):
+    """It ended by itself after the update (its hours were up): `drive stop` still sums it up, once."""
+    log = drive_0_6(cars, A, 2**22 + 12345)
+    code, out = go(capsys, "drive", "stop")
+    assert code == 0 and out["details"]["log"] == str(log) and out["details"]["rows"] == 2
+    code, out = go(capsys, "drive", "stop")
+    assert code == 0 and out["details"]["state"] == "stopped"
+
+
+def test_a_0_6_watcher_running_again_after_going_back_is_the_one_read(cars):
+    """Back to 0.6 and updated again: the data home's file is there, but the 0.6 watcher wrote last."""
+    (cars / auto.STATE).write_text('{"state": "parked", "updated": "2099-01-01 07:00:00"}')
+    os.utime(cars / auto.STATE, (time.time() - 5000,) * 2)
+    old = watcher_0_6(cars, A)
+    assert auto.state_file(cars) == old
+    vdir = cars / "vehicles" / A
+    assert control._new_state_path(cars, vdir, "key_on") == control.old_path(vdir)
+    os.utime(cars / auto.STATE)
+    os.utime(old, (time.time() - 60,) * 2)
+    assert auto.state_file(cars) == cars / auto.STATE
+    assert control._new_state_path(cars, vdir, "key_on") == control.state_path(cars)
+
+
 @pytest.mark.parametrize("junk", ["{", "[1]", '{"log": "x", "log_pid": "12"}', '{"log": 5, "log_pid": 1}'])
 def test_a_broken_0_6_file_blocks_nothing(cars, logger, junk):
     control.old_path(cars / "vehicles" / A).write_text(junk)
@@ -498,6 +521,43 @@ def test_a_watcher_restart_during_the_move_keeps_the_time_the_adapter_was_gone()
     )
     r.run_until(600)
     assert len(r.starts()) == 2, r.lines
+
+
+@pytest.mark.parametrize("away", [22, 26, 30])
+def test_a_drive_that_ended_at_the_unplug_counts_from_its_end(away):
+    """The watcher's drive on car A ends as the adapter is pulled; B, running, has it back some 25 s later."""
+    r = Mover([seg(100, OFF), seg(10**6, RUN)], [seg(10**6, RUN)], gone=400, back=400 + away)
+    r.run_until(400)
+    r.running = False
+    r.run_until(600)
+    assert len(r.starts()) == 2, r.lines
+
+
+@pytest.mark.parametrize("poll,away", [(30, 50), (60, 105)])
+def test_a_move_is_seen_with_slow_polls_too(poll, away):
+    """Only one poll finds no adapter."""
+    cars = [seg(100, OFF), seg(10**6, RUN)], [seg(10**6, RUN)]
+    r = Mover(*cars, gone=425 - away / 2, back=425 + away / 2 - 1, settings={"poll_s": poll})
+    r.run_until(200)
+    r.running = False
+    r.run_until(900)
+    assert len(r.starts()) == 2, r.lines
+
+
+def test_a_start_answers_the_question_whether_the_next_car_is_on():
+    r = Mover([seg(100, OFF)], [seg(1000, OFF), seg(1060, ON), seg(2000, RUN), seg(10**6, OFF)], gone=300, back=600)
+    r.run_until(590)
+    r.w.confirms = [r.clock.t] * (r.w.s["confirm_cap_per_h"] - auto.START_RESERVE)
+    r.run_until(1500)
+    assert [e[2] for e in r.starts()] == ["key_on"] and r.w.new_car is False
+
+
+def test_a_failed_start_at_key_on_is_tried_again_on_a_low_alternator():
+    r = Rig([seg(100, OFF), seg(130, ON), seg(10**6, (12.9, True, 760))])
+    real, tries = r.start, []
+    r.start = lambda *a: tries.append(a[0]) or (real(*a) if len(tries) > 1 else False)
+    r.run_until(600)
+    assert tries[0] == "key_on" and len(r.starts()) == 1
 
 
 # --------------------------------------------------------------------------- which car

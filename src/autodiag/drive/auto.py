@@ -311,6 +311,7 @@ class Watcher:
 
     def _fresh(self):
         self.first = True  # no reading yet since the Pi booted
+        self.ended_at = None  # when a drive was seen to have ended by itself or by hand, until a poll finds the adapter
         self.new_car = False  # ask once whether the car is already on (the adapter was gone, or a start failed)
         self.rpm0_stop = False  # stopped by the RPM-0 backstop; the next PCM check tells start-stop from key on
         self.armed = True  # False after an engine-off / hand stop until the PCM is silent (key off)
@@ -568,11 +569,18 @@ class Watcher:
 
     def _lost(self, why):
         """A poll found no adapter. A move to another car takes longer than GONE_S; a USB glitch doesn't, and forgetting
-        on one would start a drive again that the owner just stopped by hand."""
+        on one would start a drive again that the owner just stopped by hand. Right after a drive the watcher didn't end
+        itself, the time counts from when it saw that drive had ended."""
         if self.lost_at is None:
-            self.lost_at = self.now()
-        elif self.now() - self.lost_at >= GONE_S:
+            self.lost_at = self.now() if self.ended_at is None else self.ended_at
+        if self.now() - self.lost_at >= GONE_S:
             self._forget_car(why)
+
+    def _found(self):
+        """A poll found the adapter again. With slow polls (poll_s) this can be the first look after GONE_S."""
+        if self.lost_at is not None and self.now() - self.lost_at >= GONE_S:
+            self._forget_car("The adapter was gone for a while")
+        self.lost_at = self.ended_at = None
 
     def _forget_car(self, why):
         """The adapter stopped answering or lost the car's power, so the next car may be another one: drop everything
@@ -612,7 +620,9 @@ class Watcher:
             return
         if self.now() - self.last_answer < self.s["no_answer_s"]:
             self.log("The hand-started drive has stopped: watching again (after the engine has been off).")
-            return self._after_stop(engine_off=True)
+            self._after_stop(engine_off=True)
+            self.ended_at = self.now()
+            return
         self.log("The hand-started drive has stopped: watching again.")
         self._after_stop(engine_off=False, key_off=True)
         self._forget_car("The car had stopped answering before that drive ended")
@@ -621,7 +631,7 @@ class Watcher:
         if self.drive.is_running():
             return self._adopt()
         if self.port_busy():
-            self.lost_at = None  # the adapter is there
+            self._found()
             return self._once("busy", "The adapter port is in use by another program: not touching it.")
         try:
             e = self.open_adapter()
@@ -630,7 +640,7 @@ class Watcher:
             if ex.errno in GONE:
                 self._lost("The adapter is gone")
             else:  # there, but held or not ours to open
-                self.lost_at = None
+                self._found()
             return
         if e is None:
             self._lost("The adapter stopped answering")
@@ -650,7 +660,7 @@ class Watcher:
             if v < NO_CAR_V:
                 self._lost(f"The adapter reads {v:.1f} V")
                 return self._once("nocar", f"The adapter reads {v:.1f} V: its OBD plug isn't in a car.")
-            self.lost_at = None
+            self._found()
             self._once("ok", f"Adapter answering: {v:.1f} V. Watching for key on.")
             self.prev_volts, self.last_volts = (None if self.stale else self.last_volts), v
             self.stale = False
@@ -1229,11 +1239,11 @@ class Watcher:
         at = self.wall().replace(microsecond=0)
         self.log(f"Starting the drive log: {note}.")
         if self.drive.start(reason, at, note):
+            self.new_car = False
             self._driving_from(self.now())
         else:
             self.retry_at = self.now() + self.s["start_retry_s"]
-            if reason in ("car_on", "booted_running"):  # under start_v the volts alone wouldn't ask again
-                self.new_car = True
+            self.new_car = True  # under start_v the volts alone wouldn't ask again
             self.log(f"`drive start` failed; trying again in {self.s['start_retry_s']:.0f} s if still needed.")
 
     def _read_row(self):
@@ -1254,7 +1264,9 @@ class Watcher:
         s = self.s
         if not self.drive.is_running():
             self.log("The drive ended outside the watcher (stopped by hand, or the logger exited).")
-            return self._after_stop(engine_off=True)
+            self._after_stop(engine_off=True)
+            self.ended_at = self.now()
+            return
         now = self._read_row()
         if self.off_since is not None and now - self.off_since >= s["stop_after_s"]:
             why, engine_off = f"engine off (RPM 0, under {s['stop_v']:.1f} V) for {s['stop_after_s']:.0f} s", True
@@ -1629,12 +1641,12 @@ def _read(path):
 
 
 def state_file(h):
-    """The watcher's state file: the data home's, or until a new watcher has written that, the last one a 0.6 watcher
-    wrote in a car's logs/ (that watcher runs until its service restarts). None if no watcher ever ran."""
-    if (Path(h) / STATE).exists():
-        return Path(h) / STATE
-    old = _old_state_files(h)
-    return old[0] if old else None
+    """The watcher's state file, the last written one: the data home's, or while a 0.6 watcher runs (until its service
+    restarts), the one in its car's logs/. None if no watcher ever ran."""
+    path, old = Path(h) / STATE, _old_state_files(h)[:1]
+    if not old or control.changed_at(path) >= control.changed_at(old[0]):
+        return path if path.exists() else None
+    return old[0]
 
 
 def _old_state_files(h):

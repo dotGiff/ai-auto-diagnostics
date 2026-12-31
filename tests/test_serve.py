@@ -383,9 +383,10 @@ def test_the_new_watchers_file_counts_over_a_0_6_one(data_home, clock):
     new = data_home / auto.STATE
     new.write_text("{}")
     os.utime(new, (500, 500))
-    f = follower(data_home, clock, wall=lambda: old.stat().st_mtime + 1)
+    os.utime(old, (100, 100))  # the 0.6 one stopped writing at the restart
+    f = follower(data_home, clock, wall=lambda: 501)
     f.tick()
-    assert f.live()["state"] == "off"
+    assert f.live()["state"] == "waiting"
 
 
 def test_the_drive_id_is_steady_and_gives_away_no_file_name(data_home, clock, monkeypatch):

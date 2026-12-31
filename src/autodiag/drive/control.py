@@ -362,6 +362,30 @@ def load(home):
     return find(home)[1]
 
 
+def changed_at(path):
+    """When the file last changed (seconds), 0 when it isn't there."""
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0
+
+
+def _unfinished(home):
+    """(path, state) of the last drive autodiag 0.6 started that ended by itself with no `drive stop`, or None."""
+    found = []
+    for vdir in car_folders(home):
+        path = old_path(vdir)
+        try:
+            st = read_state(path)
+        except DataError:
+            continue
+        pids = [st[k + "_pid"] for k in KEYS if st.get(k + "_pid")] if st else []
+        text = st and all(isinstance(st.get(k), str) for k in ("log", "started"))
+        if text and pids and all(type(p) is int for p in pids) and not st.get("stopped"):
+            found.append((changed_at(path), path, st))
+    return max(found, key=lambda f: f[0])[1:] if found else None
+
+
 def save(home, st):
     write_state(state_path(home), st)
 
@@ -388,15 +412,12 @@ def _new_state_path(home, vdir, trigger):
     """Where a new drive's state goes: the data home. The one exception is a car whose 0.6 key-on watcher still runs
     after the update (it runs its old code until its service restarts): it looks for the drive in the car's logs/. Not
     finding it there, it would never stop one it asked for, and would start another after one stopped by hand. It
-    rewrites its state file at every poll. The new watcher writes its own before it does anything, so with that there
-    the 0.6 one is gone."""
-    if (home / ".auto_drive.json").exists():
+    rewrites its state file at every poll. The new watcher writes its own before it does anything, so with that one
+    the last written, the 0.6 one is gone."""
+    was = changed_at(old_path(vdir, ".auto_drive.json"))
+    if was <= changed_at(home / ".auto_drive.json"):  # (neither there: equal)
         return state_path(home)
-    try:
-        age = time.time() - old_path(vdir, ".auto_drive.json").stat().st_mtime
-    except OSError:
-        return state_path(home)
-    return old_path(vdir) if trigger or age < OLD_WATCHER_S else state_path(home)
+    return old_path(vdir) if trigger or time.time() - was < OLD_WATCHER_S else state_path(home)
 
 
 def start(
@@ -653,6 +674,8 @@ def stop(home):
     """Stop the mic, the logger and the watcher; say "Drive stopped."; summarize. Prints; returns the details.
     A drive already stopped: says no drive is running, changes nothing, returns what `status` returns for it."""
     path, st = find(home)
+    if not st:
+        path, st = _unfinished(home) or (path, st)
     if not st:
         raise UsageError("no_drive", "No drive was started.", "Start one with `autodiag drive start`.")
     if st.get("stopped") and not any(st.get(k + "_pid") for k in KEYS):  # stopped before: nothing to do
