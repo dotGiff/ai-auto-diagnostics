@@ -7,13 +7,15 @@ from __future__ import annotations
 import dataclasses
 import io
 import json
+import os
+import signal
 import sys
 
 import pytest
 
 from autodiag.adapter import session
 from autodiag.analysis import charging as charging_mod
-from autodiag.capture import active_test, which_car
+from autodiag.capture import active_test, charging_log, which_car
 from autodiag.cli import main
 from autodiag.commands import _which
 from autodiag.contract import AdapterError, ExitCode
@@ -510,14 +512,84 @@ def test_a_log_with_no_rows_asks_nothing(plug, data_home, capsys, monkeypatch):
     plug(can())
     from autodiag.capture import leak_hunt
 
-    def nothing(e, vdir, minutes, place):
-        path = place()[1]
+    def nothing(path):
         path.write_text("t_s,rpm\n", encoding="utf-8")
-        return path, 0, []
+        return path, 0
 
-    monkeypatch.setattr(leak_hunt, "run", nothing)
+    monkeypatch.setattr(leak_hunt, "run", lambda e, vdir, minutes, place: (*nothing(place()[1]), []))
     got = run(capsys, "leak-hunt", "0.001")
     assert (got["car_question"], got["log"], got["files"]) == (None, None, []) and held(data_home) == []
+    monkeypatch.setattr(charging_log, "run", lambda e, vdir, secs, out: nothing(out))
+    got = run(capsys, "charging", "log", "0.1")
+    assert (got["car_question"], got["details"]["log"], got["files"]) == (None, None, []) and held(data_home) == []
+
+
+@pytest.mark.parametrize("name", ["log", "charging"])
+def test_a_kill_ends_a_log_without_a_question(name, plug, data_home, capsys, monkeypatch):
+    save(data_home, A)
+    hw = plug(can())
+    answer, rows = hw.hook, []
+
+    def kill(c):
+        if held(data_home) and c.startswith("01"):
+            rows.append(c)
+            if len(rows) == 12:
+                os.kill(os.getpid(), signal.SIGTERM)
+        return answer(c)
+
+    hw.hook = kill
+    monkeypatch.setattr(sys, "stdin", NeverRead())
+    monkeypatch.setattr(sys, "stderr", Tty())
+    argv = [*SAVES[name][0]]
+    argv[-1] = "20"  # seconds: it ends long before that
+    assert main(argv) == 0
+    (folder,) = held(data_home)
+    assert f"autodiag car file <name> {folder}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("typed", ["\n", "car-a\n", "car-b\n"])
+def test_another_command_files_it_while_the_question_is_open(typed, plug, data_home, capsys, monkeypatch):
+    a, b = save(data_home, A), save(data_home, B)
+    plug(can())
+
+    class Slow(Tty):
+        def readline(self, *args):
+            (folder,) = held(data_home)
+            unfiled.answer(data_home, folder, b)
+            return super().readline(*args)
+
+    monkeypatch.setattr(sys, "stdin", Slow(typed))
+    monkeypatch.setattr(sys, "stderr", Tty())
+    assert main(["scan"]) == 0
+    out = capsys.readouterr().out
+    assert "under car-b" in out and "waits in" not in out and "any more" not in out
+    assert ("--from car-b" in out) == (typed == "car-a\n")
+    assert len(list((b / "scans").iterdir())) == 2 and not list((a / "scans").glob("*"))
+
+
+def test_a_drive_start_never_removes_the_folder_just_made(plug, data_home, capsys, monkeypatch):
+    """`drive start` holds the filing lock while it removes empty folders, so the folder is made and taken under it."""
+    save(data_home, A)
+    plug(can())
+    real, seen = unfiled.create, []
+
+    def create(*a, **k):
+        lock = unfiled.PortLock(data_home / "unfiled" / unfiled.LOCK)
+        with pytest.raises(AdapterError):
+            lock.acquire()
+        seen.append(1)
+        return real(*a, **k)
+
+    monkeypatch.setattr(unfiled, "create", create)
+    run(capsys, "scan")
+    assert seen == [1]
+
+
+def test_it_says_once_that_it_is_not_sure(plug, data_home, capsys):
+    save(data_home, A)
+    plug(can())
+    assert main(["log", "warm_idle", "0.2"]) == 0
+    assert capsys.readouterr().out.count("It isn't sure which car this is") == 1
 
 
 def test_log_out_writes_exactly_there(plug, data_home, capsys, tmp_path):

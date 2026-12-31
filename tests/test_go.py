@@ -1183,3 +1183,23 @@ def test_scorecard_init_by_path_checks_the_folder_name(kestrel, tmp_path, capsys
     assert main(argv) == ExitCode.USAGE
     assert json.loads(capsys.readouterr().out)["error"] == "name_taken"
     assert not target.exists()
+
+
+@pytest.mark.parametrize("where", ["unfiled", "vehicles/other-car"])
+def test_a_result_that_is_not_under_this_car_is_said_before_the_next_step(
+    where, kestrel, data_home, capsys, answers, launched, monkeypatch
+):
+    """The scan was of another car, or its car isn't settled: the steps after it would quietly use an older scan."""
+
+    def fake(argv, home):
+        if argv[0] == "scan":
+            name = "2099-01-02_0730_scan"
+            logs = data_home / where / (name if where == "unfiled" else "") / "logs"
+            logs.mkdir(parents=True)
+            (logs / f"{name}_car.json").write_text("{}", encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(go, "run_command", fake)
+    answers("0", *[""] * 30)
+    _, out = _go(capsys, "after-repair", "--vehicle", "kestrel")
+    assert "What that step saved is not under kestrel" in out and "scan is not under kestrel, so this uses" in out

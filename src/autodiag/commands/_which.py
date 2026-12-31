@@ -14,9 +14,9 @@ from typing import Any
 from autodiag import home, menus, term, vin_check
 from autodiag.adapter.session import connect, hexbytes, known_state, no_ecu_text
 from autodiag.capture import which_car
-from autodiag.contract import AdapterError, DataError, Result, UsageError
+from autodiag.contract import AdapterError, DataError, Result, StopSignal, UsageError
 from autodiag.drive import unfiled
-from autodiag.drive.for_car import ForCar
+from autodiag.drive.for_car import ForCar, log_file
 
 VEHICLE_HELP = "the car's folder name (default: the saved car whose VIN the car gives; the setting is never used)"
 CAR_KEYS = ("car", "car_question")  # in the --json result of every command that saves what it reads
@@ -35,8 +35,9 @@ def typed_car(ns: argparse.Namespace, listings: bool = True, write: bool = True)
 
 # ---------------------------------------------------------------------------------------------- asking
 def can_ask(ns: argparse.Namespace) -> bool:
-    """Whether a person can answer: `--json` never waits, and both the keyboard and the screen must be a terminal."""
-    return not ns.json and all(s is not None and s.isatty() for s in (sys.stdin, sys.stderr))
+    """Whether a person can answer: `--json` never waits, both the keyboard and the screen must be a terminal, and
+    nothing asked this command to stop (a `kill` ends a log, and must not end in a question)."""
+    return not ns.json and not StopSignal.came and all(s is not None and s.isatty() for s in (sys.stdin, sys.stderr))
 
 
 def _say(line: str) -> None:
@@ -175,6 +176,24 @@ def _moved(value: Any, old: Path, new: Path) -> Any:
     return value.replace(f"{old}{os.sep}", f"{new}{os.sep}") if isinstance(value, str) else value
 
 
+def _without(value: Any, folder: Path) -> Any:
+    """`value` with None for every path under `folder`."""
+    if isinstance(value, dict):
+        return {k: _without(v, folder) for k, v in value.items()}
+    return None if isinstance(value, str) and value.startswith(f"{folder}{os.sep}") else value
+
+
+def _filed_meanwhile(car: ForCar) -> unfiled.Outcome | None:
+    """Where another command filed what `car` held, while the question was open; None when it still waits."""
+    if car.held.is_dir():
+        return None
+    name = car.held.name
+    for folder in unfiled.cars(car.home).values():
+        if unfiled.car_json(folder / log_file(name)).is_file():
+            return unfiled.Outcome(name, "filed", folder)
+    return None
+
+
 def result(
     ns: argparse.Namespace,
     car: ForCar,
@@ -191,18 +210,23 @@ def result(
         lines.append(_ending_line(car))
     if car.held and unfiled.empty(car.held):
         shutil.rmtree(car.held, ignore_errors=True)
-        data = {k: None if k == "log" else v for k, v in data.items()}
-        data.update(car=None, car_question=None)
+        data = {**_without(data, car.held), "car": None, "car_question": None}
         return Result(data=data, text=f"{text}\nNothing was logged, so nothing is kept.", files=[])
     got = car.finish()
-    if got is None and car.typed is None and folder:
+    if got is None and not (car.typed and folder):
         lines.insert(0, car.said())
     if got is not None:
         done = [got]
         car.release()  # it may wait for an answer: another command may give it meanwhile
         if got.state == "held" and can_ask(ns):
             picked = ask_car(car.home, unfiled.car_question(car.home, got.held), "Later")
-            done = unfiled.answer(car.home, got.drive, picked) if picked else done
+            if filed := _filed_meanwhile(car):
+                done = [filed]
+                if picked and picked != filed.folder:
+                    move = f"autodiag car file {picked.name} {got.drive} --from {filed.folder.name}"
+                    lines.append(f"Another command filed it first. To move it to {picked.name}: `{move}`.")
+            elif picked:
+                done = unfiled.answer(car.home, got.drive, picked)
         got, folder = done[0], done[0].folder
         if got.state == "held":
             question = unfiled.car_question(car.home, got.held)

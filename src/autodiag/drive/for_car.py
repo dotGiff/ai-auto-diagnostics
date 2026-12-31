@@ -143,9 +143,10 @@ class ForCar:
         if self.verdict.folder and not hold:
             self.save_ending()
             return self.verdict.folder, None
-        self.held = unfiled.create(self.home, self.now, self.typed, self.what, self.file)
-        self._using = unfiled.using(self.held)
-        self._busy = self._using.__enter__()
+        with unfiled.filing_lock(self.home):  # a `drive start` removes empty folders
+            self.held = unfiled.create(self.home, self.now, self.typed, self.what, self.file)
+            self._using = unfiled.using(self.held)
+            self._busy = self._using.__enter__()
         file = self.file(self.held.name)
         if not file.startswith("logs/"):  # written first, so `car file --from` finds it whatever stops this command
             self.facts["files"] = [file, *([file[:-3] + ".json"] if file.endswith(".md") else [])]

@@ -19,6 +19,9 @@ plan, last save a next test this session decided.
   or write to the car.
 - **One command owns the adapter.** Order: probe, (scan), then the charging logger in the background. While it
   runs, no probe, scan or raw read. The guide and the check only read files.
+- **Whose result is it?** A result goes to the car whose VIN was read, not to the default car. If a command says it
+  isn't sure (`car_question` in `--json`), ask the owner, run its `autodiag car file` command with their answer, and
+  only then judge the result, with `--vehicle` naming that car.
 - **Safety:** outdoors or the door wide open, parking brake on, in Park (manual: neutral). Hands, hair and sleeves
   away from the belt and fan. **Battery light with dimming lights, a hot or swollen battery, a rotten-egg smell,
   or over 15.5 V:** engine off, don't drive far (reference §Safety).

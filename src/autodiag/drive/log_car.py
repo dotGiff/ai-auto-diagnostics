@@ -57,7 +57,7 @@ class LogCar:
         else:
             self.facts.update(vin=which_car.NO_VIN)
             self.retry_at = None if got.refused else now() + RETRY_S
-        self._save()
+        self._save(say=self.read is None)  # the caller that read it has said it
         self.last_heard = now()
 
     def due(self, now) -> str | None:
@@ -131,7 +131,7 @@ class LogCar:
             return
         self.unsure = not any(ln.strip().upper() == "OK" for ln in self.e.cmd("ATH1"))
 
-    def _save(self) -> None:
+    def _save(self, say: bool = True) -> None:
         """What is known now, in `<drive>_car.json`. The log goes on when it can't be written."""
         verdict = unfiled.decide(self.home, self.facts)
         self.facts.update(car=verdict.folder.name if verdict.folder else None, known_by=verdict.known_by)
@@ -140,8 +140,8 @@ class LogCar:
         except OSError as ex:
             print(f"\nCouldn't write which car this is: {ex}", flush=True)
         ending = self.facts.get("vin_ending")
-        say = f"This drive is of {self.facts['car']}" if verdict.folder else "It isn't sure which car this is"
-        say += f" (the car's VIN ends {ending})." if ending else " (no VIN from the car)."
-        if say != self.told:
-            print(f"\n{say}", flush=True)
-            self.told = say
+        line = f"This drive is of {self.facts['car']}" if verdict.folder else "It isn't sure which car this is"
+        line += f" (the car's VIN ends {ending})." if ending else " (no VIN from the car)."
+        if say and line != self.told:
+            print(f"\n{line}", flush=True)
+        self.told = line

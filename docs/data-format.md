@@ -208,7 +208,7 @@ commands find both.
 | `logs/<log stem>_capture_<HHMMSS>_<trigger>.json` | `autodiag log`, when a trigger fires during the log |
 | `logs/<date>_<HHMM>_leak_hunt.csv` | `autodiag leak-hunt` |
 | `logs/<date>_test_drive_<HHMM>.csv`, then `_2`, `_3` when any car or waiting drive has the name | `autodiag drive start` (the logger, `autodiag log --out`); this and the drive's files below are in `unfiled/<drive>/` first |
-| `logs/<drive>_car.json` | `autodiag drive start` (the logger): which car the drive is of, and how that is known (above) |
+| `logs/<drive>_car.json` | `autodiag drive start` (the logger), and any command whose result waited in `unfiled/`: which car the drive is of, and how that is known (above) |
 | `logs/<drive>_watch.txt` | `autodiag drive start`: the watcher's agent stream (ALERT, WATCH, CUE, RESUMED, ENDED) |
 | `logs/<drive>_watch.err` | `autodiag drive start`: the watcher's own notes and errors, kept off the agent stream |
 | `logs/<drive>.summary.txt` | `autodiag drive start`: the watcher's WATCHING, MOVING and 5-minute SUMMARY lines, only here |

@@ -33,6 +33,7 @@ from typing import Any
 
 from autodiag import config, home, menus, plans, report, runbooks, term
 from autodiag.contract import Command, DataError, ExitCode, GuardRefusal, Result, StopSignal, UsageError, UserError
+from autodiag.drive import unfiled
 from autodiag.menus import Option
 from autodiag.runbooks import Runbook, Step
 from autodiag.skill_files import skills_dir
@@ -624,6 +625,7 @@ class _Run:
         that writes to the car (`car_writes`) is retried only on a typed r: no menu, so a stray Enter can't."""
         while True:
             say(f"$ {shown}")
+            before = self.elsewhere()
             try:
                 code = run_command(argv, self.home)
             except StopSignal as ex:
@@ -642,7 +644,7 @@ class _Run:
                 self.record(step, "stopped (Ctrl-C)", shown)
                 return
             if code == 0:
-                self.record(step, "ran", shown)
+                self.record(step, self.ran(before), shown)
                 if step.kind == "car":
                     self.take_car(step)
                 return
@@ -659,6 +661,23 @@ class _Run:
             if answer == "q":
                 self.record(step, f"failed (exit {code}), then quit", shown)
                 raise _Quit
+
+    def elsewhere(self) -> set[str]:
+        """What waits for its car, or was filed under a car that isn't this run's."""
+        if self.vdir is None:
+            return set()
+        held = [p for p in home.unfiled_dir(self.home).glob("*") if p.is_dir() and not p.name.startswith(".")]
+        others = [p for p, _ in home.car_folders(self.home) if p != self.vdir]
+        return {f.name for d in [*held, *others] for f in (d / "logs").glob(f"*{unfiled.CAR}")}
+
+    def ran(self, before: set[str]) -> str:
+        """How a command that worked ended. What it saved can be of another car than this run's, or not be settled: the
+        steps after it don't use it, so say so."""
+        if not (self.elsewhere() - before):
+            return "ran"
+        say(f"  What that step saved is not under {self.vehicle}, so the steps after it don't use it: they go by what")
+        say(f"  {self.vehicle} already had. To file it under another car: `autodiag car file --help`.")
+        return f"ran, but what it saved is not under {self.vehicle}"
 
     def take_car(self, step: Step, failed: bool = False) -> None:
         """After a `car` step (run, or failed and skipped): its car is the run's car from here on. Only a folder of
@@ -689,6 +708,8 @@ class _Run:
     def old_scan_note(self) -> str:
         scan = _newest_scan(self.vdir)
         which = f"the scan from {_scan_date(scan)} ({scan.name})" if scan else "no scan at all"
+        if self.scan_status.startswith("ran"):
+            return f"Today's scan is not under {self.vehicle}, so this uses {which}."
         return f"Today's scan did not run ({self.scan_status}), so this uses {which}."
 
     def choose(self, step: Step) -> None:

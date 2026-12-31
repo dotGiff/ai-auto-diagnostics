@@ -51,6 +51,7 @@ def _stop(signum: int, frame: object) -> None:
     for sig in STOP_SIGNALS:
         if signal.getsignal(sig) is _stop:
             signal.signal(sig, signal.SIG_IGN)
+    StopSignal.came = True
     raise StopSignal(signal.Signals(signum).name, signum)
 
 
@@ -60,6 +61,7 @@ def stop_signals_as_ctrl_c():
     A signal already ignored (SIGHUP under nohup) stays ignored. Off the main thread (where Python can't set
     handlers) it changes nothing."""
     old = {}
+    StopSignal.came = False
     try:
         for sig in STOP_SIGNALS:
             if signal.getsignal(sig) is not signal.SIG_IGN:
