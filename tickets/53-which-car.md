@@ -2,7 +2,7 @@
 id: 53
 title: "Work out which car is plugged in"
 release: next
-status: in progress
+status: done, not tried on a real car
 depends_on: none
 ---
 ## Why

@@ -1,0 +1,3 @@
+exit 0
+This car's VIN ends 123456. No saved car has that VIN.
+To add a car you own: `autodiag car new <name> --year <year> --make <make> --model <model> --vin-ending 123456`. For one you are looking at: `autodiag scorecard init <name> --year <year> --make <make> --model <model>`.

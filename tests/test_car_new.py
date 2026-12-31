@@ -21,7 +21,7 @@ def made_up_vin(first8: str, last8: str) -> str:
 
 
 def _check_sum(vin: str) -> int:
-    from autodiag.commands.car import VIN_VALUES, VIN_WEIGHTS
+    from autodiag.vin_check import VIN_VALUES, VIN_WEIGHTS
 
     return sum(VIN_VALUES[ch] * w for ch, w in zip(vin, VIN_WEIGHTS, strict=True)) % 11
 

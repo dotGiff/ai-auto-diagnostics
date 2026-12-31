@@ -2,6 +2,11 @@ exit 0
 {
   "command": "car",
   "format": 1,
+  "answer": null,
+  "reason": null,
+  "cars": null,
+  "disagree": null,
+  "adapter_restored": null,
   "car": "<HOME>/vehicles/golden-wagon",
   "name": "golden-wagon",
   "profile": "<HOME>/vehicles/golden-wagon/profile.md",

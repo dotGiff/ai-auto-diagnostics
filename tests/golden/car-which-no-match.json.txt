@@ -1,0 +1,20 @@
+exit 0
+{
+  "command": "car",
+  "format": 1,
+  "profile": null,
+  "year": null,
+  "make": null,
+  "model": null,
+  "trim": null,
+  "default_set": null,
+  "answer": "unknown",
+  "reason": null,
+  "vin_ending": "123456",
+  "car": null,
+  "name": null,
+  "cars": [],
+  "disagree": [],
+  "adapter_restored": true,
+  "files": []
+}

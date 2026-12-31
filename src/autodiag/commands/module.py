@@ -73,8 +73,8 @@ def _info_data(profile, how, vdir) -> dict:
 
 def check_car(e, vdir) -> str:
     """Read the car's VIN (Mode 09, headers on; a GM Class 2 truck that gives none there: its engine computer's VIN
-    blocks) and check it against the folder's profile.md: the note for the output, or VinMismatch before any module is
-    asked for anything else."""
+    blocks) and check it against the VIN the folder has on file: the note for the output, or VinMismatch
+    before any module is asked for anything else."""
     e.cmd("ATH1")
     try:
         vin = scan_vin_text(connect(e, "0902"))

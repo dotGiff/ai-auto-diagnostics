@@ -59,6 +59,9 @@ POLL_DEFAULTS = ("ATE0", "ATL0", "ATS1", "ATH0")
 # A wake-up ATI can come back as garbage after whatever the adapter had half-read; ask twice. (The old repo sent bare
 # CRs first, but a bare CR makes an ELM repeat its last command, which could have been 04.)
 WAKE_TRIES = 2
+# The same two waits under a caller's deadline: stop a busy adapter at once rather than let it finish.
+HURRY_DRAIN_WAIT = 0.2
+HURRY_SYNC_WAIT = 0.5
 
 
 def open_serial(port: str, baud: int):
@@ -69,6 +72,9 @@ def open_serial(port: str, baud: int):
 
 class Elm:
     """One open adapter. Use as a context manager, or call close()."""
+
+    # A caller's time limit (time.monotonic), None for none: no wait goes past it, and past it nothing is sent.
+    deadline: float | None = None
 
     def __init__(self, s, port: str, baud: int, lock: PortLock | None = None) -> None:
         self.s, self.port, self.baud, self.lock = s, port, baud, lock
@@ -87,11 +93,33 @@ class Elm:
         self.found = ""  # open_for_poll: the protocol the adapter was on (ATDPN)
         self.tried: tuple[str, ...] = ()  # the protocols the last failed `connect` tried, for the error text
 
+    @property
+    def out_of_time(self) -> bool:
+        return self.deadline is not None and time.monotonic() >= self.deadline
+
+    def _within(self, wait: float) -> float:
+        """`wait`, cut to what is left before the deadline."""
+        return wait if self.deadline is None else max(0.0, min(wait, self.deadline - time.monotonic()))
+
+    def _drop_input(self) -> None:
+        """Drop what has arrived. An adapter that is gone is an OSError here too: pyserial lets termios.error out."""
+        try:
+            self.s.reset_input_buffer()
+        except Exception as ex:
+            if type(ex).__module__ != "termios":
+                raise
+            raise OSError(*ex.args) from ex
+
+    def _recv(self) -> bytes:
+        """What has arrived. A serial read for 256 bytes always takes its whole timeout (open_serial), so under a
+        deadline only what is there, or the next byte, is asked for."""
+        return self.s.read(256 if self.deadline is None else getattr(self.s, "in_waiting", 0) or 1)
+
     def _read(self, wait: float) -> tuple[bytes, bool]:
         """Read until the prompt or `wait` runs out -> (bytes, prompt seen)."""
-        buf, end = b"", time.time() + wait
-        while time.time() < end:
-            buf += self.s.read(256)
+        buf, end = b"", time.monotonic() + self._within(wait)
+        while time.monotonic() < end:
+            buf += self._recv()
             if buf.rstrip().endswith(b">"):
                 return buf, True
         return buf, False
@@ -104,36 +132,41 @@ class Elm:
         adapter, so it can't be taken as a bare CR (which repeats the last command). Either way the adapter must
         then stay quiet for QUIET_WAIT: bytes still arriving mean an earlier reply is in flight, so not settled.
         True when settled again."""
-        if self._read(DRAIN_WAIT)[1] and self._quiet():
+        hurry = self.deadline is not None
+        if self._read(min(DRAIN_WAIT, HURRY_DRAIN_WAIT) if hurry else DRAIN_WAIT)[1] and self._quiet():
             return True
+        if self.out_of_time:
+            return False
         self.s.write(b" ")
-        self._read(SYNC_WAIT)
-        self.s.reset_input_buffer()
+        self._read(min(SYNC_WAIT, HURRY_SYNC_WAIT) if hurry else SYNC_WAIT)
+        self._drop_input()
         self.s.write(b"ATI\r")
-        buf, end = b"", time.time() + SYNC_WAIT * WAKE_TRIES
-        while time.time() < end:
-            buf += self.s.read(256)
+        buf, end = b"", time.monotonic() + self._within(SYNC_WAIT * WAKE_TRIES)
+        while time.monotonic() < end:
+            buf += self._recv()
             if _is_elm([buf.decode(errors="replace")]) and buf.rstrip().endswith(b">"):
                 return self._quiet()
         return False
 
     def _quiet(self) -> bool:
-        """True when nothing arrives for QUIET_WAIT."""
-        end = time.time() + QUIET_WAIT
-        while time.time() < end:
+        """True when nothing arrives for QUIET_WAIT (never when a deadline cuts that short)."""
+        wait = self._within(QUIET_WAIT)
+        end = time.monotonic() + wait
+        while time.monotonic() < end:
             if self.s.read(256):
                 return False
-        return True
+        return wait == QUIET_WAIT
 
     def _write(self, c: str, wait: float) -> list[str]:
         """Send one command and read its reply lines. Private: every caller checks the guard first. `trusted`
         afterwards: the reply ended with the prompt and nothing late from an earlier command can be in it. An
-        adapter that won't settle (`_sync`) is sent nothing: the reply is [] and untrusted, and `sent` is False."""
+        adapter that won't settle (`_sync`) is sent nothing: the reply is [] and untrusted, and `sent` is False. The
+        same past the deadline."""
         self.sent = False
-        if not (self._settled or self._sync()):
+        if self.out_of_time or not (self._settled or self._sync()) or self.out_of_time:
             self.trusted = False
             return []
-        self.s.reset_input_buffer()
+        self._drop_input()
         self._settled = self.trusted = False  # until the read completes: an interrupt mid-read leaves it unsettled
         self.sent = True
         self.s.write((c + "\r").encode())
@@ -334,9 +367,9 @@ class Elm:
 
     def more(self, wait: float = 1.0) -> list[str]:
         """Reply lines still arriving after cmd() returned (a module's late answer after 7F xx 78); [] if none."""
-        buf, end = b"", time.time() + wait
-        while time.time() < end:
-            buf += self.s.read(256)
+        buf, end = b"", time.monotonic() + self._within(wait)
+        while time.monotonic() < end:
+            buf += self._recv()
             if buf.rstrip().endswith(b">"):
                 self._settled = True
                 break
@@ -356,9 +389,9 @@ class Elm:
         try:
             if self.class2:
                 try:
-                    _auto_search(self)
+                    auto_search(self)
                 except KeyboardInterrupt:
-                    _auto_search(self)
+                    auto_search(self)
                     raise
         except Exception:  # noqa: BLE001  (the device is already gone; the next session sends ATSP0 itself)
             pass
@@ -446,11 +479,11 @@ def _try_class2(e: Elm, send: Callable[[str, float], list[str]], selected: bool 
         r = send(SESSION_START_REQUEST, CLASS2_WAIT)
         if re.search(r"41\s?00", " ".join(r)):
             return r
-    _auto_search(e)
+    auto_search(e)
     return None
 
 
-def _auto_search(e: Elm) -> None:
+def auto_search(e: Elm) -> None:
     """Put the adapter back on automatic search. Unless it says OK, `class2` stays set, so closing tries again."""
     if _ok(e.cmd(AUTO_SEARCH, wait=SELECT_WAIT)):
         e.class2 = False

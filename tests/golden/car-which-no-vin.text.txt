@@ -1,0 +1,4 @@
+exit 0
+The car refused the request for its VIN. autodiag can't say which car this is.
+If it is a saved car, pass it with --vehicle <name>.
+To add a car you own: `autodiag car new <name> --year <year> --make <make> --model <model>`. For one you are looking at: `autodiag scorecard init <name> --year <year> --make <make> --model <model>`.

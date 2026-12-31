@@ -1,0 +1,5 @@
+exit 0
+This car's VIN ends 123456. More than one saved car has that VIN:
+- blue-wagon (a car you own, <HOME>/vehicles/blue-wagon)
+- demo-car (a car you own, <HOME>/vehicles/demo-car)
+Pass the right one with --vehicle <name>.
