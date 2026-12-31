@@ -587,6 +587,8 @@ def start(
             stop_one(st, k, wait=3)
             st.pop(k + "_pid", None)
         st["stopped"] = "start failed"
+        if st.get("memo") and not unfiled.rows(csv_path):  # it only heard this start fail
+            Path(st["memo"]).unlink(missing_ok=True)
         _save_new(home, st)
         say_cue("Logger problem. Check the adapter.")
         raise AdapterError(
@@ -731,8 +733,11 @@ def _say_car(home, d, held):
         print(f"  Car: {d['car']}" if d["car"] else "  Car: not known")
     elif unfiled.unread(held):
         print("  Car: its VIN hasn't been read yet")
-    elif d["car"]:
+    elif d["car"] and any(d["running"].values()):
         print(f"  Car: {d['car']}. The drive is filed there when it ends.")
+    elif d["car"]:
+        blocked = next((w for w in unfiled.waiting(home) if w.name == held.name), None)
+        print(f"  Car: {d['car']}. " + (blocked.problem if blocked else "`autodiag car file` files the drive there."))
     else:
         for line in unfiled.question(home, held):
             print(f"  {line}")
@@ -776,13 +781,25 @@ def stop(home):
         raise UsageError("no_drive", "No drive was started.", "Start one with `autodiag drive start`.")
     held = unfiled.held_folder(home, st.get("log"))
     with unfiled.using(held) as busy:  # the watcher mustn't file it halfway
-        if held:  # another `drive stop` or the watcher may have had it just now: what became of the drive
-            path, now = find(home)
-            same = now and Path(str(now.get("log"))).name == Path(st["log"]).name
-            st = now if same else {**st, "stopped": "by another command", **{k + "_pid": None for k in KEYS}}
-        if not (st.get("stopped") and not any(st.get(k + "_pid") for k in KEYS)):
-            return _end(home, path, st, busy)
-    # stopped before: nothing to do
+        if held:  # another `drive stop` or the watcher may have had it just now
+            path, st = _as_it_is_now(home, st)
+        return _stopped_before(home, st) if _has_stopped(st) else _end(home, path, st, busy)
+
+
+def _has_stopped(st):
+    return bool(st.get("stopped")) and not any(st.get(k + "_pid") for k in KEYS)
+
+
+def _as_it_is_now(home, st):
+    """(path, state) of the drive `st` read again: another command may have stopped and filed it since."""
+    path, now = find(home)
+    if now and Path(str(now.get("log"))).name == Path(st["log"]).name:
+        return path, now
+    return path, {**st, "stopped": "by another command", **{k + "_pid": None for k in KEYS}}  # a newer one runs
+
+
+def _stopped_before(home, st):
+    """`stop`, for a drive that was stopped already: nothing to do."""
     print(f"No drive is running. The last one, started {st['started']}, stopped ({st['stopped']}).")
     d = {"started": st.get("started"), "trigger": st.get("trigger"), "log": st.get("log"), "running": {}}
     d.update(unfiled.about(home, st.get("log"))[0])
@@ -798,13 +815,19 @@ def _end(home, path, st, busy):
             if r:
                 res[k] = r
     finally:  # always record the stop, so a stale state file can't block `drive start`
-        if not st.get("stopped"):
-            st["stopped"] = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        for k in KEYS:
-            st.pop(k + "_pid", None)
-        write_state(path, st)
-        if path != state_path(home):  # so `status` knows the drive the 0.6 autodiag started as the last one
-            save(home, st)
+        if not busy.held and unfiled.held_folder(home, st.get("log")):  # a slow `drive stop` beside this one
+            path, st = _as_it_is_now(home, st)
+        done = _has_stopped(st)
+        if not done:
+            if not st.get("stopped"):
+                st["stopped"] = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            for k in KEYS:
+                st.pop(k + "_pid", None)
+            write_state(path, st)
+            if path != state_path(home):  # so `status` knows the drive the 0.6 autodiag started as the last one
+                save(home, st)
+    if done:
+        return _stopped_before(home, st)
     say_cue("Drive stopped.")
     s = csv_stats(st["log"]) or {"rows": 0}
     print(f"Drive {st['started']} stopped: " + (", ".join(f"{k} {v}" for k, v in res.items()) or "nothing running"))

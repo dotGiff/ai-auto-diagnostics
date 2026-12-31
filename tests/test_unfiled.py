@@ -4,6 +4,7 @@ VPW), with a fake clock. Every car and VIN is made up and on the allow-list."""
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import datetime as dt
 import json
@@ -1047,3 +1048,111 @@ def test_pi_off_says_how_to_file_a_drive_that_stays(data_home, monkeypatch, caps
     said = capsys.readouterr().out
     assert ("`autodiag car file` after the restart to file" in said) is taken
     assert ("to say which car it was" in said) is not taken
+
+
+# ------------------------------------------------------------------------------ recordings nobody turned into text
+def test_a_failed_transcription_of_a_held_drive_never_points_at_the_default_car(data_home, monkeypatch, capsys):
+    a, b = save(data_home, "car-a"), save(data_home, "car-b")
+    (data_home / "config.toml").write_text('[defaults]\nvehicle = "car-a"\n')
+    folder = made_up_drive(data_home, vin="no_vin")
+    log = folder / "logs" / f"{folder.name}.csv"
+    memo = log.with_name(f"{log.stem}_memo.mka")
+    memo.write_bytes(b"x" * 5000)
+    log.with_name(f"{log.stem}_start.json").write_text('{"reason": "manual", "recording_started": "07:30:01"}')
+    st = {"started": "2099-01-02 07:30:00", "start_hms": "07:30:01", "log": str(log), "log_pid": 1, "memo": str(memo)}
+    control.save(data_home, st)
+    monkeypatch.setattr(control, "say_cue", lambda *a, **k: None)
+
+    def no_speech(*a, **k):
+        raise UserError("no_voice", "The voice extra isn't installed.", "Install it, then retry.")
+
+    monkeypatch.setattr(notes, "transcribe", no_speech)
+    made = out(capsys, "drive", "stop")["details"]["notes"]
+    assert "drive notes run" not in made["fix"] and f"`autodiag car file <name> {folder.name}`" in made["fix"]
+    assert main(["car", "file", "car-b", folder.name]) == 0
+    said = capsys.readouterr().out
+    there = b / "logs" / memo.name
+    assert f"drive notes run {there} --log {b / 'logs' / log.name} --start 07:30:01 --vehicle car-b" in said
+    assert there.exists() and not list((a / "logs").glob("*memo*"))
+
+
+def test_the_watcher_says_a_filed_drives_recording_is_no_text_yet(data_home):
+    save(data_home, "car-a", profile=END)
+    folder = made_up_drive(data_home, vin="match", vin_ending=END, cars=[A])
+    (folder / "logs" / f"{folder.name}_memo.mka").write_bytes(b"x" * 5000)
+    said = []
+    auto.DriveControl(data_home, log=said.append).file_ready()
+    assert "drive notes run" in said[0] and "--vehicle car-a" in said[0]
+
+
+def test_a_failed_start_keeps_no_recording(data_home, monkeypatch):
+    def spawn(argv, out_path, cwd, err_path=None):
+        if "--out" not in argv:
+            Path(argv[-1]).write_bytes(b"x" * 400_000)
+        return 4242
+
+    monkeypatch.setattr(control, "spawn", spawn)
+    monkeypatch.setattr(control, "ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(control, "alive", lambda pid: False)
+    monkeypatch.setattr(control, "stop_one", lambda st, k, **kw: None)
+    monkeypatch.setattr(control, "say_cue", lambda *a, **k: None)
+    monkeypatch.setattr(control.time, "sleep", lambda s: None)
+    for _ in range(3):
+        with pytest.raises(UserError) as ex:
+            control.start(data_home, mic="", watch=False)
+        assert ex.value.error == "logger_failed"
+    assert len(list((data_home / "unfiled").glob("20*"))) == 1 and unfiled.waiting(data_home) == []
+
+
+def test_a_correction_drops_the_note_about_the_wrong_car(data_home):
+    a, b = save(data_home, "car-a", profile=END), save(data_home, "car-b")
+    folder = made_up_drive(data_home, vin="match", vin_ending=END, cars=[A])
+    unfiled.answer(data_home, folder.name, b)
+    assert "car_disagreement" in json.loads((b / "logs" / f"{folder.name}_start.json").read_text())
+    unfiled.move(data_home, folder.name, b, a)
+    assert json.loads((a / "logs" / f"{folder.name}_start.json").read_text()) == {"reason": "manual"}
+
+
+def test_status_of_a_stopped_drive_says_which_file_is_in_the_way(data_home, capsys):
+    car = save(data_home, "car-a", profile=END)
+    folder = made_up_drive(data_home, vin="match", vin_ending=END, cars=[A])
+    log = folder / "logs" / f"{folder.name}.csv"
+    control.save(data_home, {"started": "2099-01-02 07:30:00", "log": str(log), "stopped": "2099-01-02 08:00:00"})
+    control.status(data_home)
+    assert "`autodiag car file` files the drive there" in capsys.readouterr().out
+    (car / "logs").mkdir(exist_ok=True)
+    (car / "logs" / log.name).write_text("mine")
+    control.status(data_home)
+    said = capsys.readouterr().out
+    assert "already exists" in said and "when it ends" not in said
+
+
+def test_a_stop_that_gave_up_waiting_keeps_where_the_drive_was_filed(data_home, monkeypatch, capsys):
+    save(data_home, "car-a", profile=END)
+    folder = made_up_drive(data_home, vin="match", vin_ending=END, cars=[A])
+    log = folder / "logs" / f"{folder.name}.csv"
+    control.save(data_home, {"started": "2099-01-02 07:30:00", "log": str(log), "log_pid": 1})
+    monkeypatch.setattr(control, "say_cue", lambda *a, **k: None)
+    monkeypatch.setattr(unfiled, "LOCK_WAIT_S", 0.05)
+    begun, inner = [], []
+
+    def stop_one(st, k, **kw):
+        if k == "log" and not begun:  # while the first one stops the logger, a second one runs from start to end
+            begun.append(1)
+            inner.append(control.stop(data_home))
+
+    monkeypatch.setattr(control, "stop_one", stop_one)
+    monkeypatch.setattr(unfiled, "using", lambda held: contextlib.nullcontext(unfiled.PortLock(folder / "x")))
+    late = control.stop(data_home)
+    assert inner[0]["car"] == late["car"] == "car-a" and late["state"] == "stopped"
+    assert Path(control.load(data_home)["log"]).exists()
+
+
+def test_a_drive_that_is_stuck_does_not_hide_the_others_that_were_filed(data_home, capsys):
+    car = save(data_home, "car-a")
+    one = made_up_drive(data_home, vin="unknown", vin_ending=END)
+    two = made_up_drive(data_home, "2099-01-03_test_drive_0900", vin="unknown", vin_ending=END)
+    (car / "logs").mkdir(exist_ok=True)
+    (car / "logs" / f"{one.name}.csv").write_text("mine")
+    assert main(["car", "file", "car-a", one.name, "--json"]) != 0
+    assert f"{two.name} was filed under car-a" in json.loads(capsys.readouterr().out)["cause"]

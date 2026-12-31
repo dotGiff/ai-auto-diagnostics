@@ -537,7 +537,10 @@ def _file(ns: argparse.Namespace) -> Result:
                 raise _not_waiting(h, drive, car)
             done = unfiled.answer(h, drive, car)
         if done[0].state == "stuck":
-            raise DataError("not_filed", done[0].problem, "Then run `autodiag car file` to see what is left.")
+            others = [f"{got.drive} was filed under {got.folder.name}." for got in done if got.state == "filed"]
+            raise DataError(
+                "not_filed", " ".join([done[0].problem, *others]), "Then run `autodiag car file` to see what is left."
+            )
     done += [got for got in unfiled.sweep(h) if got.drive not in {o.drive for o in done}]
     files = [f for got in done for f in got.files]
     filed = [got for got in done if got.state == "filed"]

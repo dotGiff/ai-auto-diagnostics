@@ -212,7 +212,12 @@ def after_stop(h: Path, details: dict, ns: argparse.Namespace, written: list[str
         else:
             error, cause = "internal", f"{type(ex).__name__}: {ex}"
             fix = "If it fails again, file an issue."
-        if kept:
+        if held := unfiled.held_folder(h, details["log"]):  # its files move once it is filed, and the notes are a car's
+            file = "`autodiag car file`" if vdir else f"`autodiag car file <name> {held.name}`"
+            fix = f"{fix.removesuffix(', then retry.').rstrip('.')}. The recording stays with the drive: {file} files "
+            fix += "it and " + ("finishes the notes." if kept else "prints the command that makes the notes.")
+            fix += " Add --apply to that command." if ns.apply and not kept else ""
+        elif kept:
             retry = f"`autodiag drive notes analyze --notes {kept} --log {details['log']}{car}`"
             fix += f" The remarks were kept in {kept}: retry with {retry}."
         else:  # the drive is stopped, so retrying `drive stop` can't help: name the notes command to run

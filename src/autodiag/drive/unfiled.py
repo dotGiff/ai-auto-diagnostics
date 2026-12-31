@@ -525,8 +525,13 @@ def _record(old: Path, to: Path, drive: str, plan: dict) -> None:
         facts = read_facts(old / f"{drive}.csv")
         control.write_state(path, {**facts, "car": name_of(plan["to"]), "known_by": plan.get("known_by")})
     start = old / f"{drive}_start.json"
-    if plan.get("note") and not (to / start.name).exists():
-        control.write_state(start, {**_read(start), "car_disagreement": plan["note"]})
+    if not (to / start.name).exists():
+        was = _read(start)
+        now = {k: v for k, v in was.items() if k != "car_disagreement"}  # an earlier answer's, when a drive moves on
+        if plan.get("note"):
+            now["car_disagreement"] = plan["note"]
+        if now != was:
+            control.write_state(start, now)
 
 
 def _carry_on(home: Path, held: Path) -> Outcome:

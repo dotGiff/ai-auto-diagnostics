@@ -1254,13 +1254,33 @@ def run(vdir, audio, start=None, log=None, model="small.en", align="auto", apply
     return notes, analyze(vdir, notes, log, align, apply, written)
 
 
+def _untold(car: Path, memo: Path, log: Path) -> str | None:
+    """The command for a recording nobody has turned into text: a power cut, or it failed while the drive waited."""
+    try:
+        if memo.stat().st_size <= 4096 or log.read_bytes().count(b"\n") < 2:
+            return None
+        rec = json.loads(log.with_name(f"{log.stem}_start.json").read_text(encoding="utf-8"))
+        start = rec.get("recording_started")
+    except FileNotFoundError:
+        if not memo.exists():
+            return None
+        start = None
+    except (OSError, ValueError, AttributeError):
+        start = None
+    at = f" --start {start}" if start else ""
+    run = f"autodiag drive notes run {memo} --log {log}{at} --vehicle {car.name}"
+    return f"Its recording isn't turned into text yet. To do that: `{run}`."
+
+
 def finish(car: Path, drive: str, written: list[str]) -> str | None:
     """Line up the remarks of a drive that was filed after its recording was turned into text. Returns what went wrong,
     if anything: the drive is filed either way."""
     logs = car / "logs"
     remarks, log = logs / f"{drive}_memo_notes.csv", logs / f"{drive}.csv"
-    if not remarks.exists() or (logs / f"{drive}_annotated.csv").exists():
+    if (logs / f"{drive}_annotated.csv").exists():
         return None
+    if not remarks.exists():
+        return _untold(car, logs / f"{drive}_memo.mka", log)
     try:
         analyze(car, remarks, log, "auto", False, written)
     except Exception as ex:  # noqa: BLE001  (the drive is filed: report it, never lose that result)
