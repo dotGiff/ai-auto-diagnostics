@@ -134,14 +134,15 @@ with its fix. Each change is also one line in the boot log.
 - **Now:** `autodiag pi update` does all of it at once, also with `update = false`. During a drive it downloads and
   says that the switch comes later.
 - **Off:** set `update = false` and run `autodiag pi install`.
-- **A version that doesn't start** on your Pi is never switched to. The Pi tries it again after the next boot.
+- **A version that doesn't start** on your Pi is never switched to. The Pi tries it again after
+  the next boot.
 - **Power lost during the switch** can leave autodiag half replaced. The next boot repairs it before the watcher
   starts, from what was downloaded, without internet. If it can't, install it again:
   `uv tool install --force ai-auto-diagnostics` (with your extras, such as `'ai-auto-diagnostics[voice]'`).
 - **Only for `uv tool install`** on a machine with systemd. A fixed version (`ai-auto-diagnostics==0.7.0`) stays;
   `pi status` says so. On a Mac, upgrade with `uv tool upgrade ai-auto-diagnostics`.
 - An update writes the service files again. Keep your own changes with `systemctl --user edit <service>`, which puts
-  them in a file beside it.
+  them in a file beside it. A watcher you disabled (`systemctl --user disable --now autodiag-drive.service`) stays off.
 - The Pi never goes back to an older version by itself. To do that: `uv tool install --force
   ai-auto-diagnostics==<version>`, then `autodiag pi install`.
 - Version 0.7 and older only upgraded at boot. With `update = true` such a Pi gets its last upgrade that way, and

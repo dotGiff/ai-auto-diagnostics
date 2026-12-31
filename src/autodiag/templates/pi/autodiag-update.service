@@ -1,10 +1,12 @@
 # Written by `autodiag pi install`; removed by `autodiag pi uninstall`. Edits are lost at the next install.
 [Unit]
 Description=autodiag: look for a new version, download it, and switch to it when no drive runs
+# At boot, after the services: they may switch to a version that waits, and this one then runs that version.
+After=autodiag-drive.service autodiag-serve.service autodiag-agent.service
 
 [Service]
 Type=oneshot
-Environment="AUTODIAG_HOME=${home}"
+Environment="AUTODIAG_HOME=${home}"${cache}
 Environment=PYTHONUNBUFFERED=1
 ExecStart=${python} -P -m autodiag.pi_update look
 # Below everything else: a download may run during a drive.

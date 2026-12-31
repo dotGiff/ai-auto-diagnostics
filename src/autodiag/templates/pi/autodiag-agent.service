@@ -6,7 +6,7 @@ After=default.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-Environment="AUTODIAG_HOME=${home}"
+Environment="AUTODIAG_HOME=${home}"${cache}
 # First, switch to a new version that is downloaded and waits, unless a drive runs. Whatever happens, go on.
 ${switch}
 ExecStart=${autodiag} pi boot

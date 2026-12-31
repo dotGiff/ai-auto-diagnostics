@@ -58,6 +58,7 @@ rm -f "$env/bin/autodiag"
   else echo "echo autodiag $version"; fi; } > "$env/bin/autodiag"
 chmod +x "$env/bin/autodiag"
 mkdir -p "$UV_TOOL_BIN_DIR"; ln -sf "$env/bin/autodiag" "$UV_TOOL_BIN_DIR/autodiag"
+if [ "$3" = --offline ] && [ -f "$FAKE_STATE/half" ]; then echo "error: rich isn't there" >&2; exit 2; fi
 echo "Updated ai-auto-diagnostics" >&2
 """
 
@@ -106,6 +107,11 @@ def car_pi(box, monkeypatch):  # noqa: F811
     monkeypatch.setattr(pi_update, "installed_env", lambda: box.env)
     monkeypatch.setattr(control, "boot_id", lambda: (state / "boot").read_text())
     monkeypatch.setattr(pi, "say", lambda text: None)
+
+    def start_over(env):  # the installed version goes on, in this process
+        monkeypatch.setattr(pi_update, "__version__", installed(box))
+
+    monkeypatch.setattr(pi_update, "_start_over", start_over)
     return box
 
 
@@ -318,6 +324,32 @@ def test_a_drive_that_starts_just_then_waits_for_the_switch(car_pi, capsys, monk
         assert free
 
 
+def test_drive_start_waits_for_a_switch_and_keeps_the_next_one_off(car_pi, capsys):
+    setup(car_pi, capsys)
+    look(capsys)
+    pi_update.forget_download()  # (makes the lock)
+    began = threading.Event()
+    with pi_update._switching(0):
+
+        def start():
+            with pi_update.no_switch():
+                began.set()
+
+        t = threading.Thread(target=start)
+        t.start()
+        assert not began.wait(0.6)
+    assert began.wait(5)
+    t.join()
+    assert "The drive starts right after" in capsys.readouterr().err
+    with pi_update.no_switch(), pi_update._switching(0) as ours:
+        assert not ours
+
+
+def test_drive_start_goes_on_where_updates_were_never_used(car_pi, capsys):
+    with pi_update.no_switch():
+        assert not pi_update.folder().exists()
+
+
 @pytest.mark.parametrize("what", ["starting", "adapter", "unreadable"])
 def test_other_reasons_to_wait(car_pi, capsys, monkeypatch, what):
     setup(car_pi, capsys)
@@ -414,6 +446,65 @@ def test_a_switch_that_fails_leaves_the_old_version_and_the_watcher_running(car_
     assert "disk full" in told(capsys)["failed"]["why"]
 
 
+def test_a_switch_uv_did_not_finish_is_not_taken_for_done(car_pi, capsys):
+    """The new autodiag answers, but uv failed after it: what it needs may be missing."""
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    (car_pi.state / "half").touch()
+    assert "rich isn't there" in look(capsys)
+    assert installed(car_pi) == NEW and (car_pi.state / pi.DRIVE_UNIT).exists()
+    st = json.loads(pi_update.state_path().read_text())
+    assert st["switching"] == __version__ and pi_update.ready_path().exists() and pi_update.stage().exists()
+    assert "uv tool install --force" in told(capsys)["failed"]["fix"]
+    for _ in range(4):  # the watcher that restarts every 10 seconds
+        pi._systemctl("restart", pi.DRIVE_UNIT)
+    assert sum("--offline" in c for c in calls(car_pi)) == 2 + 1 + 1  # plain and --reinstall, then two more tries
+    (car_pi.state / "half").unlink()
+    boot(car_pi, capsys)
+    assert "switching" not in json.loads(pi_update.state_path().read_text())
+    assert f"updated {__version__} -> {NEW}" in "\n".join(log_lines())
+
+
+def test_a_half_done_switch_that_must_wait_keeps_its_repair(car_pi, capsys, drive):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    (car_pi.state / "half").touch()
+    look(capsys)
+    (car_pi.state / "half").unlink()
+    drive()
+    look(capsys)
+    assert pi_update.ready_path().exists()
+    drive.end()
+    assert look(capsys) == f"updated to {NEW}"
+    assert "switching" not in json.loads(pi_update.state_path().read_text())
+
+
+def test_the_users_own_install_after_a_cut_stays(car_pi, capsys):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    (car_pi.state / "half").touch()
+    look(capsys)
+    (car_pi.state / "half").unlink()
+    _write_exe(car_pi.env / "bin/autodiag", "#!/bin/sh\necho autodiag 99.2.0\n")
+    boot(car_pi, capsys)
+    assert installed(car_pi) == "99.2.0" and not pi_update.ready_path().exists()
+    assert "switching" not in json.loads(pi_update.state_path().read_text())
+
+
+def test_a_release_uv_never_takes_becomes_a_failure(car_pi, capsys):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    (car_pi.state / "uv-gets").write_text(__version__)
+    look(capsys)
+    look(capsys)
+    assert told(capsys)["failed"] is None
+    assert "may need a newer Python" in look(capsys)
+    assert told(capsys)["failed"]["version"] == NEW
+    n = len(calls(car_pi))
+    look(capsys)
+    assert not any(c.startswith("uv ") for c in calls(car_pi)[n:])
+
+
 # --- power cuts ----------------------------------------------------------------------------------------------------
 class PowerCut(BaseException):
     pass
@@ -470,6 +561,20 @@ def test_power_lost_in_the_middle_of_the_switch_is_repaired_at_the_next_boot(car
     assert f"updated {__version__} -> {NEW}" in "\n".join(log_lines())
 
 
+def test_a_look_that_began_before_the_boot_switch_goes_on_as_the_new_version(car_pi, capsys, monkeypatch, drive):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    drive()
+    look(capsys)
+    drive.end()
+    (car_pi.state / "boot").write_text("boot-2")
+    monkeypatch.setattr(pi, "wait_online", lambda: pi._systemctl("restart", pi.DRIVE_UNIT) and True)
+    n = len(calls(car_pi))
+    assert look(capsys) == "up to date"
+    assert installed(car_pi) == NEW
+    assert not any(c == "uv tool upgrade ai-auto-diagnostics" for c in calls(car_pi)[n:])
+
+
 # --- two at once ---------------------------------------------------------------------------------------------------
 def test_two_runs_at_once(car_pi, capsys):
     setup(car_pi, capsys)
@@ -515,6 +620,25 @@ def test_the_watcher_is_restarted_even_with_its_unit_unchanged(car_pi, capsys):
     assert f"systemctl --user restart {pi.DRIVE_UNIT}" in calls(car_pi)
 
 
+def test_a_watcher_the_user_disabled_stays_off(car_pi, capsys):
+    setup(car_pi, capsys)
+    pi._systemctl("disable", "--now", pi.DRIVE_UNIT)
+    car_pi.pypi = NEW
+    assert look(capsys) == f"updated to {NEW}"
+    assert (car_pi.units / pi.DRIVE_UNIT).exists() and not (car_pi.state / pi.DRIVE_UNIT).exists()
+    assert not (car_pi.units / pi.WANTS / pi.DRIVE_UNIT).exists()
+
+
+def test_a_unit_changed_by_hand_stays_until_the_next_version(car_pi, capsys):
+    setup(car_pi, capsys)
+    look(capsys)
+    unit = car_pi.units / pi.DRIVE_UNIT
+    unit.write_text(unit.read_text() + "# mine\n")
+    look(capsys)
+    boot(car_pi, capsys)
+    assert unit.read_text().endswith("# mine\n")
+
+
 def test_install_adds_the_timer_only_when_updates_are_on(car_pi, capsys):
     run(capsys, "install")
     assert not (car_pi.units / pi.UPDATE_TIMER).exists()
@@ -527,6 +651,7 @@ def test_install_adds_the_timer_only_when_updates_are_on(car_pi, capsys):
     assert "OnUnitInactiveSec=30min" in (car_pi.units / pi.UPDATE_TIMER).read_text()
     service = (car_pi.units / pi.UPDATE_UNIT).read_text()
     assert "-P -m autodiag.pi_update look\n" in service and f'"AUTODIAG_HOME={car_pi.data}"' in service
+    assert "After=autodiag-drive.service" in service
     assert "Nice=19" in service and "ExecStartPre" not in service
 
 
@@ -578,7 +703,7 @@ def test_by_hand_with_the_setting_off(car_pi, capsys):
     rc, out = run(capsys, "update")
     assert rc == 0 and installed(car_pi) == NEW
     d = out["details"]
-    assert d["upgraded"] is True and d["waiting"] is None and d["said"] == f"updated to {NEW}"
+    assert d["version"] == NEW and d["upgraded"] is True and d["waiting"] is None and d["said"] == f"updated to {NEW}"
     assert f"systemctl --user restart {pi.DRIVE_UNIT}" in calls(car_pi)
     assert not (car_pi.units / pi.UPDATE_TIMER).exists()
 
@@ -696,8 +821,10 @@ def test_the_switch_line_with_odd_paths(car_pi, capsys, monkeypatch, tmp_path):
     line = next(ln for ln in (car_pi.units / pi.DRIVE_UNIT).read_text().splitlines() if ln.startswith("ExecStartPre"))
     assert line.startswith('ExecStartPre=-/bin/sh -c \'test ! -e "$$1" || exec timeout -k 10 300 ')
     assert f'"{tmp_path}/my cache 50%% $$HOME/autodiag/update/ready.json"' in line
+    text = (car_pi.units / pi.DRIVE_UNIT).read_text()  # the services use that folder too
+    assert f'Environment="XDG_CACHE_HOME={tmp_path}/my cache 50%% $HOME"' in text
 
 
 def test_a_slow_switch_has_an_end():
     """The limits nest: each program inside gives up before what waits for it does."""
-    assert 2 * pi_update.UV_LIMIT < pi_update.SWITCH_WAIT < pi_update.PRE_LIMIT < pi_update.RESTART_LIMIT < 600
+    assert pi_update.SWITCH_LIMIT < pi_update.SWITCH_WAIT < pi_update.PRE_LIMIT < pi_update.RESTART_LIMIT < 600

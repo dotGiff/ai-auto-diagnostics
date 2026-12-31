@@ -84,6 +84,11 @@ def cache_dir() -> Path:
     return _xdg("XDG_CACHE_HOME", ".cache") / "autodiag"
 
 
+def _cache_setting() -> str | None:
+    """XDG_CACHE_HOME, when it is set: the services need it too, to use the same folder as the user's shell."""
+    return str(cache_dir().parent) if os.environ.get("XDG_CACHE_HOME", "").strip() else None
+
+
 def log_path() -> Path:
     """The boot log: one line per boot step (online or not, the session) and per update."""
     return cache_dir() / "pi-boot.log"
@@ -239,6 +244,7 @@ def render_unit(name: str, *, home: Path) -> str:
     values = {
         "autodiag": autodiag_exec(),
         "home": _env_value(str(home)),
+        "cache": f'\nEnvironment="XDG_CACHE_HOME={_env_value(cache)}"' if (cache := _cache_setting()) else "",
         "tmux": _systemd_word(tmux),
         "python": _systemd_word(python_exec()),
         "switch": switch_line(),
@@ -309,7 +315,7 @@ def install(home: Path, drive: bool = True, restart: bool = False) -> Report:
     """Write and enable the units. `drive`: the key-on watcher's too; False installs none and takes away one an earlier
     install wrote. `[pi] serve` decides the phone server's unit the same way, and `[pi] update` the update timer's; a
     value that can't be read leaves them as they are. `restart`: the watcher too, even with its unit unchanged (an
-    update: it runs the old version until then)."""
+    update: it runs the old version until then), unless the user disabled it, which an update leaves."""
     check_systemd()
     _need("tmux", "Install it: sudo apt install tmux")
     units = unit_dir()
@@ -323,6 +329,7 @@ def install(home: Path, drive: bool = True, restart: bool = False) -> Report:
     if update:
         wanted |= {u: render_unit(u, home=home) for u in (UPDATE_UNIT, UPDATE_TIMER)}
     rep = Report()
+    off = restart and _read_unit(DRIVE_UNIT) is not None and _unit_state(DRIVE_UNIT)["enabled"] == "disabled"
     units.mkdir(parents=True, exist_ok=True)
     for name, text in wanted.items():
         path = units / name
@@ -343,16 +350,17 @@ def install(home: Path, drive: bool = True, restart: bool = False) -> Report:
             if name == SERVE_UNIT:
                 _forget_failure(name)
             if name == UPDATE_TIMER:
-                pi_update.forget_download()  # else it would still be switched to at the next boot
+                pi_update.forget_download(cache=True)  # else it would still be switched to at the next boot
             (units / name).unlink()
             removed[str(units / name)] = why
     steps = [("daemon-reload",), ("enable", AGENT_UNIT)]
     if drive:
         # the watcher starts now; a rewritten unit needs a restart, an unchanged one only a start
         changed = restart or str(units / DRIVE_UNIT) in rep.files
-        steps += [("enable", DRIVE_UNIT), ("restart" if changed else "start", DRIVE_UNIT)]
+        if not off:
+            steps += [("enable", DRIVE_UNIT), ("restart" if changed else "start", DRIVE_UNIT)]
     for step in steps:
-        r = _systemctl(*step)
+        r = _systemctl(*step, timeout=pi_update.RESTART_LIMIT)  # a start may switch to a new version first
         if r.returncode != 0:
             raise UserError(
                 "systemctl_failed",
@@ -366,7 +374,7 @@ def install(home: Path, drive: bool = True, restart: bool = False) -> Report:
         # Last, and its trouble is only told, so it never holds up the drive log. Always a restart: it has nothing to
         # lose, and it reads [serve] port only when it starts.
         for step in (("enable", SERVE_UNIT), ("restart", SERVE_UNIT)):
-            r = _systemctl(*step)
+            r = _systemctl(*step, timeout=pi_update.RESTART_LIMIT)
             if r.returncode != 0:
                 why = _first_line(r.stderr) or f"exit {r.returncode}"
                 problem = f"`systemctl --user {' '.join(step)}` failed: {why}"
@@ -404,7 +412,9 @@ def install(home: Path, drive: bool = True, restart: bool = False) -> Report:
     }
     rep.lines.append(f"Installed {AGENT_UNIT}: the agent starts in tmux session '{SESSION}' at the next boot.")
     rep.lines.append(f"  start it now: systemctl --user start {AGENT_UNIT}")
-    if drive:
+    if off:
+        rep.lines.append(f"{DRIVE_UNIT} is disabled and stays off.")
+    elif drive:
         rep.lines.append(f"Installed and started {DRIVE_UNIT}: the drive log starts at key on.")
         if watcher not in ("active", "activating"):
             rep.lines.append(f"  but the watcher is {watcher}; see why: journalctl --user -u {DRIVE_UNIT} -n 20")

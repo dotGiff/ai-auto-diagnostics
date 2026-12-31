@@ -88,7 +88,7 @@ from __future__ import annotations
 import argparse
 import math
 
-from autodiag import config, home
+from autodiag import config, home, pi_update
 from autodiag.adapter import add_port_argument, port_setting
 from autodiag.adapter.ports import find_ports, no_port_help
 from autodiag.commands import _drive_auto, _drive_notes
@@ -205,7 +205,7 @@ def _start(ns: argparse.Namespace) -> Result:
     setting, _ = port_setting(ns)
     if not find_ports(setting):
         raise AdapterError("no_adapter", "No OBD adapter port was found.", no_port_help())
-    with live_output() as tee:
+    with live_output() as tee, pi_update.no_switch():
         st = control.start(
             h,
             typed,
