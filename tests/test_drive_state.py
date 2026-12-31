@@ -74,13 +74,13 @@ def test_start_sends_the_watchers_stderr_to_its_own_file(car, monkeypatch, capsy
     assert watch[1].endswith("_watch.txt") and watch[2].endswith("_watch.err")
     (log,) = [c for c in calls if "--out" in c[0]]
     assert log[2] is None  # the logger's own output file still has both
-    assert control.load(car)["watch_err"] == watch[2]
+    assert control.load(car.parents[1])["watch_err"] == watch[2]
 
 
 @pytest.mark.parametrize("body", ["{", "", "[1]", "null"])
 def test_a_corrupt_state_file_is_refused_not_read_as_no_drive(car, capsys, body, monkeypatch):
     monkeypatch.setenv("AUTODIAG_PORT", FAKE_PORT)  # a port exists: start gets past its adapter check
-    path = control.state_path(car)
+    path = control.state_path(car.parents[1])
     path.write_text(body)
     for action in ("start", "stop", "status"):
         code, out = run(capsys, action)
@@ -91,28 +91,28 @@ def test_a_corrupt_state_file_is_refused_not_read_as_no_drive(car, capsys, body,
 
 
 def test_the_watcher_leaves_a_corrupt_drive_state_alone(car):
-    control.state_path(car).write_text("{")
-    dc = auto.DriveControl(car)
+    control.state_path(car.parents[1]).write_text("{")
+    dc = auto.DriveControl(car.parents[1])
     assert dc.is_running() and not dc.started_by_watcher() and dc.latest_row() is None
 
 
 def test_save_is_atomic(car):
-    control.save(car, {"started": "2099-01-01 10:00:00"})
+    control.save(car.parents[1], {"started": "2099-01-01 10:00:00"})
     with mock.patch.object(control.os, "replace", side_effect=OSError("power cut")), pytest.raises(OSError):
-        control.save(car, {"started": "2099-01-01 11:00:00"})
-    assert control.load(car) == {"started": "2099-01-01 10:00:00"}
-    assert control.load(car.parent / "no-such") is None
+        control.save(car.parents[1], {"started": "2099-01-01 11:00:00"})
+    assert control.load(car.parents[1])["started"] == "2099-01-01 10:00:00"
+    assert control.load(car) is None  # nothing there
 
 
 def test_the_watcher_logs_an_unreadable_drive_state_once(car):
-    control.state_path(car).write_text("{")
+    control.state_path(car.parents[1]).write_text("{")
     lines = []
-    dc = auto.DriveControl(car, log=lines.append)
+    dc = auto.DriveControl(car.parents[1], log=lines.append)
     assert dc.is_running() and dc.is_running()
     assert len(lines) == 1 and "delete" in lines[0]
-    control.state_path(car).write_text("{}")
+    control.state_path(car.parents[1]).write_text("{}")
     assert not dc.is_running()
-    control.state_path(car).write_text("{")
+    control.state_path(car.parents[1]).write_text("{")
     dc.is_running()
     assert len(lines) == 2  # said again after it read once
 
@@ -124,19 +124,21 @@ def test_stop_lists_the_watch_err_file(car, monkeypatch):
     err.write_text("(not spoken: made-up)\n")
     watch = car / "logs" / "2099-01-01_test_drive_1000_watch.txt"
     watch.write_text("")
-    control.save(car, {"started": "2099-01-01 10:00:00", "log": str(log), "watch": str(watch), "watch_err": str(err)})
+    control.save(
+        car.parents[1], {"started": "2099-01-01 10:00:00", "log": str(log), "watch": str(watch), "watch_err": str(err)}
+    )
     monkeypatch.setattr(control, "say_cue", lambda *a, **k: None)
-    d = control.stop(car)
+    d = control.stop(car.parents[1])
     assert str(err) in control.files_of(d)
 
 
 def test_an_unreadable_drive_state_is_the_only_line_the_watcher_logs(car):
-    control.state_path(car).write_text("{")
+    control.state_path(car.parents[1]).write_text("{")
     lines = []
     w = auto.Watcher(
         dict(auto.DEFAULTS),
         open_adapter=lambda: None,
-        drive=auto.DriveControl(car, log=lines.append),
+        drive=auto.DriveControl(car.parents[1], log=lines.append),
         log=lines.append,
         port_busy=lambda: False,
     )

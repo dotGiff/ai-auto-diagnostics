@@ -83,7 +83,7 @@ def test_every_silent_0100_of_a_paced_check_is_paced(unplugged, monkeypatch):
 
     def key_on(g, room):
         g.asked = 3
-        if unplugged:  # during the last of them: the ones before it were silent
+        if unplugged:  # during the last of them: it was sent too
             raise OSError("unplugged")
         return False
 
@@ -94,8 +94,7 @@ def test_every_silent_0100_of_a_paced_check_is_paced(unplugged, monkeypatch):
             assert r.w._confirm(g, 13.6, paced=paced) is False
         except OSError:
             assert unplugged
-    n = 2 if unplugged else 3
-    assert (len(r.w.confirms), len(r.w.paced), r.w._charger_checks()) == (2 * n, n, n)
+    assert (len(r.w.confirms), len(r.w.paced), r.w._charger_checks()) == (6, 3, 3)
 
 
 def test_an_answered_paced_check_is_not_recorded():

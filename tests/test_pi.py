@@ -218,19 +218,19 @@ def set_config(box, text: str) -> None:
 
 # --- install ---------------------------------------------------------------------------------------------------
 def test_install_writes_enables_and_reports(box, capsys):
-    rc, out = run(capsys, "install", "--vehicle", "demo-wagon")
+    rc, out = run(capsys, "install")
     assert rc == 0
     agent = box.units / pi.AGENT_UNIT
     drive = box.units / pi.DRIVE_UNIT
     assert sorted(out["files"]) == sorted([str(agent), str(drive)])
     assert out["details"]["units"] == [pi.AGENT_UNIT, pi.DRIVE_UNIT]
-    assert out["details"]["vehicle"] == "demo-wagon"
+    assert "vehicle" not in out["details"]
     text = agent.read_text()
     assert f'Environment="AUTODIAG_HOME={box.data}"' in text
     assert " pi boot\n" in text
     assert "kill-session -t autodiag" in text
     assert "${" not in text and "${" not in drive.read_text()
-    assert " drive auto run --vehicle demo-wagon\n" in drive.read_text()
+    assert " drive auto run\n" in drive.read_text()
     assert "KillMode=process" in drive.read_text()
     log = calls(box)
     assert "systemctl --user daemon-reload" in log
@@ -243,7 +243,7 @@ def test_install_writes_enables_and_reports(box, capsys):
 
 def test_install_reports_a_watcher_that_died(box, capsys, monkeypatch):
     monkeypatch.setenv("FAKE_WATCHER_DIES", "1")
-    rc, out = run(capsys, "install", "--vehicle", "demo-wagon")
+    rc, out = run(capsys, "install")
     assert rc == 0 and out["details"]["watcher"] == "failed"
     main(["pi", "install", "--vehicle", "demo-wagon"])
     assert "journalctl --user -u autodiag-drive.service" in capsys.readouterr().out
@@ -254,9 +254,9 @@ def test_exec_lines_quote_spaces_and_escape_percent(box, capsys, tmp_path, monke
     odd.mkdir()
     (odd / "autodiag").symlink_to(Path(pi.sys.executable))
     monkeypatch.setenv("PATH", f"{odd}:{os.environ['PATH']}")
-    run(capsys, "install", "--vehicle", "demo-wagon")
+    run(capsys, "install")
     drive = (box.units / pi.DRIVE_UNIT).read_text()
-    assert f'ExecStart="{odd.parent}/my bin 50%%/autodiag" drive auto run --vehicle demo-wagon' in drive
+    assert f'ExecStart="{odd.parent}/my bin 50%%/autodiag" drive auto run\n' in drive
     assert pi._systemd_word("a$b") == "a$$b"
     assert pi._systemd_word('a "b"') == '"a \\"b\\""'
 
@@ -272,49 +272,35 @@ def test_install_says_how_to_turn_on_linger(box, capsys, monkeypatch):
 
 
 def test_install_lists_every_path_it_can_write(box, capsys):
-    rc, out = run(capsys, "install", "--vehicle", "demo-wagon")
+    rc, out = run(capsys, "install")
     assert out["details"]["installed_paths"] == pi.installed_paths()
     assert {str(box.home / rel) for rel in tree(box.home)} <= listed_paths()
 
 
-def test_vehicle_from_config_default(box, capsys):
-    set_config(box, '[defaults]\nvehicle = "test-hatch"\n')
-    rc, out = run(capsys, "install")
-    assert rc == 0
-    assert out["details"]["vehicle"] == "test-hatch"
+def test_install_needs_no_car_for_the_drives(box, capsys):
+    assert main(["pi", "install"]) == 0
+    text = capsys.readouterr().out
+    assert "the drive log starts at key on" in text and "no car is set" not in text and "[defaults]" not in text
+    assert "no_drive_why" not in run(capsys, "status")[1]["details"]
 
 
-def test_install_with_no_vehicle_names_the_fix(box, capsys):
-    rc = main(["pi", "install", "--json"])
-    err = json.loads(capsys.readouterr().out)
-    assert rc == 2
-    assert err["error"] == "no_vehicle" and "--no-drive" in err["fix"]
-    assert not box.units.exists()
-
-
-@pytest.mark.parametrize("from_config", [False, True])
-def test_a_listing_can_be_the_watched_car(box, capsys, from_config):
-    (box.data / "listings" / "listed-truck").mkdir(parents=True)
-    if from_config:
-        set_config(box, '[defaults]\nvehicle = "listed-truck"\n')
-    rc, out = run(capsys, "install", *([] if from_config else ["--vehicle", "listed-truck"]))
-    assert rc == 0 and out["details"]["vehicle"] == "listed-truck"
-    assert " drive auto run --vehicle listed-truck\n" in (box.units / pi.DRIVE_UNIT).read_text()
-    assert pi.drive_vehicle() == "listed-truck"
-    # what the unit runs finds the same folder
-    assert main(["drive", "auto", "status", "--vehicle", "listed-truck"]) == 0
-
-
-def test_unknown_vehicle_writes_nothing(box, capsys):
-    rc = main(["pi", "install", "--vehicle", "no-such-car"])
-    assert rc == 4
-    assert not box.units.exists()
-    assert calls(box) == []
-
-
-def test_vehicle_and_no_drive_together_is_refused(box, capsys):
-    assert main(["pi", "install", "--vehicle", "demo-wagon", "--no-drive"]) == 2
+@pytest.mark.parametrize("name", ["demo-wagon", "no-such-car"])
+def test_a_vehicle_from_an_old_habit_is_accepted_and_not_used(box, capsys, name):
+    """`pi install --vehicle NAME` was how 0.6 chose the watched car: still runs, says it isn't used."""
+    assert main(["pi", "install", "--vehicle", name]) == 0
+    assert f"--vehicle {name} is not used" in capsys.readouterr().out
+    assert name not in (box.units / pi.DRIVE_UNIT).read_text()
     assert main(["pi", "status", "--vehicle", "demo-wagon"]) == 2
+
+
+def test_install_rewrites_a_0_6_unit_that_names_a_car(box, capsys):
+    run(capsys, "install")
+    unit = box.units / pi.DRIVE_UNIT
+    new = unit.read_text()
+    unit.write_text(new.replace("drive auto run", "drive auto run --vehicle demo-wagon"))
+    rc, out = run(capsys, "install")
+    assert rc == 0 and out["files"] == [str(unit)] and unit.read_text() == new
+    assert "systemctl --user restart autodiag-drive.service" in calls(box)
 
 
 def test_no_systemd_says_so_and_writes_nothing(box, capsys, monkeypatch):
@@ -341,18 +327,15 @@ def test_systemctl_failure_names_the_fix(box, capsys, monkeypatch):
 
 
 def test_second_install_is_clean(box, capsys):
-    run(capsys, "install", "--vehicle", "demo-wagon")
+    run(capsys, "install")
     before = tree(box.home)
-    rc, out = run(capsys, "install", "--vehicle", "demo-wagon")
+    rc, out = run(capsys, "install")
     assert rc == 0
     assert out["files"] == []  # nothing changed, nothing rewritten
     assert tree(box.home) == before
     assert calls(box)[-1] != "systemctl --user restart autodiag-drive.service"  # unchanged: a start, no restart
     assert "systemctl --user start autodiag-drive.service" in calls(box)
-    rc, out = run(capsys, "install", "--vehicle", "test-hatch")  # another car: the drive unit is rewritten
-    assert out["files"] == [str(box.units / pi.DRIVE_UNIT)]
-    assert pi.drive_vehicle() == "test-hatch"
-    rc, out = run(capsys, "install", "--no-drive")  # no car now: the key-on unit goes
+    rc, out = run(capsys, "install", "--no-drive")  # the key-on unit goes
     assert out["details"]["removed"] == [str(box.units / pi.DRIVE_UNIT)]
     assert not (box.units / pi.DRIVE_UNIT).exists()
     assert not (box.units / "default.target.wants" / pi.DRIVE_UNIT).exists()
@@ -403,15 +386,6 @@ def test_prune_stops_at_home_even_through_a_link(box, tmp_path):
     assert gone == [] and outside.is_dir()
 
 
-def test_a_line_break_in_a_vehicle_name_is_refused(box, capsys):
-    (box.data / "vehicles" / "demo-wagon\n").mkdir()
-    rc = main(["pi", "install", "--vehicle", "demo-wagon\n"])
-    assert rc == 2
-    with pytest.raises(pi.UsageError) as exc:
-        pi.render_unit(pi.DRIVE_UNIT, home=box.data, vehicle="demo-wagon\n")
-    assert exc.value.error == "bad_path"
-
-
 def test_xdg_config_home_is_used(box, capsys, monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
     assert pi.unit_dir() == tmp_path / "cfg" / "systemd" / "user"
@@ -420,7 +394,7 @@ def test_xdg_config_home_is_used(box, capsys, monkeypatch, tmp_path):
 # --- uninstall ---------------------------------------------------------------------------------------------------
 def test_install_then_uninstall_leaves_nothing(box, capsys):
     before = tree(box.home)
-    run(capsys, "install", "--vehicle", "demo-wagon")
+    run(capsys, "install")
     run(capsys, "boot")  # writes the boot log under ~/.cache/autodiag
     assert (box.home / ".cache" / "autodiag" / "pi-boot.log").exists()
     pi._systemctl("start", pi.AGENT_UNIT)  # the agent is running: uninstall must stop it
@@ -544,7 +518,7 @@ def test_prune_never_removes_an_xdg_link_inside_home(box, tmp_path):
 
 
 def test_uninstall_with_only_the_drive_unit(box, capsys):
-    run(capsys, "install", "--vehicle", "demo-wagon")
+    run(capsys, "install")
     (box.units / pi.AGENT_UNIT).unlink()
     before_units = tree(box.units)
     assert str(pi.AGENT_UNIT) not in before_units
@@ -572,7 +546,7 @@ def test_uninstall_still_removes_files_when_systemctl_fails(box, capsys, monkeyp
         "service may still run until a reboot; stop it by hand: systemctl --user stop autodiag-agent.service\n" in out
     )  # only what was installed
     assert "autodiag-drive.service" not in out
-    run(capsys, "install", "--vehicle", "demo-wagon")
+    run(capsys, "install")
     main(["pi", "uninstall"])
     assert "stop them by hand: systemctl --user stop autodiag-drive.service autodiag-agent.service" in (
         capsys.readouterr().out
@@ -643,14 +617,13 @@ def test_status_before_and_after_install(box, capsys):
     assert rc == 0
     d = out["details"]
     assert d["units"][pi.AGENT_UNIT] == {"installed": False, "enabled": "not-found", "active": "inactive"}
-    assert d["vehicle"] is None and d["session"] is False and d["update"] is False
+    assert "vehicle" not in d and d["session"] is False and d["update"] is False
     assert d["agent_command"] == "agent-x --remote demo"
-    run(capsys, "install", "--vehicle", "demo-wagon")
+    run(capsys, "install")
     rc, out = run(capsys, "status")
     d = out["details"]
     assert d["units"][pi.AGENT_UNIT] == {"installed": True, "enabled": "enabled", "active": "inactive"}
     assert d["units"][pi.DRIVE_UNIT] == {"installed": True, "enabled": "enabled", "active": "active"}
-    assert d["vehicle"] == "demo-wagon"
     main(["pi", "status"])
     text = capsys.readouterr().out
     assert "autodiag-drive.service: enabled, active" in text
@@ -658,11 +631,10 @@ def test_status_before_and_after_install(box, capsys):
 
 
 def test_status_says_when_the_running_watcher_cannot_reach_the_adapter(box, capsys):
-    run(capsys, "install", "--vehicle", "demo-wagon")
+    run(capsys, "install")
     why = "The adapter port is in use by another program: not touching it."
     problem = {"since": "2099-01-01 08:00:00", "why": why}
-    state = box.data / "vehicles" / "demo-wagon" / "logs" / ".auto_drive.json"
-    state.parent.mkdir(exist_ok=True)
+    state = box.data / ".auto_drive.json"
     state.write_text(json.dumps({"state": "parked", "adapter_problem": problem}))
     assert run(capsys, "status")[1]["details"]["adapter_problem"] == problem
     main(["pi", "status"])
@@ -673,9 +645,8 @@ def test_status_says_when_the_running_watcher_cannot_reach_the_adapter(box, caps
 
 
 def test_status_leaves_out_a_stopped_watchers_old_reason(box, capsys):
-    run(capsys, "install", "--vehicle", "demo-wagon")
-    state = box.data / "vehicles" / "demo-wagon" / "logs" / ".auto_drive.json"
-    state.parent.mkdir(exist_ok=True)
+    run(capsys, "install")
+    state = box.data / ".auto_drive.json"
     state.write_text(json.dumps({"adapter_problem": {"since": "2099-01-01 08:00:00", "why": "made-up"}}))
     pi._systemctl("disable", "--now", pi.DRIVE_UNIT)
     assert pi._unit_state(pi.DRIVE_UNIT)["active"] != "active"
@@ -713,7 +684,7 @@ def serve_calls(box) -> list[str]:
 @pytest.mark.parametrize("text", ["", "[pi]\nserve = false\n"])
 def test_no_phone_server_unless_asked_for(box, capsys, text):
     set_config(box, text)
-    rc, out = run(capsys, "install", "--vehicle", "demo-wagon")
+    rc, out = run(capsys, "install")
     assert rc == 0 and out["details"]["units"] == [pi.AGENT_UNIT, pi.DRIVE_UNIT]
     assert out["details"]["phone_server"] is None and out["details"]["removed"] == []
     assert not (box.units / SERVE).exists()
@@ -722,7 +693,7 @@ def test_no_phone_server_unless_asked_for(box, capsys, text):
     assert "phone" not in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("car", [["--vehicle", "demo-wagon"], ["--no-drive"]])
+@pytest.mark.parametrize("car", [[], ["--no-drive"]])
 def test_serve_true_adds_the_phone_server_and_a_second_install_keeps_it(box, capsys, car):
     set_config(box, SERVE_ON)
     rc, out = run(capsys, "install", *car)
@@ -737,16 +708,16 @@ def test_serve_true_adds_the_phone_server_and_a_second_install_keeps_it(box, cap
     assert serve_calls(box).count(f"systemctl --user restart {SERVE}") == 2
 
 
-def test_the_choice_is_kept_when_the_vehicle_changes(box, capsys):
+def test_the_choice_is_kept_with_and_without_the_watcher(box, capsys):
     set_config(box, SERVE_ON)
-    for car in (["--vehicle", "demo-wagon"], ["--no-drive"], ["--vehicle", "test-hatch"]):
+    for car in ([], ["--no-drive"], []):
         rc, out = run(capsys, "install", *car)
         assert rc == 0 and SERVE in out["details"]["units"] and (box.units / SERVE).exists()
 
 
 def test_the_phone_server_unit(box, capsys):
     set_config(box, SERVE_ON)
-    run(capsys, "install", "--vehicle", "demo-wagon")
+    run(capsys, "install")
     lines = (box.units / SERVE).read_text().splitlines()
     assert f'Environment="AUTODIAG_HOME={box.data}"' in lines
     assert [ln for ln in lines if ln.startswith("ExecStart=")][0].endswith(" serve")
@@ -761,7 +732,7 @@ def test_the_phone_server_unit(box, capsys):
 
 
 @pytest.mark.parametrize("off", ["", "[pi]\nserve = false\n"])
-@pytest.mark.parametrize("car", [["--vehicle", "demo-wagon"], ["--no-drive"]])
+@pytest.mark.parametrize("car", [[], ["--no-drive"]])
 def test_turning_it_off_takes_the_phone_server_away(box, capsys, car, off):
     run(capsys, "install", *car)
     without = tree(box.home)
@@ -790,15 +761,15 @@ def test_install_says_when_it_could_not_stop_the_phone_server(box, capsys, monke
 def test_a_bad_serve_value_does_not_stop_install_and_changes_nothing(box, capsys, monkeypatch, bad):
     """As a bad `[pi] update` at boot: the rest goes on, and it says what is wrong."""
     set_config(box, SERVE_ON)
-    run(capsys, "install", "--vehicle", "demo-wagon")
+    run(capsys, "install")
     unit = (box.units / SERVE).read_text()
     if bad:
         set_config(box, f"[pi]\n{bad}\n")
     else:
         monkeypatch.setenv("AUTODIAG_PI_SERVE", "sometimes")
     before = len(serve_calls(box))
-    rc, out = run(capsys, "install", "--vehicle", "test-hatch")
-    assert rc == 0 and pi.drive_vehicle() == "test-hatch"
+    rc, out = run(capsys, "install")
+    assert rc == 0 and (box.units / pi.DRIVE_UNIT).exists()
     assert (box.units / SERVE).read_text() == unit and out["details"]["removed"] == []
     assert not any("disable" in c or "start" in c for c in serve_calls(box)[before:])
     assert main(["pi", "install", "--vehicle", "test-hatch"]) == 0
@@ -811,7 +782,7 @@ def test_a_bad_serve_value_does_not_stop_install_and_changes_nothing(box, capsys
 
 def test_a_bad_serve_value_on_a_fresh_install_adds_no_server(box, capsys):
     set_config(box, "[pi]\nserve = 1\n")
-    rc, out = run(capsys, "install", "--vehicle", "demo-wagon")
+    rc, out = run(capsys, "install")
     assert rc == 0 and out["details"]["units"] == [pi.AGENT_UNIT, pi.DRIVE_UNIT]
     assert not (box.units / SERVE).exists()
     assert "can't read [pi] serve" in out["details"]["phone_server_problem"]
@@ -826,7 +797,7 @@ def test_serve_env_wins(box, capsys, monkeypatch):
 def test_a_phone_server_that_cannot_start_shows_and_the_watcher_runs_on(box, capsys, monkeypatch):
     set_config(box, SERVE_ON)
     monkeypatch.setenv("FAKE_SERVER_DIES", "1")
-    rc, out = run(capsys, "install", "--vehicle", "demo-wagon")
+    rc, out = run(capsys, "install")
     assert rc == 0
     assert out["details"]["phone_server"] == "failed" and out["details"]["watcher"] == "active"
     why = f"journalctl --user -u {SERVE} -n 20"
@@ -852,7 +823,7 @@ def test_a_phone_server_that_keeps_crashing_is_not_called_running(box, capsys, m
 def test_a_phone_server_systemd_refuses_does_not_fail_install(box, capsys, monkeypatch):
     set_config(box, SERVE_ON)
     monkeypatch.setenv("FAKE_SERVER_REFUSED", "1")
-    rc, out = run(capsys, "install", "--vehicle", "demo-wagon")
+    rc, out = run(capsys, "install")
     assert rc == 0 and out["details"]["watcher"] == "active"
     assert out["details"]["next_steps"] == [pi.linger_step()]
     assert "Unit is masked." in out["details"]["phone_server_problem"]
@@ -878,7 +849,7 @@ def test_a_failed_phone_server_is_forgotten_once_removed(box, capsys, monkeypatc
 def test_the_watcher_starts_before_the_phone_server(box, capsys, monkeypatch):
     """A server systemd won't take never holds up the drive log."""
     set_config(box, SERVE_ON)
-    run(capsys, "install", "--vehicle", "demo-wagon")
+    run(capsys, "install")
     log = calls(box)
     assert log.index(f"systemctl --user restart {pi.DRIVE_UNIT}") < log.index(f"systemctl --user enable {SERVE}")
 
@@ -905,7 +876,7 @@ def test_status_of_the_phone_server(box, capsys):
 def test_uninstall_leaves_nothing_of_the_phone_server(box, capsys):
     before = tree(box.home)
     set_config(box, SERVE_ON)
-    run(capsys, "install", "--vehicle", "demo-wagon")
+    run(capsys, "install")
     assert {str(box.home / rel) for rel in tree(box.home)} <= listed_paths()
     pi._systemctl("start", pi.AGENT_UNIT)
     rc, out = run(capsys, "uninstall")
@@ -925,7 +896,7 @@ def test_uninstall_names_the_phone_server_when_it_may_still_run(box, capsys, mon
 
 def test_update_names_the_phone_server_restart_when_it_is_installed(box, capsys):
     set_config(box, SERVE_ON)
-    run(capsys, "install", "--vehicle", "demo-wagon")
+    run(capsys, "install")
     main(["pi", "update"])
     assert f"systemctl --user restart {pi.AGENT_UNIT} {pi.DRIVE_UNIT} {SERVE}" in capsys.readouterr().out
     run(capsys, "install", "--no-drive")
@@ -1144,7 +1115,7 @@ def test_update_now_names_the_watcher_restart_only_when_it_is_installed(box, cap
     main(["pi", "update"])
     text = capsys.readouterr().out
     assert f"systemctl --user restart {pi.AGENT_UNIT}" in text and pi.DRIVE_UNIT not in text
-    run(capsys, "install", "--vehicle", "demo-wagon")
+    run(capsys, "install")
     main(["pi", "update"])
     text = capsys.readouterr().out
     assert f"systemctl --user restart {pi.AGENT_UNIT} {pi.DRIVE_UNIT}" in text
@@ -1172,31 +1143,29 @@ def test_off_and_reboot_stop_a_running_drive_first(box, capsys, monkeypatch):
     from autodiag.drive import control
 
     order = []
-    car = box.data / "vehicles" / "demo-wagon"
-    control.state_path(car).parent.mkdir(parents=True)
-    control.state_path(car).write_text(json.dumps({"started": "2026-01-01 08:00:00", "log_pid": 4242}))
-    idle = box.data / "vehicles" / "test-hatch"
-    control.state_path(idle).parent.mkdir(parents=True)
-    control.state_path(idle).write_text(json.dumps({"started": "2026-01-01 07:00:00", "stopped": "x"}))
-    monkeypatch.setattr(control, "running", lambda st: {"log": bool(st.get("log_pid"))})
-    monkeypatch.setattr(control, "stop", lambda vdir: order.append(("drive stop", vdir.name)) or {})
+    log = str(box.data / "vehicles" / "demo-wagon" / "logs" / "a.csv")
+    control.save(box.data, {"started": "2026-01-01 08:00:00", "log_pid": 4242, "log": log})
+    monkeypatch.setattr(control, "ours", lambda st, k: bool(st.get(k + "_pid")))
+    monkeypatch.setattr(control, "stop", lambda home: order.append(("drive stop", home)) or {})
     monkeypatch.setattr(pi, "say", lambda text: order.append(("power", text)))
     for action in ("off", "reboot"):
         order.clear()
         rc, out = run(capsys, action)
         assert rc == 0 and out["details"]["drives_stopped"] == ["demo-wagon"]
-        assert order[0] == ("drive stop", "demo-wagon") and order[1][0] == "power"
-        assert len(order) == 2  # the idle car was left alone
+        assert order[0] == ("drive stop", box.data) and order[1][0] == "power"
+        assert len(order) == 2
+    control.save(box.data, {"started": "2026-01-01 08:00:00", "stopped": "x", "log": log})  # nothing running
+    order.clear()
+    assert run(capsys, "off")[1]["details"]["drives_stopped"] == [] and [k for k, _ in order] == ["power"]
 
 
 def test_a_refused_power_off_still_says_the_drive_was_stopped(box, capsys, monkeypatch):
     from autodiag.drive import control
 
-    car = box.data / "vehicles" / "demo-wagon"
-    control.state_path(car).parent.mkdir(parents=True)
-    control.state_path(car).write_text(json.dumps({"started": "2026-01-01 08:00:00", "log_pid": 4242}))
-    monkeypatch.setattr(control, "running", lambda st: {"log": True})
-    monkeypatch.setattr(control, "stop", lambda vdir: {})
+    log = str(box.data / "vehicles" / "demo-wagon" / "logs" / "a.csv")
+    control.save(box.data, {"started": "2026-01-01 08:00:00", "log_pid": 4242, "log": log})
+    monkeypatch.setattr(control, "ours", lambda st, k: bool(st.get(k + "_pid")))
+    monkeypatch.setattr(control, "stop", lambda home: {})
     monkeypatch.setenv("FAKE_POWER_RC", "1")
     assert main(["pi", "off", "--json"]) == 2
     err = json.loads(capsys.readouterr().out)
@@ -1283,7 +1252,7 @@ def test_power_setup_when_sudo_fails(box, capsys, monkeypatch):
 
 def test_every_written_path_is_listed(box, capsys):
     """The owner's spare-card check: install, boot and power-setup write only what installed_paths() lists."""
-    run(capsys, "install", "--vehicle", "demo-wagon")
+    run(capsys, "install")
     run(capsys, "boot")
     run(capsys, "power-setup")
     assert {str(box.home / rel) for rel in tree(box.home)} <= listed_paths()

@@ -46,8 +46,8 @@ Ask once every `poll_s` seconds.
 | `state` | See below |
 | `message` | One plain sentence for the driver |
 | `poll_s` | Seconds to wait before asking again |
-| `car` | `name`: the car's folder name. `null` when no car is known |
-| `drive` | `id` changes when a new drive starts; `elapsed_s` is how long its log has run. `null` with no drive |
+| `car` | `name`: the car's folder name. `null` in `waiting` and `off` (which car the adapter is in isn't known before a drive starts), and during a drive while it isn't sure which car it is, like the first seconds before its VIN is read. When the name comes, or goes, `gauges_id` changes too, since the list can differ |
+| `drive` | `id` changes when a new drive starts, and when you correct which car the running one is of; `elapsed_s` is how long its log has run. `null` with no drive |
 | `gauges_id` | Changes when the list of gauges changes: ask `/v1/gauges` again. `null` when there is no list |
 | `values` | One entry for every gauge in the list |
 | `value` | The number in the log, never rounded. `null`: no reading, or none in the last 60 s. 0 is a real reading |

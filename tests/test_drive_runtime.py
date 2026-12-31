@@ -28,8 +28,9 @@ def quiet(fn, *a):
 
 @pytest.fixture
 def vdir(tmp_path):
-    (tmp_path / "logs").mkdir()
-    return tmp_path
+    d = tmp_path / "vehicles" / "demo-car"
+    (d / "logs").mkdir(parents=True)
+    return d
 
 
 @pytest.fixture
@@ -50,7 +51,8 @@ def bg():
 
 def write_state(vdir, **pids):
     drive.save(
-        vdir, {"started": "2099-01-01 10:00:00", "log": str(vdir / "logs/none.csv"), "boot_id": drive.boot_id(), **pids}
+        vdir.parents[1],
+        {"started": "2099-01-01 10:00:00", "log": str(vdir / "logs/none.csv"), "boot_id": drive.boot_id(), **pids},
     )
 
 
@@ -58,17 +60,17 @@ def write_state(vdir, **pids):
 def test_stop_never_signals_a_reused_pid_and_always_rewrites_state(vdir, bg):
     stranger = bg(["sleep", "30"])
     write_state(vdir, log_pid=stranger.pid, watch_pid=1)  # 1 = init/launchd: PermissionError on kill
-    quiet(drive.stop, vdir)
+    quiet(drive.stop, vdir.parents[1])
     time.sleep(0.3)
     assert stranger.poll() is None, "drive stop signalled an unrelated process"
-    st = drive.load(vdir)
+    st = drive.load(vdir.parents[1])
     assert "stopped" in st and not any(k in st for k in ("log_pid", "watch_pid", "mic_pid"))
 
 
 def test_stale_state_does_not_block_start(vdir, bg):
     stranger = bg(["sleep", "30"])
     write_state(vdir, log_pid=stranger.pid, watch_pid=1)
-    st = drive.load(vdir)
+    st = drive.load(vdir.parents[1])
     assert not any(drive.ours(st, k) for k in drive.KEYS)
 
 
@@ -95,7 +97,7 @@ def test_stop_still_stops_its_own_process(vdir, bg):
     p = bg([sys.executable, "-c", "import time; time.sleep(30)", "autodiag.drive.watch"])
     time.sleep(0.3)
     write_state(vdir, watch_pid=p.pid)
-    quiet(drive.stop, vdir)
+    quiet(drive.stop, vdir.parents[1])
     assert p.poll() is not None, "drive stop left its own watcher running"
 
 
@@ -106,8 +108,8 @@ def test_one_failing_stop_does_not_crash_or_skip_state(vdir):
         mock.patch.object(drive, "alive", return_value=True),
         mock.patch.object(drive.os, "kill", side_effect=PermissionError("not permitted")),
     ):
-        quiet(drive.stop, vdir)
-    st = drive.load(vdir)
+        quiet(drive.stop, vdir.parents[1])
+    st = drive.load(vdir.parents[1])
     assert "stopped" in st and "log_pid" not in st
 
 
@@ -117,7 +119,7 @@ def test_free_stem_skips_any_existing_drive_file(vdir):
     (vdir / "logs/2099-01-01_test_drive_1059.csv").write_text("x")
     (vdir / "logs/2099-01-01_test_drive_1059_2_watch.txt").write_text("x")
     (vdir / "logs/2099-01-01_test_drive_1059_3.summary.txt").write_text("x")
-    assert drive.free_stem(vdir / "logs", now).name == "2099-01-01_test_drive_1059_4"
+    assert drive.free_stem([vdir / "logs"], now) == "2099-01-01_test_drive_1059_4"
 
 
 def test_start_logger_writes_the_file_the_watcher_watches(vdir):
@@ -136,8 +138,8 @@ def test_start_logger_writes_the_file_the_watcher_watches(vdir):
         mock.patch.object(drive, "alive", return_value=True),
         mock.patch.object(drive.time, "sleep"),
     ):
-        quiet(lambda: drive.start(vdir, hours=0.01))
-    st = drive.load(vdir)
+        quiet(lambda: drive.start(vdir.parents[1], vdir, hours=0.01))
+    st = drive.load(vdir.parents[1])
     log_argv, watch_argv = calls
     assert Path(log_argv[log_argv.index("--out") + 1]) == Path(st["log"])
     assert Path(watch_argv[len(drive.WATCHER)]) == Path(st["log"])
@@ -181,8 +183,8 @@ def test_watch_does_not_speak_without_speak(vdir, monkeypatch):
 
 def test_stop_lists_captures_and_finishes_open_ones(vdir):
     log, p = write_capture(vdir)
-    drive.save(vdir, {"started": "2099-01-01 12:00:00", "log": str(log)})
-    text = quiet(drive.stop, vdir)
+    drive.save(vdir.parents[1], {"started": "2099-01-01 12:00:00", "log": str(log)})
+    text = quiet(drive.stop, vdir.parents[1])
     assert "Captures: 1" in text and p.name in text and "P0301" in text and "cut short" in text
     assert json.loads(p.read_text(encoding="utf-8"))["status"] == "cut_short"
 
@@ -190,10 +192,10 @@ def test_stop_lists_captures_and_finishes_open_ones(vdir):
 def test_stop_says_when_the_code_watch_stopped(vdir):
     log, _ = write_capture(vdir)
     capture.write_codes_off(log, "12:03:10", "couldn't read the codes after the adapter came back")
-    drive.save(vdir, {"started": "2099-01-01 12:00:00", "log": str(log)})
+    drive.save(vdir.parents[1], {"started": "2099-01-01 12:00:00", "log": str(log)})
     assert (
         "Captures stopped: code watch off from 12:03:10: couldn't read the codes after the adapter came back. "
-        "Codes that set after that weren't captured" in quiet(drive.stop, vdir)
+        "Codes that set after that weren't captured" in quiet(drive.stop, vdir.parents[1])
     )
 
 

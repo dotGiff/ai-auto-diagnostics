@@ -428,7 +428,7 @@ class DriveStartFlags(unittest.TestCase):
                 mock.patch.object(drive.time, "sleep"),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
-                drive.start(Path(d), hours=0.01, **flags)
+                drive.start(d, Path(d) / "vehicles" / "demo-car", hours=0.01, **flags)
         return next(c for c in calls if "autodiag.drive.watch" in c)
 
     def test_flags_reach_the_watcher(self):

@@ -430,12 +430,14 @@ class DriveMarks(unittest.TestCase):
             tempfile.TemporaryDirectory() as d,
             mock.patch.object(ad.subprocess, "call", lambda argv, **kw: calls.append(argv) or 0),
         ):
-            dc = ad.DriveControl(Path(d) / "demo-car", ["--mic", "plughw:2,0"], port="/dev/x")
+            (Path(d) / "vehicles" / "demo-car").mkdir(parents=True)
+            (Path(d) / "config.toml").write_text('[defaults]\nvehicle = "demo-car"\n')  # never the drive's car
+            dc = ad.DriveControl(Path(d), ["--mic", "plughw:2,0"], port="/dev/x")
             self.assertTrue(dc.start("key_on", datetime(2099, 1, 2, 7, 31, 5), "started at key on"))
             dc.stop("engine off")
         start, stop = calls
         self.assertEqual(
-            start[-14:],
+            start[-12:],
             [
                 "drive",
                 "start",
@@ -447,25 +449,23 @@ class DriveMarks(unittest.TestCase):
                 "2099-01-02 07:31:05",
                 "--trigger-note",
                 "started at key on",
-                "--vehicle",
-                "demo-car",
                 "--port",
                 "/dev/x",
             ],
         )
-        self.assertEqual(stop[-4:], ["drive", "stop", "--vehicle", "demo-car"])
+        self.assertEqual(stop[-2:], ["drive", "stop"])
         self.assertNotIn("--apply", stop)
 
     def test_drive_control_reads_the_drive_state_and_csv(self):
         with tempfile.TemporaryDirectory() as d:
-            vdir = Path(d)
-            (vdir / "logs").mkdir()
-            dc = ad.DriveControl(vdir)
+            vdir = Path(d) / "vehicles" / "demo-car"
+            (vdir / "logs").mkdir(parents=True)
+            dc = ad.DriveControl(Path(d))
             self.assertFalse(dc.is_running())
             self.assertIsNone(dc.latest_row())
             log = vdir / "logs" / "2099-01-01_test_drive_1000.csv"
             log.write_text("t_s,wall,rpm,module_V\n0.0,10:00:00,750,14.1\n0.5,10:00:00,760,14.2\n")
-            ad.control.save(vdir, {"log": str(log), "trigger": {"reason": "key_on"}, "log_pid": 0})
+            ad.control.save(Path(d), {"log": str(log), "trigger": {"reason": "key_on"}, "log_pid": 0})
             self.assertEqual(dc.latest_row(), {"t_s": "0.5", "wall": "10:00:00", "rpm": "760", "module_V": "14.2"})
             self.assertTrue(dc.started_by_watcher())
             self.assertFalse(dc.is_running())  # no live process of ours
@@ -656,10 +656,10 @@ class ReviewFindings(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(ad, "STATE", Path(d) / ".auto_drive.json"):
             ad.STATE.write_text(json.dumps({"armed": False, "boot_id": "old", "missed": [["t", "why"]]}))
             # only the misses and the hour's 0100s by age (none saved here)
-            self.assertEqual(ad.saved_state(".", "new"), {"reboot": True, "missed": [["t", "why"]], "ages": None})
-            self.assertEqual(ad.saved_state(".", "old")["armed"], False)
+            self.assertEqual(ad.saved_state(Path(d), "new"), {"reboot": True, "missed": [["t", "why"]], "ages": None})
+            self.assertEqual(ad.saved_state(Path(d), "old")["armed"], False)
             ad.STATE.write_text("[1]")
-            self.assertIsNone(ad.saved_state(".", "old"))
+            self.assertIsNone(ad.saved_state(Path(d), "old"))
 
     # 6. key-off voltage dips
     def test_dome_light_dips_send_at_most_4_probes_an_hour(self):
@@ -854,7 +854,7 @@ class ReviewRound2(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(ad, "STATE", Path(d) / "s.json"):
             for body in ('{"state": "parked", "armed": fal', "[1,2]", "null", '"x"'):
                 ad.STATE.write_text(body)
-                st = ad.saved_state(".", "B")
+                st = ad.saved_state(Path(d), "B")
                 self.assertTrue(st is None or isinstance(st, dict), body)
 
 
@@ -973,7 +973,7 @@ class ReviewRound3(unittest.TestCase):
                 (Path(d) / "config.toml").write_text(cfg)
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
-                    ad.cmd_status(Path(d), Path(d))
+                    ad.cmd_status(Path(d))
                 self.assertEqual("looks like start-stop" in out.getvalue(), said, out.getvalue())
 
     def test_smart_alternator_missed_key_on_is_caught_with_probe_every_s(self):  # misc.py F
@@ -1394,7 +1394,7 @@ class ReviewRound4(unittest.TestCase):
             ad.STATE.write_text(json.dumps(st))
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                ad.cmd_status(Path(d), Path(d))
+                ad.cmd_status(Path(d))
         self.assertIn("missed", out.getvalue())
         self.assertIn("not logged", out.getvalue())
 
@@ -1509,7 +1509,7 @@ class ReviewRound5(unittest.TestCase):
             st = r.w.status()
             st["boot_id"] = "old"
             ad.STATE.write_text(json.dumps(st))
-            self.restart(r, ad.saved_state(".", "new"))
+            self.restart(r, ad.saved_state(Path(d), "new"))
         self.assertEqual([m[1] for m in r.w.missed], ["a possible drive"])
         # a fresh start apart from the record and this hour's PCM check (by its age: the battery cap holds)
         self.assertEqual((r.w.confirms, r.w.armed), ([r.clock.t], True))
@@ -1629,7 +1629,7 @@ class ReviewRound6(unittest.TestCase):
             ad.STATE.write_text(json.dumps(r.w.status()))
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                ad.cmd_status(Path(d), Path(d))
+                ad.cmd_status(Path(d))
         self.assertIn("a real possible drive", out.getvalue())
         self.assertIn("+ 19 of a battery maintainer's usual cycle", out.getvalue())
 
@@ -1728,7 +1728,7 @@ class ReviewRound7(unittest.TestCase):
             ad.STATE.write_text(json.dumps(r.w.status()))
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                ad.cmd_status(Path(d), Path(d))
+                ad.cmd_status(Path(d))
         text = out.getvalue()
         self.assertIn("08:00  not logged: 13.6 V, back at a charger's level", text)
         self.assertIn("08:10  not logged: a 5 s dip under a charger's", text)
@@ -1832,7 +1832,7 @@ class ReviewRound8(unittest.TestCase):
                             wall=r.clock.wall,
                             sleep=r.clock.sleep,
                             log=lambda m: None,
-                            saved=ad.saved_state(".", "new"),
+                            saved=ad.saved_state(Path(d), "new"),
                         )
                     r.clock.sleep(r.w.tick())
             s = r.w.s
@@ -1864,7 +1864,7 @@ class ReviewRound8(unittest.TestCase):
             ad.STATE.write_text(json.dumps(r.w.status()))
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                ad.cmd_status(Path(d), Path(d))
+                ad.cmd_status(Path(d))
         self.assertRegex(out.getvalue(), r"\+ \d+ earlier possible drives, from 07:40")
 
     def test_dips_under_a_charger_are_one_line_with_a_count(self):
@@ -1896,7 +1896,7 @@ class ReviewRound9(unittest.TestCase):
                 wall=r.clock.wall,
                 sleep=r.clock.sleep,
                 log=r.lines.append,
-                saved=ad.saved_state(".", "new"),
+                saved=ad.saved_state(Path(d), "new"),
             )
 
     @staticmethod
@@ -2120,23 +2120,23 @@ class ReviewRound10(unittest.TestCase):
 
 
 class StateFile(unittest.TestCase):
-    """Round-10 review: logs/.auto_drive.json is written atomically; a torn or missing one falls back safely."""
+    """Round-10 review: .auto_drive.json is written atomically; a torn or missing one falls back safely."""
 
     def test_a_failed_write_leaves_the_last_whole_state(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / ".auto_drive.json"
-            ad.write_state(path, {"confirms": [1, 2], "boot_id": "b"})
+            ad.control.write_state(path, {"confirms": [1, 2], "boot_id": "b"})
             with mock.patch.object(ad.os, "replace", side_effect=OSError("brown-out")), self.assertRaises(OSError):
-                ad.write_state(path, {"confirms": [], "boot_id": "b"})
+                ad.control.write_state(path, {"confirms": [], "boot_id": "b"})
             self.assertEqual(json.loads(path.read_text())["confirms"], [1, 2])
             with mock.patch.object(ad.os, "fsync") as fs:
-                ad.write_state(path, {"confirms": [3], "boot_id": "b"})
+                ad.control.write_state(path, {"confirms": [3], "boot_id": "b"})
             fs.assert_called_once()  # on disk before it replaces the old file
             self.assertEqual(json.loads(path.read_text())["confirms"], [3])
 
     def test_the_run_loop_writes_through_write_state(self):
         r = Rig([seg(10**7, OFF)])
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(ad, "write_state") as ws:
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ad.control, "write_state") as ws:
             r.w.sleep = mock.Mock(side_effect=[None, KeyboardInterrupt])
             with self.assertRaises(KeyboardInterrupt):
                 r.w.run(state_path=Path(d) / ".auto_drive.json", boot="b")
@@ -2151,7 +2151,7 @@ class StateFile(unittest.TestCase):
             ):
                 if content is not None:
                     ad.STATE.write_text(content)
-                saved = ad.saved_state(".", "new")
+                saved = ad.saved_state(Path(d), "new")
                 self.assertIsNone(saved)
                 r = Rig([seg(10**7, (12.9, False, 0))])
                 r.w = ad.Watcher(
@@ -2231,12 +2231,10 @@ class SettingsValidation(unittest.TestCase):
     def test_run_with_bad_saved_settings_exits_with_the_no_restart_status(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "config.toml").write_text("[drive.auto]\nstart_v = 99\n")
-            vdir = Path(d) / "car"
-            vdir.mkdir()
             with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(DataError) as cm:
-                ad.cmd_run(vdir, Path(d))
+                ad.cmd_run(Path(d))
             self.assertEqual(cm.exception.exit_code, 4)  # the Pi service's RestartPreventExitStatus (ticket 33)
-            self.assertIn("start_v", (vdir / "logs" / "auto_drive.log").read_text())
+            self.assertIn("start_v", (Path(d) / "auto_drive.log").read_text())
 
 
 class PortSafety(unittest.TestCase):

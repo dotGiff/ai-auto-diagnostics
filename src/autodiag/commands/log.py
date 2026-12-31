@@ -6,12 +6,14 @@ from __future__ import annotations
 import argparse
 import re
 
+from autodiag import home
 from autodiag.adapter import add_port_argument, port_setting
 from autodiag.adapter.session import open_adapter, wait_for_adapter
 from autodiag.capture import log as log_mod
 from autodiag.capture import triggers
 from autodiag.commands._common import ADAPTER_FIX, add_vehicle_argument, live_output, old_exits, text_of, vehicle_dir
 from autodiag.contract import Command, ExitCode, Result, UsageError
+from autodiag.drive import log_car, unfiled
 
 TEST_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
@@ -44,16 +46,26 @@ def _run(ns: argparse.Namespace) -> Result:
         )
     if ns.seconds <= 0:
         raise UsageError("bad_seconds", f"Seconds must be above 0, got {ns.seconds:g}.", "Pass e.g. 300.")
-    vdir = vehicle_dir(ns, write=True, listings=True)
+    h = home.require_home(write=True)
+    held = unfiled.held_folder(h, ns.out)  # `drive start`'s logger: which car it is, is read from the car
+    vdir = held or vehicle_dir(ns, write=True, listings=True)
     setting, lock_path = port_setting(ns)
     with live_output() as tee, old_exits("log_failed", ADAPTER_FIX):
         if ns.wait:
-            e = log_mod.wait_for_car(ns.wait, lambda left: wait_for_adapter(setting, lock_path, left), vdir)
+            e = log_mod.wait_for_car(ns.wait, lambda left: wait_for_adapter(setting, lock_path, left))
         else:
             e = open_adapter(setting, lock_path)
         with e:
             path, rows, secs = log_mod.run(
-                e, vdir, ns.test, ns.seconds, out=ns.out, cue=ns.cue, enhanced=ns.enhanced, primed=bool(ns.wait)
+                e,
+                vdir,
+                ns.test,
+                ns.seconds,
+                out=ns.out,
+                cue=ns.cue,
+                enhanced=ns.enhanced,
+                primed=bool(ns.wait),
+                car=log_car.LogCar(e, h, held) if held else None,
             )
     caps = [str(p) for p in triggers.captures_for(path)]
     data = {"log": str(path), "rows": rows, "seconds": round(secs, 1), "captures": caps}

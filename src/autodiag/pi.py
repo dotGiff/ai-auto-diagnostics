@@ -5,7 +5,7 @@
 - `autodiag-agent.service` runs `autodiag pi boot` once at boot: wait up to 3 minutes for internet, upgrade autodiag
   with `uv tool upgrade --no-cache ai-auto-diagnostics` when `[pi] update` is on, start the agent command (`[agent]
   pi_command`) in the tmux session `autodiag`, and say it is ready.
-- `autodiag-drive.service` runs the key-on watcher for one vehicle, restarting it if it stops.
+- `autodiag-drive.service` runs the key-on watcher for the adapter, whichever car it is in, restarting it if it stops.
 - `autodiag-serve.service`, only when `[pi] serve` is on, runs `autodiag serve` for a phone app, below the drive log's
   priority. Install takes it away again when the setting is off.
 
@@ -36,7 +36,6 @@ from pathlib import Path
 from string import Template
 
 from autodiag import config, voice
-from autodiag import home as home_mod
 from autodiag.contract import DataError, ExitCode, UsageError, UserError
 from autodiag.drive import auto
 
@@ -184,11 +183,11 @@ def autodiag_exec() -> str:
     return f"{_systemd_word(sys.executable)} -m autodiag"
 
 
-def render_unit(name: str, *, home: Path, vehicle: str | None = None) -> str:
+def render_unit(name: str, *, home: Path) -> str:
     template = resources.files("autodiag").joinpath("templates", "pi", name).read_text(encoding="utf-8")
     tmux = which("tmux") or "/usr/bin/tmux"
     checks = (("data home", str(home)), ("autodiag", which("autodiag") or sys.executable), ("tmux", tmux))
-    for what, value in (*checks, ("vehicle", vehicle or "")):
+    for what, value in checks:
         if any(ord(c) < 32 or ord(c) == 127 for c in value):
             # a newline would start a new line in the unit file: another setting, or another command
             raise UsageError(
@@ -201,19 +200,8 @@ def render_unit(name: str, *, home: Path, vehicle: str | None = None) -> str:
         "autodiag": autodiag_exec(),
         "home": _env_value(str(home)),
         "tmux": _systemd_word(tmux),
-        "vehicle": vehicle or "",
     }
     return Template(template).substitute(values)
-
-
-def drive_vehicle() -> str | None:
-    """The vehicle the installed key-on unit watches, or None."""
-    try:
-        text = (unit_dir() / DRIVE_UNIT).read_text(encoding="utf-8")
-    except OSError:
-        return None
-    m = re.search(r"^ExecStart=.* drive auto run --vehicle (\S+)\s*$", text, re.M)
-    return m.group(1) if m else None
 
 
 @dataclass
@@ -233,16 +221,16 @@ def _forget_failure(name: str) -> None:
     _systemctl("reset-failed", name)
 
 
-def install(home: Path, vehicle: str | None) -> Report:
-    """Write and enable the units. `vehicle`: the key-on unit's car; None installs no key-on unit and takes away one
-    an earlier install wrote. `[pi] serve` decides the phone server's unit the same way; a value that can't be read
+def install(home: Path, drive: bool = True) -> Report:
+    """Write and enable the units. `drive`: the key-on watcher's too; False installs none and takes away one an earlier
+    install wrote. `[pi] serve` decides the phone server's unit the same way; a value that can't be read
     leaves it as it is."""
     check_systemd()
     _need("tmux", "Install it: sudo apt install tmux")
     units = unit_dir()
     wanted = {AGENT_UNIT: render_unit(AGENT_UNIT, home=home)}
-    if vehicle:
-        wanted[DRIVE_UNIT] = render_unit(DRIVE_UNIT, home=home, vehicle=vehicle)
+    if drive:
+        wanted[DRIVE_UNIT] = render_unit(DRIVE_UNIT, home=home)
     serve, bad_serve = serve_setting(home)
     if serve:
         wanted[SERVE_UNIT] = render_unit(SERVE_UNIT, home=home)
@@ -259,7 +247,7 @@ def install(home: Path, vehicle: str | None) -> Report:
             rep.files.append(str(path))
     removed = {}  # path: why
     for name, gone, what, why in (
-        (DRIVE_UNIT, not vehicle, "the watcher", "no vehicle this time"),
+        (DRIVE_UNIT, not drive, "the watcher", "--no-drive"),
         (SERVE_UNIT, serve is False, "the phone server", "[pi] serve is off"),
     ):
         if gone and (units / name).exists():
@@ -270,8 +258,8 @@ def install(home: Path, vehicle: str | None) -> Report:
             (units / name).unlink()
             removed[str(units / name)] = why
     steps = [("daemon-reload",), ("enable", AGENT_UNIT)]
-    if vehicle:
-        # the watcher starts now; a rewritten unit (another car) needs a restart, an unchanged one only a start
+    if drive:
+        # the watcher starts now; a rewritten unit needs a restart, an unchanged one only a start
         changed = str(units / DRIVE_UNIT) in rep.files
         steps += [("enable", DRIVE_UNIT), ("restart" if changed else "start", DRIVE_UNIT)]
     for step in steps:
@@ -295,10 +283,10 @@ def install(home: Path, vehicle: str | None) -> Report:
                 problem = f"`systemctl --user {' '.join(step)}` failed: {why}"
                 break
     watcher = server = None
-    if vehicle or serve:
+    if drive or serve:
         # a watcher that can't run (bad usage, no data home) exits within a second or two
         time.sleep(SERVE_SETTLE if serve else WATCH_SETTLE)
-    if vehicle:
+    if drive:
         watcher = _first_line(_systemctl("is-active", DRIVE_UNIT).stdout) or "unknown"
     if serve:
         server = _first_line(_systemctl("is-active", SERVE_UNIT).stdout) or "unknown"
@@ -310,7 +298,6 @@ def install(home: Path, vehicle: str | None) -> Report:
         "phone_server": server,
         "phone_server_problem": problem,
         "units": list(wanted),
-        "vehicle": vehicle,
         "removed": list(removed),
         "linger": lingers,
         "next_steps": [] if lingers == "yes" else [linger_step()],
@@ -318,8 +305,8 @@ def install(home: Path, vehicle: str | None) -> Report:
     }
     rep.lines.append(f"Installed {AGENT_UNIT}: the agent starts in tmux session '{SESSION}' at the next boot.")
     rep.lines.append(f"  start it now: systemctl --user start {AGENT_UNIT}")
-    if vehicle:
-        rep.lines.append(f"Installed and started {DRIVE_UNIT}: the drive log starts at key on for {vehicle}.")
+    if drive:
+        rep.lines.append(f"Installed and started {DRIVE_UNIT}: the drive log starts at key on.")
         if watcher not in ("active", "activating"):
             rep.lines.append(f"  but the watcher is {watcher}; see why: journalctl --user -u {DRIVE_UNIT} -n 20")
     else:
@@ -485,27 +472,15 @@ def serve_setting(home: Path | None) -> tuple[bool | None, str | None]:
     return _on_off("pi.serve", home)
 
 
-def adapter_problem(home: Path, vehicle: str | None) -> dict | None:
-    """Why the key-on watcher can't reach the adapter ({"since", "why"}), or None. Only ask while its unit runs."""
-    if vehicle is None:
-        return None
-    try:
-        return auto.adapter_problem(home_mod.resolve_vehicle(home, vehicle, listings=True))
-    except UserError:  # the car's folder is gone or renamed
-        return None
-
-
 def status(home: Path) -> Report:
     units = {u: _unit_state(u) for u in UNITS}
-    vehicle = drive_vehicle()
-    problem = adapter_problem(home, vehicle) if units[DRIVE_UNIT]["active"] == "active" else None
+    problem = auto.adapter_problem(home) if units[DRIVE_UNIT]["active"] == "active" else None
     update, bad = update_setting(home)
     serve, bad_serve = serve_setting(home)
     rep = Report()
     rep.data = {
         "systemd": which("systemctl") is not None,
         "units": units,
-        "vehicle": vehicle,
         "adapter_problem": problem,
         "update": update,
         "serve": serve,
@@ -520,7 +495,6 @@ def status(home: Path) -> Report:
     for u, s in units.items():
         word = s["enabled"] if s["installed"] else "not installed"
         rep.lines.append(f"{u}: {word}, {s['active']}")
-    rep.lines.append(f"vehicle: {rep.data['vehicle'] or 'none'}")
     if problem:
         rep.lines.append(f"key-on watcher: {auto.problem_text(problem)}")
     rep.lines.append(

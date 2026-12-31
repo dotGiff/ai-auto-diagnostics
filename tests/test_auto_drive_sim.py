@@ -38,7 +38,7 @@ The watcher runs against it through the same fakes as test_auto_drive.py, and th
     whether the engine is off) about one per offcheck_every_s;
   - the watcher is never left disarmed: the day ends with a quiet hour and one more errand that must log.
 
-  python tests/test_auto_drive_sim.py [first_seed] [count] [hours]   more seeds by hand (default 0 500 6)
+  python tests/test_auto_drive_sim.py [first_seed] [count] [hours] [rough]   more seeds by hand (default 0 500 6)
 """
 
 import json
@@ -58,6 +58,7 @@ START_BOUND_S = 30  # crank -> drive running (key-on start, else the first >= st
 STOP_SLACK_S = 30
 CHARGER_SLACK_S = 60  # the paced check's due time -> its poll, adapter errors and a held slot
 MISS_TRACE_S = 600  # a run with no drive is recorded ("Possible drive ... not logged") by key off + this
+ROUGH_SEEDS = 40
 STALL_SLACK_S = 60  # stall noticed (no_answer_s) -> PCM check -> restarted drive, plus error retries
 SEEDS = int(os.environ.get("AUTO_DRIVE_SIM_SEEDS", "300"))
 HOURS = float(os.environ.get("AUTO_DRIVE_SIM_HOURS", "6"))
@@ -356,11 +357,73 @@ class FlakyAdapter(T.FakeAdapter):
         return super().cmd(c, wait)
 
 
-def run_day(seed, hours=HOURS, limits=None):
+class RoughRig(SimRig):
+    """The same day on a bad adapter and a Pi with no battery clock: slow polls, outages (one or two lost polls, which
+    are glitches, or 300 s, which may be a move), a silent port that takes 10 s to fail, 0100s that are sent but whose
+    answer never comes, a time of day that jumps, and hand stops while the service is down."""
+
+    def __init__(self, day):
+        self.dice = random.Random(day.seed * 104729 + 5)  # its own stream: the day stays as it was
+        day.settings["poll_s"] = self.dice.choice([5, 5, 10, 15, 20, 30, 60])
+        super().__init__(day)
+        self.fail_p = self.dice.choice([0.05, 0.3, 1.0])
+        self.lost, self.how, self.away_until, self.offset = 0, None, 0, 0
+        self.missed = 0  # polls in a row that didn't get through; from the third on it may be a move
+        steady = self.clock.wall
+        self.w.wall = self.clock.wall = lambda: steady() + ad.timedelta(seconds=self.offset)
+
+    def open_adapter(self):
+        d = self.dice
+        if self.missed >= 3:
+            self.hand_stopped.clear()  # it may be in another car: a start is right
+        self.missed += 1  # until this poll reads the voltage
+        if not self.lost and self.clock.t >= self.away_until and d.random() < 0.02:
+            self.how = d.choice(["none", "gone", "slow", "volts"])
+            if d.random() < 0.1:
+                self.away_until = self.clock.t + 300
+            else:
+                self.lost = d.choice([1, 1, 2])
+        if self.lost or self.clock.t < self.away_until:
+            self.lost = max(0, self.lost - 1)
+            if self.how == "gone":
+                raise FileNotFoundError(2, "No such file or directory (sim)")
+            if self.how == "slow":
+                self.clock.sleep(9.8)
+            if self.how != "volts":
+                return None
+            return T.FakeAdapter(T.Car(self.clock, [T.seg(1e9, (0.1, False, 0))]), [])
+        a = super().open_adapter()
+        real = a.cmd
+
+        def cmd(c, wait=5.0):
+            out = real(c, wait)
+            if c == "ATRV":
+                self.missed = 0
+            if c == "0100" and d.random() < self.fail_p:
+                self.missed = 1
+                raise OSError(5, "Input/output error (sim)")
+            return out
+
+        a.cmd = cmd
+        return a
+
+    def new_watcher(self, saved):
+        self.offset += self.dice.choice([0, -7200, -600, 600, 7200, 30 * 86400])
+        run = self.day.run_of(self.clock.t)
+        if self.running and run and self.dice.random() < 0.5:
+            self.running = False
+            self.hand_stopped.add(id(run))
+        super().new_watcher(saved)
+
+
+ROUGH = ("the owner stopped by hand", "with the key off", "key-off 0100s")  # what must hold on a rough day
+
+
+def run_day(seed, hours=HOURS, limits=None, rough=False):
     """Simulate one day; returns a list of oracle violations (empty = pass). Runs missed within the documented
     short-drive-under-a-charger limit are appended to `limits` (when given) instead of failing."""
     day = Day(seed, hours)
-    r = SimRig(day)
+    r = (RoughRig if rough else SimRig)(day)
     bad = []
     restarts = list(day.restarts)
     s = r.w.s
@@ -537,13 +600,17 @@ def run_day(seed, hours=HOURS, limits=None):
         bad.append(f"{T.max_per_hour(answered)} answered 0100s in one hour")
     periodic = math.ceil(3600 / s["probe_every_s"]) if s["probe_every_s"] else 0
     cap = s["probe_cap_per_h"] + s["confirm_cap_per_h"] + periodic
-    n = T.max_per_hour([ts for ts, _c in r.obd_requests_with_key_off()])
+    n = T.max_per_hour([math.floor(ts) for ts, _c in r.obd_requests_with_key_off()])  # (floats: exactly 1 h apart)
     if n > cap:
         bad.append(f"{n} key-off 0100s in one hour (cap {cap})")
-    return bad
+    return [b for b in bad if any(what in b for what in ROUGH)] if rough else bad
 
 
 class RandomDays(unittest.TestCase):
+    def test_rough_days_hold_the_caps_and_every_hand_stop(self):
+        bad = {seed: b for seed in range(ROUGH_SEEDS) if (b := run_day(seed, rough=True))}
+        self.assertEqual(bad, {})
+
     def test_seeded_days_pass_the_oracle(self):
         failed = {}
         for seed in list(range(SEEDS)) + [x for x in REGRESSION_SEEDS if x >= SEEDS]:
@@ -558,11 +625,12 @@ class RandomDays(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    a = [float(x) for x in sys.argv[1:]]
+    rough = "rough" in sys.argv
+    a = [float(x) for x in sys.argv[1:] if x != "rough"]
     first, count, hours = int(a[0]) if a else 0, int(a[1]) if len(a) > 1 else 500, a[2] if len(a) > 2 else HOURS
     fails, limits = {}, []
     for seed in range(first, first + count):
-        bad = run_day(seed, hours, limits)
+        bad = run_day(seed, hours, limits, rough)
         if bad:
             fails[seed] = bad
     for k, v in fails.items():

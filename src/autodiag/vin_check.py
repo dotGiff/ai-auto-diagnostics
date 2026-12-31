@@ -24,6 +24,7 @@ from pathlib import Path
 from autodiag import obd_values
 from autodiag import scan_data as sd
 from autodiag.contract import GuardRefusal
+from autodiag.home import replace_text
 
 PROFILE = "profile.md"
 SCORECARD = "scorecard.json"
@@ -31,6 +32,7 @@ HIDDEN = "(the VIN reply: kept in the saved scan, not shown)"
 PART_HIDDEN = "(part of the VIN: kept in the saved .json, not shown)"
 ENDING = re.compile(r"(?i:VIN\W*ending)\W*([A-HJ-NPR-Z0-9]{6})(?![A-Za-z0-9])")  # the value: upper case only
 TYPED = re.compile(r"(?i:VIN\W*ending)\s*:\s*([A-HJ-NPR-Za-hj-npr-z0-9]{6})\s*$")  # `- VIN ending: abc123`, by hand
+NO_ENDING = re.compile(r"(?im)^([ \t]*[-*]?[ \t]*VIN ending[ \t]*:[ \t]*)(?:not set)?[ \t]*(?=\r?$)")  # no value yet
 MASKED = re.compile(r"(?<![A-Z0-9*])([A-HJ-NPR-Z0-9*]{17})(?![A-Z0-9*])")
 PART = re.compile(r"VIN, part (\d)")  # the names makes.gm gives the three VIN blocks (3C 01 to 3C 03)
 LAST_PART = "3"  # the block that holds the last 6
@@ -132,6 +134,22 @@ def profile_ending(vehicle_dir: Path) -> str | None:
     """The last 6 VIN characters profile.md gives, upper case; None when it gives none (not set, or masked)."""
     saved = _profile_vin(vehicle_dir)
     return saved.ending if saved else None
+
+
+def save_ending(vehicle_dir: Path, ending: str) -> bool:
+    """Write the last 6 VIN characters into the profile.md of a car with no VIN on file: in its `VIN ending` line when
+    that has no value, else on a new line. Nothing else in the file changes. Whether a VIN was written."""
+    path = Path(vehicle_dir) / PROFILE
+    if not LAST6.fullmatch(ending) or saved_vins(vehicle_dir):
+        return False
+    text = path.read_bytes().decode("utf-8") if path.exists() else f"# {Path(vehicle_dir).name}\n"
+    new = NO_ENDING.sub(lambda m: f"{m.group(1).rstrip()} {ending}", text, count=1)
+    if new == text:
+        end = "\r\n" if "\r\n" in text else "\n"
+        gap = "" if text.endswith("\n") or not text else end
+        new = f"{text}{gap}{end}- VIN ending: {ending}{end}"
+    replace_text(path, new)
+    return True
 
 
 def _profile_vin(vehicle_dir: Path) -> SavedVin | None:

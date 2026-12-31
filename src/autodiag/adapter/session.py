@@ -43,7 +43,7 @@ AUTO_SEARCH, CLASS2_SELECT = "ATSP0", f"ATSP{guard.CLASS2_PROTOCOL}"
 SELECT_WAIT = 2.0  # for the OK
 CLASS2_WAIT = 3.0  # for 0100 on protocol 2: no search, so an answer or NO DATA comes in well under a second
 LATE_WAIT = 5.0  # a search that outlasts its wait gets this long to say how it ended (nothing is sent)
-PROTOCOL_FILE = "protocol.json"  # in the vehicle folder: the protocol that worked when the search didn't
+PROTOCOL_FILE = ".protocol.json"  # in the data home: the last protocol that worked when the search didn't
 SEARCH_NAME = "the adapter's automatic search"
 CLASS2_NAME = "protocol 2 (GM Class 2, J1850 VPW)"
 RESETS = ("ATZ", "ATWS", "ATD")  # put the adapter's header back to its default
@@ -318,18 +318,17 @@ class Elm:
         confirmed: bool,
         save_scan: Callable[[Elm], object],
         wait: float = 15.0,
-        vehicle_dir: Path | None = None,
     ) -> tuple[guard.ClearPermit, object, list[str]]:
         """Clear codes (mode 04). In order: the owner's yes; no module header set; 0100, battery voltage and RPM
         read in this session and checked with guard.clear_permit; `save_scan(self)` saves a new scan of the car
         (what it returns, e.g. its paths, must be truthy); the readings again, right before 04 (the scan takes
         time); then 04, headers on. A scan that raises or returns nothing
         is refused (`clear_scan_not_saved`; a GuardRefusal from save_scan stands as raised) and 04 is never sent;
-        Ctrl-C is not caught. `vehicle_dir`: see connect. Returns the permit (with
+        Ctrl-C is not caught. Returns the permit (with
         the readings), what save_scan returned and the 04 reply."""
         guard.clear_precheck(confirmed)  # the yes, before any read
         self._clear_header_check()
-        self._engine_off(confirmed, vehicle_dir)  # refuse before a scan is saved
+        self._engine_off(confirmed)  # refuse before a scan is saved
         try:
             saved = save_scan(self)
         except GuardRefusal:  # the save step's own refusal (e.g. codes unknown) stands as it is; no 04
@@ -339,7 +338,7 @@ class Elm:
         if not saved:
             raise guard.clear_scan_not_saved("the ECU stopped answering during the scan")
         self._clear_header_check()
-        permit = self._engine_off(confirmed, vehicle_dir)
+        permit = self._engine_off(confirmed)
         self.cmd("ATH1")  # the 04 reply per ECU, as the old clear read it; headers stay on for the caller's check
         return permit, saved, self._write(guard.CLEAR_REQUEST, wait)
 
@@ -352,10 +351,10 @@ class Elm:
                 "Run clear in a fresh session (`autodiag clear` opens its own).",
             )
 
-    def _engine_off(self, confirmed: bool, vehicle_dir: Path | None = None) -> guard.ClearPermit:
+    def _engine_off(self, confirmed: bool) -> guard.ClearPermit:
         """Read key on, battery voltage and RPM now and check them (guard.clear_permit)."""
         self.cmd("ATH0")  # readings parse without headers
-        ecu = bool(hexbytes(connect(self, vehicle_dir=vehicle_dir)))
+        ecu = bool(hexbytes(connect(self)))
         volts = parse_volts(self.cmd("ATRV"))
         rpm_b = hexbytes(self.cmd("010C", wait=3))
         rpm = (256 * rpm_b[2] + rpm_b[3]) / 4 if len(rpm_b) >= 4 and rpm_b[:2] == [0x41, 0x0C] else None
@@ -380,9 +379,9 @@ class Elm:
         txt = buf.decode(errors="replace").replace("\r", "\n").replace(">", "")
         return [ln.strip() for ln in txt.split("\n") if ln.strip()]
 
-    def start_session(self, vehicle_dir: Path | None = None) -> list[str]:
+    def start_session(self) -> list[str]:
         """Ask 0100 with a long wait, so the adapter's protocol search finishes before the first real request."""
-        return connect(self, vehicle_dir=vehicle_dir)
+        return connect(self)
 
     def _close_port(self) -> None:
         """Close the port, first putting automatic search back if this session selected protocol 2. A Ctrl-C while that
@@ -430,13 +429,15 @@ def connect(
 
     The request goes out on automatic search, as it always did; when that answers, nothing else is sent. Only when the
     search ends in UNABLE TO CONNECT is protocol 2 selected and 0100 asked once more. If that answers, the session
-    stays on protocol 2, and `vehicle_dir` (the car's folder, when there is one) remembers it. If not, automatic search
+    stays on protocol 2, and the data home remembers it for this adapter (`hint_folder`). If not, automatic search
     is put back and the search's own reply is returned, so the caller sees key off as before.
 
     A remembered protocol 2 is tried first; when it doesn't answer, the search runs as usual, and a search that finds
     the car forgets the remembered value. `send(request, wait)`: how to ask the car (default e.cmd).
     `tries=1`: ask once at most, on protocol 2 when it is remembered or set and on the search otherwise.
-    `class2_first`: which to start with, instead of what is remembered."""
+    `class2_first`: which to start with, instead of what is remembered. `vehicle_dir` is ignored: the hint belongs to
+    the adapter, not to a car."""
+    home = hint_folder(e)
     read_late = send is None and hasattr(e, "more")  # a caller's own `send` does its own late reading
     send = send or (lambda n, w: e.cmd(n, wait=w))
     on_class2 = getattr(e, "class2", False)
@@ -444,13 +445,13 @@ def connect(
         return send(request, wait)
     e.tried = (SEARCH_NAME,)
     if class2_first is None:
-        class2_first = remembered_protocol(vehicle_dir) == guard.CLASS2_PROTOCOL
+        class2_first = remembered_protocol(home) == guard.CLASS2_PROTOCOL
     first = on_class2 or class2_first
     if first:
         r = _try_class2(e, send, selected=on_class2)
         if r is not None:
             e.tried = (CLASS2_NAME,)
-            remember_protocol(vehicle_dir)
+            remember_protocol(home)
             return r if request == SESSION_START_REQUEST else send(request, wait)
         if tries < 2:
             e.tried = (CLASS2_NAME,)
@@ -460,14 +461,14 @@ def connect(
     if read_late and searching_only(r):  # the search is still running: hear how it ends
         r = r + e.more(wait=LATE_WAIT)
     if first or tries < 2 or not any("UNABLE TO CONNECT" in ln.upper() for ln in r):
-        if (first or remembered_protocol(vehicle_dir)) and hexbytes(r):
-            forget_protocol(vehicle_dir)
+        if (first or remembered_protocol(home)) and hexbytes(r):
+            forget_protocol(home)
         return r
     e.tried = (SEARCH_NAME, CLASS2_NAME)
     answer = _try_class2(e, send)
     if answer is None:
         return r
-    remember_protocol(vehicle_dir)
+    remember_protocol(home)
     return answer if request == SESSION_START_REQUEST else send(request, wait)
 
 
@@ -507,37 +508,44 @@ def no_ecu_text(e: Elm) -> tuple[str, str]:
     )
 
 
-# ----------------------------------------------------------------------------- the car's remembered protocol
-# Only a hint about which protocol to try first. A missing, damaged or wrong file means the search runs as usual, and a
-# folder that can't be written to never stops a session.
-def remembered_protocol(vehicle_dir: Path | None) -> str | None:
-    """The protocol that worked in this car when the search didn't. Only protocol 2 is ever remembered."""
-    if vehicle_dir is None:
+# ----------------------------------------------------------------------------- the remembered protocol
+# Only a hint about which protocol to try first, one for the adapter: it is plugged into one car at a time, and which
+# car isn't known yet when the first request goes out. A missing, damaged or wrong file means the search runs as usual,
+# and a folder that can't be written to never stops a session.
+def hint_folder(e: Elm) -> Path | None:
+    """Where this session's hint is kept: the data home, where its port lock is. None for a session with no lock."""
+    lock = getattr(e, "lock", None)
+    return Path(lock.path).parent if lock is not None else None
+
+
+def remembered_protocol(home: Path | None) -> str | None:
+    """The last protocol that worked when the search didn't. Only protocol 2 is ever remembered."""
+    if home is None:
         return None
     try:
-        saved = json.loads((Path(vehicle_dir) / PROTOCOL_FILE).read_text(encoding="utf-8"))
+        saved = json.loads((Path(home) / PROTOCOL_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         return None
     protocol = saved.get("protocol") if isinstance(saved, dict) else None
     return protocol if protocol == guard.CLASS2_PROTOCOL else None
 
 
-def remember_protocol(vehicle_dir: Path | None) -> None:
-    """Save protocol 2 for this car, after it answered on it."""
-    if vehicle_dir is None or remembered_protocol(vehicle_dir):
+def remember_protocol(home: Path | None) -> None:
+    """Save protocol 2, after a car answered on it."""
+    if home is None or remembered_protocol(home):
         return
     try:
-        replace_text(Path(vehicle_dir) / PROTOCOL_FILE, json.dumps({"protocol": guard.CLASS2_PROTOCOL}) + "\n")
+        replace_text(Path(home) / PROTOCOL_FILE, json.dumps({"protocol": guard.CLASS2_PROTOCOL}) + "\n")
     except OSError:
         pass
 
 
-def forget_protocol(vehicle_dir: Path | None) -> None:
+def forget_protocol(home: Path | None) -> None:
     """Drop a remembered protocol the car no longer answers on."""
-    if vehicle_dir is None:
+    if home is None:
         return
     try:
-        (Path(vehicle_dir) / PROTOCOL_FILE).unlink(missing_ok=True)
+        (Path(home) / PROTOCOL_FILE).unlink(missing_ok=True)
     except OSError:
         pass
 

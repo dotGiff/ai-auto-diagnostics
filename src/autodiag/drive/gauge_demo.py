@@ -163,13 +163,12 @@ class Demo:
         self._write_rows()
 
     def _begin(self):
-        for car in (WAGON, HATCH):
-            control.state_path(home_mod.vehicle_dir(self.home, car)).unlink(missing_ok=True)
+        control.state_path(self.home).unlink(missing_ok=True)
         if self.log:
             self.log.unlink(missing_ok=True)
         self.log, self.n, self.last, self.beat = None, 0, {}, None
         if self.part.broken:
-            control.state_path(home_mod.vehicle_dir(self.home, WAGON)).write_text("{", encoding="utf-8")
+            control.state_path(self.home).write_text("{", encoding="utf-8")
         if self.part.car:
             self.logs += 1
             vdir = home_mod.vehicle_dir(self.home, self.part.car)
@@ -178,16 +177,16 @@ class Demo:
             if self.part.rows_from == 0:
                 cols = ["t_s", "wall", *self.fast, *self.slow, *([READ_COL] if self.part.marks else [])]
                 self._append(cols)
-            control.save(vdir, {"log": str(self.log)})
+            control.save(self.home, {"log": str(self.log)})
 
     def _watch(self):
         """The key-on watcher's state file, rewritten every 5 s while the part has one."""
-        path = home_mod.vehicle_dir(self.home, WAGON) / auto.STATE
+        path = self.home / auto.STATE
         if not self.part.watcher:
             path.unlink(missing_ok=True)
         elif self.beat is None or self.t - self.beat >= 5:
             self.beat = self.t
-            auto.write_state(path, {"state": "parked", "beat": self.t})
+            control.write_state(path, {"state": "parked", "beat": self.t})
 
     def _append(self, cells):
         with open(self.log, "ab") as f:

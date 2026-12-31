@@ -97,6 +97,7 @@ ECU_OK = re.compile(r"41\s?00")  # positive reply to 0100
 
 PER_ROW = 3  # --enhanced: identifiers asked per slow row (a round-robin slice of the supported ones)
 STALE_ROTATIONS = 3  # a value not read again within this many full rotations is blanked, never carried on
+OTHER_CAR = "other"  # log_car's word for: the adapter is in another car now
 LOST_RETRY_S = 1.0  # adapter state unconfirmed: no rows, retried this often (s)
 
 
@@ -296,7 +297,7 @@ class EnhancedLog:
         return "\n".join(lines)
 
 
-def wait_for_car(limit, open_once, vehicle_dir=None):
+def wait_for_car(limit, open_once):
     """Block until an adapter port exists, the adapter answers (it has car power), and the ECU answers 0100
     (key on). Returns the open adapter. Never gives up before `limit` seconds. open_once(limit_s): the session's
     wait_for_adapter for the remaining time."""
@@ -307,7 +308,7 @@ def wait_for_car(limit, open_once, vehicle_dir=None):
         try:
             e.cmd("ATH1")
             while True:
-                r = connect(e, vehicle_dir=vehicle_dir)
+                r = connect(e)
                 if ECU_OK.search(" ".join(r)):
                     print("Car answered (key on).", flush=True)
                     return e
@@ -459,11 +460,11 @@ def pids_per_request(lines):
     return 1 if hdrs and all(header_kind(h) == "noncan" for h in hdrs) else 6
 
 
-def watch(e, seconds=None, vehicle_dir=None):
+def watch(e, seconds=None):
     """`autodiag live`: print coolant, RPM and total fuel trims once a second, for `seconds` or until Ctrl-C.
     Nothing is saved. Returns (readings, the last reading: {column: value})."""
     e.cmd("ATH1")
-    connect(e, vehicle_dir=vehicle_dir)  # first request triggers protocol search; absorb it here
+    connect(e)  # first request triggers protocol search; absorb it here
     per = pids_per_request(e.cmd("0100", wait=2))
     t0, n, r = time.monotonic(), 0, {}
     try:
@@ -485,12 +486,13 @@ def watch(e, seconds=None, vehicle_dir=None):
 WATCH = [0x05, 0x0C, 0x06, 0x07, 0x08, 0x09]  # coolant, rpm, short and long trims both banks
 
 
-def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=False, primed=False):
+def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=False, primed=False, car=None):
     """Log `test` for `secs` seconds (Ctrl-C stops early) on the open adapter `e` into the vehicle folder's logs/.
-    primed: ATH1 and the first 0100 were already sent (wait_for_car). Returns (csv path, rows, seconds)."""
+    primed: ATH1 and the first 0100 were already sent (wait_for_car). car: a drive's log_car.LogCar, which reads the
+    VIN before the first row and says when the adapter is in another car. Returns (csv path, rows, seconds)."""
     if not primed:
         e.cmd("ATH1")
-        connect(e, vehicle_dir=vehicle_dir)  # first request triggers protocol search; absorb it here
+        connect(e)  # first request triggers protocol search; absorb it here
     sup = supported(e)
     if not sup:
         sys.exit(
@@ -504,6 +506,9 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
     missing = [f"{p:02X}" for p in PRIORITY + SECONDARY if p not in sup]
     if missing:
         print("ECU does not support PIDs:", " ".join(missing))
+
+    if car:
+        car.first(time.monotonic)
 
     f, path = log_path(vehicle_dir, test, out)  # never overwrites an earlier run
     cols = ["t_s", "wall"] + columns(pri) + columns(sec)
@@ -544,7 +549,11 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
         sec_cols |= set(columns([0x01]))
     can = per == 6
     enh = None
-    if enhanced:
+    if car:
+        vehicle_dir = car.folder
+    if enhanced and vehicle_dir is None:
+        print("--enhanced: it isn't sure which car this is; logging generic OBD-II only.")
+    elif enhanced:
         try:
             enh = EnhancedLog.setup(e, Path(vehicle_dir), {"t_s", "wall", READ_COL} | set(columns(list(PIDS))))
         except SerialException:
@@ -637,12 +646,19 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
             codes = rec = None
             return None
 
+    def ask(pids):
+        got = query(e, pids)
+        vals.update(got)
+        if car and got:
+            car.answered(time.monotonic)
+
+    vals, later = {}, []  # later: code events of a row that was read again
     with f:
         w = csv.DictWriter(f, fieldnames=cols)
         w.writeheader()
         try:
             while time.monotonic() - t0 < secs:
-                vals, back = {}, []
+                vals, back, later = {}, later, []
                 if enh and enh.unsure:
                     # Mode 01 replies may come without headers (unreadable): no row at all, so drive_watch's
                     # "data stopped" alert fires, and the logger state is retried about once a second.
@@ -657,14 +673,27 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
                     print("\nadapter back to the logger's state: Mode 01 columns are logged again.", flush=True)
                     if paused:
                         back = codes_resume(paused[1])
+                if car and car.due(time.monotonic) == OTHER_CAR:
+                    break
                 asked = turns.row(n) if turns else pri
                 for c in chunks(asked, per):
-                    vals.update(query(e, c))
+                    ask(c)
                 if n % 4 == 0:  # secondary PIDs every 4th row to keep priority rate up
                     for c in chunks([] if turns else sec, per):
-                        vals.update(query(e, c))
+                        ask(c)
                     if alone and codes and codes.due(time.monotonic() - t0):
-                        vals.update(query(e, [0x01]))
+                        ask([0x01])
+                moved = car.heard(time.monotonic) if car else None
+                if moved == OTHER_CAR:  # this row is the other car's
+                    break
+                if moved:
+                    if enh and not enh.broken and car.folder is None:  # never ask another car this one's identifiers
+                        enh.broken = "it isn't sure any more which car this is"
+                        print(f"\nenhanced reads off: {enh.broken}", flush=True)
+                        for col in enh.columns:
+                            last_sec.pop(col, None)
+                    later = back
+                    continue
                 evs = list(back)
                 if codes and 0x01 in vals:  # a fresh PID 01 reading (not forward-filled)
                     evs += (
@@ -739,8 +768,8 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
                 f.flush()
                 for ev in evs:
                     if ev.get("action") in ("new", "followup") and ev.get("reasons"):
-                        later = "" if ev["action"] == "new" else " (later step of an earlier capture)"
-                        print(f"\nCAPTURE {row['wall']} {'; '.join(ev['reasons'])}{later}", flush=True)
+                        step = "" if ev["action"] == "new" else " (later step of an earlier capture)"
+                        print(f"\nCAPTURE {row['wall']} {'; '.join(ev['reasons'])}{step}", flush=True)
                     guarded(lambda: rec.code_event(ev, row))  # noqa: B023 (called at once)
                 guarded(lambda: rec.row(row, old))  # noqa: B023 (called at once)
                 n += 1

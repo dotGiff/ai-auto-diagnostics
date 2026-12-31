@@ -61,16 +61,18 @@ Result keys: `command`, `format`, `files`, `details`.
 
 ## `autodiag car`
 
-Create a car you own (new: its folder and profile.md, never overwriting one), or read the VIN and say which saved car is plugged in (which).
+Create a car you own (new: its folder and profile.md, never overwriting one), read the VIN and say which saved car is plugged in (which), or say which car a drive is of (file).
 
 ```
-autodiag car <action> [<name>] [--year <year>] [--make <make>] [--model <model>] [--trim <trim>] [--vin-ending <XXXXXX>] [--set-default] [--port <port>] [--json]
+autodiag car <action> [<name>] [<drive>] [--from <CAR>] [--year <year>] [--make <make>] [--model <model>] [--trim <trim>] [--vin-ending <XXXXXX>] [--set-default] [--port <port>] [--json]
 ```
 
 Arguments:
 
-- `action` (positional, required): new: create the car's folder and profile.md; which: read the VIN and say which saved car is plugged in. Choices: `new`, `which`.
-- `name` (positional, optional): new: folder name (default: <year>-<make>-<model>, lowercase, hyphens).
+- `action` (positional, required): new: create the car's folder and profile.md; which: read the VIN and say which saved car is plugged in; file: say which car a drive is of. Choices: `new`, `which`, `file`.
+- `name` (positional, optional): new: folder name (default: <year>-<make>-<model>, lowercase, hyphens); file: the drive's car.
+- `drive` (positional, optional): file: the drive, like 2030-01-31_test_drive_0915.
+- `--from` (option, optional): file: the car the drive is under now, to move it from there.
 - `--year` (option, optional): new (required): model year, like 2015.
 - `--make` (option, optional): new (required): maker, like Example.
 - `--model` (option, optional): new (required): model, like "Demo Wagon".
@@ -79,7 +81,7 @@ Arguments:
 - `--set-default` (option, optional): new: also set [defaults] vehicle in config.toml to this car.
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
-Result keys: `command`, `format`, `files`, `car`, `name`, `vin_ending`, `profile`, `year`, `make`, `model`, `trim`, `default_set`, `answer`, `reason`, `cars`, `disagree`, `adapter_restored`.
+Result keys: `command`, `format`, `files`, `car`, `name`, `vin_ending`, `profile`, `year`, `make`, `model`, `trim`, `default_set`, `answer`, `reason`, `cars`, `disagree`, `adapter_restored`, `waiting`, `filed`, `saved`.
 
 ## `autodiag cat-temp`
 
@@ -633,7 +635,7 @@ autodiag pi <action> [--vehicle <NAME>] [--no-drive] [--json]
 Arguments:
 
 - `action` (positional, required): what to do; `autodiag pi --help` describes each. Choices: `install`, `uninstall`, `status`, `boot`, `update`, `off`, `reboot`, `power-setup`, `power-remove`.
-- `--vehicle` (option, optional): install: the car or listing the key-on watcher logs (default: [defaults] vehicle).
+- `--vehicle` (option, optional): install: not used any more, the key-on watcher follows the adapter.
 - `--no-drive` (option, optional): install: no key-on watcher, only the agent session.
 
 Result keys: `command`, `format`, `files`, `action`, `details`.

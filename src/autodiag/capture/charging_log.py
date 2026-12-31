@@ -12,7 +12,7 @@ import datetime as dt
 import time
 from pathlib import Path
 
-from autodiag.adapter.session import connect, parse_volts, remembered_protocol
+from autodiag.adapter.session import connect, hint_folder, parse_volts, remembered_protocol
 from autodiag.home import open_new
 
 RETRY_S = 5.0  # key off: seconds between two tries to reach the engine computer
@@ -62,8 +62,8 @@ def run(e, vehicle_dir, secs=600):
                         if second:
                             class2, spent = not class2, time.time() - first_done
                         else:  # protocol 2 first when the session is on it or the car is remembered on it
-                            class2 = getattr(e, "class2", False) or remembered_protocol(vehicle_dir) is not None
-                        reply = connect(e, wait=8, vehicle_dir=vehicle_dir, tries=1, class2_first=class2)
+                            class2 = getattr(e, "class2", False) or remembered_protocol(hint_folder(e)) is not None
+                        reply = connect(e, wait=8, tries=1, class2_first=class2)
                         answered = mode01_answered(reply)
                         # key off = "UNABLE TO CONNECT" from the search; only then is protocol 2 worth asking
                         missed = class2 or any("UNABLE TO CONNECT" in ln.upper() for ln in reply)

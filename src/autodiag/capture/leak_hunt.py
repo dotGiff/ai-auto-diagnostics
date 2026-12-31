@@ -30,7 +30,7 @@ def say(msg):
 def run(e, vehicle_dir, minutes=30.0):
     """Hunt for `minutes` on an open adapter; the caller closes it. Returns (log path, rows written, hits)."""
     e.cmd("ATH1")
-    first = connect(e, vehicle_dir=vehicle_dir)
+    first = connect(e)
     need = [0x0C, 0x10, 0x06, 0x08, 0x34, 0x38]  # rpm, MAF, STFT B1/B2, wideband λ B1/B2
     missing = [f"{p:02X}" for p in need if p not in supported(e)]
     if missing and not hexbytes(first):

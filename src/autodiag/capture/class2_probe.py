@@ -250,11 +250,11 @@ def _sweep_loop(link, rec, pids, vin, now, sleep, max_seconds, report):
             break
 
 
-def _start(elm, profile, vehicle_dir=None):
+def _start(elm, profile):
     """0100 (key on) and ATDPN 2, headers on. Raises ProbeError (headers put back off) when either fails."""
     try:
         elm.cmd("ATH1")
-        r = connect(elm, vehicle_dir=vehicle_dir)
+        r = connect(elm)
         dpn = " ".join(elm.cmd("ATDPN")).strip().upper() if _answered_0100(r) else ""
     except BaseException:  # Ctrl-C or the adapter gone: headers back off, then stop as asked
         disc._headers_off(elm)
@@ -303,7 +303,7 @@ def run(
     max_seconds = min(float(max_seconds), MAX_SECONDS)
     vin = _vin_bits(vehicle_dir)
     link = ml.ModuleLink(elm, profile)  # validates the profile before any byte is sent
-    dpn = _start(elm, profile, vehicle_dir)
+    dpn = _start(elm, profile)
     heard, other, unlisted, results, sweep_rec = [], [], [], [], None
     interrupted, error = False, None
     addresses = {m.request_id for m in profile.modules}

@@ -1,7 +1,7 @@
 exit 0
 active-test  List or run a make's active tests (GM Class 2): a person types yes, every exit sends the hand-back.
 brief        What to bring for a hands-on test: tools, time, a helper and the safety steps.
-car          Create a car you own (new: its folder and profile.md, never overwriting one), or read the VIN and say which saved car is plugged in (which).
+car          Create a car you own (new: its folder and profile.md, never overwriting one), read the VIN and say which saved car is plugged in (which), or say which car a drive is of (file).
 cat-temp     Check whether the two catalyst temps are one shared PCM value (read-only capture).
 catalyst     Catalytic converter verdict from saved scans and logs, and the gate before replacing one.
 charging     Battery and alternator: a fast volts logger, a spoken guide, and the verdict from a saved log.

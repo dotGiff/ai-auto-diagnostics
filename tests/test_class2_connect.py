@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import json
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -44,7 +45,7 @@ def hw(monkeypatch, folder):
 
 
 def saved(folder):
-    p = folder / session.PROTOCOL_FILE
+    p = folder.parents[1] / session.PROTOCOL_FILE
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
 
 
@@ -190,7 +191,7 @@ def test_raw_leaves_a_protocol_the_batch_picked_alone(hw, capsys):
 def test_key_off_is_a_clear_exit_3(name, remembered, hw, folder, capsys):
     hw.key = False
     if remembered:
-        session.remember_protocol(folder)
+        session.remember_protocol(folder.parents[1])
     assert go(*CONNECTS[name]) == (5 if name == "clear" else 3)  # clear refuses, as it did
     err = capsys.readouterr().err
     order = [session.SEARCH_NAME, session.CLASS2_NAME]
@@ -255,25 +256,25 @@ def test_no_ok_to_protocol_2_asks_nothing_and_still_puts_the_search_back():
     ["", "{", "[]", "null", '"2"', "{}", '{"protocol": null}', '{"protocol": 2}', '{"protocol": "6"}', "[" * 100_000],
 )
 def test_a_damaged_value_is_ignored(text, hw, folder):
-    (folder / session.PROTOCOL_FILE).write_text(text, encoding="utf-8")
+    (folder.parents[1] / session.PROTOCOL_FILE).write_text(text, encoding="utf-8")
     assert go("scan") == 0
     assert hw.asked()[:4] == FALLBACK
     assert saved(folder) == {"protocol": "2"}
 
 
 def test_a_value_that_is_not_text_is_ignored(folder):
-    (folder / session.PROTOCOL_FILE).write_bytes(b"\xff\xfe\x00")
-    assert session.remembered_protocol(folder) is None
-    (folder / session.PROTOCOL_FILE).unlink()
-    (folder / session.PROTOCOL_FILE).mkdir()
-    assert session.remembered_protocol(folder) is None
-    session.remember_protocol(folder)  # can't be written: no error
-    session.forget_protocol(folder)
+    (folder.parents[1] / session.PROTOCOL_FILE).write_bytes(b"\xff\xfe\x00")
+    assert session.remembered_protocol(folder.parents[1]) is None
+    (folder.parents[1] / session.PROTOCOL_FILE).unlink()
+    (folder.parents[1] / session.PROTOCOL_FILE).mkdir()
+    assert session.remembered_protocol(folder.parents[1]) is None
+    session.remember_protocol(folder.parents[1])  # can't be written: no error
+    session.forget_protocol(folder.parents[1])
 
 
 def test_a_wrong_value_falls_back_to_the_search_and_is_dropped(monkeypatch, folder):
     hw = install(monkeypatch, Adapter(copy.deepcopy(golden_cars.CAN11_SPARK), finds=True))
-    session.remember_protocol(folder)
+    session.remember_protocol(folder.parents[1])
     assert go("scan") == 0
     assert hw.asked()[:5] == ["ATSP0", "ATSP2", "0100", "ATSP0", "0100"]
     assert saved(folder) is None
@@ -288,13 +289,14 @@ def test_an_unwritable_folder_never_stops_a_session(hw, folder, monkeypatch):
 
     monkeypatch.setattr(session, "replace_text", full)
     e = Scripted({"0100": [FAILED, ["41 00 80 00 00 00"]]})
-    assert session.connect(e, vehicle_dir=folder) == ["41 00 80 00 00 00"]
+    e.lock = SimpleNamespace(path=folder.parents[1] / "adapter.lock")
+    assert session.connect(e) == ["41 00 80 00 00 00"]
 
 
 # ------------------------------------------------------------------------------------- how the adapter is left
 def test_active_test_session_start_uses_the_same_step(hw, folder, tmp_path):
-    with session.open_adapter(FAKE_PORT, tmp_path / "adapter.lock") as e:
-        e.start_session(folder)
+    with session.open_adapter(FAKE_PORT, folder.parents[1] / "adapter.lock") as e:
+        e.start_session()
         assert e.class2 and hw.saved == "2"
     assert hw.saved == "0" and saved(folder) == {"protocol": "2"}
 
@@ -350,7 +352,7 @@ def test_a_poll_heals_an_adapter_a_killed_session_left_on_protocol_2(hw, tmp_pat
 
 
 def test_the_error_names_only_what_was_tried(hw, folder):
-    session.remember_protocol(folder)
-    with session.open_adapter(FAKE_PORT, folder / "adapter.lock") as e:
-        assert session.connect(e, vehicle_dir=folder)
+    session.remember_protocol(folder.parents[1])
+    with session.open_adapter(FAKE_PORT, folder.parents[1] / "adapter.lock") as e:
+        assert session.connect(e)
         assert session.tried_text(e) == session.CLASS2_NAME

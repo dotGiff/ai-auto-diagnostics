@@ -91,7 +91,7 @@ def test_key_off_holds_up_the_volts_for_one_search_at_most(name, remembered, mon
     car, finds = CARS[name]
     b = Bench(monkeypatch, tmp_path, car(), finds)
     if remembered:
-        session.remember_protocol(b.folder)
+        session.remember_protocol(b.lock.parent)
     b.run(120)
     assert b.longest_gap() <= SEARCH + VOLTS + 0.01  # 9.3 s before ticket 46
     assert b.requests().count("ATSP2") >= 120 // PERIOD  # protocol 2 still gets its turn
@@ -105,14 +105,14 @@ def test_key_on_is_noticed_within_one_retry_cycle(name, remembered, monkeypatch,
     for key_at in KEY_ON_TIMES:
         with monkeypatch.context() as m:
             b = Bench(m, tmp_path, car(), finds, key_at)
-            session.forget_protocol(b.folder)
+            session.forget_protocol(b.lock.parent)
             if remembered:
-                session.remember_protocol(b.folder)
+                session.remember_protocol(b.lock.parent)
             delays.append(b.run(key_at + 40).noticed())
     assert None not in delays
     # close to the worst case before ticket 46: a whole cycle, a voltage reading, and the requests the car answers
     assert max(delays) <= PERIOD + VOLTS + 4 * ANSWER
-    assert session.remembered_protocol(b.folder) == (None if finds else "2")
+    assert session.remembered_protocol(b.lock.parent) == (None if finds else "2")
 
 
 def test_a_car_the_search_finds_is_sent_what_it_always_was(monkeypatch, tmp_path):
@@ -147,7 +147,7 @@ def test_a_truck_that_was_connected_is_asked_on_protocol_2_first_after_key_off(r
         real(n)
         b.hw.key = not 30 <= b.sent[-1][0] < 60
         if not remembered:
-            session.forget_protocol(b.folder)
+            session.forget_protocol(b.lock.parent)
 
     b.hw.hook = hook
     b.run(90)
@@ -162,6 +162,6 @@ def test_a_truck_that_was_connected_is_asked_on_protocol_2_first_after_key_off(r
 def test_protocol_2_goes_first_only_when_the_car_is_remembered_on_it(remembered, monkeypatch, tmp_path):
     b = Bench(monkeypatch, tmp_path, truck(), False)
     if remembered:
-        session.remember_protocol(b.folder)
+        session.remember_protocol(b.lock.parent)
     first = ["ATSP2", "0100", "ATSP0", "0100"] if remembered else ["0100", "ATSP2", "0100", "ATSP0"]
     assert b.run(40).requests()[:8] == first * 2

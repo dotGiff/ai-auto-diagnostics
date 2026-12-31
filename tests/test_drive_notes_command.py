@@ -210,7 +210,7 @@ def stopped(car, memo=True, rows=300):
 
 
 def test_stop_transcribes_the_cabin_recording(car, speech, capsys, monkeypatch):
-    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car))
+    monkeypatch.setattr(control, "stop", lambda home, wrote=None: stopped(car))
     code, out = run(capsys, "stop", "--apply", "--model", "tiny.en", "--vehicle", "demo-car")
     assert code == 0, out
     n = out["details"]["notes"]
@@ -223,20 +223,20 @@ def test_stop_transcribes_the_cabin_recording(car, speech, capsys, monkeypatch):
 
 
 def test_stop_without_apply_leaves_the_scorecard(car, speech, capsys, monkeypatch):
-    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car))
+    monkeypatch.setattr(control, "stop", lambda home, wrote=None: stopped(car))
     code, out = run(capsys, "stop", "--vehicle", "demo-car")
     assert code == 0 and out["details"]["notes"]["status"] == "done"
     assert "drive" not in scorecard.load(car)
 
 
 def test_stop_no_notes_and_no_recording(car, speech, capsys, monkeypatch):
-    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car))
+    monkeypatch.setattr(control, "stop", lambda home, wrote=None: stopped(car))
     code, out = run(capsys, "stop", "--no-notes", "--vehicle", "demo-car")
     assert code == 0 and out["details"]["notes"] == {"status": "skipped"} and speech == []
-    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car, memo=False))
+    monkeypatch.setattr(control, "stop", lambda home, wrote=None: stopped(car, memo=False))
     code, out = run(capsys, "stop", "--vehicle", "demo-car")
     assert code == 0 and "notes" not in out["details"] and speech == []
-    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car, rows=0))
+    monkeypatch.setattr(control, "stop", lambda home, wrote=None: stopped(car, rows=0))
     code, out = run(capsys, "stop", "--vehicle", "demo-car")
     assert code == 0 and out["details"]["notes"] == {"status": "no_log"} and speech == []
 
@@ -244,7 +244,7 @@ def test_stop_no_notes_and_no_recording(car, speech, capsys, monkeypatch):
 def test_stop_without_the_voice_extra_still_stops(car, capsys, monkeypatch):
     """The drive is stopped either way; the notes that couldn't be made say how to fix it."""
     monkeypatch.setitem(sys.modules, "faster_whisper", None)
-    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car))
+    monkeypatch.setattr(control, "stop", lambda home, wrote=None: stopped(car))
     code, out = run(capsys, "stop", "--vehicle", "demo-car")
     assert code == 0, out
     n = out["details"]["notes"]
@@ -276,7 +276,7 @@ def test_stop_survives_an_unexpected_notes_failure(car, capsys, monkeypatch):
         raise RuntimeError("made-up failure")
 
     monkeypatch.setattr(dn, "run", boom)
-    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car))
+    monkeypatch.setattr(control, "stop", lambda home, wrote=None: stopped(car))
     code, out = run(capsys, "stop", "--vehicle", "demo-car")
     assert code == 0, out
     n = out["details"]["notes"]
@@ -319,17 +319,17 @@ def test_a_corrupt_scorecard_names_the_fix(car, capsys, tmp_path):
 
 
 def test_stop_flags_that_would_do_nothing(car, speech, capsys, monkeypatch):
-    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car))
+    monkeypatch.setattr(control, "stop", lambda home, wrote=None: stopped(car))
     code, out = run(capsys, "stop", "--no-notes", "--apply", "--vehicle", "demo-car")
     assert (code, out["error"]) == (2, "bad_flag")
-    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car, memo=False))
+    monkeypatch.setattr(control, "stop", lambda home, wrote=None: stopped(car, memo=False))
     code, out = run(capsys, "stop", "--apply", "--vehicle", "demo-car")
     assert code == 0 and out["details"]["notes"] == {"status": "no_recording"} and speech == []
 
 
 def test_unexpected_failure_hint_keeps_the_log_and_start(car, capsys, monkeypatch):
     monkeypatch.setattr(dn, "run", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("made-up")))
-    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car))
+    monkeypatch.setattr(control, "stop", lambda home, wrote=None: stopped(car))
     code, out = run(capsys, "stop", "--vehicle", "demo-car")
     fix = out["details"]["notes"]["fix"]
     assert "--log " + str(car / "logs" / "2099-01-01_test_drive_1000.csv") in fix and "--start 10:00:00" in fix
@@ -340,7 +340,7 @@ def test_stop_that_transcribed_then_failed_points_at_the_kept_remarks(car, speec
         raise dn.DataError("no_drive_log", "made-up refusal.", "Pass --log.")
 
     monkeypatch.setattr(dn, "analyze", refuse)
-    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car))
+    monkeypatch.setattr(control, "stop", lambda home, wrote=None: stopped(car))
     code, out = run(capsys, "stop", "--vehicle", "demo-car")
     n = out["details"]["notes"]
     assert code == 0 and (n["status"], n["error"]) == ("failed", "no_drive_log")
@@ -363,7 +363,7 @@ def test_voice_missing_prints_nothing_first(car, capsys, monkeypatch, tmp_path):
 
 def test_stop_voice_missing_names_the_notes_command(car, capsys, monkeypatch):
     monkeypatch.setitem(sys.modules, "faster_whisper", None)
-    monkeypatch.setattr(control, "stop", lambda vdir: stopped(car))
+    monkeypatch.setattr(control, "stop", lambda home, wrote=None: stopped(car))
     code, out = run(capsys, "stop", "--apply", "--vehicle", "demo-car")
     fix = out["details"]["notes"]["fix"]
     want = (

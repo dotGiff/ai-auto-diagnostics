@@ -235,17 +235,17 @@ def test_no_answer_when_nothing_was_ever_read(data_home, clock):
 def test_waiting_while_the_watchers_file_keeps_changing(data_home, clock):
     car = Drive(data_home)
     car.stop()
-    state = car.vdir / auto.STATE
+    state = data_home / auto.STATE
     state.write_text("{}")
     f = follower(data_home, clock, wall=lambda: state.stat().st_mtime + 1)
     f.tick()
     a = f.live()
     assert (a["state"], a["poll_s"], a["drive"], a["gauges_id"], a["values"]) == ("waiting", 5, None, None, {})
     assert a["message"] == "Waiting for the key. The drive log starts by itself."
-    assert a["car"] == {"name": "2015-example-wagon"}
+    assert a["car"] is None  # which car the adapter is in isn't known before a drive
     for i in range(20):
         clock.tick(5)
-        auto.write_state(state, {"n": i})
+        control.write_state(state, {"n": i})
         f.tick()
         assert f.live()["state"] == "waiting"
     for _ in range(14):
@@ -260,7 +260,7 @@ def test_waiting_while_the_watchers_file_keeps_changing(data_home, clock):
 def test_an_old_watcher_file_is_off_whatever_the_clock_does(data_home, clock):
     car = Drive(data_home)
     car.stop()
-    state = car.vdir / auto.STATE
+    state = data_home / auto.STATE
     state.write_text("{}")
     f = follower(data_home, clock, wall=lambda: state.stat().st_mtime + 3600)
     f.tick()
@@ -269,14 +269,14 @@ def test_an_old_watcher_file_is_off_whatever_the_clock_does(data_home, clock):
     clock.tick(3)
     f.tick()
     a = f.live()
-    assert a["state"] == "off" and a["car"] == {"name": "2015-example-wagon"} and a["poll_s"] == 5
+    assert a["state"] == "off" and a["car"] is None and a["poll_s"] == 5
 
 
 def test_a_slow_watcher_setting_is_still_waiting(data_home, clock):
     home.config_path(data_home).write_text("[drive.auto]\npoll_s = 60\n")
     car = Drive(data_home)
     car.stop()
-    state = car.vdir / auto.STATE
+    state = data_home / auto.STATE
     state.write_text("{}")
     f = follower(data_home, clock, wall=lambda: state.stat().st_mtime)
     f.tick()
@@ -314,7 +314,7 @@ def test_error_when_the_state_file_or_the_data_home_cannot_be_read(data_home, cl
 
 @pytest.mark.parametrize("junk", ["junk", '{"log": "x", "log_pid": "12"}', '{"log": "x", "log_pid": 1e400}'])
 def test_another_cars_broken_file_does_not_hide_a_running_drive(data_home, clock, junk):
-    Drive(data_home, name="2012-sample-hatch").state(junk)
+    Drive(data_home, name="2012-sample-hatch", old=True).state(junk)
     car, f = started(data_home, clock)
     f.running = lambda st: bool(st.get("test_running")) or os.kill(st["log_pid"], 0) is None  # as control.alive does
     clock.tick(2)
@@ -355,17 +355,38 @@ def test_a_new_drive_on_the_same_car_starts_unseen(data_home, clock):
     assert a["values"]["module_V"] == {"value": None, "age_s": None, "seen": False}
 
 
-def test_two_running_drives_the_log_that_grew_last_wins(data_home, clock):
-    a, b = Drive(data_home, name="2012-sample-hatch"), Drive(data_home)
-    a.row(1, rpm=1), b.row(1, rpm=2)
-    os.utime(a.log, (500, 500)), os.utime(b.log, (900, 900))
-    f = follower(data_home, clock)
+def test_a_drive_that_0_6_started_is_shown_until_it_ends(data_home, clock):
+    """Its state is in its car's logs/, where autodiag 0.6 kept it; the last 0.6 watcher's file is there too."""
+    Drive(data_home, name="2012-sample-hatch", old=True).stop()  # another car's last drive: over
+    car = Drive(data_home, old=True)
+    (car.logs / auto.STATE).write_text("{}")
+    before = car.state_file.read_bytes()
+    car.row(1, rpm=800)
+    f = follower(data_home, clock, wall=lambda: (car.logs / auto.STATE).stat().st_mtime + 1)
     f.tick()
-    assert f.live()["car"] == {"name": "2015-example-wagon"}
-    os.utime(a.log, (990, 990))
-    clock.tick(6)
+    clock.tick(1)
+    car.row(2, rpm=900)
     f.tick()
-    assert f.live()["car"] == {"name": "2012-sample-hatch"}
+    a = f.live()
+    assert (a["state"], a["car"], a["values"]["rpm"]["value"]) == ("live", {"name": "2015-example-wagon"}, 900)
+    assert car.state_file.read_bytes() == before and not control.state_path(data_home).exists()
+    car.stop()
+    clock.tick(2)
+    f.tick()
+    assert (f.live()["state"], f.live()["car"]) == ("waiting", None)  # the 0.6 watcher still runs
+
+
+def test_the_new_watchers_file_counts_over_a_0_6_one(data_home, clock):
+    old = home.vehicles_dir(data_home) / "2015-example-wagon" / "logs" / auto.STATE
+    old.parent.mkdir(parents=True)
+    old.write_text("{}")
+    new = data_home / auto.STATE
+    new.write_text("{}")
+    os.utime(new, (500, 500))
+    os.utime(old, (100, 100))  # the 0.6 one stopped writing at the restart
+    f = follower(data_home, clock, wall=lambda: 501)
+    f.tick()
+    assert f.live()["state"] == "waiting"
 
 
 def test_the_drive_id_is_steady_and_gives_away_no_file_name(data_home, clock, monkeypatch):
@@ -522,7 +543,7 @@ def test_the_last_list_stays_after_the_drive(data_home, clock):
     car.stop()
     clock.tick(2)
     f.tick()
-    assert f.live()["gauges_id"] is None and f.live()["car"] == {"name": "2015-example-wagon"}
+    assert f.live()["gauges_id"] is None and f.live()["car"] is None
     assert f.gauge_list() == before
 
 
@@ -907,19 +928,19 @@ def test_another_cars_unreadable_logs_folder_does_not_hide_a_drive(data_home, cl
     assert f.live()["state"] == "live"
 
 
-def test_a_live_watcher_wins_over_another_cars_broken_file(data_home, clock):
-    Drive(data_home, name="2012-sample-hatch", listing=True).state("")
+def test_a_live_watcher_wins_over_a_broken_file_0_6_left(data_home, clock):
+    Drive(data_home, name="2012-sample-hatch", listing=True, old=True).state("")
     car = Drive(data_home)
     car.stop()
-    state = car.vdir / auto.STATE
+    state = data_home / auto.STATE
     state.write_text("{}")
     f = follower(data_home, clock, wall=lambda: state.stat().st_mtime + 1)
     f.tick()
-    assert f.live()["state"] == "waiting" and f.live()["car"] == {"name": "2015-example-wagon"}
-    car.state("junk")  # its own file broken: the watcher can't be trusted to start anything
+    assert f.live()["state"] == "waiting" and f.live()["car"] is None
+    car.state("junk")  # the data home's own is broken: the watcher can't be trusted to start anything
     clock.tick(2)
     f.tick()
-    assert f.live()["state"] == "error" and f.live()["car"] == {"name": "2015-example-wagon"}
+    assert f.live()["state"] == "error" and f.live()["car"] is None
 
 
 def test_a_post_with_a_body_still_gets_its_405(data_home, clock):

@@ -1,2 +1,2 @@
 exit 0
-No drive started here.
+No drive started yet.

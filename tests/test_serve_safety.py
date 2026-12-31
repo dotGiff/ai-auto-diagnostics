@@ -188,7 +188,7 @@ def test_a_server_fault_says_nothing_about_the_inside(data_home, monkeypatch, ca
 def test_an_unexpected_problem_in_the_reader_is_a_state_not_a_crash(data_home, monkeypatch, capsys):
     clock = Clock()
     f = follower(data_home, clock)
-    monkeypatch.setattr(control, "load", lambda vdir: 1 / 0)
+    monkeypatch.setattr(control, "find", lambda home, live=None: 1 / 0)
     Drive(data_home)
     f.tick()
     assert f.live()["state"] == "error"

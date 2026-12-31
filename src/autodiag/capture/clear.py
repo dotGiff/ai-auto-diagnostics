@@ -81,7 +81,7 @@ def run(e, confirmed, vehicle_dir):
                 _own_header(s, str(saved[0]))
         return saved
 
-    permit, (md, _js), lines = e.clear_codes(confirmed, save, vehicle_dir=vehicle_dir)
+    permit, (md, _js), lines = e.clear_codes(confirmed, save)
     print(f"\nKey-on check: RPM {permit.rpm:g}, battery {permit.volts:g} V; scan saved before clearing: {md}")
     res = parse_clear_reply(lines)
     if res and all(v == "pending" for v in res.values()):  # ECU said "busy, wait" (7F 04 78)
