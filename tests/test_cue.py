@@ -13,8 +13,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import pytest
-
 from autodiag import cue
 from autodiag import scan_data as sd
 from autodiag.commands import cue as cue_command
@@ -285,15 +283,14 @@ def test_autodiag_cue_text_needs_no_data_home(capsys, monkeypatch):
     assert "CUE " in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("argv", [["--stats"], ["Go", "--when", "logs/*.csv", "--timeout", "0.01"]])
-def test_autodiag_cue_when_and_stats_still_need_a_vehicle(data_home, capsys, monkeypatch, argv):
-    """Ticket 23: --when and --stats read the vehicle folder, so they still give the vehicle error."""
+def test_autodiag_cue_stats_still_needs_a_vehicle(data_home, capsys, monkeypatch):
+    """Ticket 23: --stats reads the vehicle folder, so it still gives the vehicle error."""
     import json
 
     from autodiag.cli import main
 
     monkeypatch.delenv("AUTODIAG_VEHICLE", raising=False)
-    assert main(["cue", *argv, "--json"]) == 2
+    assert main(["cue", "--stats", "--json"]) == 2
     assert json.loads(capsys.readouterr().out)["error"] == "no_vehicle"
 
 

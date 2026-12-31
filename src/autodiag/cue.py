@@ -45,8 +45,10 @@ def _bad(msg):
 # ------------------------------------------------------------------------------------- file helpers
 # Ported from the old repo's diag.py (matches, last_row, parse_cond, cond_ok).
 def matches(vdir, pattern):
-    """Files matching pattern under vdir, newest first, never *_annotated.csv or a drive's *_capture_*.json."""
-    hits = [Path(p) for p in globmod.glob(os.path.join(str(vdir), pattern), recursive=True)]
+    """Files matching pattern under vdir, newest first, never *_annotated.csv or a drive's *_capture_*.json. vdir: a
+    folder, or a list of folders as glob patterns (for_car.running_logs)."""
+    roots = vdir if isinstance(vdir, list) else [str(vdir)]
+    hits = dict.fromkeys(Path(p) for r in roots for p in globmod.glob(os.path.join(r, pattern), recursive=True))
     hits = [
         p
         for p in hits
@@ -54,7 +56,14 @@ def matches(vdir, pattern):
         and not p.name.endswith("_annotated.csv")
         and not ("_capture_" in p.name and p.name.endswith(".json"))
     ]
-    return sorted(hits, key=lambda p: p.stat().st_mtime, reverse=True)
+    return sorted(hits, key=_written, reverse=True)
+
+
+def _written(path):
+    try:
+        return path.stat().st_mtime
+    except OSError:  # a log is moved to its car's folder when it ends
+        return 0.0
 
 
 def last_row(path):
@@ -202,10 +211,13 @@ def newest_ok(vdir, glob, conds, active=False):
     if not hits:
         return None
     p = hits[0]
-    if active and time.time() - p.stat().st_mtime > 15:
+    if active and time.time() - _written(p) > 15:
         return None
     if conds:
-        header, row = last_row(p)
+        try:
+            header, row = last_row(p)
+        except FileNotFoundError:  # moved since
+            return None
         if not all(cond_ok(header, row, c) for c in conds):
             return None
     return p
@@ -235,10 +247,10 @@ def countdown(secs, then):
     cue(then or "Done")
 
 
-def run(a, vdir):
+def run(a, vdir, logs=None):
     """Run one cue (the parsed arguments of `autodiag cue`) against vehicle folder `vdir`. Prints every cue as
     `CUE HH:MM:SS text`; returns 0, or 1 on a timeout or (--stats) when there is no scan. Raises UsageError for
-    arguments that don't fit together."""
+    arguments that don't fit together. logs: where --when looks, instead of vdir (matches)."""
     if a.stats:
         if a.text:
             _bad("--stats takes no TEXT")
@@ -253,6 +265,7 @@ def run(a, vdir):
     if a.hold and a.confirm:
         _bad("use --for or --confirm, not both")
 
+    vdir = logs or vdir
     deadline = time.time() + a.timeout if a.timeout else None
     if a.when:
         conds = [parse_cond(c) for c in a.until]

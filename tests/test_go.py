@@ -204,8 +204,8 @@ def test_plan_without_a_car_shows_a_blank(data_home, capsys):
 
 
 def test_picker_lists_runbooks_and_picks_by_number(kestrel, capsys, answers, ran, monkeypatch):
-    monkeypatch.setenv("AUTODIAG_VEHICLE", "kestrel")
-    answers("11", "2", "q")  # a bad number, then continue, then quit at the first pause
+    monkeypatch.setenv("AUTODIAG_VEHICLE", "kestrel")  # not used: a runbook has commands that read a car
+    answers("11", "2", "1", "q")  # a bad number, then continue, the car, then quit at the first pause
     code, out = _go(capsys)
     assert code == 0
     picker = re.findall(r"^\s*(\d+)\. ([a-z-]+):", out, re.M)
@@ -216,7 +216,7 @@ def test_picker_lists_runbooks_and_picks_by_number(kestrel, capsys, answers, ran
             start=1,
         )
     ]
-    assert "Car: kestrel (from the default vehicle)." in out
+    assert "Which car?" in out and "Car: kestrel." in out
     assert _commands(ran) == ["report kestrel"]
 
 

@@ -26,10 +26,11 @@ AGAIN, OTHER = "again", OTHER_CAR  # what heard() and due() answer besides None
 
 
 class LogCar:
-    """`held`: the drive's folder in unfiled/. Times are the logger's own steady seconds."""
+    """`held`: the drive's folder in unfiled/. `read`: the VIN read just now, for a caller that has asked already.
+    Times are the logger's own steady seconds."""
 
-    def __init__(self, e, home: Path, held: Path) -> None:
-        self.e, self.home = e, Path(home).absolute()
+    def __init__(self, e, home: Path, held: Path, read: which_car.VinRead | None = None) -> None:
+        self.e, self.home, self.read = e, Path(home).absolute(), read
         self.log = Path(held) / "logs" / f"{Path(held).name}.csv"
         self.facts = unfiled.read_facts(self.log)
         self.vin = None  # whole: never printed or written
@@ -49,7 +50,8 @@ class LogCar:
 
     def first(self, now) -> None:
         """Before the first row."""
-        got = self._read()
+        got = self.read or self._read()
+        self.refused = self.refused or got.refused
         if got.vin:
             self._found(got.vin)
         else:
@@ -109,11 +111,7 @@ class LogCar:
 
     def _found(self, vin: str) -> None:
         self.vin = vin
-        got = which_car.find(self.home, vin)
-        fits = [*got.cars, *got.disagree] if got.answer != which_car.MATCH else got.cars
-        self.facts.update(
-            vin=got.answer, vin_ending=got.vin_ending, cars=[unfiled.key_of(self.home, c.folder) for c in fits]
-        )
+        self.facts.update(unfiled.facts_of(self.home, vin))
 
     def _read(self, plain_only=False):
         got = which_car.read_vin(self.e, seconds=READ_S, running=True, plain_only=plain_only)

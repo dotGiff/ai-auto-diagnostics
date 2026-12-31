@@ -134,10 +134,18 @@ def test_clear_goes_to_the_car_after_the_vin_blocks_were_read(plug, folder, caps
 
 def test_clear_is_refused_when_the_adapter_will_not_confirm_its_own_header(plug, folder, capsys):
     hw = plug(vin_truck())
-    hw.hook = lambda c: ["?"] if c == "ATD" and "3C01" in hw.log else None
+    hw.hook = lambda c: ["?"] if c == "ATD" and hw.log.count("3C01") == 2 else None  # after the scan's own read
     assert go("clear", "--yes", "--json") == 5
     assert "clear_header_set" in capsys.readouterr().out
     assert "04" not in hw.log and record(folder)["taken_by"] == "clear"
+
+
+def test_clear_stops_when_the_adapter_will_not_confirm_its_own_header_after_the_first_vin_read(plug, folder, capsys):
+    hw = plug(vin_truck())
+    hw.hook = lambda c: ["?"] if c == "ATD" and "3C01" in hw.log else None
+    assert go("clear", "--yes", "--json") == 3
+    assert "adapter_setup_failed" in capsys.readouterr().out
+    assert "04" not in hw.log and not (folder / "scans").exists()
 
 
 GARBLED = {
@@ -502,7 +510,7 @@ def test_a_real_scan_of_the_fake_truck_reaches_the_trend(plug, folder, capsys):
 @pytest.mark.parametrize("scans", [1, 2])
 def test_a_skipped_scan_is_named_once(scans, plug, folder, capsys, monkeypatch):
     """Two scans stopped in the same minute are two files; each is named once, by its own name."""
-    monkeypatch.setattr(scan_mod.home, "stamp", lambda: "2026-01-05_0900")
+    monkeypatch.setattr(scan_mod.home, "stamp", lambda when=None: "2026-01-05_0900")
     hw = plug(vin_truck())
 
     def stop(c):

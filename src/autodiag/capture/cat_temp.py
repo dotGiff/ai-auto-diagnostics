@@ -184,11 +184,11 @@ def capture(e, cmds, f):
         f.flush()
 
 
-def run(e, vehicle_dir, rounds=3):
-    """Capture at the car into <vehicle_dir>/scans; never overwrites. Returns (path, verdict dict)."""
-    scans = Path(vehicle_dir) / "scans"
-    scans.mkdir(parents=True, exist_ok=True)
-    f, path = home.open_new(scans / f"{dt.date.today()}_cat_temp_capture.txt")
+def run(e, vehicle_dir, rounds=3, out=None):
+    """Capture at the car into <vehicle_dir>/scans, or the file `out`; never overwrites. Returns (path, verdict)."""
+    out = out or Path(vehicle_dir) / "scans" / f"{dt.date.today()}_cat_temp_capture.txt"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    f, path = home.open_new(out)
     with f:
         capture(e, commands(rounds), f)
     return path, verdict(load_capture(path))

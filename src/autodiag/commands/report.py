@@ -9,8 +9,8 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from autodiag import config, home, report, views
-from autodiag.commands._common import add_vehicle_argument
+from autodiag import home, report, views
+from autodiag.commands._common import add_vehicle_argument, chosen_vehicle
 from autodiag.contract import Command, ExitCode, Result, UsageError
 
 
@@ -60,7 +60,7 @@ def _run(ns: argparse.Namespace) -> Result:
             f"report got two cars: {ns.car!r} and --vehicle {ns.vehicle!r}.",
             "Name the car once, with --vehicle.",
         )
-    vdir = home.resolve_vehicle(h, config.get("defaults.vehicle", ns.vehicle or ns.car, h))
+    vdir = home.resolve_vehicle(h, chosen_vehicle(ns, h, ns.vehicle or ns.car))
     out = _target(ns, vdir)
     car = report.build(vdir)
     changed = not (out.is_file() and out.read_text(encoding="utf-8", errors="replace") == car["text"])

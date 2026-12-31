@@ -356,6 +356,8 @@ exit 0
     ],
     "flags": []
   },
+  "car": "demo-car",
+  "car_question": null,
   "files": [
     "<HOME>/vehicles/demo-car/scans/scan_<NOW>.md",
     "<HOME>/vehicles/demo-car/scans/scan_<NOW>.json"

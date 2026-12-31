@@ -28,10 +28,21 @@ def add_vehicle_argument(parser: argparse.ArgumentParser) -> None:
 
 def vehicle_dir(ns: argparse.Namespace, write: bool = False, listings: bool = False) -> Path:
     """The vehicle folder named by `--vehicle`, AUTODIAG_VEHICLE or config.toml. `listings`: a listing's name works
-    too (an owned car of that name wins), for the commands a test drive needs."""
+    too (an owned car of that name wins), for the commands a test drive needs. Only for commands that read saved files:
+    one that reads a car asks the car which it is (commands._which)."""
     h = home.require_home(write=write)
-    name = config.get("defaults.vehicle", getattr(ns, "vehicle", None), h)
-    return home.resolve_vehicle(h, name, listings=listings)
+    return home.resolve_vehicle(h, chosen_vehicle(ns, h, getattr(ns, "vehicle", None)), listings=listings)
+
+
+def chosen_vehicle(ns: argparse.Namespace, h: Path, typed: str | None) -> str | None:
+    """The car `typed`, else the default one. Then the command says which that is: on stderr, or as `default_vehicle`
+    in the --json result (cli)."""
+    name = config.get("defaults.vehicle", typed, h)
+    if name and typed is None and getattr(ns, "default_vehicle", None) != name:
+        ns.default_vehicle = name
+        if not getattr(ns, "json", False):
+            print(f"Car: {name} (the default vehicle; --vehicle names another).", file=sys.stderr)
+    return name
 
 
 class _Tee(io.TextIOBase):

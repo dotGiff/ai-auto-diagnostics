@@ -486,10 +486,11 @@ def watch(e, seconds=None):
 WATCH = [0x05, 0x0C, 0x06, 0x07, 0x08, 0x09]  # coolant, rpm, short and long trims both banks
 
 
-def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=False, primed=False, car=None):
+def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=False, primed=False, car=None, settle=None):
     """Log `test` for `secs` seconds (Ctrl-C stops early) on the open adapter `e` into the vehicle folder's logs/.
     primed: ATH1 and the first 0100 were already sent (wait_for_car). car: a drive's log_car.LogCar, which reads the
-    VIN before the first row and says when the adapter is in another car. Returns (csv path, rows, seconds)."""
+    VIN before the first row and says when the adapter is in another car. settle(): (vehicle_dir, out, car), asked once
+    the car has something to log. Returns (csv path, rows, seconds)."""
     if not primed:
         e.cmd("ATH1")
         connect(e)  # first request triggers protocol search; absorb it here
@@ -507,6 +508,8 @@ def run(e, vehicle_dir, test="test", secs=300, out=None, cue=None, enhanced=Fals
     if missing:
         print("ECU does not support PIDs:", " ".join(missing))
 
+    if settle:
+        vehicle_dir, out, car = settle()
     if car:
         car.first(time.monotonic)
 

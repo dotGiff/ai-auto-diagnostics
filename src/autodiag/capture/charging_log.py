@@ -18,14 +18,13 @@ from autodiag.home import open_new
 RETRY_S = 5.0  # key off: seconds between two tries to reach the engine computer
 
 
-def run(e, vehicle_dir, secs=600):
+def run(e, vehicle_dir, secs=600, out=None):
     """Log for `secs` on an open adapter; the caller opens it (waiting for it with --wait) and closes it.
-    Returns (log path, rows written)."""
+    Returns (log path, rows written). out: the CSV, instead of <vehicle_dir>/logs/<date>_charging.csv."""
     e.cmd("ATH1")
-    logs = Path(vehicle_dir) / "logs"
-    logs.mkdir(parents=True, exist_ok=True)
-    path = logs / f"{dt.date.today()}_charging.csv"
-    if path.exists():  # never overwrite an earlier run (open_new adds _2, _3 ... on a same-minute restart)
+    path = Path(out) if out else Path(vehicle_dir) / "logs" / f"{dt.date.today()}_charging.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not out and path.exists():  # never overwrite an earlier run (open_new adds _2, _3 ... on a same-minute restart)
         path = path.with_name(f"{dt.datetime.now():%Y-%m-%d_%H%M}_charging.csv")
     f, path = open_new(path, newline="")
     print(f"Logging battery volts to {path} for {secs:.0f}s (Ctrl-C stops)", flush=True)

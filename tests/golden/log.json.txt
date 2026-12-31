@@ -6,6 +6,8 @@ exit 0
   "rows": 2,
   "seconds": <N>,
   "captures": [],
+  "car": "demo-car",
+  "car_question": null,
   "files": [
     "<HOME>/vehicles/demo-car/logs/<NOW>_warm_idle.csv"
   ]

@@ -24,8 +24,8 @@ like. It never goes inside a code checkout, and `autodiag init` refuses a folder
   CLAUDE.md            one line pointing to AGENTS.md
   runs/                `autodiag go` prompts and answers for runbooks with no car (like compare)
   unfiled/
-    <drive>/           the drive running now, and each one that waits to be filed under its car (below)
-      logs/
+    <drive>/           the drive running now, and each drive, log or scan that waits to be filed under its car (below)
+      logs/  scans/
   vehicles/
     <year-make-model>/ one folder per car, like 2014-honda-accord, created by `autodiag car new`
       profile.md
@@ -127,6 +127,10 @@ An advertised VIN (`vehicle.vin_source` `listing`, `seller` or `title`, or none 
 when the car's own VIN is another one, and the scorecard's `vin_match` then fails. Once a scan has given the car's own
 VIN, `autodiag car which` goes by that one and leaves the advertised one out.
 
+Every command that reads a car goes by the VIN the car gives, a `--vehicle` typed on it, or your answer. The default
+vehicle is only for commands that read saved files. Those say so when they used it: a "Car: ..." line, or
+`default_vehicle`, the car's folder name, in `--json`.
+
 ## Drives and unfiled/
 
 Every drive started by `autodiag drive start` or the key-on watcher runs in `unfiled/<drive>/`, laid out like a car's
@@ -135,6 +139,11 @@ folder goes. A file is never replaced. When a name is taken, nothing more moves 
 way. Filing that was cut short, by a power cut or anything else, carries on the next time the watcher, `autodiag car file`
 or `autodiag drive stop` files drives. A drive whose car isn't sure waits here until you answer with
 `autodiag car file <name> <drive>`. A start that logged nothing is removed by the next start, unless a voice recording was made and the power was cut.
+
+`autodiag scan`, `log`, `leak-hunt`, `charging log` and `cat-temp` save straight to the car's folder once they know the
+car. While they don't, what they save goes to `unfiled/<date>_<HHMM>_<what>/` the same way, with the same `_car.json`,
+and is answered with the same `autodiag car file`. `charging log` reads the VIN again at its end, as the key may be off
+at its start. In `--json` they all give `car`, the car's folder name or null, and `car_question` (below).
 
 `logs/<drive>_car.json` stays with the drive:
 
@@ -146,6 +155,7 @@ or `autodiag drive stop` files drives. A drive whose car isn't sure waits here u
 - `unsure`, only when the car stopped answering for a while: `lost` (its VIN couldn't be read again after that) or
   `after_gap` (its VIN was read only after that). `ended`: `other_car` when the log ended because the adapter was moved to
   another car.
+- `files`, only with files in `scans/`: their paths in the car's folder, so `autodiag car file --from` moves them too.
 
 `filing.json` in the drive's folder is there only while files are being moved, and says where to; `answer.json` only
 while your answer waits for the drive to end. If the logger then reads something that speaks against it, such as another
@@ -338,7 +348,7 @@ A check the newest scan couldn't read is never "none found":
 
 ```toml
 [defaults]
-vehicle = "2014-honda-accord"  # used when a command gets no vehicle; env AUTODIAG_VEHICLE
+vehicle = "2014-honda-accord"  # for commands that read saved files, when they get none; env AUTODIAG_VEHICLE
 
 [voice]
 enabled = true                 # speak cues out loud; env AUTODIAG_VOICE (1/0, on/off, true/false, yes/no)

@@ -73,7 +73,8 @@ def test_connects_when_the_search_always_fails(name, hw, folder, capsys):
     code = go(*CONNECTS[name])
     assert code == 0, capsys.readouterr().err
     asked = hw.asked()
-    first = "0902" if name.startswith("module") else "0100"  # the VIN check is a module command's first request
+    # most ask for the VIN first, to know which car this is; a scan and a log connect first
+    first = "0100" if name.split()[0] in ("scan", "log", "live") else "0902"
     assert asked[:4] == ["ATSP0", first, "ATSP2", "0100"]
     assert asked.count("ATSP2") == 1
     assert (hw.saved, hw.log[-1]) == ("0", "ATSP0")  # the next app or car finds automatic search
@@ -95,7 +96,7 @@ def test_a_class2_truck_the_search_finds_sends_nothing_extra(name, hw, folder):
 
 def test_leak_hunt_connects_too(hw, folder, capsys):
     go("leak-hunt", "0.001")  # this truck has no wideband sensors, so it stops there: after connecting
-    assert hw.asked()[:4] == FALLBACK and hw.saved == "0"
+    assert hw.asked()[:4] == ["ATSP0", "0902", "ATSP2", "0100"] and hw.saved == "0"
     assert "leak hunt needs PIDs" in capsys.readouterr().err
 
 
@@ -198,9 +199,10 @@ def test_key_off_is_a_clear_exit_3(name, remembered, hw, folder, capsys):
     assert ", then ".join(order[::-1] if remembered else order) in err
     for word in ("key", "adapter", "search"):
         assert word in err
-    if name.startswith("scan") or name == "clear":
+    if name.startswith("scan"):
         assert hw.asked().count("0100") == 2  # the search and protocol 2, once each
-    assert hw.asked().count("ATSP2") == (2 if name.startswith("module") else 1)  # module: the VIN check, then itself
+    # clear: which car, then itself; module: which car, its VIN check, then itself
+    assert hw.asked().count("ATSP2") == {"module": 3, "clear": 2}.get(name.split()[0], 1)
     assert hw.saved == "0"
     assert saved(folder) == ({"protocol": "2"} if remembered else None)  # a key-off truck is not forgotten
 

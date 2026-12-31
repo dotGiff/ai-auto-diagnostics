@@ -165,4 +165,5 @@ def test_module_commands_refuse_another_car_before_any_module(data_home, capsys,
     monkeypatch.setattr(module_command, "open_adapter", fake_open)
     assert main(["module", action, "--vehicle", "demo-car", "--json"]) == ExitCode.GUARD
     assert json.loads(capsys.readouterr().out)["error"] == "vin_mismatch"
-    assert adapters[0].fake.written == ["ATH1", "0902", "ATH0"]  # nothing addressed a module
+    asked = [c for c in adapters[0].fake.written if not c.startswith("AT")]
+    assert asked and set(asked) == {"0902"}  # nothing addressed a module

@@ -21,11 +21,12 @@ from __future__ import annotations
 
 import time
 
-from autodiag import class2_mode06, code_titles, home, j1979, obd_values, vin_check
+from autodiag import class2_mode06, code_titles, home, j1979, makes, obd_values, vin_check
 from autodiag import scan_data as sd
 from autodiag.adapter.link import PENDING_WAIT  # seconds to keep listening after 7F xx 78
 from autodiag.adapter.session import connect, hexbytes, known_state, no_ecu_text
 from autodiag.capture import module_codes, vin_read
+from autodiag.makes import gm
 from autodiag.scan_data import decode_dtcs, dtc_undecoded, ecu_messages, ecu_name, header_kind
 
 
@@ -270,20 +271,21 @@ class ScanStopped(Exception):
         self.cause, self.paths, self.not_read, self.reading = cause, paths, list(not_read), reading
 
 
-def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
+def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None, car=None):
     """Scan through the open session `e` -> (markdown path, json path), or None when the ECU didn't answer 0100.
     modules: also read every make-profile module's trouble codes (#80), after the engine codes. taken_by: the
     command that took this scan when it is not `autodiag scan` (e.g. "clear"), kept as `taken_by` in the record
-    and said under the title.
+    and said under the title. car: a drive.for_car.ForCar that says where the scan goes once the VIN is read;
+    vehicle_dir is then only the car named with --vehicle, or None.
 
     A stop at any request (Ctrl-C, the adapter going away, any error) saves the scan with everything read up to
     then: each value or section not read says sd.NOT_READ (never "none" or "not supported"), not_read lists the
     sections from the one it stopped in, and a code read it left unread is in dtc_undecoded. Then Ctrl-C is raised
     again (KeyboardInterrupt) and any other error as ScanStopped. A Ctrl-C during the --modules read stops the scan
     the same way, after the module codes read so far, and so does an adapter error there (ScanStopped)."""
-    stamp = stamp or home.stamp()
-    out_dir = vehicle_dir / "scans"
-    out_dir.mkdir(parents=True, exist_ok=True)
+    stamp = stamp or home.stamp(car.now if car else None)
+    out = None  # exactly this file: a scan held in unfiled/
+    class2_vin = None  # from a GM truck's own blocks: for finding the car and its make only, never saved
     report = []
     rec = sd.new_scan(stamp)  # the .json twin: filled from the same values the markdown prints
     shown = set()  # what the scan has said so far: HEAD_LINES keys, code modes, "modules", "h:<heading>"
@@ -360,7 +362,7 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
         if (
             not j1979.is_can(lines0100)
             and "J1850 VPW" in (rec.get("protocol") or "").upper()
-            and class2_mode06.applies(vehicle_dir, rec.get("vin"))
+            and class2_mode06.applies(vehicle_dir, rec.get("vin") or class2_vin)
         ):
             print("Reading GM Class 2 Mode 06...")  # ticket 39: GM's own TIDs, autodiag.class2_mode06
             rec["mode06_class2"] = class2_mode06.read(lambda req: rd.cmd(req, wait=5))
@@ -418,12 +420,22 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
         print("Reading Mode 09 (VIN, calibration ID, CVN)...")
         e.cmd("ATH1")
         vin = vin_text(rd.cmd("0902", wait=5))
-        blocks_vin, back = (None, None) if vin else vin_read.from_engine_computer(e, vehicle_dir)
+        blocks_vin, back = None, None
+        if not vin:
+            blocks_vin, back = (
+                vin_read.from_engine_computer(e, vehicle_dir)
+                if vehicle_dir and (car is None or makes.vehicle_make(vehicle_dir))
+                else vin_read.read_blocks(e, gm.PROFILE)  # nobody said which make this is
+            )
         try:
             if back is False:
                 known_state(e)  # AdapterError when even a reset isn't confirmed: the scan stops here
         finally:  # the wrong car stops here, before anything is saved (C-3), whatever the adapter answers
-            vin_note = vin_check.check(vehicle_dir, vin or blocks_vin)
+            vin_note = vin_check.check(vehicle_dir, vin or blocks_vin) if vehicle_dir else None
+            if car:
+                car.judge(vin or blocks_vin)
+                vehicle_dir, out = car.place()
+                class2_vin = blocks_vin
         sd.set_vin(rec, vin[-17:] if vin else None)
         # printed with the last 6 only (audit B-4); this line of the saved .md and the .json keep it whole (readers and
         # the scorecard's vin_match read it back from the .md). The decoded 09 02 row shows the last 6 everywhere.
@@ -431,7 +443,8 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
         print(f"VIN: {vin_check.masked((vin or blocks_vin or '')[-17:]) or 'n/a'}")
         report.append(f"VIN: {vin[-17:] if vin else 'n/a'}")
         said.add(at[0])
-        print(vin_note)  # printed, not saved: the .md keeps the car's own replies
+        if vin_note:
+            print(vin_note)  # printed, not saved: the .md keeps the car's own replies
         shown.add("vin")
         if back is not None:
             e.cmd("ATH1")  # reading the blocks leaves headers off
@@ -468,7 +481,7 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
         if modules:  # #80: UDS 19 02 from every module on the default bus, through the make profile's guard
             step = "modules"
             try:
-                mres = module_codes.for_scan(e, vehicle_dir, vin=rec["vin"], all_=all_)
+                mres = module_codes.for_scan(e, vehicle_dir, vin=rec["vin"] or class2_vin, all_=all_)
             except Exception as ex:  # noqa: BLE001  (a profile or adapter problem must not lose the engine scan)
                 mres = {"read": False, "reason": f"stopped: {error_text(ex)}", "restored": False}  # unknown: assume not
                 if isinstance(ex, OSError):
@@ -546,10 +559,13 @@ def scan(e, vehicle_dir, modules=False, all_=False, stamp=None, taken_by=None):
         say(line)
     report.extend(lines[cut:])  # saved, not printed: one line per request
     print("(Raw replies to every request are in the saved scan.)")
+    if car and not car.facts:  # it stopped before the VIN was read
+        car.judge(None)
+        vehicle_dir, out = car.place()
+    out = out or vehicle_dir / "scans" / f"scan_{stamp}.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
     # both twins or neither: a lone .md or .json of an earlier scan moves both to the next free name
-    path, jpath = home.write_new_twins(
-        out_dir / f"scan_{stamp}.md", {".md": "\n".join(report) + "\n", ".json": sd.dumps(rec)}
-    )
+    path, jpath = home.write_new_twins(out, {".md": "\n".join(report) + "\n", ".json": sd.dumps(rec)})
     print(f"\nSaved {path}\nSaved {jpath}")
     if isinstance(stop, KeyboardInterrupt):
         raise stop

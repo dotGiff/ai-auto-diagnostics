@@ -2,6 +2,9 @@
 folder, and is filed under its car when it ends. When it isn't sure which car that is, the drive waits there until the
 user says (`autodiag car file`). autodiag never picks the car itself: the VIN says it, or the user does.
 
+What another command saves (a scan, a log, a cat-temp capture) is held here the same way while its car isn't sure
+(drive.for_car). It is a "drive" here too, named <date>_<HHMM>_<what>.
+
     unfiled/<drive>/logs/<drive>.csv ...   the drive's files, as in a car's logs/
     unfiled/<drive>/logs/<drive>_car.json  what is known about the car (docs/data-format.md); moves with the drive
     unfiled/<drive>/answer.json            the user's answer, until the drive is filed
@@ -153,6 +156,14 @@ def _on_file(folder: Path) -> list | None:
         return None
 
 
+def facts_of(home: Path, vin: str) -> dict:
+    """What the whole VIN `vin`, read from the car, says about which saved car it is: the part of `<drive>_car.json`
+    that `decide` goes by. Holds only its last 6."""
+    got = which_car.find(home, vin)
+    fits = [*got.cars, *got.disagree] if got.answer != which_car.MATCH else got.cars
+    return {"vin": got.answer, "vin_ending": got.vin_ending, "cars": [key_of(home, c.folder) for c in fits]}
+
+
 def decide(home: Path, facts: dict, answer: str | None = None) -> Verdict:
     """The car, from what the logger read (`facts`), a `--vehicle` typed for this drive (`typed` in it) and the
     user's answer afterwards. The first line that fits wins."""
@@ -180,6 +191,8 @@ def decide(home: Path, facts: dict, answer: str | None = None) -> Verdict:
         on_file = _on_file(known[typed])
         if on_file == []:
             return Verdict(known[typed], BY_TYPED, ending=ending)
+        if on_file and all(s.advertised for s in on_file):  # what an advert says never outweighs the user
+            return Verdict(known[typed], BY_TYPED)
         # an earlier drive of the same car was filed since, and saved the ending
         since = bool(on_file) and all(s.vin == ending for s in on_file)
         return Verdict(known[typed], BY_TYPED) if since else Verdict(why="other_vin")
@@ -284,13 +297,20 @@ def filing_lock(home: Path):
         lock.release()
 
 
-def create(home: Path, now, typed: Path | None) -> Path:
+def create(home: Path, now, typed: Path | None, what: str | None = None, file=None) -> Path:
     """A new drive's folder, unfiled/<date>_test_drive_<HHMM>/, or _2, _3 ... when a car or another drive has that
-    name. typed: the car named with `--vehicle` for this drive."""
+    name. typed: the car named with `--vehicle` for this drive. what: another command's result instead, in
+    unfiled/<date>_<HHMM>_<what>/. file(name): where in a car's folder that goes; no car may have it already."""
     root = homes.unfiled_dir(home)
     root.mkdir(exist_ok=True)
     while True:
-        drive = control.free_stem([root, *(root / d / "logs" for d in _names(root)), *_logs(home)], now)
+        folders = [*(root / d for d in _names(root)), *(p for p, _ in homes.car_folders(home))]
+        drive = control.free_stem(
+            [root, *(p / "logs" for p in folders)],
+            now,
+            f"{homes.stamp(now)}_{what}" if what else None,
+            (lambda name, folders=folders: any((p / file(name)).exists() for p in folders)) if file else None,
+        )
         folder = root / drive
         try:
             folder.mkdir()
@@ -301,10 +321,6 @@ def create(home: Path, now, typed: Path | None) -> Path:
         facts["typed"] = key_of(home, typed) if typed else None
         control.write_state(car_json(folder / "logs" / f"{drive}.csv"), facts)
         return folder
-
-
-def _logs(home: Path) -> list[Path]:
-    return [p / "logs" for p, _ in homes.car_folders(home)]
 
 
 def _names(root: Path) -> list[str]:
@@ -472,11 +488,21 @@ def _moves(home: Path, drive: str, held: Path, source: Path | None, to: Path) ->
     """(from, to) for each file of the drive, its CSV last. source: the car whose logs/ has it; None: `held` does."""
     if source:
         with contextlib.suppress(OSError):
-            return _csv_last([(p, to / "logs" / p.name) for p in _own_files(source / "logs", drive)], drive)
+            own = [*_own_files(source / "logs", drive), *(source / f for f in _elsewhere(drive, source, to))]
+            return _csv_last([(p, to / p.relative_to(source)) for p in own if p.is_file()], drive)
         return []
     own = {held / n for n in (FILING, ANSWER, BUSY_LOCK)}
     files = [Path(d) / f for d, _, names in os.walk(held) for f in names if f not in JUNK and not _half_written(f)]
     return _csv_last([(p, to / p.relative_to(held)) for p in files if p not in own], drive)
+
+
+def _elsewhere(drive: str, *folders: Path) -> list[str]:
+    """The drive's files outside logs/ (a scan's), as its `_car.json` lists them, wherever that file is now."""
+    for folder in folders:
+        got = read_facts(folder / "logs" / f"{drive}.csv").get("files")
+        if isinstance(got, list):
+            return [f for f in got if isinstance(f, str) and re.fullmatch(r"scans/[^/\\]+", f)]
+    return []
 
 
 def _csv_last(moves, drive):
@@ -580,7 +606,7 @@ def _carry_on(home: Path, held: Path) -> Outcome:
     for name in (ANSWER, BUSY_LOCK, FILING):
         (held / name).unlink(missing_ok=True)
     _remove_empty(held)
-    files = [str(p) for p in _own_files(to / "logs", drive)]
+    files = [str(p) for p in (*(to / f for f in _elsewhere(drive, to)), *_own_files(to / "logs", drive)) if p.exists()]
     return Outcome(drive, "filed", to, files=files, ending_saved=saved)
 
 
@@ -731,7 +757,8 @@ def _carry_on_move(home: Path, held: Path, drive: str) -> Outcome | None:
 def outcome_lines(home: Path, got: Outcome) -> list[str]:
     """What to tell the user about one drive."""
     if got.state == "filed":
-        lines = [f"Filed {got.drive} under {got.folder.name} ({got.folder / 'logs'})."]
+        where = Path(got.files[0]).parent if got.files else got.folder / "logs"
+        lines = [f"Filed {got.drive} under {got.folder.name} ({where})."]
         if got.ending_saved:
             lines.append(f"Saved the VIN ending {got.ending_saved} in {got.folder / vin_check.PROFILE}.")
         return lines

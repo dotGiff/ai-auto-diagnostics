@@ -160,8 +160,8 @@ def resolve_vehicle(home: Path, name: str | None, *, listings: bool = False) -> 
     """The existing folder for vehicle `name`. `None` means no vehicle was given on the command line or in config.
 
     `listings`: a name with no folder under vehicles/ may be a car you are looking at, under listings/. Only the
-    commands that read the car (scan, log, cold, clear-check, drive) and `pi install` ask for this; vehicles/ always
-    wins.
+    commands that read the car (scan, log, leak-hunt, drive and so on, not clear or module), cold, clear-check and `pi
+    install` ask for this; vehicles/ always wins.
     """
     if not name:
         raise UsageError(

@@ -15,14 +15,14 @@ newest scan. Once a scan gave the car's own VIN, an advertised one (from a listi
   disagree  a folder has this VIN in one file and another VIN in a second file (`disagree`)
 Its `--json` keys: answer, reason, vin_ending, car, name, cars, disagree, adapter_restored.
 
-`autodiag car file`: say which car a drive is of. Each drive is filed under its car by itself when it ends; one whose
-car isn't sure waits in the data home's unfiled folder.
+`autodiag car file`: say which car a drive, a log or a scan is of. Each drive is filed under its car by itself when it
+ends; one whose car isn't sure waits in the data home's unfiled folder.
   car file                             list the drives that wait and what is known about each, and file any that are
                                        ready
   car file <name> [<drive>]            file the drive under this car (owned or a listing). During the drive it is saved
                                        and filed when the drive ends. Without <drive>: the one that waits. The other
                                        drives with the same VIN, when no saved car has it, go along
-  car file <name> <drive> --from <car> move a drive that is under the wrong car: its files in logs/, nothing else
+  car file <name> <drive> --from <car> move a drive that is under the wrong car: its own files, nothing else
 A file is never replaced. Its `--json` keys: waiting (each drive's name, path, rows, vin_ending, cars and question),
 filed (drive, car, path), saved (drives filed once they end).
 
@@ -455,7 +455,8 @@ def _run(ns: argparse.Namespace) -> Result:
 
 def _waits(h: Path, d: unfiled.Drive) -> list[str]:
     """What `car file` prints for one drive that waits."""
-    return [f"{d.name} ({unfiled.rows(d.log)} rows)", *(f"  {line}" for line in unfiled.question(h, d))]
+    rows = f" ({unfiled.rows(d.log)} rows)" if d.log.is_file() else ""  # a scan has none
+    return [f"{d.name}{rows}", *(f"  {line}" for line in unfiled.question(h, d))]
 
 
 def _open_drives(h: Path) -> list[unfiled.Drive]:
@@ -505,7 +506,9 @@ def _move(h: Path, ns: argparse.Namespace, car: Path) -> tuple[list[unfiled.Outc
     source = home.resolve_vehicle(h, ns.from_car, listings=True)
     if source == car:
         raise UsageError("same_car", f"--from names the same car, {car.name}.", "Pass the car it is under now.")
-    logs = sorted(p.stem for p in (source / "logs").glob("*.csv") if not p.stem.endswith(("_annotated", "_notes")))
+    logs = {p.stem for p in (source / "logs").glob("*.csv") if not p.stem.endswith(("_annotated", "_notes"))}
+    held = {p.name.removesuffix(unfiled.CAR) for p in (source / "logs").glob(f"*{unfiled.CAR}")}  # a scan has no CSV
+    logs = sorted(logs | held)
     if ns.drive not in logs:
         raise DataError(
             "no_drive",

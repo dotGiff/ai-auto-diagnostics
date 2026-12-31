@@ -257,6 +257,8 @@ def _run(command: Command, ns: argparse.Namespace) -> Result:
         raise RuntimeError(f"command {command.name!r} called sys.exit({exc.code!r}) instead of returning") from exc
     if not isinstance(result, Result):
         raise RuntimeError(f"command {command.name!r} returned {type(result).__name__}, not a Result")
+    if used := getattr(ns, "default_vehicle", None):  # the user named no car: say which one this is about
+        result.data["default_vehicle"] = used
     return result
 
 

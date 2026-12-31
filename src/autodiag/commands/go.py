@@ -305,12 +305,10 @@ def _in_range(answer: str, low: int, high: int) -> bool:
 
 
 def _pick_vehicle(h: Path, flag: str | None, listings: bool = False) -> str:
-    chosen = config.get("defaults.vehicle", flag, h)
-    if chosen:
-        _car_dir(h, chosen, listings)  # an unknown name is an error that lists the cars
-        source = "--vehicle" if flag else "the default vehicle"
-        say(f"Car: {chosen} (from {source}).")
-        return chosen
+    if flag:  # never the default vehicle: a runbook passes this name on to commands that read the car
+        _car_dir(h, flag, listings)  # an unknown name is an error that lists the cars
+        say(f"Car: {flag} (from --vehicle).")
+        return flag
     cars = _cars(h, listings)
     if not cars:
         raise UsageError(
@@ -1142,7 +1140,7 @@ def _run(ns: argparse.Namespace) -> Result:
                 f"Run `autodiag go <runbook> --plan`. Runbooks: {', '.join(runbooks.names())}.",
             )
         if rb.car == "pick":
-            vehicle = config.get("defaults.vehicle", ns.vehicle, h)
+            vehicle = ns.vehicle
             if vehicle:
                 _car_dir(h, vehicle, rb.listings)  # the same check as a run: a known, well-formed car name
         else:
