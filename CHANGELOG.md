@@ -11,6 +11,15 @@ far.
 - **It asks when it isn't sure which car a drive was:** in `drive status`, `drive stop`, `brief` and `next show`
   (`car_question` with `--json`), in one line of the drive's alerts, in a sentence spoken at `drive stop`, and in the
   phone server's message. `serve --demo` has a scene for it, `unknown-car`.
+- **Every command that reads a car goes by its VIN:** `scan`, `log`, `leak-hunt`, `charging log`, `cat-temp`, `clear`,
+  `module` and `active-test` use the VIN, the `--vehicle` you type or your answer, never the default car. A result whose
+  car isn't sure waits in `unfiled/` for `autodiag car file`; `clear`, `module` and `active-test` ask first and do
+  nothing without an answer. Commands on saved files still use the default car, and say so.
+- **`lean mark` goes with its leak hunt:** the mark is saved beside the log of the hunt that runs, or of the last one,
+  and moves with it. `--log` picks another.
+- **A car you looked at and then bought** can have the same folder name in both places: `listings/<name>` and
+  `vehicles/<name>` say which one you mean, and autodiag uses them when it matters. Commands it prints now work for
+  names with spaces.
 - **The key-on watcher follows the adapter, not a car.** Move the adapter to another car and it starts fresh there.
   `drive auto run` and `pi install` no longer need a car, and an old service's `--vehicle` is ignored.
 - **Fixed in the watcher:** the hourly limits on requests now hold through failed reads, clock changes and restarts, and

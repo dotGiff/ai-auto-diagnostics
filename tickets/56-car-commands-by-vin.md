@@ -2,7 +2,7 @@
 id: 56
 title: "Every command that reads a car finds out which one"
 release: next
-status: waiting on 55
+status: done, not tried on a real car
 depends_on: 53, 55
 ---
 ## Scope
