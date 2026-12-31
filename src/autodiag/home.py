@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
+import unicodedata
 from pathlib import Path
 from typing import IO, Any
 
@@ -161,7 +162,8 @@ def resolve_vehicle(home: Path, name: str | None, *, listings: bool = False) -> 
 
     `listings`: a name with no folder under vehicles/ may be a car you are looking at, under listings/. Only the
     commands that read the car (scan, log, cold, clear-check, drive) and `pi install` ask for this; vehicles/ always
-    wins.
+    wins. Every saved car can be named, a folder like `My Car` too, in any case when only one fits: the answer is
+    the folder's own name, the same on every system.
     """
     if not name:
         raise UsageError(
@@ -169,11 +171,14 @@ def resolve_vehicle(home: Path, name: str | None, *, listings: bool = False) -> 
             "No vehicle given, and config.toml sets no default vehicle.",
             'Pass a vehicle name, or set `vehicle = "<name>"` under [defaults] in config.toml.',
         )
+    for same in (str, _fold):  # the exact name first
+        for own in (True, False) if listings else (True,):
+            fits = [p for p, owned in car_folders(home) if owned == own and same(p.name) == same(name)]
+            if len(fits) == 1:
+                return fits[0]
     path = vehicle_dir(home, name)
-    if not path.is_dir() and listings and (listings_dir(home) / name).is_dir():
-        return listings_dir(home) / name
     if not path.is_dir():
-        known = list_vehicles(home)
+        known = [p.name for p, owned in car_folders(home) if owned]
         listed = ", ".join(known) if known else "none yet"
         raise DataError(
             "no_vehicle",
@@ -181,6 +186,10 @@ def resolve_vehicle(home: Path, name: str | None, *, listings: bool = False) -> 
             "Check the name, or create the vehicle folder first.",
         )
     return path
+
+
+def _fold(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
 
 
 def list_vehicles(home: Path) -> list[str]:

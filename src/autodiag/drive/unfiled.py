@@ -20,6 +20,7 @@ import filecmp
 import json
 import os
 import re
+import shlex
 import shutil
 import time
 from dataclasses import dataclass, field
@@ -213,6 +214,12 @@ def question(home: Path, d: Drive) -> list[str]:
     typed = name_of(_text(d.facts, "typed") or "")
     read = f"The car's VIN ends {d.vin_ending}"
     either = " or ".join(fits)
+    if d.verdict.why in ("which_or_new", "other_vin") and d.vin_ending:  # a car added since the drive read its VIN
+        now = [f.name for f in known.values() if (on := _on_file(f)) and all(s.fits(d.vin_ending) for s in on)]
+        if now:
+            each = " or ".join(f"`{shlex.join(['autodiag', 'car', 'file', n, d.name])}`" for n in now)
+            has = "has" if len(now) == 1 else "have"
+            return [f"{read}, and {' and '.join(now)} {has} that VIN on file now. To file the drive there: {each}."]
     said = {
         "other_car": f"You said {typed}, but the car's VIN ends {d.vin_ending}, and that is {either}. Which car is it?",
         "other_vin": f"You said {typed}, but the car's VIN ends {d.vin_ending}, and {typed} has another VIN on file. "
@@ -614,6 +621,8 @@ def _file(home: Path, d: Drive) -> Outcome:
         return Outcome(d.name, "held", held=d)
     lock = _take(home, d.folder, d.name)
     if lock is None:
+        if not os.access(d.folder, os.W_OK):
+            return Outcome(d.name, "stuck", problem=_unwritable(d.folder), held=d)
         return Outcome(d.name, "saved", d.verdict.folder, held=d)
     try:
         if not _read(d.folder / FILING):
@@ -629,6 +638,11 @@ def _file(home: Path, d: Drive) -> Outcome:
         return Outcome(d.name, "stuck", problem=problem, held=d)
     finally:
         lock.release()
+
+
+def _unwritable(folder: Path, ex: OSError | None = None) -> str:
+    why = f": {ex.strerror}" if ex and ex.strerror else ""
+    return f"Could not write in {folder}{why}. Check its permissions, then run the command again."
 
 
 def _finish(log: Path) -> None:
@@ -675,8 +689,9 @@ def sweep(home: Path) -> list[Outcome]:
             folder = homes.unfiled_dir(home) / name
             if all(f in (BUSY_LOCK, *JUNK) for _, _, names in os.walk(folder) for f in names):
                 if lock := _take(home, folder, name):
-                    lock.path.unlink(missing_ok=True)
-                    _remove_empty(folder)
+                    with contextlib.suppress(OSError):
+                        lock.path.unlink(missing_ok=True)
+                        _remove_empty(folder)
                     lock.release()
     return [o for o in out if o.state in ("filed", "stuck")]
 
@@ -743,8 +758,13 @@ def answer(home: Path, name: str, car: Path) -> list[Outcome]:
                 key = key_of(home, car)
                 v = decide(home, read_facts(folder / "logs" / f"{n}.csv"), key)
                 plan = {**plan, "to": key, "known_by": BY_ANSWER, "note": v.note, "ending": v.ending}
-                control.write_state(folder / FILING, plan)
-            control.write_state(folder / ANSWER, _answer(get(home, n), folder, key_of(home, car)))
+            try:
+                if plan:
+                    control.write_state(folder / FILING, plan)
+                control.write_state(folder / ANSWER, _answer(get(home, n), folder, key_of(home, car)))
+            except OSError as ex:
+                out.append(Outcome(n, "stuck", problem=_unwritable(folder, ex)))
+                continue
             d = get(home, n)
             out.append(_file(home, d) if ours else Outcome(n, "saved", d.verdict.folder, held=d))
         return out
@@ -797,8 +817,11 @@ def move(home: Path, drive: str, source: Path, to: Path) -> Outcome:
         facts, key = read_facts(source / "logs" / f"{drive}.csv"), key_of(home, to)
         verdict = decide(home, facts, key)
         plan = {"drive": drive, "from": key_of(home, source), "to": key, "known_by": BY_ANSWER}
-        held.mkdir(exist_ok=True)
-        control.write_state(held / FILING, {**plan, "note": verdict.note, "ending": verdict.ending})
+        try:
+            held.mkdir(exist_ok=True)
+            control.write_state(held / FILING, {**plan, "note": verdict.note, "ending": verdict.ending})
+        except OSError as ex:
+            return Outcome(drive, "stuck", problem=_unwritable(held, ex))
         return _carry_on_move(home, held, drive) or Outcome(drive, "saved", to)
 
 

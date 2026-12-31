@@ -258,8 +258,8 @@ def _run(ns: argparse.Namespace) -> Result:
             files = wrote
         else:
             details = control.stop(h)
-            if details.get("state") == "stopped":  # stopped before: nothing written, no notes run again
-                files = []
+            if details.get("state") == "stopped":  # stopped before: no notes run again
+                files = control.files_of(details) if details.get("waiting") is False else []  # filed only now
             else:
                 files = [*control.files_of(details), *sorted({str(path), str(control.state_path(h))})]
                 made = _drive_notes.after_stop(h, details, ns, files)

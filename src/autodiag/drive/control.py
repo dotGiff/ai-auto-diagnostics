@@ -355,7 +355,7 @@ def find(home, live=None):
     lock still keeps a second logger off. live(state): is that drive running (default: any of its processes)."""
     live = live or is_live
     path = state_path(home)
-    st = read_state(path)
+    st = _with_logger(home, read_state(path))
     if st and live(st):
         return path, st
     for vdir in car_folders(home):
@@ -367,6 +367,18 @@ def find(home, live=None):
         except (DataError, OSError, TypeError, ValueError, OverflowError):  # no drive to be found there
             continue
     return path, st
+
+
+def _with_logger(home, st):
+    """`st` with the logger's pid when the start was killed before saving it: the adapter lock names who has the
+    adapter, and that process counts only when it writes this drive's log."""
+    if not st or st.get("stopped") or "log_pid" in st or not isinstance(st.get("log"), str):
+        return st
+    with contextlib.suppress(OSError, ValueError):
+        pid = int(home_mod.adapter_lock_path(Path(home)).read_text(encoding="utf-8"))
+        if pid > 0 and st["log"] in (proc_cmdline(pid) or ""):
+            return {**st, "log_pid": pid}
+    return st
 
 
 def load(home):
@@ -534,6 +546,7 @@ def start(
         argv = [*AUTODIAG, "log", name, str(int(hours * 3600)), "--out", str(csv_path)]
         argv += ["--port", port] if port else []
         argv += ["--enhanced"] if enhanced else []
+        _save_new(home, st)  # before the logger runs: killed right after, its drive is still known (`_with_logger`)
         st["log_pid"] = spawn(argv, st["out"], folder)
         _save_new(home, st)  # after each start, so `drive stop` finds whatever is running if a later start fails
     if watch:
@@ -681,6 +694,7 @@ def status(home, wrote=None):
     st = load(home)
     if not st:
         print("No drive started yet.")
+        _say_others(home, None)
         return {"state": "none"}
     run = running(st)
     d = {"started": st.get("started"), "trigger": st.get("trigger"), "log": st.get("log"), "running": run}
@@ -741,39 +755,48 @@ def _say_car(home, d, held):
     else:
         for line in unfiled.question(home, held):
             print(f"  {line}")
+    _say_others(home, held)
+
+
+def _say_others(home, held):
+    others = [w.name for w in unfiled.waiting(home) if not held or w.name != held.name]
+    if others:
+        print(f"  Also waiting for you: {', '.join(others)}. Run `autodiag car file` to see why.")
 
 
 def _file(home, d, busy):
     """File the drive that was just stopped under its car, or say what the user is asked. Returns the details, with
     each path where the file is now."""
-    held = unfiled.held_folder(home, d["log"])
-    if held is None:
-        return {**d, **unfiled.about(home, d["log"])[0], "waiting": False}
-    if unfiled.empty(held):
+    held, name, got = unfiled.held_folder(home, d["log"]), Path(d["log"]).stem, None
+    if held and unfiled.empty(held):
         print("  Nothing was logged, so there is nothing to file.")
-        return {**d, **unfiled.about(home, d["log"])[0], "waiting": False}
+    elif held:
+        try:
+            got = unfiled.file_drive(home, held.name, busy)
+        except (UserError, OSError) as ex:  # the drive is stopped and its files are whole: the next command files it
+            got = unfiled.Outcome(name, "stuck", problem=f"The drive isn't filed yet: {getattr(ex, 'cause', ex)}")
+        if got.state == "filed":
+            d = unfiled.moved_paths(d, held, got.folder)
     try:
-        got = unfiled.file_drive(home, held.name, busy)
-    except (UserError, OSError) as ex:  # the drive is stopped and its files are whole: the next command files it
-        got = unfiled.Outcome(held.name, "stuck", problem=f"The drive isn't filed yet: {getattr(ex, 'cause', ex)}")
-    if got.state == "filed":
-        d = unfiled.moved_paths(d, held, got.folder)
-    d = {**d, **unfiled.about(home, d["log"])[0], "waiting": got.state != "filed"}
-    try:
-        left = [o for o in unfiled.sweep(home) if o.drive != got.drive]  # drives a power cut left behind
+        left = [o for o in unfiled.sweep(home) if not got or o.drive != name]  # drives a power cut left behind
     except (UserError, OSError):
         left = []
-    for line in (line for o in (got, *left) for line in unfiled.outcome_lines(home, o)):
+    for o in left:
+        if o.drive == name and o.state == "filed":  # a 0.6 drive the user moved to another car while it ran
+            d = unfiled.moved_paths(d, Path(d["log"]).parent.parent, o.folder)
+    d = {**d, **unfiled.about(home, d["log"])[0], "waiting": bool(got) and got.state != "filed"}
+    for line in (line for o in ([got] if got else []) + left for line in unfiled.outcome_lines(home, o)):
         print(f"  {line}")
     for o in left:
-        if o.state == "filed" and (wrong := notes.finish(o.folder, o.drive, [])):
+        if o.drive != name and o.state == "filed" and (wrong := notes.finish(o.folder, o.drive, [])):
             print(f"  {wrong}")
     return d
 
 
 def stop(home):
     """Stop the mic, the logger and the watcher; say "Drive stopped."; summarize. Prints; returns the details.
-    A drive already stopped: says no drive is running, changes nothing, returns what `status` returns for it."""
+    A drive already stopped: says no drive is running, returns what `status` returns for it, and files it if the stop
+    was cut short before that."""
     path, st = find(home)
     if not st or st.get("stopped") and not any(st.get(k + "_pid") for k in KEYS):
         path, st = _unfinished(home, st) or (path, st)
@@ -783,7 +806,7 @@ def stop(home):
     with unfiled.using(held) as busy:  # the watcher mustn't file it halfway
         if held:  # another `drive stop` or the watcher may have had it just now
             path, st = _as_it_is_now(home, st)
-        return _stopped_before(home, st) if _has_stopped(st) else _end(home, path, st, busy)
+        return _stopped_before(home, st, busy) if _has_stopped(st) else _end(home, path, st, busy)
 
 
 def _has_stopped(st):
@@ -798,11 +821,17 @@ def _as_it_is_now(home, st):
     return path, {**st, "stopped": "by another command", **{k + "_pid": None for k in KEYS}}  # a newer one runs
 
 
-def _stopped_before(home, st):
-    """`stop`, for a drive that was stopped already: nothing to do."""
+def _stopped_before(home, st, busy):
+    """`stop`, for a drive that was stopped already: nothing to do, unless it is still in unfiled/."""
     print(f"No drive is running. The last one, started {st['started']}, stopped ({st['stopped']}).")
     d = {"started": st.get("started"), "trigger": st.get("trigger"), "log": st.get("log"), "running": {}}
     d.update(unfiled.about(home, st.get("log"))[0])
+    held = unfiled.held_folder(home, st.get("log"))
+    if held and held.is_dir() and not unfiled.empty(held):
+        d = _file(home, d, busy)
+        log = Path(d["log"])
+        if not d["waiting"] and (wrong := notes.finish(log.parent.parent, log.stem, [])):
+            print(f"  {wrong}")
     return {"state": "stopped", "stopped": st["stopped"], **d}  # the shape `status` gives a stopped drive
 
 
@@ -827,11 +856,16 @@ def _end(home, path, st, busy):
             if path != state_path(home):  # so `status` knows the drive the 0.6 autodiag started as the last one
                 save(home, st)
     if done:
-        return _stopped_before(home, st)
+        return _stopped_before(home, st, busy)
     say_cue("Drive stopped.")
+    held = unfiled.held_folder(home, st["log"])
+
+    def shown(path):  # its files are about to move: where they are comes last
+        return Path(path).name if held else path
+
     s = csv_stats(st["log"]) or {"rows": 0}
     print(f"Drive {st['started']} stopped: " + (", ".join(f"{k} {v}" for k, v in res.items()) or "nothing running"))
-    print(f"  Log {st['log']}: {s['rows']} rows" + (f", {s['from']}-{s['to']}" if s.get("rows") else ""))
+    print(f"  Log {shown(st['log'])}: {s['rows']} rows" + (f", {s['from']}-{s['to']}" if s.get("rows") else ""))
     d = {
         "started": st["started"],
         "stopped_at": st["stopped"],
@@ -857,7 +891,7 @@ def _end(home, path, st, busy):
         d["watch"], d["summary"], d["watch_err"] = st["watch"], st.get("summary"), st.get("watch_err")
     caps = capture.finish_open(st["log"])  # a logger that was killed leaves one "collecting": cut it short
     if caps:
-        print(f"  Captures: {len(caps)}" + "".join(f"\n    {capture.describe(r)}: {p}" for p, r in caps))
+        print(f"  Captures: {len(caps)}" + "".join(f"\n    {capture.describe(r)}: {shown(p)}" for p, r in caps))
     d["captures"] = [str(p) for p, _ in caps]
     off = capture.read_codes_off(st["log"])
     if off:
@@ -869,10 +903,13 @@ def _end(home, path, st, busy):
     memo = st.get("memo")
     if memo:
         kept = Path(memo).exists() and Path(memo).stat().st_size > 4096
-        print(f"  Recording {memo}: {'kept' if kept else 'empty or missing'}")
+        print(f"  Recording {shown(memo)}: {'kept' if kept else 'empty or missing'}")
         d["memo"] = memo if kept else None
         d["recording_started"] = st.get("start_hms")
-    return _file(home, d, busy)
+    d = _file(home, d, busy)
+    if held:
+        print(f"  Its log is {d['log']}")
+    return d
 
 
 def files_of(st_or_details):
