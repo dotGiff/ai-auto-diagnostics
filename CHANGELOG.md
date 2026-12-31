@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.7.0 (2026-12-31)
+
 autodiag no longer assumes which car it is plugged into: it reads the VIN, or asks you. Tested on made-up cars only so
 far.
 
