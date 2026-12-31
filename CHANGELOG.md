@@ -15,6 +15,10 @@ far.
   `module` and `active-test` use the VIN, the `--vehicle` you type or your answer, never the default car. A result whose
   car isn't sure waits in `unfiled/` for `autodiag car file`; `clear`, `module` and `active-test` ask first and do
   nothing without an answer. Commands on saved files still use the default car, and say so.
+- **`clear`, `module` and `active-test` check every VIN they read,** not only the first. If the first read fails and a
+  later one shows another car, they ask which car it is, or stop when nobody can answer. `clear` reads the VIN once more
+  right before clearing, and `active-test` once more after you type yes, so a clear takes slightly longer. If it is no
+  longer clear which car the scan taken by `clear` is of, that scan waits in `unfiled/`.
 - **`lean mark` goes with its leak hunt:** the mark is saved beside the log of the hunt that runs, or of the last one,
   and moves with it. `--log` picks another.
 - **A car you looked at and then bought** can have the same folder name in both places: `listings/<name>` and
