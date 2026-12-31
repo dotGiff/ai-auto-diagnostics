@@ -133,7 +133,7 @@ Every drive started by `autodiag drive start` or the key-on watcher runs in `unf
 folder. When it ends it is filed: its files move to the same place in its car's folder, the CSV last, and the empty
 folder goes. A file is never replaced. When a name is taken, nothing more moves and autodiag says which file is in the
 way. Filing that was cut short, by a power cut or anything else, carries on the next time the watcher, `autodiag car file`
-or `autodiag drive start` runs. A drive whose car isn't sure waits here until you answer with
+or `autodiag drive stop` files drives. A drive whose car isn't sure waits here until you answer with
 `autodiag car file <name> <drive>`. A start that logged nothing is removed by the next start.
 
 `logs/<drive>_car.json` stays with the drive:

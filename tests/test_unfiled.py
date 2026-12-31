@@ -359,8 +359,10 @@ def test_two_cars_in_one_evening(bus, drive, data_home, monkeypatch, capsys):
     save(data_home, "car-b", profile=OTHER_VIN[-6:])
     (data_home / "config.toml").write_text('[defaults]\nvehicle = "car-a"\n')
     monkeypatch.setenv("AUTODIAG_VEHICLE", "car-a")
+    cut = made_up_drive(data_home, vin="match", vin_ending=END, cars=[A])  # a power cut left it behind
     first = drive(BUS[bus](), start=(*AT_KEY_ON, "--vehicle", "car-a"))
     assert out(capsys, "drive", "stop")["details"]["car"] == "car-a"
+    assert filed_in(data_home, cut.name) == A
     before = snapshot(a)
     second = drive(BUS[bus](OTHER_VIN), start=(*AT_KEY_ON, "--vehicle", "car-a"))
     status = out(capsys, "drive", "status")["details"]

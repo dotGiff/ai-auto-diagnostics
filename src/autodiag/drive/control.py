@@ -722,7 +722,11 @@ def _file(home, d):
     if got.state == "filed":
         d = unfiled.moved_paths(d, held, got.folder)
     d = {**d, **unfiled.about(home, d["log"])[0], "waiting": got.state != "filed"}
-    for line in unfiled.outcome_lines(home, got):
+    try:
+        left = [o for o in unfiled.sweep(home) if o.drive != got.drive]  # drives a power cut left behind
+    except (UserError, OSError):
+        left = []
+    for line in (line for o in (got, *left) for line in unfiled.outcome_lines(home, o)):
         print(f"  {line}")
     return d
 
