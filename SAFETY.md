@@ -185,7 +185,7 @@ The steps, all in code, in this order:
    the person adds `--try-unconfirmed`. That skips no step below. The mark belongs to one OS ID, never to all of them.
 2. **A person at a terminal.** The keyboard and the screen must both be a terminal, or it refuses
    (`active_needs_terminal`) before the port is opened.
-3. **The VIN** is checked against `profile.md`, as in every car session.
+3. **The VIN** is checked against the VIN on file for the car, as in every car session.
 4. **The car's state, read from the car:** speed 0, and the engine as the test needs it. Off means RPM 0 and 9.0 V to
    under 13.0 V; running means RPM above 0. A reading that is missing refuses (`active_state`).
 5. **The module's OS ID, read from the car** (3C 0A). An OS ID the test has no bytes for refuses and is named

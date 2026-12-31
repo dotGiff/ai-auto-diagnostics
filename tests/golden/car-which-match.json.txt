@@ -2,6 +2,12 @@ exit 0
 {
   "command": "car",
   "format": 1,
+  "profile": null,
+  "year": null,
+  "make": null,
+  "model": null,
+  "trim": null,
+  "default_set": null,
   "answer": "match",
   "reason": null,
   "vin_ending": "123456",

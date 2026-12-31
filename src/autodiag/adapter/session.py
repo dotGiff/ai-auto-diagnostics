@@ -101,6 +101,15 @@ class Elm:
         """`wait`, cut to what is left before the deadline."""
         return wait if self.deadline is None else max(0.0, min(wait, self.deadline - time.monotonic()))
 
+    def _drop_input(self) -> None:
+        """Drop what has arrived. An adapter that is gone is an OSError here too: pyserial lets termios.error out."""
+        try:
+            self.s.reset_input_buffer()
+        except Exception as ex:
+            if type(ex).__module__ != "termios":
+                raise
+            raise OSError(*ex.args) from ex
+
     def _recv(self) -> bytes:
         """What has arrived. A serial read for 256 bytes always takes its whole timeout (open_serial), so under a
         deadline only what is there, or the next byte, is asked for."""
@@ -108,8 +117,8 @@ class Elm:
 
     def _read(self, wait: float) -> tuple[bytes, bool]:
         """Read until the prompt or `wait` runs out -> (bytes, prompt seen)."""
-        buf, end = b"", time.time() + self._within(wait)
-        while time.time() < end:
+        buf, end = b"", time.monotonic() + self._within(wait)
+        while time.monotonic() < end:
             buf += self._recv()
             if buf.rstrip().endswith(b">"):
                 return buf, True
@@ -130,10 +139,10 @@ class Elm:
             return False
         self.s.write(b" ")
         self._read(min(SYNC_WAIT, HURRY_SYNC_WAIT) if hurry else SYNC_WAIT)
-        self.s.reset_input_buffer()
+        self._drop_input()
         self.s.write(b"ATI\r")
-        buf, end = b"", time.time() + self._within(SYNC_WAIT * WAKE_TRIES)
-        while time.time() < end:
+        buf, end = b"", time.monotonic() + self._within(SYNC_WAIT * WAKE_TRIES)
+        while time.monotonic() < end:
             buf += self._recv()
             if _is_elm([buf.decode(errors="replace")]) and buf.rstrip().endswith(b">"):
                 return self._quiet()
@@ -142,8 +151,8 @@ class Elm:
     def _quiet(self) -> bool:
         """True when nothing arrives for QUIET_WAIT (never when a deadline cuts that short)."""
         wait = self._within(QUIET_WAIT)
-        end = time.time() + wait
-        while time.time() < end:
+        end = time.monotonic() + wait
+        while time.monotonic() < end:
             if self.s.read(256):
                 return False
         return wait == QUIET_WAIT
@@ -157,7 +166,7 @@ class Elm:
         if self.out_of_time or not (self._settled or self._sync()) or self.out_of_time:
             self.trusted = False
             return []
-        self.s.reset_input_buffer()
+        self._drop_input()
         self._settled = self.trusted = False  # until the read completes: an interrupt mid-read leaves it unsettled
         self.sent = True
         self.s.write((c + "\r").encode())
@@ -359,8 +368,8 @@ class Elm:
 
     def more(self, wait: float = 1.0) -> list[str]:
         """Reply lines still arriving after cmd() returned (a module's late answer after 7F xx 78); [] if none."""
-        buf, end = b"", time.time() + self._within(wait)
-        while time.time() < end:
+        buf, end = b"", time.monotonic() + self._within(wait)
+        while time.monotonic() < end:
             buf += self._recv()
             if buf.rstrip().endswith(b">"):
                 self._settled = True

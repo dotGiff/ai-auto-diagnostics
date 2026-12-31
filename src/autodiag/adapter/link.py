@@ -379,8 +379,8 @@ class ModuleLink:
         msgs = sd.ecu_messages(lines).get(mod.response_id, [])
         if rep.status == "no_answer" and msgs and all(_pending(m, self.class2) for m in msgs):  # busy: keep listening
             more = getattr(self.elm, "more", None)
-            end = time.time() + PENDING_WAIT
-            while more and time.time() < end and not getattr(self.elm, "out_of_time", False):
+            end = time.monotonic() + PENDING_WAIT
+            while more and time.monotonic() < end and not getattr(self.elm, "out_of_time", False):
                 extra = more(min(1.0, PENDING_WAIT))
                 lines = lines + extra
                 rep = classify(lines, mod, c)

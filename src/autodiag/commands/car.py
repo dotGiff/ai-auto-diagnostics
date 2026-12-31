@@ -12,7 +12,8 @@ newest scan. `answer` is one of:
   no_vin    the car gave no VIN; `reason` is no_answer, refused or garbled
   several   more than one saved car has it (`cars`)
   disagree  a folder has this VIN in one file and another VIN in a second file (`disagree`)
-Its `--json` keys: answer, reason, vin_ending, car, name, cars, disagree, adapter_restored. Only the last 6 characters
+Its `--json` keys: answer, reason, vin_ending, car, name, cars, disagree, adapter_restored; the keys only `new` fills
+are null, and the other way round. Only the last 6 characters
 of a VIN are ever shown."""
 
 from __future__ import annotations
@@ -32,6 +33,8 @@ from autodiag.makes import MAKE_LINE
 from autodiag.vin_check import vin_check_digit_ok
 
 ACTIONS = ("new", "which")
+NEW_KEYS = ("profile", "year", "make", "model", "trim", "default_set")  # null in a `which` result
+WHICH_KEYS = ("answer", "reason", "cars", "disagree", "adapter_restored")  # null in a `new` result
 NEEDED = ("year", "make", "model")  # by `new`
 NOT_SET = "not set"
 VIN_LEN = 17
@@ -59,8 +62,7 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "action",
         choices=ACTIONS,
-        help="new: create the car's folder and profile.md; which: read the VIN and say which saved car is plugged in "
-        "(--json: answer, reason, vin_ending, car, name, cars, disagree, adapter_restored)",
+        help="new: create the car's folder and profile.md; which: read the VIN and say which saved car is plugged in",
     )
     parser.add_argument("name", nargs="?", help="new: folder name (default: <year>-<make>-<model>, lowercase, hyphens)")
     parser.add_argument("--year", type=int, help="new (required): model year, like 2015")
@@ -385,6 +387,7 @@ def _which(ns: argparse.Namespace) -> Result:
         got = which_car.which_car(e, h)
     return Result(
         data={
+            **dict.fromkeys(NEW_KEYS),
             "answer": got.answer,
             "reason": got.reason,
             "vin_ending": got.vin_ending,
@@ -462,6 +465,7 @@ def _new(ns: argparse.Namespace) -> Result:
         lines.append(f"VIN ending: {NOT_SET}. `autodiag scan` reads it; add the last 6 to profile.md.")
     return Result(
         data={
+            **dict.fromkeys(WHICH_KEYS),
             "car": str(car),
             "name": name,
             "profile": str(profile),
@@ -482,7 +486,7 @@ COMMAND = Command(
     summary="Create a car you own (new: its folder and profile.md, never overwriting one), or read the VIN and say "
     "which saved car is plugged in (which).",
     run=_run,
-    result_keys=("car", "name", "profile", "year", "make", "model", "trim", "vin_ending", "default_set"),
+    result_keys=("car", "name", "vin_ending", *NEW_KEYS, *WHICH_KEYS),
     add_arguments=_add_arguments,
     example_argv=("new", "--year", "2015", "--make", "Example", "--model", "Demo Wagon"),
     error_argv=("new", "demo-car", "--year", "2015", "--make", "Example", "--model", "Demo Wagon"),

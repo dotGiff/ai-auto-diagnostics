@@ -69,7 +69,7 @@ autodiag car <action> [<name>] [--year <year>] [--make <make>] [--model <model>]
 
 Arguments:
 
-- `action` (positional, required): new: create the car's folder and profile.md; which: read the VIN and say which saved car is plugged in (--json: answer, reason, vin_ending, car, name, cars, disagree, adapter_restored). Choices: `new`, `which`.
+- `action` (positional, required): new: create the car's folder and profile.md; which: read the VIN and say which saved car is plugged in. Choices: `new`, `which`.
 - `name` (positional, optional): new: folder name (default: <year>-<make>-<model>, lowercase, hyphens).
 - `--year` (option, optional): new (required): model year, like 2015.
 - `--make` (option, optional): new (required): maker, like Example.
@@ -79,7 +79,7 @@ Arguments:
 - `--set-default` (option, optional): new: also set [defaults] vehicle in config.toml to this car.
 - `--port` (option, optional): serial port to use (default: adapter.port in config.toml, else search).
 
-Result keys: `command`, `format`, `files`, `car`, `name`, `profile`, `year`, `make`, `model`, `trim`, `vin_ending`, `default_set`.
+Result keys: `command`, `format`, `files`, `car`, `name`, `vin_ending`, `profile`, `year`, `make`, `model`, `trim`, `default_set`, `answer`, `reason`, `cars`, `disagree`, `adapter_restored`.
 
 ## `autodiag cat-temp`
 

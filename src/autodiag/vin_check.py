@@ -192,8 +192,8 @@ def said(saved: list[SavedVin]) -> str:
 def check(vehicle_dir: Path, vin: str | None) -> str:
     """The note for the output when the VIN matches or can't be checked; raises VinMismatch when it doesn't match.
 
-    profile.md's ending decides when there is one. Without it, the VIN must fit the scorecard's or the newest scan's
-    (one of them, when they disagree), and a garbled reply counts as no VIN."""
+    profile.md's ending decides when there is one, on the last 6 alone. Without it, the VIN must fit the
+    scorecard's or the newest scan's (one of them, when they disagree), and a garbled reply counts as no VIN."""
     vehicle_dir = Path(vehicle_dir)
     saved = saved_vins(vehicle_dir)
     if not saved:
@@ -207,7 +207,7 @@ def check(vehicle_dir: Path, vin: str | None) -> str:
     read = whole_vin(vin) or (last6 if by_profile and LAST6.fullmatch(last6) else None)
     if read is None:
         return f"VIN check: skipped, the car did not give its VIN ({said(against)})."
-    fits = [s for s in against if s.fits(read)]
+    fits = [s for s in against if (s.ending == read[-6:] if by_profile else s.fits(read))]
     if not fits:
         name, ending = vehicle_dir.name, read[-6:]
         tail = " They differ before the last 6 characters." if ending in [s.ending for s in against] else ""
@@ -224,7 +224,9 @@ def check(vehicle_dir: Path, vin: str | None) -> str:
             f"--year <year> --make <make> --model <model> --vin-ending {ending}`. {wrong}",
         )
     note = f"VIN check: the VIN ends {read[-6:]}, as {fits[0].source} says."
-    others = [s for s in saved if not s.fits(read)]
+    others = [s for s in saved if s.ending != read[-6:]]
     if others:
         note += f" {vehicle_dir.name}'s files disagree: {said(others)}, another VIN. Fix the wrong one."
+    elif before := [s.source for s in saved if not s.fits(read)]:
+        note += f" The whole VIN in {' and '.join(before)} differs before the last 6 characters: check it."
     return note

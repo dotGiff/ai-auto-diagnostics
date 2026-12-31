@@ -439,6 +439,55 @@ def test_time_limit_of_5_seconds_on_class2_with_a_real_serial_ports_reads(silent
     assert (got.answer, got.reason) == (wc.MATCH if silent is None else wc.NO_VIN, reason)
 
 
+@pytest.mark.parametrize("seconds", [1, None])
+def test_a_refusal_in_a_reply_cut_short_is_not_the_cars(seconds, monkeypatch, plug, data_home):
+    """Another computer said no and the reply never ended: the engine computer may still have been answering."""
+
+    def cut(hw, e):
+        port, write = hw.ports[-1], hw.ports[-1].write
+        real_cmd = e.cmd
+        monkeypatch.setattr(e, "cmd", lambda c, wait=5.0: real_cmd(c, min(wait, 0.3)))
+
+        def half(data):
+            if data != b"0902\r":
+                return write(data)
+            port._out += b"7E9 03 7F 09 11\r"
+            return len(data)
+
+        monkeypatch.setattr(port, "write", half)
+
+    got, _, _ = in_a_log(plug, data_home, can_car(), before=cut, seconds=seconds)
+    assert (got.answer, got.refused) == (wc.NO_VIN, False) and got.reason != wc.REFUSED
+
+
+def test_an_adapter_unplugged_after_the_vin_keeps_the_answer(plug, data_home):
+    """pyserial's input flush raises termios.error, not an OSError, on a port that is gone."""
+    termios = pytest.importorskip("termios")
+    d = save(data_home, "mine", profile=VIN[-6:])
+    hw = plug(can_car())
+    with session.open_adapter("/dev/autodiag-fake-obd", data_home / ".adapter.lock") as e:
+        port = hw.ports[-1]
+        flush = port.reset_input_buffer
+
+        def gone():
+            if "0902" in hw.log:
+                raise termios.error(6, "Device not configured")
+            flush()
+
+        port.reset_input_buffer = gone
+        got = wc.which_car(e, data_home)
+    assert got.car.folder == d and got.restored is False
+
+
+def test_the_time_limit_holds_when_the_clock_is_set_back(monkeypatch, plug, data_home):
+    """A Pi corrects its clock at key on."""
+    now = time.time
+    monkeypatch.setattr(time, "time", lambda: now() - 10 * (time.monotonic() - started > 0.3))
+    started = time.monotonic()
+    got, _, took = in_a_log(plug, data_home, can_car(), before=lambda hw, e: hw.ports[-1].silent.add("0902"), seconds=1)
+    assert got.reason == wc.OUT_OF_TIME and took < 1.2
+
+
 def test_busy_car_does_not_outlast_the_time_limit(plug, data_home):
     """7F 09 78 (the answer is coming), and it never comes."""
     got, _, took = in_a_log(plug, data_home, can_car(reply={"7E8": "7F 09 78"}), seconds=1)
@@ -520,6 +569,14 @@ def test_check_uses_the_scorecard_and_the_scans(source, tmp_path):
         vin_check.check(wrong, VIN)
     assert "before the last 6" in cm.value.cause and "- VIN ending: 123456" in cm.value.fix
     assert SECRET not in cm.value.cause + cm.value.fix and SAME_ENDING[:11] not in cm.value.cause + cm.value.fix
+
+
+def test_check_goes_by_the_last_6_of_a_whole_vin_in_profile_md(tmp_path):
+    """As before: only which_car compares that VIN whole."""
+    d = save(tmp_path, "a", card=None)
+    (d / "profile.md").write_text(f"# Demo\n- VIN: {SAME_ENDING}\n", encoding="utf-8")
+    note = vin_check.check(d, VIN)
+    assert "ends 123456, as profile.md says" in note and SAME_ENDING[:11] not in note
 
 
 def test_check_adds_no_refusal_for_files_that_disagree(tmp_path):

@@ -101,7 +101,7 @@ def read_vin(e, *, seconds: float | None = None, running: bool = False, plain_on
     """The VIN from the car, whole: never print it. Arguments as which_car's."""
     end = None if seconds is None else time.monotonic() + seconds
     was_class2, was_deadline = e.class2, e.deadline
-    vin, back, heard, ran_out = None, None, False, False
+    vin, back, heard, ended, ran_out = None, None, False, False, False
     lines: list[str] = []
 
     def reads_over() -> None:
@@ -117,6 +117,7 @@ def read_vin(e, *, seconds: float | None = None, running: bool = False, plain_on
             e.cmd("ATH1")
             lines = connect(e, VIN_REQUEST)
         lines = late_lines(e, lines)
+        ended = e._settled  # the whole reply is in: a computer that hasn't answered won't
         heard = not key_off_reply(lines) and not no_reply(lines)
         vin = vin_check.whole_vin(vin_text(lines))
         if vin is None and heard and not plain_only:
@@ -131,7 +132,7 @@ def read_vin(e, *, seconds: float | None = None, running: bool = False, plain_on
     messages = [(h, m) for h, ms in sd.ecu_messages(lines).items() for m in ms]
     gave = any(m[:2] == [0x49, 0x02] for _, m in messages)
     noes = [sd._nrc(h, m) for h, m in messages if m[:2] == [0x7F, 0x09]]
-    refused = not gave and bool(noes) and not any(code in (None, *NOT_NOW) for code in noes)
+    refused = ended and not gave and bool(noes) and not any(code in (None, *NOT_NOW) for code in noes)
     if vin:
         reason = None
     elif ran_out:
