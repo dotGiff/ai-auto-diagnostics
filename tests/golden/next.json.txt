@@ -13,5 +13,6 @@ exit 0
   "replaced": null,
   "cleared": null,
   "run_from": "<HOME>",
+  "car_question": null,
   "files": []
 }

@@ -167,14 +167,16 @@ A car named for a drive with an unknown VIN, and with no VIN on file, gets that 
 
 ### car_question
 
-While autodiag isn't sure of the car, a `--json` result has `car_question`, for an agent or app to ask the user with. It
-is null when nothing is waiting for an answer, and `--json` never waits for one.
+While autodiag isn't sure of a drive's car, `drive status` and `drive stop` (in `details`), `brief` and `next show` have
+`car_question` in their `--json` result, for an agent to ask the user with. It is null when nothing is waiting for an
+answer, and `--json` never waits for one. With several drives waiting it is about the one the command is about, else the
+running one, else the newest. The drive's `logs/<drive>_watch.txt` gets one `WATCH ... car not known` line.
 
 | Key | Meaning |
 | --- | --- |
 | `drive` | The drive's name |
-| `running` | true while it hasn't ended: ask once the car is parked |
-| `why` | `no_vin`, `which_or_new` (no saved car has the VIN), `several` (more than one car fits), `other_car`, `other_vin` or `not_among` (the VIN speaks against the car the user named), `lost` or `after_gap` (`unsure`, above), or `gone` (its car's folder isn't there any more) |
+| `running` | true while this drive hasn't ended: ask once the car is parked. Null when the state file is damaged, so that can't be told. False says nothing of another drive: `drive status` shows whether one runs |
+| `why` | `no_vin`, `which_or_new` (no saved car has the VIN), `on_file_now` (a car saved since has it), `several` (more than one car fits), `other_car`, `other_vin` or `not_among` (the VIN speaks against the car the user named), `lost` or `after_gap` (`unsure`, above), or `gone` (its car's folder isn't there any more) |
 | `question` | The question in plain words |
 | `vin_ending` | The last 6 characters of the VIN read from the car, or null |
 | `cars` | The saved cars that VIN fits, by folder name |

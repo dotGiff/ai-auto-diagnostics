@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
+import unicodedata
 from pathlib import Path
 from typing import IO, Any
 
@@ -169,11 +170,19 @@ def resolve_vehicle(home: Path, name: str | None, *, listings: bool = False) -> 
             "No vehicle given, and config.toml sets no default vehicle.",
             'Pass a vehicle name, or set `vehicle = "<name>"` under [defaults] in config.toml.',
         )
+    for same in (str, _fold):  # the exact name first
+        for own in (True, False) if listings else (True,):
+            fits = [p for p, owned in car_folders(home) if owned == own and same(p.name) == same(name)]
+            if len(fits) == 1:
+                return fits[0]
+            if fits:
+                both = " and ".join(p.name for p in fits)
+                raise UsageError(
+                    "which_vehicle", f"{name!r} fits {both}.", "Type the name exactly as the folder has it."
+                )
     path = vehicle_dir(home, name)
-    if not path.is_dir() and listings and (listings_dir(home) / name).is_dir():
-        return listings_dir(home) / name
     if not path.is_dir():
-        known = list_vehicles(home)
+        known = [p.name for p, owned in car_folders(home) if owned]
         listed = ", ".join(known) if known else "none yet"
         raise DataError(
             "no_vehicle",
@@ -181,6 +190,10 @@ def resolve_vehicle(home: Path, name: str | None, *, listings: bool = False) -> 
             "Check the name, or create the vehicle folder first.",
         )
     return path
+
+
+def _fold(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
 
 
 def list_vehicles(home: Path) -> list[str]:

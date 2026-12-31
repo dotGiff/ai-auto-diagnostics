@@ -4,7 +4,8 @@ exit 0
   "format": 1,
   "action": "status",
   "details": {
-    "state": "none"
+    "state": "none",
+    "car_question": null
   },
   "files": []
 }

@@ -2,7 +2,7 @@
 id: 54
 title: "The watcher, the running drive and the protocol hint belong to the adapter, not a car"
 release: next
-status: in progress
+status: done, not tried on a real car or a Pi
 depends_on: none
 ---
 ## Why

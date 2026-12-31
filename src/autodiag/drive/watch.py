@@ -22,6 +22,8 @@ Agent stream (one notification per line, flushed per line):
   CUE ...       a spoken line (--speak), or (--drive-cue MIN) once, when drive time reaches MIN minutes:
                 "CUE HH:MM:SS MIN minutes driven. Park when safe."
   WATCH ...     (--evap only) once, when fuel level leaves 25-75%: the evap monitor won't run this drive
+  WATCH ... car not known   once a drive, never spoken: which car it is isn't sure, with the question and the command
+                that answers it. Said when the logger won't try the VIN again by itself, or at the end of the drive
   ALERT ... capture   a capture trigger fired (new engine code / check engine light): the logger saved
                 <log stem>_capture_*.json next to the log; --speak says its line once, "New engine code. Saved."
   ALERT ... code watch off   the logger's code watch stopped for the rest of the drive
@@ -66,6 +68,7 @@ Reads files only; never opens a port.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import os
 import signal
@@ -74,6 +77,7 @@ import sys
 import time
 from pathlib import Path
 
+from autodiag import home
 from autodiag.capture import triggers as capture
 from autodiag.drive import clock as drive_clock
 from autodiag.readers import READ_COL
@@ -97,6 +101,10 @@ BANKS = (
     ("B2", "stft2_pct", "ltft2_pct", "b2s1_lambda", "o2_b2s2_V"),
 )
 
+
+CAR_UNKNOWN = "car not known:"
+CAR_LOOK_S = 5.0  # how often to look whether the drive's car is known
+SECOND_TRY_S = 90.0  # after a VIN read that gave none, the logger tries once more 60 s later (log_car.RETRY_S)
 
 _emit_open = False  # a line is being written: a SIGINT now may have cut it short (at worst, a spare blank line)
 
@@ -449,6 +457,48 @@ class Watch:
         )
 
 
+class CarAsk:
+    """The one WATCH line of a drive whose car isn't sure. A drive in a car's folder has none."""
+
+    def __init__(self, log):
+        self.log, self.home, self.since = Path(log), home.home_dir().absolute(), None
+        self.said = self._said_before()
+
+    def _said_before(self):  # a watcher armed again on the same drive
+        with contextlib.suppress(OSError):
+            return CAR_UNKNOWN in self.log.with_name(f"{self.log.stem}_watch.txt").read_text(errors="replace")
+        return False
+
+    def check(self, now, ending=False):
+        """Say it when it is time. now: steady seconds. ending: the drive ends, so nothing more will be learned."""
+        if self.said:
+            return
+        try:
+            q = self._question(ending)
+        except Exception as ex:  # noqa: BLE001  (the alerts go on whatever is wrong with the car's files)
+            print(f"(which car this is can't be read: {ex})", file=sys.stderr, flush=True)
+            return
+        if q is None:
+            self.since = None
+            return
+        self.since = now if self.since is None else self.since
+        if ending or q["why"] not in ("no_vin", "lost") or now - self.since >= SECOND_TRY_S:
+            self.said = True
+            emit(
+                f"WATCH {time.strftime('%H:%M:%S')} {CAR_UNKNOWN} {q['question']} Once the car is parked, ask the "
+                f"user, then run `{q['command']}`."
+            )
+
+    def _question(self, ending):
+        from autodiag.drive import unfiled  # it imports the drive's control, and that this module
+
+        held = unfiled.held_folder(self.home, self.log)
+        d = unfiled.get(self.home, held.name) if held else None
+        if d is None or d.verdict.folder or (unfiled.unread(d) and not ending):
+            return None
+        return unfiled.car_question(self.home, d, running=not ending)
+
+
 def parse_overrides(items):
     th = dict(DEFAULTS)
     for it in items or []:
@@ -484,7 +534,7 @@ def parser():
 
 
 def main(argv=None):
-    w = None
+    w = ask = None
     try:
         a = parser().parse_args(argv)  # bad arguments still exit 2 (SystemExit), never an ENDED line
         th = parse_overrides(a.watch)
@@ -492,24 +542,30 @@ def main(argv=None):
         tail, w = Tail(a.csv), Watch(th, evap=a.evap, speak=a.speak, drive_cue=a.drive_cue, side=side)
         if tail.ready() and tail.from_end:  # re-armed on a saved log: its drive clock comes from the saved rows,
             w.seed(drive_clock.clock(a.csv, upto=tail.pos))  # only those before the tail's start (no row twice)
+        ask = CarAsk(a.csv)
         caps = capture.CaptureWatch(a.csv)  # only captures written after the watch starts
         side(
             f"WATCHING {a.csv} ({'from current end' if tail.header else 'waiting for file'}); "
             f"SUMMARY every {a.every:.0f}s, ENDED after {th['end']:.0f}s without rows "
             f"(up to {th['first']:.0f}s for the first row)"
         )
-        return _watch(a, th, tail, w, caps)
+        return _watch(a, th, tail, w, caps, ask)
     except KeyboardInterrupt:  # `drive stop` (SIGINT): the ENDED line, as on the other endings
         signal.signal(signal.SIGINT, signal.SIG_IGN)  # a second SIGINT can't cut the line short or repeat it
         line = w.ended(0, stopped=True) if w else "ENDED drive stopped before any rows arrived"
-        emit(("\n" if _emit_open else "") + line)  # never glued onto a line cut short
+        if _emit_open:  # never glued onto a line cut short
+            emit("")
+        if ask and w.n_all:
+            ask.check(time.monotonic(), ending=True)
+        emit(line)
         return 0
 
 
-def _watch(a, th, tail, w, caps):
+def _watch(a, th, tail, w, caps, ask):
     """Follow the log until it ends (ENDED, then 0). `drive stop` ends it sooner, with SIGINT."""
     now = time.time()
     last_row = last_sum = now
+    looked = -CAR_LOOK_S
     stalled, flowing = False, False
     off_said = bool(capture.read_codes_off(a.csv))  # only a code watch that stops after the watch starts
     while True:
@@ -539,9 +595,13 @@ def _watch(a, th, tail, w, caps):
                 emit(w.ended(quiet))
                 return 0
             continue
+        if (steady := time.monotonic()) - looked >= CAR_LOOK_S:
+            looked = steady
+            ask.check(steady)
         paused = capture.logger_paused(a.csv)  # the logger is alive, retrying an adapter that isn't answering
         if quiet >= th["end"] and not paused:
             w.summary(now - last_sum)
+            ask.check(time.monotonic(), ending=True)
             emit(w.ended(quiet))
             return 0
         if quiet >= th["stall"] and not stalled:
