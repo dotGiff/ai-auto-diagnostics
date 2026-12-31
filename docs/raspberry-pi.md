@@ -285,6 +285,7 @@ cat > .gitignore <<'EOF'
 /config.toml
 /.adapter.lock
 /.protocol.json
+/unfiled/
 .drive.json
 .auto_drive.json
 auto_drive.log
@@ -305,6 +306,7 @@ What the `.gitignore` leaves out, and why:
 | `config.toml` | each machine's own settings (the mic device, the agent command) | no: `autodiag init` writes a fresh one; redo your edits |
 | `.adapter.lock` | held while a command uses the adapter on this machine | no: nothing in it |
 | `.protocol.json` | the protocol this machine's adapter should try first | no: only a hint |
+| `unfiled/` | drives that are running, or that wait until you say which car they are of: answer on the Pi with `autodiag car file`, and each one syncs from its car's folder | **yes**, until you answer |
 | `.drive.json`, `.auto_drive.json` | what is running on this machine now; on the Mac it would look like a drive in progress | no: only live state |
 | `.*.tmp` | half-written state files autodiag renames into place a moment later | no: the finished file syncs |
 | `.DS_Store` | Finder's own files on the Mac | no: Finder makes them again |

@@ -22,6 +22,8 @@ from autodiag import vin_check
 from autodiag.adapter import session
 from autodiag.capture import log as log_mod
 from autodiag.cli import main
+from autodiag.commands import pi as pi_cmd
+from autodiag.contract import UserError
 from autodiag.drive import auto, control, gauges, log_car, notes, unfiled
 from autodiag.makes import gm
 from class2_adapter import Adapter, install
@@ -901,3 +903,147 @@ def test_the_app_gets_a_cars_name_only_when_it_is_sure(data_home, monkeypatch):
     f = gauges.Follower(data_home, clock=lambda: t[0], running=lambda st: True)  # the server restarts
     f.salt = salt
     assert look() == other
+
+
+# ------------------------------------------------------------------------------ what a second command may meet
+def learn(folder, **facts):
+    """What the logger found out after the answer."""
+    path = folder / "logs" / f"{folder.name}_car.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), **facts}))
+
+
+@pytest.mark.parametrize("vin", [None, "no_vin"])
+def test_an_answer_before_another_cars_vin_is_read_is_asked_again(data_home, capsys, vin):
+    save(data_home, "car-a", profile=END)
+    b = save(data_home, "car-b")
+    folder = made_up_drive(data_home, vin=vin)
+    with unfiled.using(folder):
+        assert out(capsys, "car", "file", "car-b", folder.name)["saved"] == [folder.name]
+    learn(folder, vin="match", vin_ending=END, cars=[A])
+    (waits,) = out(capsys, "car", "file")["waiting"]
+    assert "You said car-b" in waits["question"] and "that is car-a" in waits["question"]
+    assert out(capsys, "car", "file", "car-b", folder.name)["filed"][0]["car"] == "car-b"  # told, and still sure
+    assert "car_disagreement" in json.loads((b / "logs" / f"{folder.name}_start.json").read_text())
+
+
+@pytest.mark.parametrize(
+    "facts, how",
+    [
+        ({"vin": "no_vin"}, "answered"),
+        ({"vin": "unknown", "vin_ending": OTHER_ENDING}, "answered"),
+        ({"vin": "match", "vin_ending": END, "cars": [B]}, "vin"),
+    ],
+)
+def test_an_answer_the_vin_agrees_with_later_stands(data_home, capsys, facts, how):
+    b = save(data_home, "car-b", profile=END if how == "vin" else None)
+    folder = made_up_drive(data_home)
+    with unfiled.using(folder):
+        out(capsys, "car", "file", "car-b", folder.name)
+    learn(folder, **facts)
+    assert out(capsys, "car", "file")["filed"][0]["car"] == "car-b"
+    assert json.loads((b / "logs" / f"{folder.name}_car.json").read_text())["known_by"] == how
+
+
+def test_a_drive_in_use_is_named(data_home, capsys):
+    save(data_home, "car-a", profile=END)
+    folder = made_up_drive(data_home, vin="match", vin_ending=END, cars=[A])
+    with unfiled.using(folder):
+        data = out(capsys, "car", "file")
+        assert (data["saved"], data["waiting"], data["filed"]) == ([folder.name], [], [])
+        assert main(["car", "file"]) == 0
+        said = capsys.readouterr().out
+        assert f"{folder.name} is of car-a" in said and "No drive is waiting" not in said
+
+
+def test_two_starts_at_once_leave_one_drive(data_home, monkeypatch):
+    both, first, live = threading.Barrier(2), threading.local(), []
+    load = control.load
+
+    def together(home):
+        st = load(home)
+        if not getattr(first, "done", False):
+            first.done = True
+            both.wait(5)  # neither has seen the other
+        return st
+
+    def spawn(argv, out_path, cwd, err_path=None):
+        Path(argv[argv.index("--out") + 1]).write_text("t_s,wall\n" + "1,10:59:00\n" * 40)
+        live.append(argv)
+        return 4242
+
+    monkeypatch.setattr(control, "load", together)
+    monkeypatch.setattr(control, "spawn", spawn)
+    monkeypatch.setattr(control, "alive", lambda pid: bool(pid))
+    monkeypatch.setattr(control, "ours", lambda st, k: bool(st.get(k + "_pid")))
+    said = []
+
+    def begin():
+        try:
+            control.start(data_home, hours=0.01, watch=False)
+            said.append("started")
+        except UserError as ex:
+            said.append(ex.error)
+
+    threads = [threading.Thread(target=begin) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(said) == ["drive_running", "started"] and len(live) == 1
+    assert len(list((data_home / "unfiled").glob("20*"))) == 1
+
+
+def test_a_second_stop_that_waited_stops_nothing_again(data_home, monkeypatch, capsys):
+    save(data_home, "car-a", profile=END)
+    folder = made_up_drive(data_home, vin="match", vin_ending=END, cars=[A])
+    log = folder / "logs" / f"{folder.name}.csv"
+    control.save(data_home, {"started": "2099-01-02 07:30:00", "log": str(log), "log_pid": 1})
+    cues, got, saying = [], [], threading.Event()
+
+    def cue(text, *a, **k):
+        cues.append(text)
+        saying.set()
+        time.sleep(0.3)
+
+    monkeypatch.setattr(control, "say_cue", cue)
+    find = control.find
+    monkeypatch.setattr(control, "stop_one", lambda st, k, **kw: None)
+    one = threading.Thread(target=lambda: got.append(control.stop(data_home)))
+    stale = find(data_home)
+    one.start()
+    assert saying.wait(5)
+    finds = iter([stale])  # the second one looked before the first had saved anything
+    monkeypatch.setattr(control, "find", lambda home, live=None: next(finds, None) or find(home, live))
+    second = control.stop(data_home)
+    one.join()
+    assert cues == ["Drive stopped."] and second["state"] == "stopped" and second["car"] == "car-a"
+    assert got[0]["car"] == "car-a" and Path(second["log"]).exists()
+
+
+def test_the_car_of_a_half_moved_drive_can_go_and_the_note_follows(data_home):
+    save(data_home, "car-a", profile=END)
+    b, c = save(data_home, "car-b"), save(data_home, "car-c")
+    folder = made_up_drive(data_home, vin="match", vin_ending=END, cars=[A])
+    plan = {"drive": folder.name, "to": "vehicles/gone", "known_by": "answered", "note": "of gone", "ending": None}
+    (folder / "filing.json").write_text(json.dumps(plan))
+    assert unfiled.answer(data_home, folder.name, c)[0].state == "filed" and b.exists()
+    note = json.loads((c / "logs" / f"{folder.name}_start.json").read_text())["car_disagreement"]
+    assert "car-c" in note and "gone" not in note
+
+
+@pytest.mark.parametrize("taken", [True, False])
+def test_pi_off_says_how_to_file_a_drive_that_stays(data_home, monkeypatch, capsys, taken):
+    car = save(data_home, "car-a", profile=END)
+    folder = made_up_drive(data_home, **({"vin": "match", "vin_ending": END, "cars": [A]} if taken else {}))
+    if taken:
+        (car / "logs").mkdir(exist_ok=True)
+        (car / "logs" / f"{folder.name}_obd.out").write_text("mine")
+    log = folder / "logs" / f"{folder.name}.csv"
+    control.save(data_home, {"started": "2099-01-02 07:30:00", "log": str(log), "log_pid": 1})
+    monkeypatch.setattr(control, "is_live", lambda st: bool(st.get("log_pid")))
+    monkeypatch.setattr(control, "stop_one", lambda st, k, **kw: None)
+    monkeypatch.setattr(control, "say_cue", lambda *a, **k: None)
+    assert pi_cmd._stop_drive() == [folder.name]
+    said = capsys.readouterr().out
+    assert ("`autodiag car file` after the restart to file" in said) is taken
+    assert ("to say which car it was" in said) is not taken

@@ -100,7 +100,7 @@ def test_save_is_atomic(car):
     control.save(car.parents[1], {"started": "2099-01-01 10:00:00"})
     with mock.patch.object(control.os, "replace", side_effect=OSError("power cut")), pytest.raises(OSError):
         control.save(car.parents[1], {"started": "2099-01-01 11:00:00"})
-    assert control.load(car.parents[1]) == {"started": "2099-01-01 10:00:00"}
+    assert control.load(car.parents[1])["started"] == "2099-01-01 10:00:00"
     assert control.load(car) is None  # nothing there
 
 

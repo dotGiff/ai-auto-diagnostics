@@ -47,13 +47,13 @@ may start up to ~20 min late, and a shorter one may be missed (the documented li
 back-offs, probe count) is kept in .auto_drive.json in the data home, so a service restart in the same boot carries on
 where it was (pacing included); after a reboot only the record of missed drives and the hour's requests are kept.
 The watcher belongs to the adapter, not to a car. When the adapter stops answering, or reads under NO_CAR_V (its OBD
-plug is out of the car) for GONE_S, it forgets what it learned about the car it was on: CAN or not, the voltages, a
-charger's levels, waiting for engine off. It then asks once whether the car it is in now is on. A drive started by
-hand whose log had no answer from the car for `no_answer_s` when it ended counts as such a move too, since the
-watcher can't tell the two apart: if that log had only stalled and the engine still runs, a new drive starts after
-the hand stop. The other way round, a move during a drive the watcher started, to a running car whose alternator
-stays under `start_v`, isn't noticed: that would take one more key-off request after every drive. The hourly caps
-and the record of missed drives stay, so an adapter that keeps dropping out never earns extra requests.
+plug is out of the car) for GONE_S over at least three polls, it forgets what it learned about the car it was on:
+CAN or not, the voltages, a charger's levels, waiting for engine off. It then asks once whether the car it is in now
+is on. A drive started by hand whose log kept writing rows with no answer from the car for `no_answer_s` counts as
+such a move too; one whose log stood still doesn't, since the car may be the same. The other way round, a move
+during a drive the watcher started, to a running car whose alternator stays under `start_v`, isn't noticed: that
+would take one more key-off request after every drive. The hourly caps and the record of missed drives stay, so an
+adapter that keeps dropping out never earns extra requests.
 `probe_every_s` > 0 also asks 0100 that often while parked (opt-in: that does reach the car with the key off).
 Smart alternators (running at 12.4-13.0 V much of the time) can hide a whole drive from the voltage rules when
 the key-on drop is small and no poll lands on the crank: `autodiag drive auto status` says so when the last drive's
@@ -165,6 +165,7 @@ LOG = "auto_drive.log"  # the same
 NO_CAR_V = 5.0  # ATRV under this: the adapter has no car under it (a car's battery that low runs nothing)
 GONE = (errno.ENOENT, errno.ENODEV, errno.ENXIO, errno.EIO)  # opening the port says the adapter isn't there
 GONE_S = 20  # no poll has reached the adapter for this long: gone (a shorter gap is a glitch on the same car)
+GONE_STEP_S = 10  # the most that the time between two such polls adds to that: nobody looked in between
 SECTION = "drive.auto"  # the config.toml table the settings live in
 
 
@@ -285,7 +286,9 @@ class Watcher:
         home=None,
     ):
         self.home = home
-        self.lost_at = None  # when the adapter was first missed, since the last poll that reached it
+        self.lost_at = None  # when a poll last missed the adapter, if none has reached it since
+        self.gone_s = 0  # how long polls have been missing it
+        self.old_files = {}  # the 0.6 watchers' files as this watcher found them at its start (control.old_files)
         self.can = False  # this car answers on CAN, so protocol 2 is never worth a second 0100 with the key off
         self.skip_class2 = False  # the next single try goes to the search, not the remembered protocol 2
         self.unsure = False  # since a drive ended, no check has shown `can` still holds: nobody saw the adapter then
@@ -308,10 +311,13 @@ class Watcher:
             self._restore(saved)
         if drive.is_running():
             self._adopt()
+        elif self.was_driving:
+            self.log("The drive ended while no watcher was running (stopped by hand, or the logger exited).")
+            self._after_stop(engine_off=True)
 
     def _fresh(self):
         self.first = True  # no reading yet since the Pi booted
-        self.ended_at = None  # when a drive was seen to have ended by itself or by hand, until a poll finds the adapter
+        self.was_driving = False  # a drive ran when the last watcher in this boot stopped
         self.new_car = False  # ask once whether the car is already on (the adapter was gone, or a start failed)
         self.rpm0_stop = False  # stopped by the RPM-0 backstop; the next PCM check tells start-stop from key on
         self.armed = True  # False after an engine-off / hand stop until the PCM is silent (key off)
@@ -367,7 +373,9 @@ class Watcher:
             "can": self.can,
             "unsure": self.unsure,
             "new_car": self.new_car,
-            "lost_at": None if self.lost_at is None else w(self.lost_at),
+            "gone_s": self.gone_s,
+            "old_files": self.old_files,
+            "clock": [wall, now],
             "check_stall": self.check_stall,
             "below": self.below,
             "probes": [w(t) for t in self.probes],
@@ -463,8 +471,12 @@ class Watcher:
             self.can = flag("can", False)
             self.unsure = flag("unsure", False)
             self.new_car = flag("new_car", False)
-            if finite(st.get("lost_at")):  # a restart during a move doesn't start its clock over
-                self.lost_at = max(now - 3600, min(now, now + (st["lost_at"] - wall)))
+            self.was_driving = st.get("state") in ("driving", "manual")
+            if finite(st.get("gone_s")):  # a restart during a move doesn't start its count over
+                self.gone_s = max(0, min(GONE_S, st["gone_s"]))
+            clock = st.get("clock")  # the times below were saved on the time of day, which may have been set since; the
+            if isinstance(clock, list) and len(clock) == 2 and all(map(finite, clock)):  # steady clock runs on all boot
+                wall = clock[0] + max(0, now - clock[1])
             self.check_stall = flag("check_stall", False)
             self.restarts = min(count("restarts"), self.s["max_restarts"])
             self.below = count("below")
@@ -566,21 +578,21 @@ class Watcher:
         self.stale = True  # the next parked poll has no previous reading (nothing polls ATRV during a drive)
         self.surface = None  # a drive's own voltages say nothing about an earlier surface-charge line
         self.state, self.last_answer, self.off_since, self.row_id, self.last_row = "driving", t, None, None, None
+        self.mute_at = None  # a drive started by hand: its first new row with no answer, since the last answer
 
     def _lost(self, why):
         """A poll found no adapter. A move to another car takes longer than GONE_S; a USB glitch doesn't, and forgetting
-        on one would start a drive again that the owner just stopped by hand. Right after a drive the watcher didn't end
-        itself, the time counts from when it saw that drive had ended."""
-        if self.lost_at is None:
-            self.lost_at = self.now() if self.ended_at is None else self.ended_at
-        if self.now() - self.lost_at >= GONE_S:
+        on one would start a drive again that the owner just stopped by hand. So at least three polls in a row must miss
+        it, however slow they are. A move they can't tell from a glitch leaves a stopped drive stopped."""
+        now = self.now()
+        if self.lost_at is not None:
+            self.gone_s += min(now - self.lost_at, GONE_STEP_S)
+        self.lost_at = now
+        if self.gone_s >= GONE_S:
             self._forget_car(why)
 
     def _found(self):
-        """A poll found the adapter again. With slow polls (poll_s) this can be the first look after GONE_S."""
-        if self.lost_at is not None and self.now() - self.lost_at >= GONE_S:
-            self._forget_car("The adapter was gone for a while")
-        self.lost_at = self.ended_at = None
+        self.lost_at, self.gone_s = None, 0
 
     def _forget_car(self, why):
         """The adapter stopped answering or lost the car's power, so the next car may be another one: drop everything
@@ -628,15 +640,16 @@ class Watcher:
         if self._moved_on():
             return
         if self.drive.is_running():
-            self._read_row()
-            if getattr(self.drive, "said_unreadable", False):  # can't tell what the log says: assume nothing changed
-                self.last_answer = self.now()
+            before = self.row_id
+            now = self._read_row()
+            if self.last_answer == now:
+                self.mute_at = None
+            elif self.mute_at is None and self.row_id != before:
+                self.mute_at = now
             return
-        if self.now() - self.last_answer < self.s["no_answer_s"]:
+        if self.mute_at is None or self.last_row - self.mute_at < self.s["no_answer_s"]:
             self.log("The hand-started drive has stopped: watching again (after the engine has been off).")
-            self._after_stop(engine_off=True)
-            self.ended_at = self.now()
-            return
+            return self._after_stop(engine_off=True)
         self.log("The hand-started drive has stopped: watching again.")
         self._after_stop(engine_off=False, key_off=True)
         self._forget_car("The car had stopped answering before that drive ended")
@@ -659,7 +672,7 @@ class Watcher:
         if e is None:
             self._lost("The adapter stopped answering")
             return self._once("none", "No answering adapter (unplugged, or its OBD plug isn't in the car).")
-        trigger = None
+        trigger, first = None, self.first
         try:
             g = Guarded(e)
             if self.heard:
@@ -687,7 +700,7 @@ class Watcher:
         except OSError as ex:  # unplugged / I/O error mid-poll: drop this poll, keep watching
             self._once("io", f"The adapter stopped answering mid-poll ({ex}); retrying.")
             self._lost("The adapter stopped answering")
-            trigger = None
+            trigger, self.first = None, first  # a first reading whose question failed is asked again
         finally:
             try:
                 e.close()  # always release the port before anything else can want it
@@ -719,8 +732,8 @@ class Watcher:
         left = self.s["confirm_cap_per_h"] - len(self.confirms)
         try:
             on = self._key_on(g, left if room is None else min(left, room))
-        except OSError:  # unplugged during the second 0100: the first one was silent
-            self._count_silent(self.now(), g.asked - 1, paced)
+        except OSError:  # each one sent may have reached the car, whether or not its answer could be read
+            self._count_silent(self.now(), g.asked, paced)
             raise
         if on:  # an awake PCM: no key-off exposure, so not counted (answered checks are paced elsewhere)
             self.blocked_v, self.new_car = None, False
@@ -866,16 +879,20 @@ class Watcher:
 
     def _ask(self, g, count):
         """One probe. count: it's on a voltage drop (each 0100 sent goes toward the hourly cap). A timed one
-        (probe_every_s) is under no cap, so it never sends a second 0100."""
-        if not count:
-            return self._key_on(g, 1)
-        room = self.s["probe_cap_per_h"] - len(self.probes)
-        now = self.now()
-        self.probes.append(now)
+        (probe_every_s) is under no cap, so it never sends a second 0100. One cut off by an adapter error does count,
+        and the next poll tries again while the cap has room."""
+        room, now = self.s["probe_cap_per_h"] - len(self.probes), self.now()
         try:
-            return self._key_on(g, room)
-        finally:
-            self.probes += [now] * (g.asked - 1)
+            on = self._key_on(g, room if count else 1)
+        except OSError:
+            self.probes += [now] * g.asked
+            if len(self.probes) >= self.s["probe_cap_per_h"]:
+                self.last_probe = now
+            raise
+        if count:
+            self.probes += [now] * g.asked
+        self.last_probe = now
+        return on
 
     def _decide(self, g, v):
         s, now = self.s, self.now()
@@ -1220,7 +1237,6 @@ class Watcher:
             if wake and len(self.probes) >= s["probe_cap_per_h"]:
                 break
             answered = self._ask(g, count=wake)
-            self.last_probe = now  # only once a probe got through: an adapter error mid-probe retries it
             if answered:
                 if wake and base >= s["start_v"]:  # a drop under a charger's level: key on, or an alternator step
                     return "car_on", f"started with a charger connected ({why}, PCM answered 0100: key on or running)"
@@ -1274,9 +1290,7 @@ class Watcher:
             return
         if not self.drive.is_running():
             self.log("The drive ended outside the watcher (stopped by hand, or the logger exited).")
-            self._after_stop(engine_off=True)
-            self.ended_at = self.now()
-            return
+            return self._after_stop(engine_off=True)
         now = self._read_row()
         if self.off_since is not None and now - self.off_since >= s["stop_after_s"]:
             why, engine_off = f"engine off (RPM 0, under {s['stop_v']:.1f} V) for {s['stop_after_s']:.0f} s", True
@@ -1303,7 +1317,8 @@ class Watcher:
         """engine_off: RPM 0 for stop_after_s, or a hand stop: no new drive until the PCM is silent (key off).
         Otherwise (no data: key off, or the logger stalled) the next poll asks the PCM once: silent = key off;
         answering = the engine still runs, a new drive (max_restarts in a row)."""
-        self.state, self.first, self.stale, self.lost_at = "parked", False, True, None
+        self.state, self.first, self.stale = "parked", False, True
+        self._found()
         self.unsure = True
         if engine_off:
             self._disarm()
@@ -1640,40 +1655,41 @@ def _read(path):
 
 
 def state_file(h):
-    """The watcher's state file, the last written one: the data home's, or while a 0.6 watcher runs (until its service
-    restarts), the one in its car's logs/. None if no watcher ever ran."""
-    path, old = Path(h) / STATE, _old_state_files(h)[:1]
-    if not old or control.changed_at(path) >= control.changed_at(old[0]):
-        return path if path.exists() else None
-    return old[0]
-
-
-def _old_state_files(h):
-    """The state files 0.6 watchers left in the cars' logs/, the last written first."""
-    found = []
-    for vdir in control.car_folders(h):
-        path = control.old_path(vdir, STATE)
-        with contextlib.suppress(OSError):
-            found.append((path.stat().st_mtime, path))
-    return [path for _, path in sorted(found, reverse=True)]
+    """The watcher's state file: the data home's, or while a 0.6 watcher runs (until its service restarts), the one in
+    its car's logs/. None if no watcher ever ran."""
+    path, old = Path(h) / STATE, control.old_watchers(h)
+    if old:
+        return old[0]
+    return path if path.exists() else next(iter(control.old_changed(h, STATE, None)), None)
 
 
 def saved_state(h, boot):
     """What the last watcher knew: all of it if it ran in this same boot, else its record of missed drives and the
-    hour's requests. The first time after autodiag 0.6, the record of missed drives from every car's old state file,
-    and the hour's requests from the last written one; what those say about a car is left behind."""
-    if (Path(h) / STATE).exists():
-        st = _read(Path(h) / STATE)
+    hour's requests. If autodiag 0.6 wrote a file since (or no newer one ever ran), the missed drives come from all the
+    files, 0.6's and the data home's, and the requests from those of this boot if there are any. What 0.6 says about a
+    car is left behind. A damaged file is a fresh start: which 0.6 files were read before isn't known."""
+    st = _read(Path(h) / STATE)
+    if st is None and (Path(h) / STATE).exists():
+        return None
+    old = [o for o in map(_read, control.old_changed(h, STATE, st)) if o]
+    if not old:
         if st is None or boot and st.get("boot_id") == boot:
             return st
         # a new boot: timing starts fresh except the hour's 0100s (by age), and the record of misses stays
         return {"reboot": True, "missed": st.get("missed"), "ages": st.get("ages")}
-    old = [st for st in map(_read, _old_state_files(h)) if st]
-    if not old:
-        return None
-    missed = [m for st in old for m in Watcher._read_missed(st)]
-    same = bool(boot) and old[0].get("boot_id") == boot
-    return {"reboot": True, "same_boot": same, "missed": sorted(missed), "ages": old[0].get("ages")}
+    missed = sorted({tuple(m): m for o in [*old, st] if o for m in Watcher._read_missed(o)}.values())
+    here = [o for o in [*old, st] if o and boot and o.get("boot_id") == boot]
+    if here == [st]:  # 0.6 didn't run in this boot: a car's folder was copied in
+        return {**st, "missed": missed}
+    files = here or [o for o in [*old, st] if o]
+    ages = {k: a for o in reversed(files) if isinstance(o.get("ages"), dict) for k, a in o["ages"].items()}
+    for k in ("probes", "confirms", "paced"):
+        n = [a[k] if isinstance(a := o.get("ages"), dict) and isinstance(a.get(k), list) else [] for o in files]
+        mine = n.pop() if files[-1] is st else []  # the data home's own are on top of what 0.6 sent
+        ages[k] = max(n, key=len, default=[]) + mine
+    asked = [o["ages"].get("last_probe") for o in files if isinstance(o.get("ages"), dict)]
+    ages["last_probe"] = min((a for a in asked if type(a) in (int, float)), default=None)
+    return {"reboot": True, "same_boot": bool(here), "missed": missed, "ages": ages}
 
 
 def cmd_run(h, port=None, out=print, vehicle=None):
@@ -1693,9 +1709,11 @@ def cmd_run(h, port=None, out=print, vehicle=None):
         )
     setting = config.get("adapter.port", port, h)
     lock_path = home.adapter_lock_path(h)
-    boot = control.boot_id()
     drive = DriveControl(h, s["drive_args"], port, log)
     drive.file_ready()  # drives a power cut left behind
+    boot, old_files = control.boot_id(), control.old_files(h, STATE)
+    if (Path(h) / STATE).exists() and _read(Path(h) / STATE) is None:
+        log(f"{Path(h) / STATE} can't be read: its missed drives and the hour's request counts are lost.")
     w = Watcher(
         s,
         open_adapter=lambda: open_port(setting, lock_path),
@@ -1705,6 +1723,7 @@ def cmd_run(h, port=None, out=print, vehicle=None):
         saved=saved_state(h, boot),
         home=h,
     )
+    w.old_files = old_files
     try:
         w.run(state_path=Path(h) / STATE, boot=boot)
     except KeyboardInterrupt:

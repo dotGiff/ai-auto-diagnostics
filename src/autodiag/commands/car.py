@@ -548,6 +548,10 @@ def _file(ns: argparse.Namespace) -> Result:
         lines += [t for t in (text_of(tee), *wrong) if t]
     left = _open_drives(h)
     stuck = [got for got in done if got.state == "stuck" and got.drive not in {d.name for d in left}]
+    said = {got.drive for got in done} | {d.name for d in left}
+    later = [got for got in unfiled.not_yet(h) if got.drive not in said]
+    for got in later:
+        lines += unfiled.outcome_lines(h, got)
     for d in left:
         lines += _waits(h, d)
     for got in stuck:  # on its way from one car to another
@@ -583,7 +587,7 @@ def _file(ns: argparse.Namespace) -> Result:
                 for got in stuck
             ],
             "filed": [{"drive": g.drive, "car": g.folder.name, "path": str(g.folder)} for g in filed],
-            "saved": [g.drive for g in done if g.state == "saved"],
+            "saved": [g.drive for g in [*done, *later] if g.state == "saved"],
         },
         text="\n".join(lines),
         files=files,

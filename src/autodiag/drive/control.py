@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -66,7 +67,7 @@ FFMPEG_FIX = "Install ffmpeg (macOS: brew install ffmpeg; Linux: sudo apt instal
 
 
 STATE = ".drive.json"
-OLD_WATCHER_S = 900  # a 0.6 watcher's state file older than this: it isn't running any more
+WATCHER_STATE = ".auto_drive.json"
 
 
 def state_path(home):
@@ -329,6 +330,12 @@ def read_state(path):
         return None
     except (OSError, ValueError) as ex:
         st = ex
+    if isinstance(st, dict):
+        for k in KEYS:
+            pid = st.get(k + "_pid")
+            if pid and not (type(pid) is int and 0 < pid < 2**31):
+                st = ValueError(f"{k}_pid is no process number")
+                break
     if not isinstance(st, dict):
         raise DataError(
             "bad_drive_state",
@@ -357,7 +364,7 @@ def find(home, live=None):
             was = read_state(old)
             if was and isinstance(was.get("log"), str) and live(was):
                 return old, was
-        except (DataError, OSError, TypeError, ValueError, OverflowError):  # the last three: a value that is no pid
+        except (DataError, OSError, TypeError, ValueError, OverflowError):  # no drive to be found there
             continue
     return path, st
 
@@ -366,32 +373,54 @@ def load(home):
     return find(home)[1]
 
 
-def changed_at(path):
-    """When the file last changed (seconds), 0 when it isn't there."""
-    try:
-        return path.stat().st_mtime
-    except OSError:
-        return 0
-
-
-def _unfinished(home):
-    """(path, state) of the last drive autodiag 0.6 started that ended by itself with no `drive stop`, or None."""
-    found = []
+def old_files(home, name):
+    """{path in the data home: a hash of what it says} of each file `name` autodiag 0.6 left in a car's logs/, the last
+    written first. Saved with a new state, it tells later whether 0.6 has written one since (`old_changed`). File times
+    can't: a Pi with no battery clock can be hours off, and a copy gets a new one."""
+    found = {}
     for vdir in car_folders(home):
-        path = old_path(vdir)
-        try:
+        path = old_path(vdir, name)
+        with contextlib.suppress(OSError):
+            text = hashlib.sha256(path.read_bytes()).hexdigest()
+            found[path.relative_to(home).as_posix()] = (path.stat().st_mtime_ns, text)
+    return {rel: text for rel, (_, text) in sorted(found.items(), key=lambda f: f[1], reverse=True)}
+
+
+def old_changed(home, name, st):
+    """The files `name` that autodiag 0.6 wrote since the state `st` was saved (None: every one of them). One in a
+    folder renamed or copied since says the same, so it isn't new."""
+    seen = (st or {}).get("old_files")
+    seen = list(seen.values()) if isinstance(seen, dict) else []
+    return [Path(home) / rel for rel, text in old_files(home, name).items() if text not in seen]
+
+
+def old_watchers(home):
+    """The state files of 0.6 key-on watchers that may be running: written in this boot, and not the way the new
+    watcher found them when it last started. After the update a 0.6 one runs until its service restarts."""
+
+    def read(path):
+        with contextlib.suppress(OSError, ValueError):
+            st = json.loads(path.read_text(encoding="utf-8"))
+            return st if isinstance(st, dict) else None
+
+    changed = old_changed(home, WATCHER_STATE, read(Path(home) / WATCHER_STATE))
+    return [p for p in changed if (st := read(p)) and same_boot(st.get("boot_id"), boot_id())]
+
+
+def _unfinished(home, last):
+    """(path, state) of a drive autodiag 0.6 started after the drive `last`, that ended by itself with no `drive stop`;
+    None if there is none."""
+    for path in old_changed(home, STATE, last):
+        with contextlib.suppress(DataError):
             st = read_state(path)
-        except DataError:
-            continue
-        pids = [st[k + "_pid"] for k in KEYS if st.get(k + "_pid")] if st else []
-        text = st and all(isinstance(st.get(k), str) for k in ("log", "started"))
-        if text and pids and all(type(p) is int for p in pids) and not st.get("stopped"):
-            found.append((changed_at(path), path, st))
-    return max(found, key=lambda f: f[0])[1:] if found else None
+            text = st and all(isinstance(st.get(k), str) for k in ("log", "started"))
+            if text and any(st.get(k + "_pid") for k in KEYS) and not st.get("stopped"):
+                return path, st
+    return None
 
 
 def save(home, st):
-    write_state(state_path(home), st)
+    write_state(state_path(home), {**st, "old_files": old_files(home, STATE)})
 
 
 def write_state(path, st):
@@ -412,24 +441,32 @@ def is_live(st):
     return any(ours(st, k) for k in KEYS)
 
 
-def _new_state_path(home, vdir, trigger):
-    """Where a new drive's state goes: the data home. The one exception is a car whose 0.6 key-on watcher still runs
-    after the update (it runs its old code until its service restarts): it looks for the drive in the car's logs/. Not
-    finding it there, it would never stop one it asked for, and would start another after one stopped by hand. It
-    rewrites its state file at every poll. The new watcher writes its own before it does anything, so with that one
-    the last written, the 0.6 one is gone."""
-    was = changed_at(old_path(vdir, ".auto_drive.json"))
-    if was <= changed_at(home / ".auto_drive.json"):  # (neither there: equal)
-        return state_path(home)
-    return old_path(vdir) if trigger or time.time() - was < OLD_WATCHER_S else state_path(home)
+def _new_state_path(home, vdir):
+    """Where the watcher of this car looks for a new drive's state: the data home. The one exception is a car whose 0.6
+    key-on watcher still runs after the update (it runs its old code until its service restarts): it looks in the car's
+    logs/. Not finding it there, it would never stop one it asked for, and would start another after one stopped by
+    hand."""
+    return old_path(vdir) if old_path(vdir, WATCHER_STATE) in old_watchers(home) else state_path(home)
 
 
-def _state_path_for(home, typed, trigger):
-    """Where a new drive's state goes, for every car a 0.6 watcher may still run for (`_new_state_path`). A start with a
-    trigger comes from a watcher: a 0.6 one names its car, the new one names none."""
-    folders = [typed] if typed else [] if trigger else car_folders(home)
-    paths = (_new_state_path(home, vdir, trigger) for vdir in folders)
-    return next((p for p in paths if p != state_path(home)), state_path(home))
+def _save_new(home, st):
+    """Save a new drive's state in the data home, with a copy for each 0.6 watcher that may still run
+    (`_new_state_path`). It only reads the copy, to see that the drive runs and where its log is. The copy goes first,
+    so that the state knows it (`old_files`) and `_unfinished` never takes it for a drive 0.6 began."""
+    for path in {_new_state_path(home, vdir) for vdir in car_folders(home)} - {state_path(home)}:
+        with contextlib.suppress(OSError):  # the drive runs all the same
+            write_state(path, st)
+    save(home, st)
+
+
+def _none_runs(home):
+    st = load(home)
+    if st and is_live(st):
+        raise UsageError(
+            "drive_running",
+            f"A drive is already running (started {st.get('started')}, log {st.get('log')}).",
+            "Run `autodiag drive status` to see it, or `autodiag drive stop` to end it first.",
+        )
 
 
 def start(
@@ -450,63 +487,55 @@ def start(
 ):
     """Start the logger, the watcher (unless watch=False) and with mic (a device, "" for the default) the
     recording, in a folder of its own in unfiled/. typed: the folder of the car the user named for this drive; the VIN
-    decides otherwise, and `stop` files it. With a trigger it is a 0.6 watcher's setting, not the user's word, and only
-    says where that watcher looks for the drive. Prints progress; returns the state it saved (`find`). mic=None: no
-    recording."""
+    decides otherwise, and `stop` files it. With a trigger it is a 0.6 watcher's setting, not the user's word.
+    Prints progress; returns the state it saved (`find`). mic=None: no recording."""
     home = Path(home).absolute()  # its log's path is read from other folders too
     typed = Path(typed).absolute() if typed else None
-    st = load(home)
-    if st and is_live(st):
-        raise UsageError(
-            "drive_running",
-            f"A drive is already running (started {st.get('started')}, log {st.get('log')}).",
-            "Run `autodiag drive status` to see it, or `autodiag drive stop` to end it first.",
-        )
+    _none_runs(home)
     if mic is not None:
         ffmpeg()  # before anything starts: a missing ffmpeg must not leave a logger running
-    path = _state_path_for(home, typed, trigger)
     now = dt.datetime.now()
     name = f"test_drive_{now:%H%M}"  # "drive" in the test name: the logger reads speed + throttle every row
-    with unfiled.filing_lock(home) as ours_to_clean:  # never while another command files drives
+    with contextlib.ExitStack() as starting:  # until the state names the logger: no second start, and nothing filed
+        ours_to_clean = starting.enter_context(unfiled.filing_lock(home))
+        _none_runs(home)  # one that began while this one waited
         if ours_to_clean:
             unfiled.drop_failed(home)
         folder = unfiled.create(home, now, None if trigger else typed)
-        starting = contextlib.ExitStack()  # until the state names the logger, another start must leave the folder
         starting.enter_context(unfiled.using(folder))
-    stem = folder / "logs" / folder.name
-    csv_path = Path(str(stem) + ".csv")
-    st = {
-        "started": now.strftime("%Y-%m-%d %H:%M:%S"),
-        "start_hms": now.strftime("%H:%M:%S"),
-        "log": str(csv_path),
-        "out": str(stem) + "_obd.out",
-        "start_json": str(stem) + "_start.json",
-        "boot_id": boot_id(),
-    }
-    reason = trigger or "manual"
-    st["trigger"] = {
-        "reason": reason,
-        "at": trigger_at or st["started"],
-        "note": trigger_note or ("started by hand" if reason == "manual" else reason),
-    }
-    # the drive's own record of why/when it started (.drive.json is replaced by the next drive)
-    # two clocks: logging starts now; the drive clock starts at the first sustained movement
-    rec = {
-        **st["trigger"],
-        "started": st["started"],
-        "logging_started": st["started"],
-        "log": csv_path.relative_to(folder).as_posix(),
-        "drive_clock": DRIVE_CLOCK_RULE,
-        "first_moving_wall": None,
-    }
-    Path(st["start_json"]).write_text(json.dumps(rec, indent=2), encoding="utf-8")
-    # --out: the logger writes exactly the file the watcher, status and stop read (it never renames it)
-    argv = [*AUTODIAG, "log", name, str(int(hours * 3600)), "--out", str(csv_path)]
-    argv += ["--port", port] if port else []
-    argv += ["--enhanced"] if enhanced else []
-    with starting:
+        stem = folder / "logs" / folder.name
+        csv_path = Path(str(stem) + ".csv")
+        st = {
+            "started": now.strftime("%Y-%m-%d %H:%M:%S"),
+            "start_hms": now.strftime("%H:%M:%S"),
+            "log": str(csv_path),
+            "out": str(stem) + "_obd.out",
+            "start_json": str(stem) + "_start.json",
+            "boot_id": boot_id(),
+        }
+        reason = trigger or "manual"
+        st["trigger"] = {
+            "reason": reason,
+            "at": trigger_at or st["started"],
+            "note": trigger_note or ("started by hand" if reason == "manual" else reason),
+        }
+        # the drive's own record of why/when it started (.drive.json is replaced by the next drive)
+        # two clocks: logging starts now; the drive clock starts at the first sustained movement
+        rec = {
+            **st["trigger"],
+            "started": st["started"],
+            "logging_started": st["started"],
+            "log": csv_path.relative_to(folder).as_posix(),
+            "drive_clock": DRIVE_CLOCK_RULE,
+            "first_moving_wall": None,
+        }
+        Path(st["start_json"]).write_text(json.dumps(rec, indent=2), encoding="utf-8")
+        # --out: the logger writes exactly the file the watcher, status and stop read (it never renames it)
+        argv = [*AUTODIAG, "log", name, str(int(hours * 3600)), "--out", str(csv_path)]
+        argv += ["--port", port] if port else []
+        argv += ["--enhanced"] if enhanced else []
         st["log_pid"] = spawn(argv, st["out"], folder)
-        write_state(path, st)  # after each start, so `drive stop` finds whatever is running if a later start fails
+        _save_new(home, st)  # after each start, so `drive stop` finds whatever is running if a later start fails
     if watch:
         st["watch"] = str(stem) + "_watch.txt"
         st["summary"] = str(drive_watch.summary_path(csv_path))
@@ -517,7 +546,7 @@ def start(
         # only the agent stream on stdout: the watcher's notes and any traceback go to their own file
         st["watch_err"] = str(stem) + "_watch.err"
         st["watch_pid"] = spawn(argv, st["watch"], folder, err_path=st["watch_err"])
-        write_state(path, st)
+        _save_new(home, st)
     if mic is not None:
         st["memo"] = str(stem) + "_memo.mka"
         st["mic_out"] = str(stem) + "_mic.out"
@@ -526,7 +555,7 @@ def start(
         # when the recording started, kept with the drive: lining voice notes up with the log needs it
         rec["recording_started"] = st["start_hms"]
         Path(st["start_json"]).write_text(json.dumps(rec, indent=2), encoding="utf-8")
-    write_state(path, st)
+    _save_new(home, st)
 
     # confirm things actually came up
     print(f"Starting drive {st['started']} ...")
@@ -558,7 +587,7 @@ def start(
             stop_one(st, k, wait=3)
             st.pop(k + "_pid", None)
         st["stopped"] = "start failed"
-        write_state(path, st)
+        _save_new(home, st)
         say_cue("Logger problem. Check the adapter.")
         raise AdapterError(
             "logger_failed",
@@ -567,7 +596,7 @@ def start(
             "Check the adapter is plugged in and the key is on (`autodiag probe`), then `autodiag drive start` again.",
         )
     print("Stop after parking: autodiag drive stop")
-    write_state(path, st)
+    _save_new(home, st)
     if not st["mic_ok"]:  # the drive runs, but say so with an error: the exit code alone must not read "recording"
         raise UsageError(
             "mic_failed",
@@ -741,20 +770,23 @@ def stop(home):
     """Stop the mic, the logger and the watcher; say "Drive stopped."; summarize. Prints; returns the details.
     A drive already stopped: says no drive is running, changes nothing, returns what `status` returns for it."""
     path, st = find(home)
-    if not st:
-        path, st = _unfinished(home) or (path, st)
+    if not st or st.get("stopped") and not any(st.get(k + "_pid") for k in KEYS):
+        path, st = _unfinished(home, st) or (path, st)
     if not st:
         raise UsageError("no_drive", "No drive was started.", "Start one with `autodiag drive start`.")
-    if st.get("stopped") and not any(st.get(k + "_pid") for k in KEYS):  # stopped before: nothing to do
-        print(f"No drive is running. The last one, started {st['started']}, stopped ({st['stopped']}).")
-        d = {"started": st.get("started"), "trigger": st.get("trigger"), "log": st.get("log"), "running": {}}
-        d.update(unfiled.about(home, st.get("log"))[0])
-        return {"state": "stopped", "stopped": st["stopped"], **d}  # the shape `status` gives a stopped drive
     held = unfiled.held_folder(home, st.get("log"))
     with unfiled.using(held) as busy:  # the watcher mustn't file it halfway
-        if held and not Path(st["log"]).exists():  # it just did: the state says where the files are now
-            path, st = find(home)
-        return _end(home, path, st, busy)
+        if held:  # another `drive stop` or the watcher may have had it just now: what became of the drive
+            path, now = find(home)
+            same = now and Path(str(now.get("log"))).name == Path(st["log"]).name
+            st = now if same else {**st, "stopped": "by another command", **{k + "_pid": None for k in KEYS}}
+        if not (st.get("stopped") and not any(st.get(k + "_pid") for k in KEYS)):
+            return _end(home, path, st, busy)
+    # stopped before: nothing to do
+    print(f"No drive is running. The last one, started {st['started']}, stopped ({st['stopped']}).")
+    d = {"started": st.get("started"), "trigger": st.get("trigger"), "log": st.get("log"), "running": {}}
+    d.update(unfiled.about(home, st.get("log"))[0])
+    return {"state": "stopped", "stopped": st["stopped"], **d}  # the shape `status` gives a stopped drive
 
 
 def _end(home, path, st, busy):

@@ -15,6 +15,7 @@ with no clock battery can have both wrong. A lock keeps two autodiag commands fr
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import filecmp
 import json
 import os
@@ -334,11 +335,25 @@ def get(home: Path, name: str) -> Drive | None:
         return None
     folder = root / name
     facts, plan = read_facts(folder / "logs" / f"{name}.csv"), _read(folder / FILING)
-    verdict = decide(home, facts, _text(_read(folder / ANSWER), "car"))
+    given = _read(folder / ANSWER)
+    answer, told = _text(given, "car"), given.get("told")
+    if answer and isinstance(told, dict) and told != _known_now(facts):
+        # the logger learned more since: when that speaks against the answer, the user hasn't been told yet
+        facts = {**facts, "typed": answer}
+        verdict = decide(home, facts)
+        if verdict.known_by == BY_TYPED:
+            verdict = dataclasses.replace(verdict, known_by=BY_ANSWER)
+    else:
+        verdict = decide(home, facts, answer)
     if plan:  # being filed: it goes on to where it was going
         to = cars(home).get(_text(plan, "to") or "")
         verdict = Verdict(to, _text(plan, "known_by") or BY_ANSWER) if to else Verdict(why="gone")
     return Drive(name, folder, facts, verdict)
+
+
+def _known_now(facts: dict) -> dict:
+    """What the logger knows about the car so far."""
+    return {k: facts.get(k) for k in ("vin", "vin_ending", "cars", "unsure")}
 
 
 def _all(home: Path) -> list[Drive]:
@@ -633,6 +648,11 @@ def file_drive(home: Path, name: str, busy: PortLock | None = None) -> Outcome:
         return _file(home, d)
 
 
+def not_yet(home: Path) -> list[Outcome]:
+    """The drives whose car is known and that are still in unfiled/: one that runs, or that another command uses."""
+    return [Outcome(d.name, "saved", d.verdict.folder, held=d) for d in _all(home) if d.verdict.folder]
+
+
 def sweep(home: Path) -> list[Outcome]:
     """File every drive that has ended and whose car is known, and carry on with what was interrupted. Returns those it
     filed and those that are stuck."""
@@ -715,7 +735,10 @@ def answer(home: Path, name: str, car: Path) -> list[Outcome]:
                 out.append(_file(home, d) if ours else Outcome(n, "saved", d.verdict.folder, held=d))
                 continue
             if plan:  # the car it was going to is gone
-                control.write_state(folder / FILING, {**plan, "to": key_of(home, car), "known_by": BY_ANSWER})
+                key = key_of(home, car)
+                v = decide(home, read_facts(folder / "logs" / f"{n}.csv"), key)
+                plan = {**plan, "to": key, "known_by": BY_ANSWER, "note": v.note, "ending": v.ending}
+                control.write_state(folder / FILING, plan)
             control.write_state(folder / ANSWER, _answer(get(home, n), folder, key_of(home, car)))
             d = get(home, n)
             out.append(_file(home, d) if ours else Outcome(n, "saved", d.verdict.folder, held=d))
@@ -724,10 +747,10 @@ def answer(home: Path, name: str, car: Path) -> list[Outcome]:
 
 def _answer(d: Drive, folder: Path, car: str) -> dict:
     """answer.json. `corrected`: another car's name may have been shown for this drive, so for the phone app it is
-    another drive from now on."""
+    another drive from now on. `told`: what the logger knew about the car when the user answered."""
     old = _read(folder / ANSWER)
     shown = {_text(d.facts, "typed"), _text(old, "car"), *(d.facts.get("cars") or [])} - {None, car}
-    return {"car": car, "corrected": bool(shown or old.get("corrected"))}
+    return {"car": car, "corrected": bool(shown or old.get("corrected")), "told": _known_now(d.facts)}
 
 
 def corrected(home: Path, log: str | Path) -> str:

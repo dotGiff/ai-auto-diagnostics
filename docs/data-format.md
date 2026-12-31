@@ -148,7 +148,8 @@ or `autodiag drive stop` files drives. A drive whose car isn't sure waits here u
   another car.
 
 `filing.json` in the drive's folder is there only while files are being moved, and says where to; `answer.json` only
-while your answer waits for the drive to end. When you name a car against the VIN, `<drive>_start.json` gets
+while your answer waits for the drive to end. If the logger then reads something that speaks against it, such as another
+saved car's VIN, the drive waits and you are asked again. When you name a car against the VIN, `<drive>_start.json` gets
 `car_disagreement`, one sentence that says so, and the car's VIN on file stays as it is.
 
 A car named for a drive with an unknown VIN, and with no VIN on file, gets that VIN's ending in `profile.md`.

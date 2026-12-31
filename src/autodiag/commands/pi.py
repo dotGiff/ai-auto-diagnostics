@@ -65,7 +65,10 @@ def _stop_drive() -> list[str]:
         print(f"Couldn't stop the drive for {name} first ({getattr(ex, 'error', type(ex).__name__)}).")
         return []
     if waits:
-        print(f"Run `autodiag car file <name> {name}` after the restart to say which car it was.")
+        if details.get("car"):  # its car is known, but a file is in the way
+            print(f"Run `autodiag car file` after the restart to file the drive {name}.")
+        else:
+            print(f"Run `autodiag car file <name> {name}` after the restart to say which car it was.")
     elif details.get("memo"):
         run = f"autodiag drive notes run {details['memo']} --log {details['log']} --vehicle {name}"
         print(f"Run `{run}` after the restart for its voice notes.")
