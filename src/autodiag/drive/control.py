@@ -768,7 +768,7 @@ def _file(home, d, busy, wrote):
     """File the drive that was just stopped under its car, or say what the user is asked. Returns the details, with
     each path where the file is now. wrote: gets every file it moved or made."""
     held, name, got = unfiled.held_folder(home, d["log"]), Path(d["log"]).stem, None
-    to = unfiled.moving_to(home, d["log"])  # a 0.6 drive the user moved to another car while it ran
+    moving, to = unfiled.moving(home, d["log"])  # a 0.6 drive the user moved to another car while it ran
     if held and unfiled.empty(held):
         print("  Nothing was logged, so there is nothing to file.")
     elif held:
@@ -783,11 +783,11 @@ def _file(home, d, busy, wrote):
     except (UserError, OSError):
         left = []
     if got and got.state != "filed":  # said once
-        left = [o for o in left if o.drive != name]
+        left = [o for o in left if o.drive != name or o.state == "filed"]
     own = next((o for o in left if to and o.drive == name and o.state == "filed" and o.folder == to), None)
     if own:
         d = unfiled.moved_paths(d, Path(d["log"]).parent.parent, to)
-    waits = got.state != "filed" if got else bool(to and not own)
+    waits = got.state != "filed" if got else moving and not own
     d = {**d, **unfiled.about(home, d["log"])[0], "waiting": waits}
     for o in ([got] if got else []) + left:
         wrote += o.files
@@ -834,7 +834,7 @@ def _stopped_before(home, st, busy, wrote):
     d = {"started": st.get("started"), "trigger": st.get("trigger"), "log": st.get("log"), "running": {}}
     d.update(unfiled.about(home, st.get("log"))[0])
     held = unfiled.held_folder(home, st.get("log"))
-    if held and held.is_dir() and not unfiled.empty(held) or unfiled.moving_to(home, st.get("log")):
+    if held and held.is_dir() and not unfiled.empty(held) or unfiled.moving(home, st.get("log"))[0]:
         d = _file(home, d, busy, wrote)
         log = Path(d["log"])
         if not d["waiting"] and (wrong := notes.finish(log.parent.parent, log.stem, wrote)):
@@ -859,9 +859,11 @@ def _end(home, path, st, busy, wrote):
                 st["stopped"] = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             for k in KEYS:
                 st.pop(k + "_pid", None)
-            write_state(path, st)
             if path != state_path(home):  # so `status` knows the drive the 0.6 autodiag started as the last one
-                save(home, st)
+                save(home, st)  # first: cut short after this, the next `drive stop` carries on
+            write_state(path, st)
+            if path != state_path(home):
+                save(home, st)  # and what the old file says now
     if done:
         return _stopped_before(home, st, busy, wrote)
     say_cue("Drive stopped.")

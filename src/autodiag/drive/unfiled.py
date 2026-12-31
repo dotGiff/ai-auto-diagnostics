@@ -587,18 +587,26 @@ def _follow_state(home: Path, old: Path, new: Path, drive: str) -> None:
         return
     if not st or not isinstance(st.get("log"), str):
         return
-    if Path(st["log"]).resolve() != (old / "logs" / f"{drive}.csv").resolve():
+    log = Path(st["log"])
+    if log.name != f"{drive}.csv" or not _same_folder(log.parent.parent, old):
         return
     control.write_state(path, moved_paths(st, old, new))
 
 
+def _same_folder(a: Path, b: Path) -> bool:
+    """The same folder, by whatever name: a symlink, or on a disk that ignores case, in other letters."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:  # one of them is gone
+        return Path(a).resolve() == Path(b).resolve()
+
+
 def moved_paths(d: dict, old: Path, new: Path) -> dict:
     """`d` with every path under `old` now under `new`."""
-    there = old.resolve()
 
     def one(v):
         if isinstance(v, str) and v.startswith(os.sep) and "\n" not in v:
-            up = next((p for p in Path(v).parents if p.name == old.name and p.resolve() == there), None)
+            up = next((p for p in Path(v).parents if _same_folder(p, old)), None)
             return str(new / Path(v).relative_to(up)) if up else v
         return [one(x) for x in v] if isinstance(v, list) else v
 
@@ -708,17 +716,17 @@ def _sweep_moves(home: Path) -> list[Outcome]:
     return out
 
 
-def moving_to(home: Path, log: object) -> Path | None:
-    """The car the user moves this drive to from the car its log is under now; None when no move is pending."""
+def moving(home: Path, log: object) -> tuple[bool, Path | None]:
+    """(the user wants this drive moved from the car its log is under now, the car it goes to unless that is gone)"""
     if not isinstance(log, str | Path) or not log or held_folder(home, log):
-        return None
+        return False, None
     home, log = Path(home).absolute(), Path(log)
     for name in _names(homes.unfiled_dir(home)):
         plan = _read(homes.unfiled_dir(home) / name / FILING)
         source = cars(home).get(_text(plan, "from") or "")
-        if source and plan.get("drive") == log.stem and source.resolve() == log.parent.parent.resolve():
-            return cars(home).get(_text(plan, "to") or "")
-    return None
+        if source and plan.get("drive") == log.stem and _same_folder(source, log.parent.parent):
+            return True, cars(home).get(_text(plan, "to") or "")
+    return False, None
 
 
 def _carry_on_move(home: Path, held: Path, drive: str) -> Outcome | None:
