@@ -20,8 +20,8 @@ plan, last save a next test this session decided.
   happened; confirm from the data where you can (volts, RPM).
 - **One command owns the adapter.** While `autodiag log` runs, no probe, scan or raw read. Answer from the log file.
 - **Whose result is it?** A result goes to the car whose VIN was read, not to the default car. If a command says it
-  isn't sure (`car_question` in `--json`), ask the owner, run its `autodiag car file` command with their answer, and
-  only then judge the result, with `--vehicle` naming that car.
+  isn't sure (`car_question` in its JSON), ask the owner, run its `autodiag car file` command with their answer, and
+  only then judge the result, naming that car in the command.
 - **Nobody touches the laptop while driving.** Start everything before the car moves; a passenger or nobody handles
   the laptop.
 - **Read-only.** Never clear codes on a car the owner doesn't own. Never command a part or write to the car.
