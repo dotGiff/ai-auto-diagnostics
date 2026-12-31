@@ -106,7 +106,8 @@ def test_an_answer_leaves_a_scan_of_another_car_with_the_same_ending(plug, data_
     got = run(capsys, "car", "file", "car-a", one)
     assert {f["drive"] for f in got["filed"]} == {one, same} and [w["drive"] for w in got["waiting"]] == [two]
     assert {json.loads(p.read_text())["vin"] for p in (a / "scans").glob("*.json")} == {VIN}
-    assert got["waiting"][0]["why"] == "which_or_new"  # car-a's own scan has another whole VIN
+    q = unfiled.car_question(data_home, unfiled.get(data_home, two))
+    assert q["why"] == "which_or_new"  # car-a's own scan has another whole VIN
 
 
 def test_a_drives_answer_is_not_about_two_scans_of_different_cars(plug, data_home, capsys):  # noqa: F811
