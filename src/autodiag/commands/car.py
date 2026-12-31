@@ -2,7 +2,18 @@
 trim, the last 6 of the VIN). Refuses a car that already exists. Takes only the last 6 VIN characters, never a full
 VIN. A field you leave out is written as "not set". `--set-default` also makes it the default vehicle in config.toml;
 without it, config.toml is not touched. A car you are thinking of buying goes under listings/ with `autodiag
-scorecard init` instead."""
+scorecard init` instead.
+
+`autodiag car which`: read the VIN of the car the adapter is plugged into and say which saved car has it, owned or a
+listing. Read-only, and it saves nothing. A saved car is known by the VIN in its profile.md, its scorecard.json or its
+newest scan. `answer` is one of:
+  match     one saved car has this VIN (`car`)
+  unknown   no saved car has it; the text names the command that adds the car
+  no_vin    the car gave no VIN; `reason` is no_answer, refused or garbled
+  several   more than one saved car has it (`cars`)
+  disagree  a folder has this VIN in one file and another VIN in a second file (`disagree`)
+Its `--json` keys: answer, reason, vin_ending, car, name, cars, disagree, adapter_restored. Only the last 6 characters
+of a VIN are ever shown."""
 
 from __future__ import annotations
 
@@ -13,10 +24,15 @@ import tomllib
 from pathlib import Path
 
 from autodiag import config, home
+from autodiag.adapter import add_port_argument, port_setting
+from autodiag.adapter.session import open_adapter
+from autodiag.capture import which_car
 from autodiag.contract import Command, DataError, ExitCode, Result, UsageError
 from autodiag.makes import MAKE_LINE
+from autodiag.vin_check import vin_check_digit_ok
 
-ACTIONS = ("new",)
+ACTIONS = ("new", "which")
+NEEDED = ("year", "make", "model")  # by `new`
 NOT_SET = "not set"
 VIN_LEN = 17
 VIN_ENDING_LEN = 6
@@ -33,10 +49,6 @@ MAX_NAME = 64
 #   across words, can get through. The owner's own care is the last check there.
 VIN_CHARS = re.compile(r"(?=([A-HJ-NPR-Z0-9]{17}))")
 NOT_ALNUM = re.compile(r"[^A-Z0-9]")
-VIN_VALUES = {**{str(d): d for d in range(10)}, **dict(zip("ABCDEFGH", range(1, 9), strict=True))}
-VIN_VALUES |= dict(zip("JKLMN", range(1, 6), strict=True)) | {"P": 7, "R": 9}
-VIN_VALUES |= dict(zip("STUVWXYZ", range(2, 10), strict=True))
-VIN_WEIGHTS = (8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2)
 EXAMPLES = {"--make": "Example", "--model": '"Demo Wagon"', "--trim": "Base"}
 YEARS = range(1900, 2101)
 DEFAULT_LINE = re.compile(r"^\s*#?\s*vehicle\s*=.*$")
@@ -44,24 +56,25 @@ SECTION = re.compile(r"^\s*\[([^\]]+)\]\s*(#.*)?$")
 
 
 def _add_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("action", choices=ACTIONS, help="new: create the car's folder and profile.md")
-    parser.add_argument("name", nargs="?", help="folder name (default: <year>-<make>-<model>, lowercase, hyphens)")
-    parser.add_argument("--year", type=int, required=True, help="model year, like 2015")
-    parser.add_argument("--make", required=True, help="maker, like Example")
-    parser.add_argument("--model", required=True, help='model, like "Demo Wagon"')
-    parser.add_argument("--trim", help="trim, like Base (default: not set)")
     parser.add_argument(
-        "--vin-ending", metavar="XXXXXX", help="the last 6 characters of the VIN, never the full VIN (default: not set)"
+        "action",
+        choices=ACTIONS,
+        help="new: create the car's folder and profile.md; which: read the VIN and say which saved car is plugged in",
+    )
+    parser.add_argument("name", nargs="?", help="new: folder name (default: <year>-<make>-<model>, lowercase, hyphens)")
+    parser.add_argument("--year", type=int, help="new (required): model year, like 2015")
+    parser.add_argument("--make", help="new (required): maker, like Example")
+    parser.add_argument("--model", help='new (required): model, like "Demo Wagon"')
+    parser.add_argument("--trim", help="new: trim, like Base (default: not set)")
+    parser.add_argument(
+        "--vin-ending",
+        metavar="XXXXXX",
+        help="new: the last 6 characters of the VIN, never the full VIN (default: not set)",
     )
     parser.add_argument(
-        "--set-default", action="store_true", help="also set [defaults] vehicle in config.toml to this car"
+        "--set-default", action="store_true", help="new: also set [defaults] vehicle in config.toml to this car"
     )
-
-
-def vin_check_digit_ok(vin: str) -> bool:
-    """Whether the 17-character `vin` has the right North American check digit in position 9."""
-    total = sum(VIN_VALUES[c] * w for c, w in zip(vin, VIN_WEIGHTS, strict=True)) % 11
-    return vin[8] == ("X" if total == 10 else str(total))
+    add_port_argument(parser)
 
 
 def _checked_vin_in(compact: str) -> bool:
@@ -283,7 +296,113 @@ def _undo(car: Path, profile: Path) -> None:
         pass  # something else is in it now; leave it
 
 
+def _check_action(ns: argparse.Namespace) -> None:
+    """The arguments that go with the action: `new` needs its fields, `which` takes none of them."""
+    if ns.action == "new":
+        missing = [f"--{n}" for n in NEEDED if getattr(ns, n) is None]
+        if missing:
+            raise UsageError(
+                "bad_usage",
+                f"car new needs {', '.join(missing)}.",
+                "Run `autodiag car new <name> --year <year> --make <make> --model <model>`.",
+            )
+        return
+    given = ["a name"] if ns.name is not None else []
+    given += [f"--{n}" for n in (*NEEDED, "trim") if getattr(ns, n) is not None]
+    given += ["--vin-ending"] if ns.vin_ending is not None else []
+    given += ["--set-default"] if ns.set_default else []
+    if given:
+        raise UsageError(
+            "bad_usage",
+            f"car which doesn't take {', '.join(given)}: it reads the car.",
+            "Run `autodiag car which`, or `autodiag car new` to add a car.",
+        )
+
+
+def _car_data(car: which_car.SavedCar) -> dict:
+    return {
+        "car": str(car.folder),
+        "name": car.folder.name,
+        "owned": car.owned,
+        "matched_by": list(car.matched_by),
+        "compared": "whole VIN" if car.whole else "last 6",
+        "vin_endings": dict(car.sources),
+    }
+
+
+def _shown(car: which_car.SavedCar) -> str:
+    return f"{car.folder.name} ({'a car you own' if car.owned else 'a listing'}, {car.folder})"
+
+
+def _differ(car: which_car.SavedCar) -> str:
+    """One line for a folder whose files give different VINs."""
+    says = " and ".join(f"{source} says it ends {ending}" for source, ending in car.sources)
+    same = " (they differ before the last 6 characters)" if len({end for _, end in car.sources}) == 1 else ""
+    return f"{_shown(car)}: its files give different VINs, {says}{same}. Fix the wrong one."
+
+
+NO_VIN_TEXT = {
+    which_car.NO_ANSWER: "The car did not answer the request for its VIN.",
+    which_car.REFUSED: "The car refused the request for its VIN.",
+    which_car.GARBLED: "The car's VIN reply was garbled.",
+}
+
+
+def _which_text(got: which_car.WhichCar) -> str:
+    ending = f" --vin-ending {got.vin_ending}" if got.vin_ending else ""
+    add = (
+        f"To add a car you own: `autodiag car new <name> --year <year> --make <make> --model <model>{ending}`. For one "
+        "you are looking at: `autodiag scorecard init <name> --year <year> --make <make> --model <model>`."
+    )
+    read = f"This car's VIN ends {got.vin_ending}"
+    if got.answer == which_car.MATCH:
+        by = got.car.matched_by
+        lines = [f"This is {_shown(got.car)}.", f"{read}, as {' and '.join(by)} {'says' if len(by) == 1 else 'say'}."]
+        lines += [f"It is also saved as {_shown(c)}." for c in got.cars[1:]]
+    elif got.answer == which_car.UNKNOWN:
+        lines = [f"{read}. No saved car has that VIN.", add]
+    elif got.answer == which_car.SEVERAL:
+        lines = [f"{read}. More than one saved car has that VIN:", *(f"- {_shown(c)}" for c in got.cars)]
+        lines.append("Pass the right one with --vehicle <name>.")
+    elif got.answer == which_car.DISAGREE:
+        lines = [f"{read}. autodiag can't say which saved car it is."]
+        lines += [f"{_shown(c)} has that VIN." for c in got.cars]
+    else:
+        lines = [f"{NO_VIN_TEXT[got.reason]} autodiag can't say which car this is."]
+        if got.reason != which_car.REFUSED:
+            lines.append("Check the key is fully ON and the adapter is all the way in, then run it again.")
+        lines += ["If it is a saved car, pass it with --vehicle <name>.", add]
+    lines += [_differ(c) for c in got.disagree]
+    if not got.restored:
+        lines.append("The adapter didn't confirm it is back to normal: unplug it and plug it back in.")
+    return "\n".join(lines)
+
+
+def _which(ns: argparse.Namespace) -> Result:
+    h = home.require_home()
+    with open_adapter(*port_setting(ns)) as e:
+        got = which_car.which_car(e, h)
+    return Result(
+        data={
+            "answer": got.answer,
+            "reason": got.reason,
+            "vin_ending": got.vin_ending,
+            "car": str(got.car.folder) if got.car else None,
+            "name": got.car.folder.name if got.car else None,
+            "cars": [_car_data(c) for c in got.cars],
+            "disagree": [_car_data(c) for c in got.disagree],
+            "adapter_restored": got.restored,
+        },
+        text=_which_text(got),
+    )
+
+
 def _run(ns: argparse.Namespace) -> Result:
+    _check_action(ns)
+    return _which(ns) if ns.action == "which" else _new(ns)
+
+
+def _new(ns: argparse.Namespace) -> Result:
     f = _check(ns)
     name = str(f["name"])
     h = home.require_home(write=True)
@@ -359,7 +478,8 @@ def _run(ns: argparse.Namespace) -> Result:
 
 COMMAND = Command(
     name="car",
-    summary="Create a car you own: its folder in the vehicles folder and its profile.md. Never overwrites one.",
+    summary="Create a car you own (new: its folder and profile.md, never overwriting one), or read the VIN and say "
+    "which saved car is plugged in (which).",
     run=_run,
     result_keys=("car", "name", "profile", "year", "make", "model", "trim", "vin_ending", "default_set"),
     add_arguments=_add_arguments,

@@ -380,7 +380,7 @@ class ModuleLink:
         if rep.status == "no_answer" and msgs and all(_pending(m, self.class2) for m in msgs):  # busy: keep listening
             more = getattr(self.elm, "more", None)
             end = time.time() + PENDING_WAIT
-            while more and time.time() < end:
+            while more and time.time() < end and not getattr(self.elm, "out_of_time", False):
                 extra = more(min(1.0, PENDING_WAIT))
                 lines = lines + extra
                 rep = classify(lines, mod, c)

@@ -1,0 +1,495 @@
+"""Ticket 53: which saved car is the adapter plugged into, on CAN and on a GM Class 2 truck (J1850 VPW). Every car and
+VIN here is made up and on the allow-list."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+
+import pytest
+
+from autodiag import vin_check
+from autodiag.adapter import session
+from autodiag.capture import which_car as wc
+from autodiag.cli import main
+from autodiag.contract import ExitCode
+from autodiag.makes import gm
+from class2_adapter import Adapter, install
+from golden_cars import ascii_hex
+from test_class2_scan_gaps import vin_truck
+from test_golden_output import check, pinned
+
+VIN = "1FTFW1EF2EF123456"
+BAD_DIGIT = "1FTFW1EF3EF123456"
+SAME_ENDING = "3FAFAKE01CR123456"  # another car whose VIN ends the same
+OTHER_ENDING = "654321"
+SECRET = VIN[:11]
+
+
+def can_car(vin=VIN, reply=None):
+    replies = {"0100": {"7E8": "41 00 BE 3F A8 13"}}
+    if reply is not None:
+        replies["0902"] = reply
+    elif vin:
+        replies["0902"] = {"7E8": "49 02 01 " + ascii_hex(vin)}
+    return {"protocol": "6", "volts": "12.6V", "replies": replies}
+
+
+def class2_car(vin=VIN):
+    """Mode 09 refused, the VIN in the engine computer's blocks."""
+    return vin_truck(vin)
+
+
+CARS = {"CAN": can_car, "Class 2": class2_car}
+
+
+def save(home, name, profile=None, card=None, scans=(), listing=False):
+    d = home / ("listings" if listing else "vehicles") / name
+    (d / "scans").mkdir(parents=True)
+    if profile is not None:
+        (d / "profile.md").write_text(f"# Demo\n- VIN ending: {profile}\n", encoding="utf-8")
+    if card is not None:
+        (d / "scorecard.json").write_text(json.dumps({"vehicle": {"vin": card}}), encoding="utf-8")
+    for i, vin in enumerate(scans):
+        (d / "scans" / f"scan_2026-01-0{i + 1}_0900.json").write_text(json.dumps({"vin": vin}), encoding="utf-8")
+    return d
+
+
+@pytest.fixture
+def plug(monkeypatch):
+    monkeypatch.setattr(session, "LATE_WAIT", 0.01)
+    monkeypatch.setattr(session, "DRAIN_WAIT", 0.05)
+    monkeypatch.setattr(session, "QUIET_WAIT", 0.02)
+    monkeypatch.setattr(session, "SYNC_WAIT", 0.1)
+
+    def go(car, finds=None):
+        finds = car["protocol"] != "2" if finds is None else finds
+        return install(monkeypatch, Adapter(car, gm.PROFILE, finds=finds))
+
+    return go
+
+
+@pytest.fixture
+def ask(plug, data_home):
+    """Open an adapter in `car` and ask which car it is: (answer, what was written after the adapter opened)."""
+
+    def go(car, **options):
+        hw = plug(car)
+        with session.open_adapter("/dev/autodiag-fake-obd", data_home / ".adapter.lock") as e:
+            start = len(hw.log)
+            got = wc.which_car(e, data_home, **options)
+            return got, hw.log[start:]
+
+    return go
+
+
+def car_requests(log):
+    return [c for c in log if not c.startswith(("AT", "ST"))]
+
+
+# ----------------------------------------------------------------------------------------------- the answers
+
+
+@pytest.mark.parametrize("bus", CARS)
+def test_match(bus, ask, data_home):
+    save(data_home, "other", profile=OTHER_ENDING)
+    d = save(data_home, "mine", profile=VIN[-6:])
+    got, log = ask(CARS[bus]())
+    assert (got.answer, got.car.folder, got.car.owned, got.car.matched_by) == (wc.MATCH, d, True, ("profile.md",))
+    assert got.vin_ending == VIN[-6:] and got.restored and not got.car.whole
+    assert log[-1] == "ATH0"
+
+
+@pytest.mark.parametrize("bus", CARS)
+def test_unknown_vin(bus, ask, data_home):
+    save(data_home, "other", profile=OTHER_ENDING)
+    save(data_home, "nothing-on-file")
+    got, _ = ask(CARS[bus]())
+    assert (got.answer, got.car, got.cars, got.vin_ending) == (wc.UNKNOWN, None, (), VIN[-6:])
+
+
+@pytest.mark.parametrize("bus", CARS)
+def test_several(bus, ask, data_home):
+    a, b = save(data_home, "a", profile=VIN[-6:]), save(data_home, "b", card=VIN)
+    got, _ = ask(CARS[bus]())
+    assert got.answer == wc.SEVERAL and got.car is None
+    assert [c.folder for c in got.cars] == [a, b]
+
+
+@pytest.mark.parametrize("bus", CARS)
+def test_an_owned_car_wins_over_its_own_listing(bus, ask, data_home):
+    listing = save(data_home, "a-listing", card=VIN, listing=True)
+    owned = save(data_home, "mine", profile=VIN[-6:])
+    got, _ = ask(CARS[bus]())
+    assert got.answer == wc.MATCH and got.car.folder == owned
+    assert [c.folder for c in got.cars] == [owned, listing]
+
+
+def test_a_listing_alone_matches_and_two_listings_do_not(ask, data_home):
+    a = save(data_home, "a", card=VIN, listing=True)
+    got, _ = ask(can_car())
+    assert got.answer == wc.MATCH and got.car.folder == a and not got.car.owned and got.car.whole
+    save(data_home, "b", card=VIN, listing=True)
+    save(data_home, "mine", profile=VIN[-6:])
+    assert ask(can_car())[0].answer == wc.SEVERAL
+
+
+@pytest.mark.parametrize("bus", CARS)
+def test_a_folder_whose_files_disagree_is_not_matched(bus, ask, data_home):
+    d = save(data_home, "mixed", profile=VIN[-6:], card="*" * 11 + OTHER_ENDING)
+    got, _ = ask(CARS[bus]())
+    assert got.answer == wc.DISAGREE and got.car is None and got.cars == ()
+    assert got.disagree[0].folder == d
+    assert dict(got.disagree[0].sources) == {"profile.md": VIN[-6:], "scorecard.json": OTHER_ENDING}
+
+
+def test_a_disagreeing_folder_and_a_clean_match(ask, data_home):
+    """An owned clean match stands; a listing doesn't win over an owned car that may be this one."""
+    listing = save(data_home, "listing", card=VIN, listing=True)
+    mixed = save(data_home, "mixed", profile=OTHER_ENDING, scans=[VIN])
+    got, _ = ask(can_car())
+    assert got.answer == wc.DISAGREE and got.car is None and [c.folder for c in got.cars] == [listing]
+    owned = save(data_home, "owned", profile=VIN[-6:])
+    got, _ = ask(can_car())
+    assert got.answer == wc.MATCH and got.car.folder == owned and got.disagree[0].folder == mixed
+
+
+# --------------------------------------------------------------------------------------- what a car is known by
+
+
+def test_whole_vins_are_compared_when_both_are_whole(data_home):
+    save(data_home, "same-ending", card=SAME_ENDING)
+    assert wc.find(data_home, VIN).answer == wc.UNKNOWN
+    save(data_home, "ending-only", profile=VIN[-6:])
+    assert wc.find(data_home, VIN).car.folder.name == "ending-only"
+
+
+def test_the_newest_scan_with_a_vin_counts(data_home):
+    d = save(data_home, "mine", scans=[SAME_ENDING, VIN, None])
+    got = wc.find(data_home, VIN)
+    assert got.car.folder == d and got.car.matched_by == ("scans/scan_2026-01-02_0900.json",)
+
+
+@pytest.mark.parametrize("bad", ["{", "[]", '{"vehicle": null}', '{"vehicle": {"vin": 5}}', ""])
+def test_a_damaged_file_is_passed_over(bad, data_home):
+    d = save(data_home, "mine", scans=[VIN])
+    (d / "scorecard.json").write_text(bad, encoding="utf-8")
+    (d / "scans" / "scan_2026-02-01_0900.json").write_text(bad, encoding="utf-8")
+    assert wc.find(data_home, VIN).car.folder == d
+
+
+def test_a_garbled_saved_vin_is_no_vin(data_home):
+    d = save(data_home, "mine", profile=VIN[-6:], card=BAD_DIGIT, scans=[BAD_DIGIT])
+    assert [s.source for s in vin_check.saved_vins(d)] == ["profile.md"]
+
+
+# ------------------------------------------------------------------------------------------------------ no VIN
+
+
+@pytest.mark.parametrize(
+    "reply, reason, refused",
+    [
+        ({"7E8": "7F 09 11"}, wc.REFUSED, True),
+        ({"7E8": "7F 09 21"}, wc.NO_ANSWER, False),  # busy: asking again may work
+        ("NO DATA", wc.NO_ANSWER, False),
+        ({"7E8": "49 02 01 " + ascii_hex(BAD_DIGIT)}, wc.GARBLED, False),
+        ({"7E8": "49 02 01 " + ascii_hex(VIN[:12])}, wc.GARBLED, False),
+        ({"7E8": "49 02 01 " + ascii_hex("IOQ" + VIN[3:])}, wc.GARBLED, False),
+    ],
+)
+def test_no_vin_on_can(reply, reason, refused, ask, data_home):
+    save(data_home, "mine", profile=VIN[-6:])
+    got, log = ask(can_car(reply=reply))
+    assert (got.answer, got.reason, got.refused, got.vin_ending) == (wc.NO_VIN, reason, refused, None)
+    assert got.restored and car_requests(log) == ["0902"]
+
+
+@pytest.mark.parametrize("block", ["01", "02", "03"])
+def test_no_vin_on_class2_when_a_block_is_garbled(block, ask, data_home):
+    save(data_home, "mine", profile=VIN[-6:])
+    car = class2_car()
+    car["modules"]["10"][f"3C{block}"] = f"7C {block} " + ascii_hex("ZZZZ")
+    got, _ = ask(car)
+    assert (got.answer, got.reason, got.refused, got.restored) == (wc.NO_VIN, wc.REFUSED, True, True)
+
+
+def test_a_class2_car_that_only_ignores_mode_09_still_has_its_blocks_read(ask, data_home):
+    d = save(data_home, "mine", profile=VIN[-6:])
+    car = class2_car()
+    car["replies"]["0902"] = "NO DATA"
+    got, _ = ask(car)
+    assert got.car.folder == d and not got.refused
+
+
+def test_key_off_is_no_answer_and_leaves_automatic_search_on(plug, data_home):
+    hw = plug(can_car())
+    hw.key = False
+    with session.open_adapter("/dev/autodiag-fake-obd", data_home / ".adapter.lock") as e:
+        got = wc.which_car(e, data_home)
+        assert not e.class2 and hw.now == "0"
+    assert (got.answer, got.reason, got.refused) == (wc.NO_VIN, wc.NO_ANSWER, False)
+
+
+@pytest.mark.parametrize("bus, gone_at", [("CAN", "0902"), ("Class 2", "3C02")])
+def test_an_adapter_that_goes_away_mid_read_raises(bus, gone_at, plug, data_home):
+    save(data_home, "mine", profile=VIN[-6:])
+    hw = plug(CARS[bus]())
+    gone = []
+
+    def hook(c):
+        if c == gone_at or gone:
+            gone.append(c)
+            raise OSError("device not configured")
+
+    with session.open_adapter("/dev/autodiag-fake-obd", data_home / ".adapter.lock") as e:
+        hw.hook = hook
+        with pytest.raises(OSError, match="not configured"):
+            wc.which_car(e, data_home, seconds=5)
+        assert e.deadline is None
+
+
+def test_an_adapter_that_does_not_confirm_is_not_restored(plug, data_home):
+    d = save(data_home, "mine", profile=VIN[-6:])
+    hw = plug(class2_car())
+    with session.open_adapter("/dev/autodiag-fake-obd", data_home / ".adapter.lock") as e:
+        hw.hook = lambda c: ["?"] if c == "ATSH686AF1" else None
+        got = wc.which_car(e, data_home)
+    assert got.car.folder == d and got.restored is False
+
+
+# ------------------------------------------------------------------------------------- what it costs the car
+
+
+def test_requests_on_can(ask, data_home):
+    _, log = ask(can_car())
+    assert log == ["ATH1", "0902", "ATH0"]
+
+
+def test_requests_on_class2(ask, data_home):
+    """The first three go out while the session finds the car; a connected session sends the last four."""
+    _, log = ask(class2_car())
+    assert car_requests(log) == ["0902", "0100", "0902", "3C01", "3C02", "3C03"]
+
+
+# ---------------------------------------------------------------------- a logger's session, and the time limit
+
+
+def in_a_log(plug, data_home, car, before=None, **options):
+    """which_car in a session a logger has running: connected, headers on. (answer, log, still on the same protocol,
+    can the next request be read with headers)."""
+    hw = plug(car)
+    with session.open_adapter("/dev/autodiag-fake-obd", data_home / ".adapter.lock") as e:
+        e.cmd("ATH1")
+        session.connect(e)
+        if before:
+            before(hw, e)
+        start, protocol = len(hw.log), (hw.now, hw.saved, e.class2)
+        t = time.monotonic()
+        got = wc.which_car(e, data_home, running=True, **options)
+        took = time.monotonic() - t
+        log = hw.log[start:]
+        assert (hw.now, hw.saved, e.class2) == protocol and e.deadline is None
+        assert not any(c.startswith(("ATSP", "ATTP", "ATCRA", "ATCF", "ATCM", "ATH0")) for c in log[-1:])
+        assert not any(c.startswith(("ATSP", "ATTP")) for c in log)
+        head = "7E8" if car["protocol"] == "6" else "48 6B 10"
+        if got.restored:
+            assert any(ln.startswith(head) for ln in e.cmd("0100"))
+        return got, log, took
+
+
+@pytest.mark.parametrize("bus", CARS)
+def test_in_a_running_log_headers_stay_on_and_the_protocol_is_untouched(bus, plug, data_home):
+    d = save(data_home, "mine", profile=VIN[-6:])
+    got, log, _ = in_a_log(plug, data_home, CARS[bus](), seconds=5)
+    assert got.car.folder == d and got.restored and log[-1] == "ATH1"
+    assert car_requests(log) == {"CAN": ["0902"], "Class 2": ["0902", "3C01", "3C02", "3C03"]}[bus]
+    assert got.refused is (bus == "Class 2")
+
+
+def test_a_running_log_whose_car_stopped_answering_never_searches(plug, data_home):
+    def key_off(hw, e):
+        hw.hook = lambda c: ["UNABLE TO CONNECT"] if c == "0902" else None
+
+    got, log, _ = in_a_log(plug, data_home, can_car(), before=key_off)
+    assert got.reason == wc.NO_ANSWER and log == ["0902", "ATH1"]
+
+
+@pytest.mark.parametrize("reply, refused", [({"10": "7F 09 02 11"}, True), ("NO DATA", False)])
+def test_plain_only_never_reads_the_blocks_and_says_if_it_was_refused(reply, refused, plug, data_home):
+    save(data_home, "mine", profile=VIN[-6:])
+    car = class2_car()
+    car["replies"]["0902"] = reply
+    got, log, _ = in_a_log(plug, data_home, car, plain_only=True)
+    assert car_requests(log) == ["0902"]
+    assert (got.answer, got.refused) == (wc.NO_VIN, refused)
+    assert got.reason == (wc.REFUSED if refused else wc.NO_ANSWER)
+
+
+@pytest.mark.parametrize("bus, cut_at", [("CAN", "0902"), ("Class 2", "0902"), ("Class 2", "3C 02")])
+def test_time_limit_when_a_reply_never_comes(bus, cut_at, plug, data_home):
+    """The adapter takes the request and never finishes its reply: the time runs out, and it is put back."""
+    save(data_home, "mine", profile=VIN[-6:])
+    got, log, took = in_a_log(
+        plug, data_home, CARS[bus](), before=lambda hw, e: hw.ports[-1].silent.add(cut_at), seconds=1
+    )
+    assert (got.answer, got.reason, got.vin_ending) == (wc.NO_VIN, wc.OUT_OF_TIME, None)
+    assert got.refused is (cut_at == "3C 02")
+    assert got.restored and log[-1] == "ATH1" and took < 1.2
+
+
+@pytest.mark.parametrize("slow, answer", [(0.2, wc.MATCH), (0.7, wc.NO_VIN)])
+def test_time_limit_with_a_car_that_answers_slowly(slow, answer, monkeypatch, data_home):
+    from fake_adapter import FakeSerial
+
+    monkeypatch.setattr(session, "DRAIN_WAIT", 0.05)
+    monkeypatch.setattr(session, "QUIET_WAIT", 0.02)
+    save(data_home, "mine", profile=VIN[-6:])
+    s = FakeSerial({"0902": ["49 02 01 " + ascii_hex(VIN)], "ATI": ["ELM327 v1.4b"]}, True, late={"0902": slow})
+    e = session.Elm(s, "fake", 38400)
+    e.cmd("ATH1")
+    t = time.monotonic()
+    got = wc.which_car(e, data_home, seconds=1, running=True)
+    assert time.monotonic() - t < 1.2
+    assert got.answer == answer and got.restored and s.headers
+    assert got.reason == (None if answer == wc.MATCH else wc.OUT_OF_TIME)
+
+
+def test_time_limit_of_5_seconds_with_the_real_waits(monkeypatch, data_home):
+    """No wait shortened: an adapter still busy with the VIN request is stopped and put back inside the 5 s."""
+    from fake_adapter import FakeSerial
+
+    s = FakeSerial({"ATI": ["ELM327 v1.4b"]}, True, late={"0902": 60})
+    e = session.Elm(s, "fake", 38400)
+    e.cmd("ATH1")
+    t = time.monotonic()
+    got = wc.which_car(e, data_home, seconds=5, running=True)
+    assert time.monotonic() - t < 5.3
+    assert got.reason == wc.OUT_OF_TIME and got.restored and s.headers
+
+
+def test_time_limit_with_an_adapter_that_stops_answering(plug, data_home):
+    """Nothing at all comes back any more: it still returns in time and says the adapter isn't confirmed."""
+
+    def dead(hw, e):
+        monkey = hw.ports[-1]
+        monkey.read = lambda n=1: b""
+
+    got, _, took = in_a_log(plug, data_home, class2_car(), before=dead, seconds=1)
+    assert (got.reason, got.restored) == (wc.OUT_OF_TIME, False) and took < 1.2
+
+
+def test_time_limit_in_a_new_session_puts_automatic_search_back(plug, data_home):
+    """The time runs out in the try on protocol 2: the adapter is not left on it."""
+    hw = plug(class2_car())
+    with session.open_adapter("/dev/autodiag-fake-obd", data_home / ".adapter.lock") as e:
+        hw.ports[-1].silent.add("0100")
+        got = wc.which_car(e, data_home, seconds=1)
+        assert got.reason == wc.OUT_OF_TIME and got.restored
+        assert not e.class2 and hw.saved == "0" and hw.log[-1] == "ATH0"
+
+
+def test_busy_car_does_not_outlast_the_time_limit(plug, data_home):
+    """7F 09 78 (the answer is coming), and it never comes."""
+    got, _, took = in_a_log(plug, data_home, can_car(reply={"7E8": "7F 09 78"}), seconds=1)
+    assert (got.reason, got.refused) == (wc.OUT_OF_TIME, False) and took < 1.2
+
+
+# --------------------------------------------------------------------------------------------- autodiag car which
+
+
+def _home(data_home, case):
+    if case in ("match", "several"):
+        save(data_home, "demo-car", profile=VIN[-6:])
+    if case == "match":
+        save(data_home, "demo-listing", card=VIN, listing=True)
+    if case == "several":
+        save(data_home, "blue-wagon", scans=[VIN])
+    if case == "disagree":
+        save(data_home, "demo-car", profile=VIN[-6:], card="*" * 11 + OTHER_ENDING)
+    if case == "no-match":
+        save(data_home, "demo-car", profile=OTHER_ENDING)
+
+
+@pytest.mark.parametrize("as_json", [True, False], ids=["json", "text"])
+@pytest.mark.parametrize("case", ["match", "no-match", "no-vin", "several", "disagree"])
+def test_car_which_golden(case, as_json, plug, data_home, capsys):
+    from test_golden_output import GOLDEN
+
+    _home(data_home, case)
+    before = sorted(data_home.rglob("*"))
+    plug(can_car(reply={"7E8": "7F 09 11"} if case == "no-vin" else None))
+    code = main(["car", "which", *(["--json"] if as_json else [])])
+    out, err = capsys.readouterr()
+    assert SECRET not in out + err and re.search("|".join((VIN[:5], VIN[5:11])), out + err) is None
+    assert [p for p in sorted(data_home.rglob("*")) if p.name != ".adapter.lock"] == [
+        p for p in before if p.name != ".adapter.lock"
+    ]
+    text = pinned(code, out.replace(str(data_home), "<HOME>"), err)
+    check(GOLDEN / f"car-which-{case}.{'json' if as_json else 'text'}.txt", text)
+
+
+def test_car_which_on_class2_shows_only_the_last_6(plug, data_home, capsys):
+    save(data_home, "demo-truck", card=VIN)
+    plug(class2_car())
+    assert main(["car", "which", "--json"]) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out)["name"] == "demo-truck"
+    for piece in (VIN[:5], VIN[5:11], ascii_hex(VIN[:5]), ascii_hex(VIN[5:11])):
+        assert piece not in out + err
+
+
+def test_no_result_holds_the_vin(ask, data_home):
+    save(data_home, "mine", card=VIN, scans=[VIN])
+    got, _ = ask(can_car())
+    assert SECRET not in repr(got)
+    assert SECRET not in repr(vin_check.saved_vins(data_home / "vehicles" / "mine"))
+    assert SECRET not in repr(wc.VinRead(VIN, None, False, True))
+
+
+@pytest.mark.parametrize("extra", [("a-name",), ("--year", "2015"), ("--vin-ending", "100023"), ("--set-default",)])
+def test_car_which_takes_no_car(extra, data_home, capsys):
+    assert main(["car", "which", *extra, "--json"]) == ExitCode.USAGE
+    assert json.loads(capsys.readouterr().out)["error"] == "bad_usage"
+
+
+# ------------------------------------------------------------------------------ scan and module find more VINs
+
+
+@pytest.mark.parametrize("source", ["card", "scans"])
+def test_check_uses_the_scorecard_and_the_scans(source, tmp_path):
+    def on_file(vin):
+        return {source: [vin] if source == "scans" else vin}
+
+    right = save(tmp_path / source, "right", **on_file(VIN))
+    assert "ends 123456, as sc" in vin_check.check(right, VIN)
+    assert "did not give its VIN" in vin_check.check(right, None)
+    assert "did not give its VIN" in vin_check.check(right, BAD_DIGIT)  # garbled: never another car
+    wrong = save(tmp_path / source, "wrong", **on_file(SAME_ENDING))
+    with pytest.raises(vin_check.VinMismatch) as cm:
+        vin_check.check(wrong, VIN)
+    assert "before the last 6" in cm.value.cause and "- VIN ending: 123456" in cm.value.fix
+    assert SECRET not in cm.value.cause + cm.value.fix and SAME_ENDING[:11] not in cm.value.cause + cm.value.fix
+
+
+def test_check_adds_no_refusal_for_files_that_disagree(tmp_path):
+    """profile.md decides as before; without it, one file that fits is enough. The note names the difference."""
+    a = save(tmp_path, "a", profile=VIN[-6:], card="*" * 11 + OTHER_ENDING)
+    note = vin_check.check(a, VIN)
+    assert "as profile.md says" in note and "files disagree" in note and OTHER_ENDING in note
+    b = save(tmp_path, "b", card="*" * 11 + OTHER_ENDING, scans=[VIN])
+    assert "files disagree" in vin_check.check(b, VIN)
+    c = save(tmp_path, "c", profile=OTHER_ENDING, card=VIN)
+    with pytest.raises(vin_check.VinMismatch):
+        vin_check.check(c, VIN)
+
+
+@pytest.mark.parametrize("argv", [("scan",), ("module", "read")])
+def test_scan_and_module_refuse_a_car_known_only_by_its_scorecard(argv, plug, data_home, capsys):
+    d = save(data_home, "demo-truck", card="*" * 11 + OTHER_ENDING)
+    (d / "profile.md").write_text("# Demo\n- Make: Chevrolet\n", encoding="utf-8")
+    hw = plug(class2_car())
+    assert main([*argv, "--vehicle", "demo-truck", "--json"]) == ExitCode.GUARD
+    out = capsys.readouterr()
+    assert json.loads(out.out)["error"] == "vin_mismatch" and SECRET not in out.out + out.err
+    assert not list((d / "scans").iterdir()) and not any(c.startswith("22") for c in hw.log)

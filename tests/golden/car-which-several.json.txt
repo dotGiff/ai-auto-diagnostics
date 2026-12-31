@@ -1,0 +1,39 @@
+exit 0
+{
+  "command": "car",
+  "format": 1,
+  "answer": "several",
+  "reason": null,
+  "vin_ending": "123456",
+  "car": null,
+  "name": null,
+  "cars": [
+    {
+      "car": "<HOME>/vehicles/blue-wagon",
+      "name": "blue-wagon",
+      "owned": true,
+      "matched_by": [
+        "scans/scan_2026-01-01_0900.json"
+      ],
+      "compared": "whole VIN",
+      "vin_endings": {
+        "scans/scan_2026-01-01_0900.json": "123456"
+      }
+    },
+    {
+      "car": "<HOME>/vehicles/demo-car",
+      "name": "demo-car",
+      "owned": true,
+      "matched_by": [
+        "profile.md"
+      ],
+      "compared": "last 6",
+      "vin_endings": {
+        "profile.md": "123456"
+      }
+    }
+  ],
+  "disagree": [],
+  "adapter_restored": true,
+  "files": []
+}

@@ -296,8 +296,8 @@ def test_a_mismatched_vin_detail_shows_the_last_6_only(listing, capsys, data_hom
 
     folder = data_home / "listings" / LISTING
     listed = "9ZZFAKE0XGA100023"  # made-up, allow-listed (the demo car's), valid check digit
+    scan_into(folder, SCENARIOS["can11_spark"])  # before the VIN is on file: with it there, scan refuses this car
     assert main(["scorecard", "vin", LISTING, listed, "--source", "listing"]) == 0
-    scan_into(folder, SCENARIOS["can11_spark"])
     text = run_text(capsys, "scorecard", "fill-obd", LISTING)
     ch = {c["id"]: c for c in json.loads((folder / "scorecard.json").read_text())["checks"]}["vin_match"]
     assert (ch["status"], ch["value"]) == ("fail", "…" + VIN[-6:])

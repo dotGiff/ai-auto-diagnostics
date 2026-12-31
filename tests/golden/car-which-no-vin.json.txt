@@ -1,0 +1,14 @@
+exit 0
+{
+  "command": "car",
+  "format": 1,
+  "answer": "no_vin",
+  "reason": "refused",
+  "vin_ending": null,
+  "car": null,
+  "name": null,
+  "cars": [],
+  "disagree": [],
+  "adapter_restored": true,
+  "files": []
+}

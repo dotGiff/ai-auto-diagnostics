@@ -185,6 +185,17 @@ def list_vehicles(home: Path) -> list[str]:
     return sorted(p.name for p in root.iterdir() if p.is_dir() and _VEHICLE_NAME.match(p.name))
 
 
+def car_folders(home: Path) -> list[tuple[Path, bool]]:
+    """Every saved car's folder and whether you own it: the vehicles, then the listings, each in name order."""
+    return [
+        (p, owned)
+        for root, owned in ((vehicles_dir(home), True), (listings_dir(home), False))
+        if root.is_dir()
+        for p in sorted(root.iterdir())
+        if p.is_dir() and not p.name.startswith(".")
+    ]
+
+
 def resolve_dir(arg: str | Path, *, home: Path | None = None) -> Path:
     """A vehicle folder from a path or a name, whether or not it exists.
 
