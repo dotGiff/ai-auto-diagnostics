@@ -113,8 +113,11 @@ def settle(e, h: Path, typed: Path | None, ns: argparse.Namespace) -> Path:
         if picked:
             if car.vin == before:
                 car.answer(picked)
-                break
-            _say("The car doesn't give the VIN it gave before you answered, so your answer isn't used.")
+                if car.verdict.folder:
+                    break
+                _say(f"The folder {picked} isn't there any more.")
+            else:
+                _say("The car doesn't give the VIN it gave before you answered, so your answer isn't used.")
             car.typed = None  # --vehicle was about the car before too: only a VIN or a new answer settles it now
             car.judge(car.vin)
         elif not car.verdict.folder and typed and _only_advertised(h, car, typed):

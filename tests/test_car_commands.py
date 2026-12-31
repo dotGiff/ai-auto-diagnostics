@@ -848,6 +848,26 @@ def test_the_adapter_moved_while_clear_asks(again, typed, plug, data_home, capsy
         assert code == 0 and list((c / "scans").iterdir())
 
 
+def test_the_picked_cars_folder_goes_away_while_clear_asks(plug, data_home, capsys, monkeypatch):
+    a = save(data_home, A)
+    save(data_home, B)
+    hw = plug(BUS["J1850 VPW"]())
+    real = _which.ask_car
+
+    def ask(*args, **kw):
+        got = real(*args, **kw)
+        if a.exists():
+            a.rename(data_home / "gone")
+        return got
+
+    err = Tty()
+    monkeypatch.setattr(_which, "ask_car", ask)
+    monkeypatch.setattr(sys, "stdin", Tty("car-a\n\n"))
+    monkeypatch.setattr(sys, "stderr", err)
+    assert main(["clear", "--yes"]) == ExitCode.USAGE
+    assert "isn't there any more" in err.getvalue() and "04" not in hw.log
+
+
 def test_an_advertised_vin_never_outweighs_the_typed_cars_own_ending(data_home):
     advertised = VIN[:3] + ("A" if VIN[3] != "A" else "C") + VIN[4:]
     advertised = next(v for c in "0123456789X" if vin_check.whole_vin(v := advertised[:8] + c + advertised[9:]))
