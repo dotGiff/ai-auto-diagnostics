@@ -243,11 +243,13 @@ def tail_text(p, chars=1200):
 
 
 def alerts_in(p):
+    """What the watcher warned of. The line that asks which car it is isn't a warning, and it may be answered since:
+    `car_question` says what is asked now."""
     try:
         return [
             ln
             for ln in Path(p).read_text(encoding="utf-8", errors="replace").splitlines()
-            if ln.startswith(("ALERT ", "WATCH "))
+            if ln.startswith(("ALERT ", "WATCH ")) and drive_watch.CAR_UNKNOWN not in ln
         ]
     except OSError:
         return []
@@ -745,13 +747,15 @@ def _say_car(home, d, held):
         print(f"  Log: {d['log']}")
     if held is None:
         print(f"  Car: {d['car']}" if d["car"] else "  Car: not known")
-    elif unfiled.unread(held):
+    elif unfiled.unread(held) and any(d["running"].values()):
         print("  Car: its VIN hasn't been read yet")
     elif d["car"] and any(d["running"].values()):
         print(f"  Car: {d['car']}. The drive is filed there when it ends.")
     elif d["car"]:
         blocked = next((w for w in unfiled.waiting(home) if w.name == held.name), None)
         print(f"  Car: {d['car']}. " + (blocked.problem if blocked else "`autodiag car file` files the drive there."))
+    elif not any(d["running"].values()) and unfiled.empty(held.folder):
+        print("  Nothing was logged, so there is nothing to file.")
     else:
         for line in unfiled.question(home, held):
             print(f"  {line}")
@@ -800,7 +804,8 @@ def _file(home, d, busy, wrote):
 
 
 def stop(home, wrote=None):
-    """Stop the mic, the logger and the watcher; say "Drive stopped."; summarize. Prints; returns the details.
+    """Stop the mic, the logger and the watcher; say "Drive stopped." (and that it isn't known which car it was, when
+    it isn't); summarize. Prints; returns the details.
     A drive already stopped: says no drive is running, returns what `status` returns for it, and files it if the stop
     was cut short before that. wrote: a list the files it moved or made are added to."""
     wrote = [] if wrote is None else wrote
@@ -866,7 +871,8 @@ def _end(home, path, st, busy, wrote):
                 save(home, st)  # and what the old file says now
     if done:
         return _stopped_before(home, st, busy, wrote)
-    say_cue("Drive stopped.")
+    unknown = unfiled.nobody_knows(home, st["log"])
+    say_cue("Drive stopped. I don't know which car it was." if unknown else "Drive stopped.")
     held = unfiled.held_folder(home, st["log"])
 
     def shown(path):  # its files are about to move: where they are comes last

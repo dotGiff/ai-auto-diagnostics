@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import math
 import secrets
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from autodiag import home as home_mod
+from autodiag.capture import which_car
 from autodiag.capture.log import read_mark
-from autodiag.drive import auto, control
+from autodiag.drive import auto, control, unfiled
 from autodiag.drive.gauges import steady
 from autodiag.readers import READ_COL
 
@@ -45,6 +47,7 @@ class Part:
     marks: bool = True  # the log has its `read` column
     watcher: bool = False  # the key-on watcher is alive
     broken: bool = False  # the drive's state file can't be read
+    known_from: float = 0  # when it gets known which car it is
 
 
 @dataclass(frozen=True)
@@ -71,6 +74,9 @@ SCENES = {
     "stalled": Scene("the log stops growing, as when the adapter has trouble", 75, 18, (Part(rows_until=8),)),
     "off": Scene("no drive, and nothing starts one by itself", 12, 1, (Part(car=None),)),
     "other-car": Scene("a new drive on another car, with other gauges", 30, 20, (Part(), Part(at=12, car=HATCH))),
+    "unknown-car": Scene(
+        "it isn't known which car this is; 20 s later it is, in the same drive", 40, 10, (Part(known_from=20),)
+    ),
     "old-log": Scene("a log from an older autodiag: ages unknown", 15, 6, (Part(marks=False),)),
     "no-reply": Scene("the server stops answering, as when the phone loses signal", 40, 12, (Part(mute_from=10),)),
     "error": Scene("the server can't read its files", 12, 1, (Part(car=None, broken=True),)),
@@ -127,6 +133,7 @@ class Demo:
         self.t0 = clock()
         self.playing = None  # (round, scene name, part number)
         self.log, self.logs = None, 0
+        self.named = True  # the drive's car is known
         self.run = secrets.token_hex(4)  # in the log's name: a restarted demo is a new drive to the app
         self.part, self.t = Part(car=None), 0.0
 
@@ -160,19 +167,36 @@ class Demo:
             self.playing, self.part = (rounds, name, i), parts[i]
             self._begin()
         self._watch()
+        if self.log and not self.named and self.t >= self.part.known_from:
+            self._name()
         self._write_rows()
+
+    def _name(self):
+        """What the logger writes once a second try gave it the car's VIN."""
+        car = unfiled.key_of(self.home, home_mod.vehicle_dir(self.home, self.part.car))
+        control.write_state(unfiled.car_json(self.log), {"vin": which_car.MATCH, "cars": [car]})
+        self.named = True
 
     def _begin(self):
         control.state_path(self.home).unlink(missing_ok=True)
         if self.log:
             self.log.unlink(missing_ok=True)
+            if held := unfiled.held_folder(self.home, self.log):
+                shutil.rmtree(held, ignore_errors=True)
         self.log, self.n, self.last, self.beat = None, 0, {}, None
         if self.part.broken:
             control.state_path(self.home).write_text("{", encoding="utf-8")
         if self.part.car:
             self.logs += 1
             vdir = home_mod.vehicle_dir(self.home, self.part.car)
-            self.log = vdir / "logs" / f"demo_drive_{self.run}_{self.logs}.csv"
+            drive = f"demo_drive_{self.run}_{self.logs}"
+            self.named = not self.part.known_from
+            if not self.named:  # as every real drive: in unfiled/ while it runs
+                vdir = home_mod.unfiled_dir(self.home) / drive
+                (vdir / "logs").mkdir(parents=True)
+            self.log = vdir / "logs" / f"{drive}.csv"
+            if not self.named:
+                control.write_state(unfiled.car_json(self.log), {"vin": which_car.NO_VIN})
             self.fast, self.slow = FAST[self.part.car], SLOW[self.part.car]
             if self.part.rows_from == 0:
                 cols = ["t_s", "wall", *self.fast, *self.slow, *([READ_COL] if self.part.marks else [])]

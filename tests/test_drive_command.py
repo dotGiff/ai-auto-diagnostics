@@ -213,7 +213,7 @@ def test_stop_with_no_drive_names_the_fix(car, capsys):
     code, out = run(capsys, "stop")
     assert code == 2 and out["error"] == "no_drive" and "drive start" in out["fix"]
     code, out = run(capsys, "status")
-    assert code == 0 and out["details"] == {"state": "none"}
+    assert code == 0 and out["details"] == {"state": "none", "car_question": None}
 
 
 def test_mic_without_ffmpeg_starts_nothing(car, capsys, monkeypatch):

@@ -1158,6 +1158,27 @@ def test_a_drive_that_is_stuck_does_not_hide_the_others_that_were_filed(data_hom
     assert f"{two.name} was filed under car-a" in json.loads(capsys.readouterr().out)["cause"]
 
 
+def test_the_question_as_every_json_result_gives_it(data_home):
+    """Ticket 57: one shape, for `drive`, `brief`, `next show` and the commands that read a car."""
+    save(data_home, "car-a", None)
+    save(data_home, "car-b", None)
+    made_up_drive(data_home, vin="unknown", vin_ending=END)
+    d = unfiled.get(data_home, "2099-01-02_test_drive_0730")
+    assert unfiled.car_question(data_home, d) == {
+        "drive": d.name,
+        "running": False,
+        "why": "which_or_new",
+        "question": f"The car's VIN ends {END}, and no saved car is known to have that VIN. Which car is it, or is it "
+        "a new one?",
+        "vin_ending": END,
+        "cars": [],
+        "saved_cars": ["car-a", "car-b"],
+        "command": f"autodiag car file <name> {d.name}",
+        "new_car_command": f"{unfiled.NEW_CAR} --vin-ending {END}",
+        "also_waiting": [],
+    }
+
+
 # ------------------------------------------------------------------------------ what an independent check found
 @pytest.mark.parametrize("folder, typed", [("Kestrel", "kestrel"), ("Kestrel", "Kestrel"), ("My Car", "my car")])
 def test_any_saved_car_can_be_named_and_its_real_name_is_kept(data_home, capsys, folder, typed):

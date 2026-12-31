@@ -149,7 +149,7 @@ def test_the_new_watcher_adopts_a_0_6_drive_and_stops_it(cars, logger):
 def test_a_0_6_drive_that_ended_is_not_the_last_drive(cars, capsys):
     drive_0_6(cars, A, None)
     code, out = go(capsys, "drive", "status")
-    assert code == 0 and out["details"] == {"state": "none"}
+    assert code == 0 and out["details"] == {"state": "none", "car_question": None}
 
 
 def test_stop_finishes_a_0_6_drive_whose_logger_already_ended(cars, capsys):

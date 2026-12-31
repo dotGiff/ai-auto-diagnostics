@@ -48,6 +48,7 @@ LOST = "lost"  # the car stopped answering and its VIN couldn't be read again
 AFTER_GAP = "after_gap"  # the first VIN came only after the car had stopped answering for a while
 OTHER_CAR = "other_car"  # `ended`: the log ended because another car's VIN was read
 
+ON_FILE_NOW = "on_file_now"  # a `why` of car_question only
 NEW_CAR = "autodiag car new <name> --year <year> --make <make> --model <model>"
 
 
@@ -159,7 +160,7 @@ def decide(home: Path, facts: dict, answer: str | None = None) -> Verdict:
     user's answer afterwards. The first line that fits wins."""
     known = cars(home)
     vin, ending, fits = facts.get("vin"), _text(facts, "vin_ending"), facts.get("cars") or []
-    unsure, typed = facts.get("unsure"), _text(facts, "typed")
+    unsure, typed = _text(facts, "unsure"), _text(facts, "typed")
     if answer in known:  # the user decides, whatever the VIN says
         folder = known[answer]
         fresh = vin == which_car.UNKNOWN and not unsure and _on_file(folder) == []
@@ -206,21 +207,25 @@ def _against(facts: dict, folder: Path, answer: str) -> str | None:
     return f"The VIN read from the car ends {ending}, and {other}. The user said this drive is of {folder.name}."
 
 
-def question(home: Path, d: Drive) -> list[str]:
-    """What to tell the user about a drive that waits, and the command that answers."""
-    if d.problem:
-        return [d.problem]
-    known, fits = cars(home), [name_of(c) for c in d.facts.get("cars") or []]
-    typed = name_of(_text(d.facts, "typed") or "")
+def car_question(home: Path, d: Drive, running: bool | None = False, also: list[str] | None = None) -> dict:
+    """The question about a drive whose car isn't sure, as every `--json` result gives it (docs/data-format.md).
+    running: it hasn't ended, so the user may be driving; None when that can't be told.
+    also: the names of others that wait."""
+    fits = [name_of(c) for c in d.facts.get("cars") or []]
+    typed, why = name_of(_text(d.facts, "typed") or ""), d.verdict.why or "no_vin"
     read = f"The car's VIN ends {d.vin_ending}"
-    either = " or ".join(fits)
+    either, hidden = " or ".join(fits), []
     if d.verdict.why in ("which_or_new", "other_vin") and d.vin_ending:  # a car added since the drive read its VIN
-        now = [f.name for f in known.values() if (on := _on_file(f)) and all(s.fits(d.vin_ending) for s in on)]
+        has_it = [f for f in cars(home).values() if (on := _on_file(f)) and all(s.fits(d.vin_ending) for s in on)]
+        now = [f.name for f in has_it if _is_named(home, f)]
+        hidden = [key_of(home, f) for f in has_it if not _is_named(home, f)]
         if now:
-            each = " or ".join(f"`{shlex.join(['autodiag', 'car', 'file', n, d.name])}`" for n in now)
-            has = "has" if len(now) == 1 else "have"
-            return [f"{read}, and {' and '.join(now)} {has} that VIN on file now. To file the drive there: {each}."]
+            fits, why = now, ON_FILE_NOW
+    has = (
+        "has that VIN on file now. Is it that car?" if len(fits) == 1 else "have that VIN on file now. Which one is it?"
+    )
     said = {
+        ON_FILE_NOW: f"{read}, and {' and '.join(fits)} {has}",
         "other_car": f"You said {typed}, but the car's VIN ends {d.vin_ending}, and that is {either}. Which car is it?",
         "other_vin": f"You said {typed}, but the car's VIN ends {d.vin_ending}, and {typed} has another VIN on file. "
         "Which car is it?",
@@ -235,15 +240,106 @@ def question(home: Path, d: Drive) -> list[str]:
         "the drive may be another car's. Which car is it?",
         "gone": "The folder of the car it belongs to isn't there any more. Which car is it?",
     }
-    lines = [said.get(d.verdict.why or "no_vin", said["no_vin"])]
-    if known and d.verdict.why != "several":
-        lines.append(f"Saved cars: {', '.join(map(name_of, known))}.")
-    lines.append(f"To answer: `autodiag car file <name> {d.name}`.")
-    if d.verdict.why in ("which_or_new", "no_vin", "other_vin", LOST, AFTER_GAP):
-        sure = d.vin_ending and d.verdict.why in ("which_or_new", "other_vin")
-        ending = f" --vin-ending {d.vin_ending}" if sure else ""
-        lines.append(f"For a car you haven't saved, first: `{NEW_CAR}{ending}`.")
+    asks = said.get(why, said["no_vin"])
+    if hidden:  # two folders of one name, made by hand: naming it would file the drive under the other
+        there = " and ".join(hidden)
+        also_has = f"{there} {'has' if len(hidden) == 1 else 'have'} that VIN on file"
+        rename = "but another folder has the same name and would get the drive. Rename one of the two first"
+        asks = (
+            f"{asks} {also_has} too, {rename}."
+            if why == ON_FILE_NOW
+            else f"{read}. {also_has}, {rename}, or say which car it is."
+        )
+    new_car = None
+    if why in ("which_or_new", "no_vin", "other_vin", "gone", LOST, AFTER_GAP):
+        sure = d.vin_ending and why in ("which_or_new", "other_vin")
+        new_car = NEW_CAR + (f" --vin-ending {d.vin_ending}" if sure else "")
+    return {
+        "drive": d.name,
+        "running": running,
+        "why": why,
+        "question": asks,
+        "vin_ending": d.vin_ending,
+        "cars": fits,
+        "saved_cars": [name_of(c) for c in cars(home)],
+        "command": f"autodiag car file <name> {d.name}",
+        "new_car_command": new_car,
+        "also_waiting": also or [],
+    }
+
+
+def _is_named(home: Path, folder: Path) -> bool:
+    """The command with this folder's name takes this folder, not a listing's or an owned car's of the same name."""
+    try:
+        return _same_folder(homes.resolve_vehicle(home, folder.name, listings=True), folder)
+    except UserError:
+        return False
+
+
+def question_lines(q: dict) -> list[str]:
+    """A `car_question` as text."""
+    lines = [q["question"]]
+    if q["why"] == ON_FILE_NOW:
+        each = " or ".join(f"`{shlex.join(['autodiag', 'car', 'file', n, q['drive']])}`" for n in q["cars"])
+        return [*lines, f"To file the drive there: {each}."]
+    if q["saved_cars"] and q["why"] != "several":
+        lines.append(f"Saved cars: {', '.join(q['saved_cars'])}.")
+    lines.append(f"To answer: `{q['command']}`.")
+    if q["new_car_command"]:
+        lines.append(f"For a car you haven't saved, first: `{q['new_car_command']}`.")
     return lines
+
+
+def open_question(home: Path, log: object = None) -> dict | None:
+    """`car_question` for what `--json` answers, None when nothing waits for one. Of several drives: the one of `log`,
+    else the running one, else the newest. A drive whose car is known, but that can't be filed, isn't one of them.
+    Never raises: the command that shows it has something else to do."""
+    try:
+        home = Path(home).absolute()
+        now, told = None, False
+        with contextlib.suppress(UserError):
+            now, told = running(home), True
+        # A folder that is gone by now was filed while it was read.
+        asked = [d for d in _all(home) if d.name != now and d.verdict.folder is None and d.folder.is_dir()]
+        live = get(home, now) if now else None
+        if live and live.verdict.folder is None and not unread(live):
+            asked.append(live)
+        if not asked:
+            return None
+        mine = Path(log).stem if isinstance(log, str | Path) else None
+        d = next((d for d in asked if d.name == mine), asked[-1])
+        return car_question(home, d, running=d is live if told else None, also=[o.name for o in asked if o is not d])
+    except (UserError, OSError, TypeError, ValueError):  # the last two: a damaged file
+        return None
+
+
+def open_question_lines(q: dict | None) -> list[str]:
+    """`open_question` as text, for a command that is about something else."""
+    if not q:
+        return []
+    state = {
+        True: "runs, and its car is not known yet",
+        False: "waits for its car",
+        None: "may still run; its car is not known",
+    }
+    first = f"The drive {q['drive']} {state[q['running']]}."
+    more = len(q["also_waiting"])
+    also = [f"{more} more {'waits' if more == 1 else 'wait'}: `autodiag car file` lists them all."] if more else []
+    return [first, *question_lines(q), *also]
+
+
+def nobody_knows(home: Path, log: object) -> bool:
+    """The drive of `log` logged something, and which car it is of isn't sure."""
+    try:
+        held = held_folder(home, log)
+        return held is not None and not empty(held) and known(home, log) is None
+    except (UserError, OSError):  # said or not, the drive must be stopped
+        return False
+
+
+def question(home: Path, d: Drive) -> list[str]:
+    """What to tell the user about a drive that waits, and the command that answers."""
+    return [d.problem] if d.problem else question_lines(car_question(home, d))
 
 
 # ------------------------------------------------------------------------------------------- the folder
@@ -795,8 +891,13 @@ def answer(home: Path, name: str, car: Path) -> list[Outcome]:
 def _answer(d: Drive, folder: Path, car: str) -> dict:
     """answer.json. `corrected`: another car's name may have been shown for this drive, so for the phone app it is
     another drive from now on. `told`: what the logger knew about the car when the user answered."""
-    old = _read(folder / ANSWER)
-    shown = {_text(d.facts, "typed"), _text(old, "car"), *(d.facts.get("cars") or [])} - {None, car}
+    old, typed, fits = _read(folder / ANSWER), _text(d.facts, "typed"), d.facts.get("cars") or []
+    said = _text(read_facts(folder / "logs" / f"{d.name}.csv"), "typed")  # d.facts can have an earlier answer there
+    named = d.facts.get("vin") == which_car.MATCH and (not said or said in fits)
+    unsure = d.facts.get("unsure")
+    if unsure == AFTER_GAP or (not named and not unsure):  # the VIN never settled it, so none of these was shown
+        fits = []
+    shown = {typed, _text(old, "car"), *fits} - {None, car}
     return {"car": car, "corrected": bool(shown or old.get("corrected")), "told": _known_now(d.facts)}
 
 
