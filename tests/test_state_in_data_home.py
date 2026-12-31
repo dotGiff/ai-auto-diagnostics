@@ -197,6 +197,32 @@ def test_going_back_to_0_6_and_updating_again_keeps_its_record(cars, monkeypatch
     assert len(again["ages"]["confirms"]) == 5  # the new watcher's own two, and 0.6's three
 
 
+@pytest.mark.parametrize("copied", [False, True])
+def test_a_car_folder_renamed_or_copied_is_no_new_0_6_file(cars, monkeypatch, capsys, logger, copied):
+    """Its 0.6 files have another path then, and maybe another time: the state and the last drive stay as they are."""
+    boot = control.boot_id()
+    watcher_0_6(cars, A, boot=boot)
+    started_new_watcher(cars, monkeypatch, capsys)
+    drive_0_6(cars, A, logger())
+    go(capsys, "drive", "stop")
+    drive_0_6(cars, A, 2**22 + 12345)
+    control.save(cars, {"log": "a later drive", "started": "2099-01-02 08:00:00", "stopped": "2099-01-02 09:00:00"})
+    (cars / "vehicles" / A).rename(cars / "vehicles" / "renamed-car")
+    if copied:
+        for p in (cars / "vehicles" / "renamed-car" / "logs").iterdir():
+            os.utime(p, (500, 500))
+    assert auto.saved_state(cars, boot)["boot_id"] == boot  # the new watcher's own, all of it
+    assert control.old_watchers(cars) == []
+    go(capsys, "drive", "stop")
+    assert control.load(cars)["log"] == "a later drive"
+
+
+def test_the_update_keeps_when_0_6_last_asked(cars):
+    watcher_0_6(cars, A, boot="now", ages={"confirms": [], "last_probe": 10, "missed_at": {"cap": 20}})
+    ages = auto.saved_state(cars, "now")["ages"]
+    assert ages["last_probe"] == 10 and ages["missed_at"] == {"cap": 20}
+
+
 def test_two_cars_0_6_files_give_the_highest_counts_of_this_boot(cars):
     watcher_0_6(cars, A, boot="now", ages={"confirms": [1, 2, 3, 4], "probes": []})
     watcher_0_6(cars, B, boot="now", ages={"confirms": [1], "probes": [5, 6]})  # the last written
@@ -208,9 +234,11 @@ def test_two_cars_0_6_files_give_the_highest_counts_of_this_boot(cars):
 
 
 def test_a_damaged_watcher_file_is_said_in_the_log(cars, monkeypatch, capsys):
+    watcher_0_6(cars, A, boot="another boot", ages={"confirms": [1] * 6})  # copied long ago: not again
     (cars / auto.STATE).write_text("{")
     started_new_watcher(cars, monkeypatch, capsys)
-    assert "can't be read" in (cars / auto.LOG).read_text()
+    log = (cars / auto.LOG).read_text()
+    assert "can't be read" in log and "Carried over" not in log
 
 
 @pytest.mark.parametrize("pid", ['"12"', "1e400", str(2**70), "-1", "true"])

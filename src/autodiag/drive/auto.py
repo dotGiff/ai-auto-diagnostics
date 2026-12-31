@@ -1667,8 +1667,11 @@ def state_file(h):
 def saved_state(h, boot):
     """What the last watcher knew: all of it if it ran in this same boot, else its record of missed drives and the
     hour's requests. If autodiag 0.6 ran since (or no newer one ever did), those two from every 0.6 file it wrote and
-    from the data home's; what 0.6 says about a car is left behind."""
+    from the data home's; what 0.6 says about a car is left behind. A damaged file is a fresh start: which 0.6 files
+    were read before isn't known."""
     st = _read(Path(h) / STATE)
+    if st is None and (Path(h) / STATE).exists():
+        return None
     old = [o for o in map(_read, control.old_changed(h, STATE, st)) if o]
     if not old:
         if st is None or boot and st.get("boot_id") == boot:
@@ -1677,7 +1680,7 @@ def saved_state(h, boot):
         return {"reboot": True, "missed": st.get("missed"), "ages": st.get("ages")}
     here = [o for o in [*old, st] if o and boot and o.get("boot_id") == boot]
     files = here or [o for o in [*old, st] if o]
-    ages = {}
+    ages = {k: a for o in reversed(files) if isinstance(o.get("ages"), dict) for k, a in o["ages"].items()}
     for k in ("probes", "confirms", "paced"):
         n = [a[k] if isinstance(a := o.get("ages"), dict) and isinstance(a.get(k), list) else [] for o in files]
         mine = n.pop() if files[-1] is st else []  # the data home's own are on top of what 0.6 sent

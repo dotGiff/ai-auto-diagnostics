@@ -374,9 +374,9 @@ class RoughRig(SimRig):
 
     def open_adapter(self):
         d = self.dice
-        self.missed += 1
         if self.missed >= 3:
             self.hand_stopped.clear()  # it may be in another car: a start is right
+        self.missed += 1  # until this poll reads the voltage
         if not self.lost and self.clock.t >= self.away_until and d.random() < 0.02:
             self.how = d.choice(["none", "gone", "slow", "volts"])
             if d.random() < 0.1:

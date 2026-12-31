@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -369,23 +370,24 @@ def load(home):
 
 
 def old_files(home, name):
-    """{path in the data home: [its exact time, its size]} of each file `name` autodiag 0.6 left in a car's logs/, the
-    last written first. Saved with a new state, it tells later whether 0.6 has written one since (`old_changed`). The
-    time is only compared for equality: a Pi with no battery clock can be hours off."""
+    """{path in the data home: a hash of what it says} of each file `name` autodiag 0.6 left in a car's logs/, the last
+    written first. Saved with a new state, it tells later whether 0.6 has written one since (`old_changed`). File times
+    can't: a Pi with no battery clock can be hours off, and a copy gets a new one."""
     found = {}
     for vdir in car_folders(home):
         path = old_path(vdir, name)
         with contextlib.suppress(OSError):
-            s = path.stat()
-            found[path.relative_to(home).as_posix()] = [s.st_mtime_ns, s.st_size]
-    return dict(sorted(found.items(), key=lambda f: f[1], reverse=True))
+            text = hashlib.sha256(path.read_bytes()).hexdigest()
+            found[path.relative_to(home).as_posix()] = (path.stat().st_mtime_ns, text)
+    return {rel: text for rel, (_, text) in sorted(found.items(), key=lambda f: f[1], reverse=True)}
 
 
 def old_changed(home, name, st):
-    """The files `name` that autodiag 0.6 wrote since the state `st` was saved (None: every one of them)."""
+    """The files `name` that autodiag 0.6 wrote since the state `st` was saved (None: every one of them). One in a
+    folder renamed or copied since says the same, so it isn't new."""
     seen = (st or {}).get("old_files")
-    seen = seen if isinstance(seen, dict) else {}
-    return [Path(home) / rel for rel, stamp in old_files(home, name).items() if seen.get(rel) != stamp]
+    seen = list(seen.values()) if isinstance(seen, dict) else []
+    return [Path(home) / rel for rel, text in old_files(home, name).items() if text not in seen]
 
 
 def old_watchers(home):
