@@ -124,6 +124,31 @@ def test_a_drive_that_is_filed_does_not_hide_another_that_waits(cars, capsys):
     assert SECOND in out(capsys, "drive", "status") and SECOND in out(capsys, "drive", "stop")
 
 
+def test_a_car_saved_since_is_asked_about(cars, capsys):
+    held(cars, vin="unknown", vin_ending=END)
+    save(cars, "my car", profile=END)
+    q = asked(capsys, "drive status")
+    assert (q["why"], q["cars"], q["new_car_command"]) == ("on_file_now", ["my car"], None)
+    assert f"`autodiag car file 'my car' {NAME}`" in out(capsys, "brief", "cold-start")
+
+
+@pytest.mark.parametrize("action", ["status", "stop"])
+@pytest.mark.parametrize("known", [True, False])
+def test_each_waiting_drive_is_said_once(action, known, data_home, capsys):
+    cars = data_home
+    save(cars, "car-a", profile=END)
+    made_up_drive(cars, name=SECOND, vin="no_vin")
+    held(cars, **({"vin": "match", "vin_ending": END, "cars": [A]} if known else {}))
+    out(capsys, "drive", "stop")  # files the first when its car is known
+    text = out(capsys, "drive", action)
+    said = [ln for ln in text.splitlines() if SECOND in ln]
+    if action == "status":
+        assert len(said) == 1 and "Also waiting for you" in said[0]
+    else:
+        assert text.count("Which car is it?") == 1 and (SECOND in text) == known
+    assert text.count("The car gave no VIN") == (0 if known and action == "status" else 1)
+
+
 def test_a_known_car_whose_drive_cannot_be_filed_is_no_question(cars, capsys):
     folder = held(cars, vin="match", vin_ending=END, cars=[A])
     (cars / A / "logs").mkdir()

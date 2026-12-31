@@ -2,7 +2,7 @@
 id: 55
 title: "Every drive starts unfiled and is filed by its VIN, or the user is asked"
 release: next
-status: waiting on 53 and 54
+status: done, not tried on a real car or a Pi
 depends_on: 53, 54
 ---
 ## Why

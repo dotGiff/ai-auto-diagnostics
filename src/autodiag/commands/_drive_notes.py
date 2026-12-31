@@ -185,6 +185,9 @@ def after_stop(h: Path, details: dict, ns: argparse.Namespace, written: list[str
     if not details.get("rows"):
         print("  Recording kept, but the log is empty, so there's nothing to line it up with.")
         return {"status": "no_log"}
+    if details.get("waiting") and not unfiled.held_folder(h, details["log"]):  # it is still under the car it leaves
+        print("  The notes wait until the drive is moved: `autodiag car file` then gives the command that makes them.")
+        return {"status": "held", "notes": None, "applied": False, "files": []}
     model = ns.model or notes.default_model()
     print(f"  Transcribing {memo} ({model}; a few minutes on a Pi)…")
     before = len(written)

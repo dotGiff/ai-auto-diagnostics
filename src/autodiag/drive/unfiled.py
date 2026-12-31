@@ -20,6 +20,7 @@ import filecmp
 import json
 import os
 import re
+import shlex
 import shutil
 import time
 from dataclasses import dataclass, field
@@ -47,6 +48,7 @@ LOST = "lost"  # the car stopped answering and its VIN couldn't be read again
 AFTER_GAP = "after_gap"  # the first VIN came only after the car had stopped answering for a while
 OTHER_CAR = "other_car"  # `ended`: the log ended because another car's VIN was read
 
+ON_FILE_NOW = "on_file_now"  # a `why` of car_question only
 NEW_CAR = "autodiag car new <name> --year <year> --make <make> --model <model>"
 
 
@@ -213,7 +215,15 @@ def car_question(home: Path, d: Drive, running: bool | None = False, also: list[
     typed, why = name_of(_text(d.facts, "typed") or ""), d.verdict.why or "no_vin"
     read = f"The car's VIN ends {d.vin_ending}"
     either = " or ".join(fits)
+    if d.verdict.why in ("which_or_new", "other_vin") and d.vin_ending:  # a car added since the drive read its VIN
+        now = [f.name for f in cars(home).values() if (on := _on_file(f)) and all(s.fits(d.vin_ending) for s in on)]
+        if now:
+            fits, why = now, ON_FILE_NOW
+    has = (
+        "has that VIN on file now. Is it that car?" if len(fits) == 1 else "have that VIN on file now. Which one is it?"
+    )
     said = {
+        ON_FILE_NOW: f"{read}, and {' and '.join(fits)} {has}",
         "other_car": f"You said {typed}, but the car's VIN ends {d.vin_ending}, and that is {either}. Which car is it?",
         "other_vin": f"You said {typed}, but the car's VIN ends {d.vin_ending}, and {typed} has another VIN on file. "
         "Which car is it?",
@@ -249,6 +259,9 @@ def car_question(home: Path, d: Drive, running: bool | None = False, also: list[
 def question_lines(q: dict) -> list[str]:
     """A `car_question` as text."""
     lines = [q["question"]]
+    if q["why"] == ON_FILE_NOW:
+        each = " or ".join(f"`{shlex.join(['autodiag', 'car', 'file', n, q['drive']])}`" for n in q["cars"])
+        return [*lines, f"To file the drive there: {each}."]
     if q["saved_cars"] and q["why"] != "several":
         lines.append(f"Saved cars: {', '.join(q['saved_cars'])}.")
     lines.append(f"To answer: `{q['command']}`.")
@@ -650,18 +663,26 @@ def _follow_state(home: Path, old: Path, new: Path, drive: str) -> None:
         return
     if not st or not isinstance(st.get("log"), str):
         return
-    if Path(st["log"]).resolve() != (old / "logs" / f"{drive}.csv").resolve():
+    log = Path(st["log"])
+    if log.name != f"{drive}.csv" or not _same_folder(log.parent.parent, old):
         return
     control.write_state(path, moved_paths(st, old, new))
 
 
+def _same_folder(a: Path, b: Path) -> bool:
+    """The same folder, by whatever name: a symlink, or on a disk that ignores case, in other letters."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:  # one of them is gone
+        return Path(a).resolve() == Path(b).resolve()
+
+
 def moved_paths(d: dict, old: Path, new: Path) -> dict:
     """`d` with every path under `old` now under `new`."""
-    there = old.resolve()
 
     def one(v):
         if isinstance(v, str) and v.startswith(os.sep) and "\n" not in v:
-            up = next((p for p in Path(v).parents if p.name == old.name and p.resolve() == there), None)
+            up = next((p for p in Path(v).parents if _same_folder(p, old)), None)
             return str(new / Path(v).relative_to(up)) if up else v
         return [one(x) for x in v] if isinstance(v, list) else v
 
@@ -684,6 +705,8 @@ def _file(home: Path, d: Drive) -> Outcome:
         return Outcome(d.name, "held", held=d)
     lock = _take(home, d.folder, d.name)
     if lock is None:
+        if not os.access(d.folder, os.W_OK):
+            return Outcome(d.name, "stuck", problem=_unwritable(d.folder), held=d)
         return Outcome(d.name, "saved", d.verdict.folder, held=d)
     try:
         if not _read(d.folder / FILING):
@@ -699,6 +722,12 @@ def _file(home: Path, d: Drive) -> Outcome:
         return Outcome(d.name, "stuck", problem=problem, held=d)
     finally:
         lock.release()
+
+
+def _unwritable(folder: Path, ex: OSError | None = None) -> str:
+    why = f": {ex.strerror}" if ex and ex.strerror else ""
+    fix = "Check its permissions, then run" if ex is None or isinstance(ex, PermissionError) else "Fix that, then run"
+    return f"Could not write in {folder}{why}. {fix} the command again."
 
 
 def _finish(log: Path) -> None:
@@ -745,8 +774,9 @@ def sweep(home: Path) -> list[Outcome]:
             folder = homes.unfiled_dir(home) / name
             if all(f in (BUSY_LOCK, *JUNK) for _, _, names in os.walk(folder) for f in names):
                 if lock := _take(home, folder, name):
-                    lock.path.unlink(missing_ok=True)
-                    _remove_empty(folder)
+                    with contextlib.suppress(OSError):
+                        lock.path.unlink(missing_ok=True)
+                        _remove_empty(folder)
                     lock.release()
     return [o for o in out if o.state in ("filed", "stuck")]
 
@@ -760,6 +790,19 @@ def _sweep_moves(home: Path) -> list[Outcome]:
         if plan.get("from") and (got := _carry_on_move(home, root / name, drive)):
             out.append(got)
     return out
+
+
+def moving(home: Path, log: object) -> tuple[bool, Path | None]:
+    """(the user wants this drive moved from the car its log is under now, the car it goes to unless that is gone)"""
+    if not isinstance(log, str | Path) or not log or held_folder(home, log):
+        return False, None
+    home, log = Path(home).absolute(), Path(log)
+    for name in _names(homes.unfiled_dir(home)):
+        plan = _read(homes.unfiled_dir(home) / name / FILING)
+        source = cars(home).get(_text(plan, "from") or "")
+        if source and plan.get("drive") == log.stem and _same_folder(source, log.parent.parent):
+            return True, cars(home).get(_text(plan, "to") or "")
+    return False, None
 
 
 def _carry_on_move(home: Path, held: Path, drive: str) -> Outcome | None:
@@ -813,8 +856,13 @@ def answer(home: Path, name: str, car: Path) -> list[Outcome]:
                 key = key_of(home, car)
                 v = decide(home, read_facts(folder / "logs" / f"{n}.csv"), key)
                 plan = {**plan, "to": key, "known_by": BY_ANSWER, "note": v.note, "ending": v.ending}
-                control.write_state(folder / FILING, plan)
-            control.write_state(folder / ANSWER, _answer(get(home, n), folder, key_of(home, car)))
+            try:
+                if plan:
+                    control.write_state(folder / FILING, plan)
+                control.write_state(folder / ANSWER, _answer(get(home, n), folder, key_of(home, car)))
+            except OSError as ex:
+                out.append(Outcome(n, "stuck", problem=_unwritable(folder, ex)))
+                continue
             d = get(home, n)
             out.append(_file(home, d) if ours else Outcome(n, "saved", d.verdict.folder, held=d))
         return out
@@ -872,8 +920,11 @@ def move(home: Path, drive: str, source: Path, to: Path) -> Outcome:
         facts, key = read_facts(source / "logs" / f"{drive}.csv"), key_of(home, to)
         verdict = decide(home, facts, key)
         plan = {"drive": drive, "from": key_of(home, source), "to": key, "known_by": BY_ANSWER}
-        held.mkdir(exist_ok=True)
-        control.write_state(held / FILING, {**plan, "note": verdict.note, "ending": verdict.ending})
+        try:
+            held.mkdir(exist_ok=True)
+            control.write_state(held / FILING, {**plan, "note": verdict.note, "ending": verdict.ending})
+        except OSError as ex:
+            return Outcome(drive, "stuck", problem=_unwritable(held, ex))
         return _carry_on_move(home, held, drive) or Outcome(drive, "saved", to)
 
 

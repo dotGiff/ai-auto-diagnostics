@@ -1267,9 +1267,9 @@ def _untold(car: Path, memo: Path, log: Path) -> str | None:
         start = None
     except (OSError, ValueError, AttributeError):
         start = None
-    at = f" --start {start}" if start else ""
-    run = f"autodiag drive notes run {memo} --log {log}{at} --vehicle {car.name}"
-    return f"Its recording isn't turned into text yet. To do that: `{run}`."
+    at = ["--start", str(start)] if start else []
+    run = ["autodiag", "drive", "notes", "run", str(memo), "--log", str(log), *at, "--vehicle", car.name]
+    return f"Its recording isn't turned into text yet. To do that: `{shlex.join(run)}`."
 
 
 def finish(car: Path, drive: str, written: list[str]) -> str | None:
@@ -1284,8 +1284,7 @@ def finish(car: Path, drive: str, written: list[str]) -> str | None:
     try:
         analyze(car, remarks, log, "auto", False, written)
     except Exception as ex:  # noqa: BLE001  (the drive is filed: report it, never lose that result)
-        return (
-            f"Voice notes not made: {getattr(ex, 'cause', ex)} Retry with `autodiag drive notes analyze --notes "
-            f"{remarks} --log {log} --vehicle {car.name}`."
-        )
+        run = ["autodiag", "drive", "notes", "analyze", "--notes", str(remarks), "--log", str(log)]
+        retry = shlex.join([*run, "--vehicle", car.name])
+        return f"Voice notes not made: {getattr(ex, 'cause', ex)} Retry with `{retry}`."
     return None

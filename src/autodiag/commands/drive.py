@@ -261,17 +261,20 @@ def _run(ns: argparse.Namespace) -> Result:
             details = control.status(h, wrote)
             files = wrote
         else:
-            details = control.stop(h)
-            if details.get("state") == "stopped":  # stopped before: nothing written, no notes run again
-                files = []
+            details = control.stop(h, wrote)
+            if details.get("state") == "stopped":  # stopped before: no notes run again
+                files = wrote  # a drive filed only now
             else:
                 files = [*control.files_of(details), *sorted({str(path), str(control.state_path(h))})]
+                files += [f for f in wrote if f not in files]
                 made = _drive_notes.after_stop(h, details, ns, files)
                 if made:
                     details["notes"] = made
         details["car_question"] = asked_for = unfiled.open_question(h, details.get("log"))
-        if asked_for and asked_for["command"] not in text_of(tee):  # another drive's, or `stop` a second time
-            print("\n".join(unfiled.open_question_lines(asked_for)))
+        if ns.action == "stop" and asked_for:  # `status` names the other drives that wait itself
+            said, lines = text_of(tee), unfiled.question_lines(asked_for)
+            if not any(asked_for["drive"] in ln and ln in said for ln in lines):  # it's about another drive
+                print("\n".join(unfiled.open_question_lines(asked_for)))
     return Result(data={"action": ns.action, "details": details}, text=text_of(tee), files=files)
 
 

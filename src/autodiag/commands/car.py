@@ -537,7 +537,10 @@ def _file(ns: argparse.Namespace) -> Result:
                 raise _not_waiting(h, drive, car)
             done = unfiled.answer(h, drive, car)
         if done[0].state == "stuck":
-            others = [f"{got.drive} was filed under {got.folder.name}." for got in done if got.state == "filed"]
+            also = [got for got in done if got.state == "filed"]
+            others = [f"{got.drive} was filed under {got.folder.name}." for got in also]
+            with live_output():
+                others += [w for got in also if (w := notes.finish(got.folder, got.drive, []))]
             raise DataError(
                 "not_filed", " ".join([done[0].problem, *others]), "Then run `autodiag car file` to see what is left."
             )
