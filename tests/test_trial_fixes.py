@@ -139,6 +139,8 @@ def test_from_with_a_scan_saved_straight_to_its_car(plug, data_home, capsys):  #
 def test_an_advert_never_makes_an_answer_a_disagreement(data_home, capsys):
     c = save(data_home, "car-c", profile=END, card=OTHER_VIN, scans=[VIN])
     d = made_up_drive(data_home, vin="unknown", vin_ending=END)
+    q = unfiled.car_question(data_home, unfiled.get(data_home, d.name))
+    assert q["cars"] == ["car-c"]
     run(capsys, "car", "file", "car-c", d.name)
     assert "car_disagreement" not in json.loads((c / "logs" / f"{d.name}_start.json").read_text())
 

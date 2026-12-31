@@ -163,6 +163,12 @@ def _on_file(folder: Path) -> list | None:
         return None
 
 
+def _own(folder: Path) -> list | None:
+    """`_on_file` without the adverts' VINs when there are others: an advert never outweighs those."""
+    on_file = _on_file(folder)
+    return [s for s in on_file or [] if not s.advertised] or on_file
+
+
 def facts_of(home: Path, vin: str) -> dict:
     """What the whole VIN `vin`, read from the car, says about which saved car it is: the part of `<drive>_car.json`
     that `decide` goes by. Holds only its last 6."""
@@ -229,8 +235,7 @@ def _against(home: Path, facts: dict, folder: Path, answer: str) -> str | None:
     """What speaks against the car the user named, for the drive's start record; None when nothing does."""
     vin, ending, fits = facts.get("vin"), _text(facts, "vin_ending"), facts.get("cars") or []
     if vin == which_car.UNKNOWN:
-        on_file = _on_file(folder)
-        own = [s for s in on_file or [] if not s.advertised] or on_file  # an advert never outweighs the car's own
+        own = _own(folder)
         if not own or _fits_now(facts, answer, own):
             return None
         other = f"{homes.car_name(folder)} has another VIN on file"
@@ -251,7 +256,7 @@ def car_question(home: Path, d: Drive, running: bool | None = False, also: list[
     read = f"The car's VIN ends {d.vin_ending}"
     either = " or ".join(fits)
     if d.verdict.why in ("which_or_new", "other_vin") and d.vin_ending:  # a car added since the drive read its VIN
-        has_it = [f for k, f in cars(home).items() if _fits_now(d.facts, k, _on_file(f))]
+        has_it = [f for k, f in cars(home).items() if _fits_now(d.facts, k, _own(f))]
         if has_it:
             fits, why = [homes.car_name(f) for f in has_it], ON_FILE_NOW
     has = (
@@ -658,9 +663,13 @@ def _move(old: Path, new: Path) -> None:
     except FileExistsError:
         raise
     except OSError:  # no hard links here, or the car's folder is on another disk
-        shutil.copy2(old, part)
-        with open(part, "rb+") as f:
-            os.fsync(f.fileno())
+        try:
+            shutil.copy2(old, part)
+            with open(part, "rb+") as f:
+                os.fsync(f.fileno())
+        except OSError:
+            part.unlink(missing_ok=True)
+            raise
         if new.exists():
             part.unlink()
             raise FileExistsError(17, "File exists", str(new)) from None

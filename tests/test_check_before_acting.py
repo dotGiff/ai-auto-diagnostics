@@ -209,6 +209,14 @@ def test_another_vin_with_the_ending_this_command_saved(command, nth, go, data_h
     assert got.code == ExitCode.USAGE and not got.acted and f"ends {END}, and that is car-b" in got.said
 
 
+@AT_EACH
+def test_an_adverts_vin_with_that_ending_never_stops_it(command, nth, go, data_home):
+    save(data_home, "car-a")
+    save(data_home, "seen", card=SAME_ENDING, listing=True)
+    got = go(command, [VIN] * (nth - 1) + [SAME_ENDING], yes(command), "--vehicle", "car-a")
+    assert got.code == 0 and got.acted
+
+
 def test_a_held_scan_is_not_filed_by_an_answer_about_another_vin(go, data_home):
     a, b, c = cars(data_home)
     (c / "profile.md").write_text(f"- VIN ending: {OTHER_ENDING}\n")
@@ -218,12 +226,20 @@ def test_a_held_scan_is_not_filed_by_an_answer_about_another_vin(go, data_home):
     assert held.verdict.why == "no_vin" and not list((a / "scans").iterdir()) + list((b / "scans").iterdir())
 
 
-@pytest.mark.parametrize("how", ["another disk", "one file fails", "no folder"])
+@pytest.mark.parametrize("how", ["another disk", "one file fails", "full disk", "no folder"])
 def test_a_scan_that_cant_be_held(how, go, data_home, monkeypatch, capsys):
     a, _, _ = cars(data_home)
     if how == "another disk":
         monkeypatch.setattr("os.link", lambda *x: (_ for _ in ()).throw(OSError(18, "Cross-device link")))
         monkeypatch.setattr(type(a), "rename", lambda *x: (_ for _ in ()).throw(OSError(18, "Cross-device link")))
+    elif how == "full disk":
+
+        def part(old, new):
+            new.write_text("half")
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr("os.link", lambda *x: (_ for _ in ()).throw(OSError(18, "Cross-device link")))
+        monkeypatch.setattr("shutil.copy2", part)
     elif how == "one file fails":
         real = unfiled._move
 
@@ -255,6 +271,12 @@ def test_what_was_saved_is_said(go, data_home):
         cause = go("clear", vins, None, "--vehicle", "car-a").out["cause"]
         assert "Nothing was saved" not in cause and str(a / "profile.md") in cause
         assert (str(a / "scans") in cause) == (len(vins) == 3)
+    (a / "profile.md").unlink()
+    for scan in (a / "scans").iterdir():
+        scan.unlink()
+    save(data_home, "car-b", scans=[SAME_ENDING])
+    error = go("clear", [VIN, SAME_ENDING], None, "--vehicle", "car-a").out
+    assert "`clear` did nothing else. Saved the VIN ending" in error["cause"] and "put the line" not in error["fix"]
 
 
 # ------------------------------------------------------------------------------------------- the order

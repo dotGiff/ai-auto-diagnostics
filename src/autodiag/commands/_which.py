@@ -106,7 +106,7 @@ class Settled:
         self.home, self.typed, self.ns = Path(h).absolute(), typed, ns
         self.car = ForCar(self.home, typed)
         self.asked = False  # a person was asked: a VIN alone never settles it from then on
-        self.ending_saved = False  # by this command: that folder's VIN on file is what the person said, no more
+        self.ending_saved = ""  # the line that says this command saved it: the folder had no VIN on file before
 
     @property
     def folder(self) -> Path:
@@ -128,16 +128,11 @@ class Settled:
         new = vin_check.whole_vin(vin)
         if new and new != self.car.vin:
             if not self.asked:
-                try:
-                    vin_check.check(self.folder, new)
-                except vin_check.VinMismatch as ex:
-                    if self.ending_saved:
-                        ex.cause = ex.cause.replace(vin_check.NOTHING, _ending_line(self.car))
-                    raise
+                self._check(new)  # VinMismatch
             now = ForCar(self.home, self.typed)
             now.judge(new)
             others = [k for k in now.facts["cars"] if k != unfiled.key_of(self.home, self.folder)]
-            if self.ending_saved and others:  # the folder had no VIN before this command: it is one of the others
+            if self.ending_saved and _by_car(self.home, others, new):  # not the folder's: it had none
                 now.fits_only(others)
             if self.typed and not now.verdict.folder and _only_advertised(self.home, now, self.typed):
                 now.answer(self.typed)
@@ -149,7 +144,15 @@ class Settled:
                 _say("The car gives another VIN now than when it was settled which car it is.")
                 raise AskAgain
             self._known()
-        return vin_check.check(self.folder, vin)
+        return self._check(vin)
+
+    def _check(self, vin: str | None) -> str:
+        try:
+            return vin_check.check(self.folder, vin)
+        except vin_check.VinMismatch as ex:
+            if self.ending_saved:
+                ex.cause = ex.cause.replace(vin_check.NOTHING, self.ending_saved)
+            raise
 
     def _question(self) -> dict:
         return self.car.question() or _other_car_now(self.car)
@@ -157,8 +160,12 @@ class Settled:
     def _stopped(self) -> UsageError | DataError:
         folder = self.car.verdict.folder
         if folder and folder.parent != home.vehicles_dir(self.home):
-            return _is_listing(self.ns, self.home, folder, self.car.facts.get("vin_ending"))
-        return _not_settled(self.ns, self._question(), self.car.typed)
+            ex = _is_listing(self.ns, self.home, folder, self.car.facts.get("vin_ending"))
+        else:  # (the line to add by hand is there once the ending was saved)
+            ex = _not_settled(self.ns, self._question(), None if self.ending_saved else self.car.typed)
+        if self.ending_saved:
+            ex.cause = ex.cause.replace("did nothing.", f"did nothing else. {self.ending_saved}")
+        return ex
 
     def _ask(self) -> Path:
         self.asked = True
@@ -219,8 +226,8 @@ class Settled:
         self.car.save_ending()
         _say(self.car.said())
         if self.car.ending_saved:
-            self.ending_saved = True
-            _say(_ending_line(self.car))
+            self.ending_saved = _ending_line(self.car)
+            _say(self.ending_saved)
 
 
 def settle(e, h: Path, typed: Path | None, ns: argparse.Namespace) -> Settled:
@@ -249,13 +256,16 @@ def _only_advertised(h: Path, car: ForCar, typed: Path) -> bool:
     """The only thing against the car named with --vehicle is a VIN that others' adverts give. That never stops a
     command (ticket 53)."""
 
-    def by_car(folder: Path) -> bool:
-        return any(not s.advertised and s.fits(car.vin) for s in vin_check.saved_vins(folder))
-
-    saved = unfiled.cars(h)
-    against = [saved[k] for k in car.facts["cars"] if k in saved]
+    against = car.facts["cars"]
     own = [s for s in vin_check.saved_vins(typed) if not s.advertised]
-    return bool(car.vin and against) and not own and not any(by_car(f) for f in against)
+    return bool(car.vin and against) and not own and not _by_car(h, against, car.vin)
+
+
+def _by_car(h: Path, keys: list[str], vin: str) -> bool:
+    """Whether one of these cars has `vin` on file from more than an advert."""
+    saved = unfiled.cars(h)
+    vins = [s for k in keys if k in saved for s in vin_check.saved_vins(saved[k])]
+    return any(not s.advertised and s.fits(vin) for s in vins)
 
 
 def _is_listing(ns: argparse.Namespace, h: Path, folder: Path, ending: str | None) -> DataError:
