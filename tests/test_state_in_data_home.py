@@ -538,7 +538,8 @@ def test_a_drive_stopped_by_hand_while_the_car_answers_stays_stopped():
     assert not r.starts() and r.w.armed is False
 
 
-def test_a_busy_port_between_lost_polls_is_no_absence():
+@pytest.mark.parametrize("held", ["busy", "locked"])
+def test_a_port_in_use_between_lost_polls_is_no_absence(held):
     r = Rig([seg(100, OFF), seg(10**6, RUN)])
     r.run_until(200)
     r.running = False  # by hand
@@ -547,13 +548,35 @@ def test_a_busy_port_between_lost_polls_is_no_absence():
     r.w.open_adapter = lost
     r.run_until(233)  # three lost polls: one more after 10 s and it's gone
     assert 0 < r.w.gone_s < auto.GONE_S
-    r.busy = lambda: True
+
+    def locked():
+        raise OSError(16, "Resource busy")
+
+    if held == "busy":
+        r.busy = lambda: True
+    r.w.open_adapter = locked
     r.run_until(300)
     r.busy = lambda: False
+    r.w.open_adapter = lost
     r.w.tick()
     r.w.open_adapter = real
     r.run_until(500)
     assert len(r.starts()) == 1 and r.w.armed is False
+
+
+def test_an_early_gap_in_the_answers_of_a_hand_started_drive_is_no_move():
+    r = Rig([seg(10**6, RUN)], drive_running=True)
+    r.run_until(100)
+    real = r.latest_row
+    r.latest_row = lambda: {**real(), "rpm": "", "module_V": ""}
+    r.run_until(130)
+    r.latest_row = real
+    r.run_until(400)
+    r.latest_row = lambda: {**real(), "rpm": "", "module_V": ""}
+    r.run_until(410)
+    r.running, r.latest_row = False, real
+    r.run_until(2000)
+    assert not r.starts() and r.w.armed is False
 
 
 def test_a_stalled_log_on_car_a_is_not_told_of_car_b():

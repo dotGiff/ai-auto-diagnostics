@@ -1666,9 +1666,9 @@ def state_file(h):
 
 def saved_state(h, boot):
     """What the last watcher knew: all of it if it ran in this same boot, else its record of missed drives and the
-    hour's requests. If autodiag 0.6 ran since (or no newer one ever did), those two from every 0.6 file it wrote and
-    from the data home's; what 0.6 says about a car is left behind. A damaged file is a fresh start: which 0.6 files
-    were read before isn't known."""
+    hour's requests. If autodiag 0.6 wrote a file since (or no newer one ever ran), the missed drives come from all the
+    files, 0.6's and the data home's, and the requests from those of this boot if there are any. What 0.6 says about a
+    car is left behind. A damaged file is a fresh start: which 0.6 files were read before isn't known."""
     st = _read(Path(h) / STATE)
     if st is None and (Path(h) / STATE).exists():
         return None
