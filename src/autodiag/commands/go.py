@@ -246,7 +246,7 @@ def _plan_text(rb: Runbook, steps: list[dict[str, Any]], vehicle: str | None) ->
 
 
 def _is_long(name: str) -> bool:
-    """`vehicles/<name>` or `listings/<name>`: says which of two folders of one name."""
+    """A name with the folder in front, which says which of two cars of one name it is."""
     kind, slash, _ = name.partition("/")
     return bool(slash) and kind in (home.VEHICLES_DIR, home.LISTINGS_DIR)
 

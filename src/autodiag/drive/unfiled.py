@@ -169,7 +169,11 @@ def facts_of(home: Path, vin: str) -> dict:
     fits = [*got.cars, *got.disagree] if got.answer != which_car.MATCH else got.cars
     facts = {"vin": got.answer, "vin_ending": got.vin_ending, "cars": [key_of(home, c.folder) for c in fits]}
     if got.answer == which_car.UNKNOWN:  # the last 6 can't tell these from the car itself afterwards
-        out = [k for k, f in cars(home).items() if any(s.fits(vin[-6:]) and not s.fits(vin) for s in _on_file(f) or [])]
+        out = [
+            k
+            for k, f in cars(home).items()
+            if any(s.fits(vin[-6:]) and not s.fits(vin) and not s.advertised for s in _on_file(f) or [])
+        ]
         facts |= {"ruled_out": out} if out else {}
     return facts
 
