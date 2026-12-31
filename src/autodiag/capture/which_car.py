@@ -42,7 +42,8 @@ RESTORE_S = 2.0  # of the time limit, kept for putting the adapter back: stoppin
 
 @dataclass(frozen=True)
 class VinRead:
-    """What the car said. `refused`: it said no to the plain request, so asking it again won't help."""
+    """What the car said. `refused`: every computer that answered the plain request said no, so asking again won't
+    help."""
 
     vin: str | None = field(repr=False)
     reason: str | None
@@ -89,7 +90,8 @@ def which_car(
     `running`: a logger's session, already connected with headers on (ATH1). Headers stay on, and the protocol is
     neither searched for nor changed. Otherwise the session may be new, and headers are off afterwards.
     `plain_only`: only the plain request (Mode 09), never the Class 2 blocks.
-    An adapter that goes away raises its OSError, as any read does."""
+    An adapter that goes away raises its OSError, as any read does. After a Class 2 block read the session holds the
+    car's own header by name, so call session.known_state before a clear in the same session."""
     got = read_vin(e, seconds=seconds, running=running, plain_only=plain_only)
     found = find(home, got.vin) if got.vin else WhichCar(NO_VIN, reason=got.reason)
     return replace(found, refused=got.refused, restored=got.restored)
@@ -118,20 +120,23 @@ def read_vin(e, *, seconds: float | None = None, running: bool = False, plain_on
         heard = not key_off_reply(lines) and not no_reply(lines)
         vin = vin_check.whole_vin(vin_text(lines))
         if vin is None and heard and not plain_only:
-            vin, back = vin_read.read_blocks(e, gm.PROFILE, before_restore=reads_over)
+            vin, back = vin_read.read_blocks(e, gm.PROFILE, before_restore=reads_over, headers_on=running)
     finally:
         reads_over()
         try:
-            restored = _put_back(e, running, search=e.class2 and not was_class2 and not heard) and back is not False
+            # A block read that went through (back is True) put the headers back itself.
+            restored = back or (_put_back(e, running, e.class2 and not was_class2 and not heard) and back is None)
         finally:
             e.deadline = was_deadline
     messages = [(h, m) for h, ms in sd.ecu_messages(lines).items() for m in ms]
-    refused = any(m[:2] == [0x7F, 0x09] and sd._nrc(h, m) not in (None, *NOT_NOW) for h, m in messages)
+    gave = any(m[:2] == [0x49, 0x02] for _, m in messages)
+    noes = [sd._nrc(h, m) for h, m in messages if m[:2] == [0x7F, 0x09]]
+    refused = not gave and bool(noes) and not any(code in (None, *NOT_NOW) for code in noes)
     if vin:
         reason = None
     elif ran_out:
         reason = OUT_OF_TIME
-    elif any(m[:2] == [0x49, 0x02] for _, m in messages):
+    elif gave:
         reason = GARBLED
     else:
         reason = REFUSED if refused else NO_ANSWER
@@ -160,7 +165,8 @@ def find(home: Path, vin: str) -> WhichCar:
         except OSError:  # a profile.md that can't be read
             continue
         matched = [s for s in saved if s.fits(vin)]
-        if not matched:
+        conflict = vin_check.disagree(saved)
+        if not matched or (len(matched) < len(saved) and not conflict):  # not conflict: a whole VIN rules it out
             continue
         car = SavedCar(
             folder,
@@ -169,7 +175,7 @@ def find(home: Path, vin: str) -> WhichCar:
             matched_by=tuple(s.source for s in matched),
             whole=any(len(s.vin) == len(vin) for s in matched),
         )
-        (unsure if vin_check.disagree(saved) or len(matched) < len(saved) else fits).append(car)
+        (unsure if conflict else fits).append(car)
     owned_fits = [c for c in fits if c.owned]
     one = len(fits) == 1 or (len(fits) == 2 and len(owned_fits) == 1)  # an owned car and its own listing: the owned one
     if unsure and not owned_fits and (not fits or any(c.owned for c in unsure)):

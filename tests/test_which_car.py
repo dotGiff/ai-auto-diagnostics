@@ -165,6 +165,13 @@ def test_whole_vins_are_compared_when_both_are_whole(data_home):
     assert wc.find(data_home, VIN).car.folder.name == "ending-only"
 
 
+def test_a_whole_vin_rules_a_car_out_though_the_last_6_fit(data_home):
+    """The folder's own files agree, so it is another car, not a folder whose files disagree."""
+    save(data_home, "same-ending", profile=VIN[-6:], card=SAME_ENDING)
+    got = wc.find(data_home, VIN)
+    assert (got.answer, got.disagree) == (wc.UNKNOWN, ())
+
+
 def test_the_newest_scan_with_a_vin_counts(data_home):
     d = save(data_home, "mine", scans=[SAME_ENDING, VIN, None])
     got = wc.find(data_home, VIN)
@@ -203,6 +210,13 @@ def test_no_vin_on_can(reply, reason, refused, ask, data_home):
     got, log = ask(can_car(reply=reply))
     assert (got.answer, got.reason, got.refused, got.vin_ending) == (wc.NO_VIN, reason, refused, None)
     assert got.restored and car_requests(log) == ["0902"]
+
+
+@pytest.mark.parametrize("vin, answer", [(VIN, wc.MATCH), (BAD_DIGIT, wc.NO_VIN)])
+def test_another_computers_refusal_is_not_the_cars(vin, answer, ask, data_home):
+    save(data_home, "mine", profile=VIN[-6:])
+    got, _ = ask(can_car(reply={"7E8": "49 02 01 " + ascii_hex(vin), "7E9": "7F 09 11"}))
+    assert (got.answer, got.refused) == (answer, False)
 
 
 @pytest.mark.parametrize("block", ["01", "02", "03"])
@@ -387,6 +401,42 @@ def test_time_limit_in_a_new_session_puts_automatic_search_back(plug, data_home)
         got = wc.which_car(e, data_home, seconds=1)
         assert got.reason == wc.OUT_OF_TIME and got.restored
         assert not e.class2 and hw.saved == "0" and hw.log[-1] == "ATH0"
+
+
+@pytest.mark.parametrize(
+    "silent, reason",
+    [(None, None), ("0902", wc.OUT_OF_TIME), ("3C 01", wc.REFUSED), ("3C 03", wc.REFUSED)],  # a block gets 2 s
+)
+def test_time_limit_of_5_seconds_on_class2_with_a_real_serial_ports_reads(silent, reason, monkeypatch, data_home):
+    """No wait shortened, and read(n) takes its whole 0.2 s unless n bytes are there, as pyserial's does."""
+    save(data_home, "mine", profile=VIN[-6:])
+    hw = install(monkeypatch, Adapter(class2_car(), gm.PROFILE, finds=True))
+    with session.open_adapter("/dev/autodiag-fake-obd", data_home / ".adapter.lock") as e:
+        e.cmd("ATH1")
+        session.connect(e)
+        port, held = hw.ports[-1], bytearray()
+        fake_read = port.read
+
+        def read(n=1):
+            end = time.monotonic() + 0.2
+            while True:
+                held.extend(fake_read(4096))
+                if len(held) >= n or time.monotonic() >= end:
+                    break
+                time.sleep(0.005)
+            out = bytes(held[:n])
+            del held[:n]
+            return out
+
+        monkeypatch.setattr(port, "read", read)
+        port.silent.update({silent} - {None})
+        start, t = len(hw.log), time.monotonic()
+        got = wc.which_car(e, data_home, seconds=5, running=True)
+        assert time.monotonic() - t < 5.1
+        monkeypatch.setattr(port, "read", fake_read)
+    log = hw.log[start:]
+    assert got.restored and "ATH1" in log and "ATH0" not in log[: log.index("ATH1") + 1]
+    assert (got.answer, got.reason) == (wc.MATCH if silent is None else wc.NO_VIN, reason)
 
 
 def test_busy_car_does_not_outlast_the_time_limit(plug, data_home):

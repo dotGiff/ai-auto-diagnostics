@@ -123,7 +123,7 @@ exit 0
           "takes_value": true,
           "nargs": null,
           "metavar": "action",
-          "help": "new: create the car's folder and profile.md; which: read the VIN and say which saved car is plugged in",
+          "help": "new: create the car's folder and profile.md; which: read the VIN and say which saved car is plugged in (--json: answer, reason, vin_ending, car, name, cars, disagree, adapter_restored)",
           "default": null,
           "choices": [
             "new",

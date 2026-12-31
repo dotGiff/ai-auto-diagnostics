@@ -59,7 +59,8 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "action",
         choices=ACTIONS,
-        help="new: create the car's folder and profile.md; which: read the VIN and say which saved car is plugged in",
+        help="new: create the car's folder and profile.md; which: read the VIN and say which saved car is plugged in "
+        "(--json: answer, reason, vin_ending, car, name, cars, disagree, adapter_restored)",
     )
     parser.add_argument("name", nargs="?", help="new: folder name (default: <year>-<make>-<model>, lowercase, hyphens)")
     parser.add_argument("--year", type=int, help="new (required): model year, like 2015")

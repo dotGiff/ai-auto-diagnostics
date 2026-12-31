@@ -101,11 +101,16 @@ class Elm:
         """`wait`, cut to what is left before the deadline."""
         return wait if self.deadline is None else max(0.0, min(wait, self.deadline - time.monotonic()))
 
+    def _recv(self) -> bytes:
+        """What has arrived. A serial read for 256 bytes always takes its whole timeout (open_serial), so under a
+        deadline only what is there, or the next byte, is asked for."""
+        return self.s.read(256 if self.deadline is None else getattr(self.s, "in_waiting", 0) or 1)
+
     def _read(self, wait: float) -> tuple[bytes, bool]:
         """Read until the prompt or `wait` runs out -> (bytes, prompt seen)."""
         buf, end = b"", time.time() + self._within(wait)
         while time.time() < end:
-            buf += self.s.read(256)
+            buf += self._recv()
             if buf.rstrip().endswith(b">"):
                 return buf, True
         return buf, False
@@ -129,7 +134,7 @@ class Elm:
         self.s.write(b"ATI\r")
         buf, end = b"", time.time() + self._within(SYNC_WAIT * WAKE_TRIES)
         while time.time() < end:
-            buf += self.s.read(256)
+            buf += self._recv()
             if _is_elm([buf.decode(errors="replace")]) and buf.rstrip().endswith(b">"):
                 return self._quiet()
         return False
@@ -356,7 +361,7 @@ class Elm:
         """Reply lines still arriving after cmd() returned (a module's late answer after 7F xx 78); [] if none."""
         buf, end = b"", time.time() + self._within(wait)
         while time.time() < end:
-            buf += self.s.read(256)
+            buf += self._recv()
             if buf.rstrip().endswith(b">"):
                 self._settled = True
                 break

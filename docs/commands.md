@@ -69,7 +69,7 @@ autodiag car <action> [<name>] [--year <year>] [--make <make>] [--model <model>]
 
 Arguments:
 
-- `action` (positional, required): new: create the car's folder and profile.md; which: read the VIN and say which saved car is plugged in. Choices: `new`, `which`.
+- `action` (positional, required): new: create the car's folder and profile.md; which: read the VIN and say which saved car is plugged in (--json: answer, reason, vin_ending, car, name, cars, disagree, adapter_restored). Choices: `new`, `which`.
 - `name` (positional, optional): new: folder name (default: <year>-<make>-<model>, lowercase, hyphens).
 - `--year` (option, optional): new (required): model year, like 2015.
 - `--make` (option, optional): new (required): maker, like Example.
