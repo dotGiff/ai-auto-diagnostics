@@ -27,6 +27,7 @@ ADAPTER_LOCK_FILE = ".adapter.lock"
 
 VEHICLES_DIR = "vehicles"
 LISTINGS_DIR = "listings"
+UNFILED_DIR = "unfiled"  # drives that run, or wait until it is known which car they are of
 
 # A vehicle folder name: lowercase words joined by hyphens, like `2014-honda-accord`.
 _VEHICLE_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\Z")  # \Z: "$" would let a trailing newline through
@@ -63,6 +64,10 @@ def vehicles_dir(home: Path) -> Path:
 
 def listings_dir(home: Path) -> Path:
     return home / LISTINGS_DIR
+
+
+def unfiled_dir(home: Path) -> Path:
+    return home / UNFILED_DIR
 
 
 def old_vehicles_dir(old_checkout: Path) -> Path:

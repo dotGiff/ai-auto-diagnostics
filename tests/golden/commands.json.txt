@@ -113,8 +113,8 @@ exit 0
     },
     {
       "name": "car",
-      "summary": "Create a car you own (new: its folder and profile.md, never overwriting one), or read the VIN and say which saved car is plugged in (which).",
-      "usage": "autodiag car <action> [<name>] [--year <year>] [--make <make>] [--model <model>] [--trim <trim>] [--vin-ending <XXXXXX>] [--set-default] [--port <port>]",
+      "summary": "Create a car you own (new: its folder and profile.md, never overwriting one), read the VIN and say which saved car is plugged in (which), or say which car a drive is of (file).",
+      "usage": "autodiag car <action> [<name>] [<drive>] [--from <CAR>] [--year <year>] [--make <make>] [--model <model>] [--trim <trim>] [--vin-ending <XXXXXX>] [--set-default] [--port <port>]",
       "arguments": [
         {
           "name": "action",
@@ -123,11 +123,12 @@ exit 0
           "takes_value": true,
           "nargs": null,
           "metavar": "action",
-          "help": "new: create the car's folder and profile.md; which: read the VIN and say which saved car is plugged in",
+          "help": "new: create the car's folder and profile.md; which: read the VIN and say which saved car is plugged in; file: say which car a drive is of",
           "default": null,
           "choices": [
             "new",
-            "which"
+            "which",
+            "file"
           ]
         },
         {
@@ -137,7 +138,29 @@ exit 0
           "takes_value": true,
           "nargs": "?",
           "metavar": "name",
-          "help": "new: folder name (default: <year>-<make>-<model>, lowercase, hyphens)",
+          "help": "new: folder name (default: <year>-<make>-<model>, lowercase, hyphens); file: the drive's car",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "drive",
+          "positional": true,
+          "required": false,
+          "takes_value": true,
+          "nargs": "?",
+          "metavar": "drive",
+          "help": "file: the drive, like 2030-01-31_test_drive_0915",
+          "default": null,
+          "choices": null
+        },
+        {
+          "name": "--from",
+          "positional": false,
+          "required": false,
+          "takes_value": true,
+          "nargs": null,
+          "metavar": "CAR",
+          "help": "file: the car the drive is under now, to move it from there",
           "default": null,
           "choices": null
         },
@@ -236,7 +259,10 @@ exit 0
         "reason",
         "cars",
         "disagree",
-        "adapter_restored"
+        "adapter_restored",
+        "waiting",
+        "filed",
+        "saved"
       ],
       "error_keys": [
         "error",

@@ -475,18 +475,6 @@ def test_a_failed_start_on_a_low_alternator_is_tried_again():
     assert len(tries) == 2 and len(r.starts()) == 1 and tries[1] - tries[0] >= r.w.s["start_retry_s"]
 
 
-def test_with_nowhere_to_save_a_drive_the_car_is_not_asked():
-    r = Rig([seg(100, OFF), seg(10**6, (12.9, True, 760))])
-    why = ["no car is set"]
-    r.no_start_why = lambda: why[0]
-    r.run_until(3600)
-    assert not r.starts() and [c for _t, c, _k in r.sent if c == "0100"] == []
-    assert sum("no car is set" in ln for ln in r.lines) == 1
-    why[0] = None  # set now, no restart: the running car is found
-    r.run_until(3700)
-    assert len(r.starts()) == 1
-
-
 def test_one_bad_voltage_reading_forgets_nothing():
     r = Mover([seg(100, OFF), seg(10**6, RUN)], [seg(10**6, RUN)], gone=400, back=405, between="volts")
     r.run_until(200)
@@ -563,7 +551,7 @@ def test_a_failed_start_at_key_on_is_tried_again_on_a_low_alternator():
 # --------------------------------------------------------------------------- which car
 def test_an_old_service_files_vehicle_is_ignored_and_said_once(cars, capsys, monkeypatch):
     """`drive auto run --vehicle demo-car`, as a 0.6 service file has it: the watcher isn't about demo-car, and the
-    drive goes where the settings say."""
+    drive isn't given a car at all, neither that one nor the settings' one."""
     (cars / "config.toml").write_text(f'[defaults]\nvehicle = "{B}"\n')
     install(monkeypatch, {**REPLIES, "ATRV": ["14.2V"]})
     auto._baud[0] = None
@@ -574,7 +562,7 @@ def test_an_old_service_files_vehicle_is_ignored_and_said_once(cars, capsys, mon
     assert code == 0, out
     said = (cars / auto.LOG).read_text()
     assert said.count(A) == 1 and f"--vehicle {A} is ignored" in said
-    assert calls and all(c[c.index("--vehicle") + 1] == B for c in calls)
+    assert calls and all("--vehicle" not in c for c in calls)
     assert not (logs_of(cars, A) / auto.STATE).exists() and not (logs_of(cars, A) / auto.LOG).exists()
 
 
@@ -584,28 +572,21 @@ def test_an_old_service_files_vehicle_need_not_exist(cars, capsys, monkeypatch):
     assert go(capsys, "drive", "auto", "run", "--vehicle", "sold-car")[0] == 0
 
 
-def test_with_no_car_set_the_log_says_why_no_drive_started(cars, monkeypatch):
+def test_a_data_home_with_no_car_set_logs_automatically(cars, monkeypatch):
     (cars / "config.toml").write_text("")
     calls, lines = [], []
     monkeypatch.setattr(auto.subprocess, "call", lambda argv, **kw: calls.append(argv) or 0)
     dc = auto.DriveControl(cars, log=lines.append)
-    at = datetime(2099, 1, 2, 7, 31, 5)
-    assert dc.start("key_on", at, "key on") is False and calls == []
-    assert len(lines) == 1 and "No drive started: no car is set" in lines[0] and "[defaults]" in lines[0]
-    (cars / "config.toml").write_text(f'[defaults]\nvehicle = "{B}"\n')  # picked up with no restart
-    assert dc.start("key_on", at, "key on") is True
-    assert calls[0][calls[0].index("--vehicle") + 1] == B
+    assert dc.start("key_on", datetime(2099, 1, 2, 7, 31, 5), "key on") is True and lines == []
+    assert "drive" in calls[0] and "--vehicle" not in calls[0]
 
 
-def test_auto_status_says_no_car_is_set_and_shows_a_0_6_watchers_log(cars, capsys):
+def test_auto_status_shows_a_0_6_watchers_log(cars, capsys):
     watcher_0_6(cars, A)
     (logs_of(cars, A) / auto.LOG).write_text("2099-01-01 08:00:00 an old line\n")
     code, out = go(capsys, "drive", "auto", "status")
-    assert code == 0 and out["details"]["no_drive_why"] is None
+    assert code == 0 and "no_drive_why" not in out["details"]
     assert out["details"]["log_lines"] == ["2099-01-01 08:00:00 an old line"]
-    (cars / "config.toml").write_text("")
-    assert main(["drive", "auto", "status"]) == 0
-    assert "no drive can start yet: no car is set" in capsys.readouterr().out
 
 
 def test_status_and_stop_need_no_car_and_say_which_one(cars, capsys, logger):

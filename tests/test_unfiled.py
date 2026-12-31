@@ -1,0 +1,721 @@
+"""Ticket 55: every drive runs in unfiled/ in the data home and is filed under the car whose VIN the logger read, or
+waits until the user says which car it is. The real logger on the fake adapter, on CAN and on a GM Class 2 truck (J1850
+VPW), with a fake clock. Every car and VIN is made up and on the allow-list."""
+
+from __future__ import annotations
+
+import csv
+import datetime as dt
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from autodiag import vin_check
+from autodiag.adapter import session
+from autodiag.capture import log as log_mod
+from autodiag.cli import main
+from autodiag.drive import auto, control, gauges, log_car, notes, unfiled
+from autodiag.makes import gm
+from class2_adapter import Adapter, install
+from fake_car import render
+from golden_cars import ascii_hex
+from test_auto_drive import RUN, Rig, seg
+from test_class2_log import pid_truck
+from test_which_car import OTHER_ENDING, SAME_ENDING, VIN, can_car, save
+
+END = VIN[-6:]
+NOW = dt.datetime(2099, 1, 2, 7, 30)
+PIDS = {0x05: [130], 0x0C: [0x1F, 0x40], 0x0D: [40], 0x11: [60]}
+
+
+def with_check_digit(vin):
+    return next(v for d in "0123456789X" if vin_check.vin_check_digit_ok(v := f"{vin[:8]}{d}{vin[9:]}"))
+
+
+OTHER_VIN = with_check_digit(f"{VIN[:11]}{OTHER_ENDING}")
+
+
+def can_pids(c, headers):
+    """A CAN car's answer to any Mode 01 request, else None."""
+    if not re.fullmatch(r"01([0-9A-F]{2})+", c):
+        return None
+    body = [0x41]
+    for p in bytes.fromhex(c[2:]):
+        if p in (0x00, 0x20, 0x40):
+            body += [p, *sum(1 << (32 - (x - p)) for x in PIDS if p < x <= p + 32).to_bytes(4, "big")]
+        elif p in PIDS:
+            body += [p, *PIDS[p]]
+    return render("6", "7E8", body, headers) if len(body) > 1 else ["NO DATA"]
+
+
+def can(vin=VIN):
+    return can_car(vin)
+
+
+def class2(vin=VIN):
+    car = pid_truck()
+    if vin is None:
+        car["replies"]["0902"] = "NO DATA"
+        return car
+    car["replies"]["0902"] = {"10": "7F 09 02 11"}
+    for block, part in (("01", vin[:5]), ("02", vin[5:11]), ("03", vin[11:])):
+        car["modules"]["10"][f"3C{block}"] = f"7C {block} " + ascii_hex(part)
+    return car
+
+
+BUS = {"CAN": can, "J1850 VPW": class2}
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def monotonic(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+
+
+@pytest.fixture(autouse=True)
+def quick(monkeypatch):
+    monkeypatch.setenv("AUTODIAG_VOICE", "0")
+    for name, s in (("LATE_WAIT", 0.01), ("DRAIN_WAIT", 0.05), ("QUIET_WAIT", 0.02), ("SYNC_WAIT", 0.1)):
+        monkeypatch.setattr(session, name, s)
+
+
+@pytest.fixture
+def drive(monkeypatch, data_home):
+    """drive(car, typed=None, secs=20, moves=()) runs the logger for one drive in `car` and returns it.
+
+    moves: (from second, car) steps: the adapter is in that car from then on; None: in no car.
+    start: `drive start` arguments; the command starts the logger, which runs to its end before it returns."""
+
+    def go(car, typed=None, secs=20, moves=(), enhanced=False, start=None):
+        clock = Clock()
+        monkeypatch.setattr(log_mod, "time", clock)
+        hw = install(monkeypatch, Adapter(car, gm.PROFILE, finds=True))
+        steps, here, sent = list(moves), [car], []
+
+        def answer(c):
+            clock.t += 0 if c.startswith(("AT", "ST")) else 0.25
+            sent.append((round(clock.t - 1000, 2), c))
+            while steps and clock.t - 1000 >= steps[0][0]:
+                here[0] = steps.pop(0)[1]
+                if here[0]:
+                    hw.ports[-1].car = here[0]
+            if here[0] is None:
+                return None if c.startswith(("AT", "ST")) else ["NO DATA"]
+            return can_pids(c, hw.ports[-1].headers) if here[0]["protocol"] == "6" else None
+
+        hw.hook = answer
+        if start is None:
+            folder = unfiled.create(data_home, NOW, typed)
+            log = folder / "logs" / f"{folder.name}.csv"
+            argv = ["log", "test_drive_0730", str(secs), "--out", str(log)] + (["--enhanced"] if enhanced else [])
+            assert main(argv) == 0
+        else:
+            done = subprocess.Popen([sys.executable, "-c", ""])
+            done.wait()
+
+            def spawn(argv, out_path, cwd, err_path=None):
+                if "--out" in argv:
+                    assert main([*argv[argv.index("log") :][:2], str(secs), *argv[argv.index("--out") :]]) == 0
+                return done.pid
+
+            monkeypatch.setattr(control, "spawn", spawn)
+            monkeypatch.setattr(control.time, "sleep", lambda s: None)
+            monkeypatch.setattr(control, "say_cue", lambda *a, **k: None)
+            assert main(["drive", "start", *start]) == 0
+            log = Path(control.load(data_home)["log"])
+            folder = log.parent.parent
+        with open(log, encoding="utf-8", newline="") as f:
+            rows = list(csv.DictReader(f))
+        assert rows
+        return SimpleNamespace(name=folder.name, folder=folder, log=log, rows=rows, sent=sent, facts=facts_of(log))
+
+    return go
+
+
+def facts_of(log):
+    return json.loads(unfiled.car_json(log).read_text())
+
+
+def filed_in(home, name):
+    """Where the drive's CSV is, relative to the data home; it must be in one place."""
+    found = [p for p in home.rglob(f"{name}.csv")]
+    assert len(found) == 1, found
+    return found[0].parent.parent.relative_to(home).as_posix()
+
+
+def snapshot(folder):
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+def out(capsys, *argv, code=0):
+    capsys.readouterr()
+    got = main([*argv, "--json"])
+    data = json.loads(capsys.readouterr().out)
+    assert got == code, data
+    return data
+
+
+# ------------------------------------------------------------------------------------ D3, row by row, on both buses
+A, B = "vehicles/car-a", "vehicles/car-b"
+D3 = {
+    # name: (car A's folder, car B's folder, does the car give a VIN, typed, where the drive ends up, why it is held)
+    "match, nothing typed": ({"profile": END}, {}, True, None, A, None),
+    "match, the same car typed": ({"profile": END}, {}, True, A, A, None),
+    "match, another typed": ({"profile": END}, {}, True, B, None, "other_car"),
+    "unknown, a car with no VIN typed": ({}, {"profile": OTHER_ENDING}, True, A, A, None),
+    "unknown, a car with another VIN typed": ({"profile": OTHER_ENDING}, {}, True, A, None, "other_vin"),
+    "unknown, nothing typed": ({"profile": OTHER_ENDING}, {}, True, None, None, "which_or_new"),
+    "several, one of them typed": ({"profile": END}, {"profile": END}, True, B, B, None),
+    "several, another typed": ({"profile": END}, {"profile": END}, True, "vehicles/car-c", None, "not_among"),
+    "several, nothing typed": ({"profile": END}, {"profile": END}, True, None, None, "several"),
+    "no VIN, a car typed": ({"profile": END}, {}, False, A, A, None),
+    "no VIN, nothing typed": ({"profile": END}, {}, False, None, None, "no_vin"),
+    # a folder whose own files disagree is treated like several cars that fit
+    "disagree, that one typed": ({"profile": END, "scans": [OTHER_VIN]}, {}, True, A, A, None),
+    "disagree, nothing typed": ({"profile": END, "scans": [OTHER_VIN]}, {}, True, None, None, "several"),
+}
+
+
+@pytest.mark.parametrize("bus", BUS)
+@pytest.mark.parametrize("row", D3)
+def test_which_car_a_drive_is_filed_under(row, bus, drive, data_home, capsys):
+    a, b, gives, typed, where, why = D3[row]
+    save(data_home, "car-a", **a)
+    save(data_home, "car-b", **b)
+    save(data_home, "car-c", profile="222222")
+    before = snapshot(data_home / "vehicles")
+    d = drive(BUS[bus](VIN if gives else None), typed=data_home / typed if typed else None)
+    assert snapshot(data_home / "vehicles") == before, "a running log never touches a car"
+    got = unfiled.file_drive(data_home, d.name)
+    if where:
+        assert got.state == "filed" and filed_in(data_home, d.name) == where and not d.folder.exists()
+        facts = facts_of(data_home / where / "logs" / f"{d.name}.csv")
+        assert facts["car"] == where.split("/")[1]
+        assert facts["known_by"] == ("vin" if row.startswith("match") else "typed")
+        saved = vin_check.profile_ending(data_home / where)
+        assert saved == (END if gives or a.get("profile") else None)
+    else:
+        assert got.state == "held" and got.held.verdict.why == why
+        assert filed_in(data_home, d.name) == f"unfiled/{d.name}"
+        assert snapshot(data_home / "vehicles") == before
+        assert facts_of(d.log)["car"] is None
+        data = out(capsys, "car", "file")
+        assert [w["drive"] for w in data["waiting"]] == [d.name]
+        question = data["waiting"][0]["question"]
+        assert f"autodiag car file <name> {d.name}" in question
+        if gives:
+            assert END in question
+        if typed:
+            assert typed.split("/")[1] in question
+        if why == "other_car":
+            assert "car-a" in question and "car-b" in question
+        if why == "which_or_new":
+            assert f"--vin-ending {END}" in question
+        # the user's word settles it, whatever the VIN says
+        data = out(capsys, "car", "file", "car-b")
+        assert data["filed"] == [{"drive": d.name, "car": "car-b", "path": str(data_home / B)}]
+        assert filed_in(data_home, d.name) == B and data["waiting"] == []
+        assert facts_of(data_home / B / "logs" / f"{d.name}.csv")["known_by"] == "answered"
+    for p in data_home.rglob("*"):
+        if p.is_file() and "scans" not in p.parts:
+            assert VIN not in p.read_text(errors="replace"), f"a whole VIN in {p}"
+
+
+# ------------------------------------------------------------------------------------------------ the logger (D1)
+@pytest.mark.parametrize("bus", BUS)
+def test_the_vin_is_read_before_the_first_row(bus, drive, data_home):
+    save(data_home, "car-a", profile=END)
+    d = drive(BUS[bus](), secs=90)
+    reads = [t for t, c in d.sent if c == "0902"]
+    assert len(reads) == 1 and d.facts["car"] == "car-a" and d.facts["vin"] == "match"
+    first = next(i for i, (_, c) in enumerate(d.sent) if c == "0902")
+    assert not any(re.match(r"010[CD]", c) for _, c in d.sent[:first])
+
+
+@pytest.mark.parametrize("bus", BUS)
+def test_no_vin_at_the_start_is_asked_once_more_after_a_minute(bus, drive, data_home):
+    save(data_home, "car-a", profile=END)
+    d = drive(BUS[bus](None), secs=200)
+    reads = [t for t, c in d.sent if c == "0902"]
+    assert len(reads) == 2 and 58 <= reads[1] - reads[0] <= 75, reads
+    assert not any(c.startswith("22") or c.startswith("3C") for t, c in d.sent if t > 5)  # the plain request only
+
+
+def test_a_car_that_refused_is_not_asked_again(drive):
+    car = can(None)
+    car["replies"]["0902"] = {"7E8": "7F 09 11"}
+    d = drive(car, secs=200)
+    assert [c for _, c in d.sent].count("0902") == 1
+
+
+def test_a_vin_that_comes_on_the_second_try_files_the_drive(drive, data_home):
+    save(data_home, "car-a", profile=END)
+    d = drive(can(None), secs=120, moves=[(30, can())])
+    assert d.facts["vin"] == "match" and "unsure" not in d.facts
+    assert unfiled.file_drive(data_home, d.name).folder.name == "car-a"
+
+
+@pytest.mark.parametrize("bus", BUS)
+def test_the_same_car_after_a_pause_keeps_its_drive(bus, drive, data_home):
+    save(data_home, "car-a", profile=END)
+    car = BUS[bus]()
+    d = drive(car, secs=80, moves=[(30, None), (50, car)])
+    assert [c for _, c in d.sent].count("0902") == 2
+    assert float(d.rows[-1]["t_s"]) > 70 and d.facts["car"] == "car-a" and "ended" not in d.facts
+
+
+@pytest.mark.parametrize("bus", BUS)
+def test_the_adapter_moved_during_a_log_ends_it_before_the_other_cars_first_row(bus, drive, data_home):
+    save(data_home, "car-a", profile=END)
+    save(data_home, "car-b", profile=OTHER_VIN[-6:])
+    d = drive(BUS[bus](), secs=300, moves=[(30, None), (50, BUS[bus](OTHER_VIN))])
+    assert d.facts["ended"] == "other_car" and d.facts["vin_ending"] == END
+    assert not any(row["rpm"] for row in d.rows if float(row["t_s"]) > 31)
+    second = drive(BUS[bus](OTHER_VIN))
+    done = {o.drive: o.folder.name for o in unfiled.sweep(data_home)}
+    assert done == {d.name: "car-a", second.name: "car-b"} and d.name != second.name
+
+
+def test_a_vin_with_the_same_ending_is_still_another_car(drive, data_home):
+    save(data_home, "car-a", profile=END)
+    d = drive(can(), secs=300, moves=[(30, None), (50, can(SAME_ENDING))])
+    assert d.facts["ended"] == "other_car"
+
+
+def test_a_vin_that_cannot_be_read_again_leaves_the_drive_to_the_user(drive, data_home, capsys):
+    a = save(data_home, "car-a", profile=END)
+    d = drive(can(), typed=a, secs=200, moves=[(30, None), (50, can(None))])
+    reads = [t for t, c in d.sent if c == "0902"]
+    assert len(reads) == 3 and 58 <= reads[2] - reads[1] <= 75  # at the start, after the pause, a minute later
+    got = unfiled.file_drive(data_home, d.name)
+    assert got.state == "held" and got.held.verdict.why == "lost"
+    assert out(capsys, "car", "file", "car-a")["filed"][0]["car"] == "car-a"
+
+
+def test_a_vin_read_again_a_minute_later_settles_it(drive, data_home):
+    save(data_home, "car-a", profile=END)
+    d = drive(can(), secs=200, moves=[(30, None), (50, can(None)), (80, can())])
+    assert d.facts["car"] == "car-a" and "unsure" not in d.facts
+
+
+def test_a_first_vin_after_a_pause_is_not_taken_for_the_whole_drive(drive, data_home):
+    a = save(data_home, "car-a", profile=END)
+    d = drive(can(None), secs=100, moves=[(20, None), (40, can())])
+    assert unfiled.file_drive(data_home, d.name).held.verdict.why == "after_gap"
+    d = drive(can(None), typed=a, secs=100, moves=[(20, None), (40, can())])  # the user and the VIN agree
+    assert unfiled.file_drive(data_home, d.name).folder == a
+
+
+def test_an_adapter_that_never_answers_the_vin_costs_at_most_five_seconds(monkeypatch, drive, data_home):
+    """The adapter takes the request and gives no prompt back, ever."""
+    import time
+
+    monkeypatch.setattr(session, "SYNC_WAIT", session.SYNC_WAIT)
+    car, took = can(), []
+    real = log_car.which_car.read_vin
+
+    def timed(e, **kw):
+        e.s.silent.add("0902")
+        t = time.monotonic()
+        try:
+            return real(e, **kw)
+        finally:
+            took.append(time.monotonic() - t)
+
+    monkeypatch.setattr(log_car.which_car, "read_vin", timed)
+    d = drive(car, secs=10)
+    assert len(d.rows) > 5 and took[0] <= 5.2, took
+    assert unfiled.file_drive(data_home, d.name).held.verdict.why == "no_vin"
+
+
+def test_enhanced_needs_to_know_the_car(drive, data_home, capsys):
+    drive(can(), enhanced=True)
+    assert "it isn't sure which car this is; logging generic OBD-II only" in capsys.readouterr().err
+    save(data_home, "car-a", profile=END)
+    drive(can(), enhanced=True)
+    assert "no make profile for this car" in capsys.readouterr().err  # asked about car-a, not about unfiled/
+
+
+# ------------------------------------------------------------------------------------------------ the key-on watcher
+AT_KEY_ON = ("--trigger", "key_on", "--trigger-at", "2099-01-02 07:30:00")
+
+
+@pytest.mark.parametrize("bus", BUS)
+def test_two_cars_in_one_evening(bus, drive, data_home, monkeypatch, capsys):
+    """The adapter goes from car A to car B, which is running already. The settings and an old service's --vehicle name
+    car A for both; each drive is under its own car, and B's changes nothing of A's."""
+    a = save(data_home, "car-a", profile=END)
+    save(data_home, "car-b", profile=OTHER_VIN[-6:])
+    (data_home / "config.toml").write_text('[defaults]\nvehicle = "car-a"\n')
+    monkeypatch.setenv("AUTODIAG_VEHICLE", "car-a")
+    first = drive(BUS[bus](), start=(*AT_KEY_ON, "--vehicle", "car-a"))
+    assert out(capsys, "drive", "stop")["details"]["car"] == "car-a"
+    before = snapshot(a)
+    second = drive(BUS[bus](OTHER_VIN), start=(*AT_KEY_ON, "--vehicle", "car-a"))
+    status = out(capsys, "drive", "status")["details"]
+    assert status["log"] == str(second.log) and status["car"] == "car-b" and status["known_by"] == "vin"
+    stopped = out(capsys, "drive", "stop")
+    assert (stopped["details"]["car"], stopped["details"]["waiting"]) == ("car-b", False)
+    assert stopped["details"]["vin_ending"] == OTHER_VIN[-6:]
+    assert filed_in(data_home, first.name) == A and filed_in(data_home, second.name) == B
+    assert snapshot(a) == before
+    assert all(Path(f).exists() for f in stopped["files"])
+
+
+def test_a_setting_never_answers_for_a_car_that_gives_no_vin(drive, data_home, monkeypatch, capsys):
+    a = save(data_home, "car-a", profile=END)
+    (data_home / "config.toml").write_text('[defaults]\nvehicle = "car-a"\n')
+    monkeypatch.setenv("AUTODIAG_VEHICLE", "car-a")
+    before = snapshot(a)
+    d = drive(can(None), start=AT_KEY_ON)
+    capsys.readouterr()
+    assert main(["drive", "stop"]) == 0
+    said = capsys.readouterr().out
+    assert "The car gave no VIN. Which car is it?" in said and f"autodiag car file <name> {d.name}" in said
+    assert snapshot(a) == before and filed_in(data_home, d.name) == f"unfiled/{d.name}"
+
+
+def test_the_watcher_starts_a_new_drive_when_the_log_ended_in_another_car(drive, data_home, monkeypatch, capsys):
+    """The log ended by the VIN isn't a hand stop: the first drive is filed, and the car it is in now, already running,
+    gets its own drive without waiting for its engine to go off."""
+    save(data_home, "car-a", profile=END)
+    d = drive(can(), secs=300, moves=[(30, None), (50, can(OTHER_VIN))], start=AT_KEY_ON)
+    dc = auto.DriveControl(data_home)
+    monkeypatch.setattr(dc, "_drive", lambda *a: main(["drive", *a]))
+    assert dc.other_car() is True
+    rig = Rig([seg(10**6, RUN)], drive_running=True)
+    rig.manual = False
+    rig.other_car = lambda: rig.running and dc.other_car()
+    real = rig.stop
+    rig.stop = lambda why="": (dc.stop(why), real(why))
+    rig.w.state = "driving"
+    rig.run_until(120)
+    assert len(rig.stops()) == 1 and "another car" in rig.stops()[0][2]
+    assert len(rig.starts()) == 1 and rig.starts()[0][1] - rig.stops()[0][1] < 90
+    assert dc.other_car() is False and filed_in(data_home, d.name) == A
+
+
+def test_the_watcher_files_what_a_power_cut_left(data_home):
+    save(data_home, "car-a", profile=END)
+    done = made_up_drive(data_home, vin="match", vin_ending=END, cars=[A])
+    kept = made_up_drive(data_home, "2099-01-02_test_drive_0815", vin="no_vin")
+    said = []
+    dc = auto.DriveControl(data_home, log=said.append)
+    dc.file_ready()
+    dc.file_ready()
+    assert filed_in(data_home, done.name) == A and kept.exists()
+    assert len(said) == 1 and said[0].startswith(f"Filed {done.name} under car-a")
+
+
+# ------------------------------------------------------------------------------------------------ filing (D2)
+def made_up_drive(home, name="2099-01-02_test_drive_0730", typed=None, **facts):
+    folder = home / "unfiled" / name
+    logs = folder / "logs"
+    logs.mkdir(parents=True)
+    (logs / f"{name}.csv").write_text("t_s,wall,rpm,speed_kph\n0.0,07:30:00,750,0\n0.5,07:30:00,760,0\n")
+    for end, text in {
+        "_obd.out": "made up",
+        "_watch.txt": "ALERT made up",
+        "_watch.err": "",
+        ".summary.txt": "MOVING",
+        "_start.json": '{"reason": "manual"}',
+        "_capture_073001_code.json": '{"done": true}',
+    }.items():
+        (logs / f"{name}{end}").write_text(text)
+    base = {"car": None, "known_by": None, "vin": None, "vin_ending": None, "cars": [], "typed": typed}
+    (logs / f"{name}_car.json").write_text(json.dumps({**base, **facts}))
+    return folder
+
+
+class PowerCut(BaseException):
+    pass
+
+
+@pytest.mark.parametrize("how", ["link", "copy"])
+@pytest.mark.parametrize("source", ["unfiled", "another car"])
+def test_a_power_cut_at_every_step_of_filing(data_home, monkeypatch, how, source):
+    """Cut the power before every change to the disk in turn, restart, and look: each file is there once, whole, and
+    nothing was replaced."""
+    steps = ["link", "unlink", "replace", "rename", "rmdir"]
+    real = {n: getattr(os, n) for n in steps}
+    count, cut_at = [0], [None]
+
+    def step(name):
+        def do(*a, **k):
+            if name == "link" and how == "copy":
+                raise OSError(1, "Operation not permitted")
+            if count[0] == cut_at[0]:
+                raise PowerCut
+            count[0] += 1
+            return real[name](*a, **k)
+
+        return do
+
+    n, cuts = 0, 0
+    while True:
+        n += 1
+        name = f"2099-01-02_test_drive_{n:04d}"
+        car = save(data_home, f"car-{n}")
+        (car / "logs").mkdir()
+        (car / "logs" / f"{name}_2.csv").write_text("another drive's")
+        facts = {"vin": "unknown", "vin_ending": END, "typed": f"vehicles/car-{n}"}
+        folder = made_up_drive(data_home, name, **facts)
+        if source != "unfiled":
+            old = save(data_home, f"old-{n}", profile=OTHER_ENDING)
+            os.rename(folder / "logs", old / "logs")
+            folder.rmdir()
+        files = {k: v for k, v in snapshot(old if source != "unfiled" else folder).items() if k.startswith("logs/")}
+        count[0], cut_at[0] = 0, cuts
+        for s in steps:
+            monkeypatch.setattr(os, s, step(s))
+        try:
+            if source == "unfiled":
+                unfiled.file_drive(data_home, name)
+            else:
+                unfiled.move(data_home, name, old, car)
+            finished = True
+        except PowerCut:
+            finished = False
+        for s in steps:
+            monkeypatch.setattr(os, s, real[s])
+        planned = (folder / "filing.json").exists() or finished or not list(data_home.glob(f"vehicles/old-{n}/logs/*"))
+        first = unfiled.sweep(data_home)  # the restart
+        assert [o.state for o in first] in ([], ["filed"])
+        assert unfiled.sweep(data_home) == []
+        if source != "unfiled" and not planned:  # cut before it was written down: nothing was moved
+            assert snapshot(old)[f"logs/{name}.csv"] == files[f"logs/{name}.csv"]
+        else:
+            now = {k: v for k, v in snapshot(car).items() if k.startswith("logs/")}
+            assert now.pop(f"logs/{name}_2.csv") == b"another drive's"
+            same = {k for k in files if not k.endswith(("_car.json", "_start.json"))}
+            assert set(now) == set(files) and {k: now[k] for k in same} == {k: files[k] for k in same}
+            moved = facts_of(car / "logs" / f"{name}.csv")
+            assert moved["car"] == car.name and moved["vin_ending"] == END
+            assert vin_check.profile_ending(car) == END
+            assert not folder.exists() and filed_in(data_home, name) == f"vehicles/car-{n}"
+        if finished:
+            break
+        cuts += 1
+    assert cuts > 20
+
+
+def test_a_name_that_is_taken_stops_the_filing_and_says_so(data_home, capsys):
+    car = save(data_home, "car-a", profile=END)
+    (car / "logs").mkdir()
+    folder = made_up_drive(data_home, vin="match", vin_ending=END, cars=["vehicles/car-a"])
+    mine = car / "logs" / f"{folder.name}_watch.txt"
+    mine.write_text("mine")
+    before = snapshot(folder)
+    got = unfiled.file_drive(data_home, folder.name)
+    assert got.state == "stuck" and str(mine) in got.problem
+    assert snapshot(folder) == before and mine.read_text() == "mine"
+    data = out(capsys, "car", "file")
+    assert str(mine) in data["waiting"][0]["question"]
+    assert out(capsys, "car", "file", "car-a", code=4)["error"] == "not_filed"
+    mine.rename(car / "logs" / "kept.txt")
+    assert out(capsys, "car", "file")["filed"][0]["car"] == "car-a"
+
+
+def test_a_new_drive_never_takes_a_name_any_car_or_drive_has(data_home):
+    for i, where in enumerate(("vehicles/car-a/logs", "listings/car-b/logs")):
+        (data_home / where).mkdir(parents=True)
+        (data_home / where / f"2099-01-02_test_drive_0730{'_2' if i else ''}.csv").write_text("x")
+    names = [unfiled.create(data_home, NOW, None).name for _ in range(2)]
+    assert names == ["2099-01-02_test_drive_0730_3", "2099-01-02_test_drive_0730_4"]
+
+
+def test_a_start_that_logged_nothing_is_not_asked_about_and_the_next_start_removes_it(data_home, capsys):
+    empty = unfiled.create(data_home, NOW, None)
+    (empty / "logs" / f"{empty.name}_obd.out").write_text("no adapter")
+    spoken = unfiled.create(data_home, NOW, None)
+    (spoken / "logs" / f"{spoken.name}_memo.mka").write_bytes(b"x" * 5000)
+    assert [w["drive"] for w in out(capsys, "car", "file")["waiting"]] == [spoken.name]
+    unfiled.drop_failed(data_home)
+    assert not empty.exists() and spoken.exists()
+
+
+def test_a_running_drive_is_never_filed_and_an_answer_waits_for_its_end(data_home, monkeypatch, capsys):
+    save(data_home, "car-a", profile=OTHER_ENDING)
+    folder = made_up_drive(data_home, vin="unknown", vin_ending=END)
+    log = folder / "logs" / f"{folder.name}.csv"
+    control.save(data_home, {"started": "2099-01-02 07:30:00", "log": str(log), "log_pid": 1})
+    live = [True]
+    monkeypatch.setattr(control, "ours", lambda st, key: live[0] and key == "log")
+    data = out(capsys, "car", "file", "car-a")
+    assert data["saved"] == [folder.name] and data["filed"] == [] and log.exists()
+    assert out(capsys, "car", "file")["waiting"] == []
+    live[0] = False
+    assert [o.folder.name for o in unfiled.sweep(data_home)] == ["car-a"]
+    st = control.load(data_home)
+    assert st["log"] == str(data_home / "vehicles/car-a/logs" / log.name) and Path(st["log"]).exists()
+    start = json.loads(Path(st["log"]).with_name(f"{folder.name}_start.json").read_text())
+    assert END in start["car_disagreement"] and "another VIN on file" in start["car_disagreement"]
+    assert vin_check.profile_ending(data_home / "vehicles/car-a") == OTHER_ENDING
+
+
+def test_an_unreadable_state_file_files_nothing(data_home, capsys):
+    save(data_home, "car-a", profile=END)
+    folder = made_up_drive(data_home, vin="match", vin_ending=END, cars=["vehicles/car-a"])
+    control.state_path(data_home).write_text("{")
+    assert unfiled.sweep(data_home) == [] and folder.exists()
+
+
+# ------------------------------------------------------------------------------------------------ car file (D4)
+def test_naming_the_car_files_every_drive_with_that_unknown_vin(data_home, capsys):
+    save(data_home, "car-a")
+    names = [f"2099-01-02_test_drive_07{i}0" for i in range(4)]
+    for name in names[:2]:
+        made_up_drive(data_home, name, vin="unknown", vin_ending=END)
+    data = out(capsys, "car", "file", "car-a")
+    assert sorted(f["drive"] for f in data["filed"]) == names[:2]
+    assert vin_check.profile_ending(data_home / "vehicles/car-a") == END
+    made_up_drive(data_home, names[2], vin="unknown", vin_ending=OTHER_ENDING)
+    made_up_drive(data_home, names[3], vin="no_vin")
+    err = out(capsys, "car", "file", "car-a", code=2)
+    assert err["error"] == "which_drive" and names[2] in err["cause"] and names[3] in err["cause"]
+    data = out(capsys, "car", "file", "car-a", names[3])
+    assert [f["drive"] for f in data["filed"]] == [names[3]]
+    assert [w["drive"] for w in data["waiting"]] == [names[2]]
+
+
+def test_a_car_autodiag_does_not_have_gets_the_command_that_adds_it(data_home, capsys):
+    made_up_drive(data_home, vin="unknown", vin_ending=END)
+    err = out(capsys, "car", "file", "new-car", code=4)
+    assert f"autodiag car new new-car --year <year> --make <make> --model <model> --vin-ending {END}" in err["fix"]
+    out(capsys, "car", "new", "new-car", "--year", "2015", "--make", "Example", "--model", "Demo", "--vin-ending", END)
+    assert out(capsys, "car", "file", "new-car")["filed"][0]["car"] == "new-car"
+
+
+def test_from_moves_one_drive_and_nothing_else(data_home, capsys):
+    old, new = save(data_home, "car-a", profile=END), save(data_home, "car-b", profile=OTHER_ENDING)
+    folder = made_up_drive(data_home, vin="match", vin_ending=END, cars=["vehicles/car-a"])
+    name = folder.name
+    unfiled.file_drive(data_home, name)
+    (old / "logs" / f"{name}_2.csv").write_text("another drive")
+    (old / "logs" / f"{name}_2_start.json").write_text("{}")
+    (old / "scans" / "scan_x.json").write_text("{}")
+    keep = {k: v for k, v in snapshot(old).items() if not k.startswith(f"logs/{name}") or f"{name}_2" in k}
+    data = out(capsys, "car", "file", "car-b", name, "--from", "car-a")
+    assert data["filed"][0]["car"] == "car-b" and filed_in(data_home, name) == "vehicles/car-b"
+    assert snapshot(old) == keep
+    assert facts_of(new / "logs" / f"{name}.csv")["known_by"] == "answered"
+    assert "car-a" in json.loads((new / "logs" / f"{name}_start.json").read_text())["car_disagreement"]
+    assert out(capsys, "car", "file", "car-b", name, "--from", "car-b", code=2)["error"] == "same_car"
+    assert out(capsys, "car", "file", "car-b", "../x", "--from", "car-a", code=4)["error"] == "no_drive"
+    assert out(capsys, "car", "file", "car-a", name, code=2)["fix"].endswith("--from car-b`.")
+
+
+def test_a_drive_from_0_6_with_no_car_record_can_be_moved(data_home, capsys):
+    old, new = save(data_home, "car-a"), save(data_home, "car-b")
+    (old / "logs").mkdir()
+    (old / "logs" / "2099-01-01_test_drive_0800.csv").write_text("t_s\n0\n")
+    out(capsys, "car", "file", "car-b", "2099-01-01_test_drive_0800", "--from", "car-a")
+    assert [p.name for p in (new / "logs").iterdir()] == ["2099-01-01_test_drive_0800.csv"]
+    assert list((old / "logs").iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "argv", [["which", "x", "y"], ["new", "a", "b"], ["which", "--from", "a"], ["file", "a", "--from", "b"]]
+)
+def test_arguments_that_do_not_go_together(argv, data_home, capsys):
+    assert out(capsys, "car", *argv, code=2)["error"] == "bad_usage"
+
+
+def test_nothing_waiting(data_home, capsys):
+    save(data_home, "car-a")
+    assert out(capsys, "car", "file")["waiting"] == []
+    assert out(capsys, "car", "file", "car-a", code=2)["error"] == "nothing_waiting"
+
+
+# ------------------------------------------------------------------------------------------------ the profile
+@pytest.mark.parametrize(
+    ("text", "after"),
+    [
+        ("# Demo\n- VIN ending: not set\n\nMine.\n", f"# Demo\n- VIN ending: {END}\n\nMine.\n"),
+        ("# Demo\r\n- VIN ending: not set\r\nMine.\r\n", f"# Demo\r\n- VIN ending: {END}\r\nMine.\r\n"),
+        ("# Demo\n- VIN ending:\nMine.", f"# Demo\n- VIN ending: {END}\nMine."),
+        ("# Demo\nMine.", f"# Demo\nMine.\n\n- VIN ending: {END}\n"),
+        (None, f"# car-a\n\n- VIN ending: {END}\n"),
+        (f"# Demo\n- VIN ending: {OTHER_ENDING}\n", f"# Demo\n- VIN ending: {OTHER_ENDING}\n"),
+    ],
+)
+def test_the_vin_ending_is_saved_and_nothing_else_in_the_profile_changes(data_home, text, after):
+    car = save(data_home, "car-a")
+    if text is not None:
+        (car / "profile.md").write_bytes(text.encode())
+    vin_check.save_ending(car, END)
+    assert (car / "profile.md").read_bytes().decode() == after
+
+
+# ------------------------------------------------------------------------------------------------ voice notes
+def test_a_held_drives_recording_is_turned_into_text_and_finished_when_it_is_filed(data_home, monkeypatch, capsys):
+    save(data_home, "car-a", profile=OTHER_ENDING)
+    folder = made_up_drive(data_home, vin="no_vin")
+    log = folder / "logs" / f"{folder.name}.csv"
+    memo = log.with_name(f"{folder.name}_memo.mka")
+    memo.write_bytes(b"x" * 5000)
+    st = {"started": "2099-01-02 07:30:00", "log": str(log), "log_pid": 1, "memo": str(memo), "start_hms": "07:30:00"}
+    control.save(data_home, st)
+    monkeypatch.setattr(control, "stop_one", lambda st, k, wait=12: "stopped" if k == "log" else None)
+    monkeypatch.setattr(control, "say_cue", lambda *a, **k: None)
+    monkeypatch.setattr(notes, "load_voice", lambda: object())
+    monkeypatch.setattr(notes, "speech", lambda *a: ([(0.0, 0.4, "idle now")], 1.0))
+    details = out(capsys, "drive", "stop")["details"]
+    assert details["waiting"] is True and details["car"] is None and details["notes"]["status"] == "held"
+    assert not list(folder.glob("reports/*"))
+    filed = out(capsys, "car", "file", "car-a")
+    logs = data_home / "vehicles/car-a/logs"
+    assert (logs / f"{folder.name}_annotated.csv").exists() and str(logs / f"{folder.name}_annotated.csv") in filed[
+        "files"
+    ]
+    assert (data_home / "vehicles/car-a/reports/2099-01-02_drive-notes.md").exists()
+
+
+def test_an_answer_while_the_recording_is_transcribed_waits_for_it(data_home):
+    car = save(data_home, "car-a")
+    folder = made_up_drive(data_home, vin="no_vin")
+    with unfiled.making_notes(folder):
+        assert unfiled.answer(data_home, folder.name, car)[0].state == "saved"
+        assert folder.exists()
+    assert unfiled.sweep(data_home)[0].folder == car
+
+
+# ------------------------------------------------------------------------------------------------ the phone server
+def test_the_app_gets_a_cars_name_only_when_it_is_sure(data_home):
+    save(data_home, "car-a", profile=END)
+    save(data_home, "car-b")
+    folder = made_up_drive(data_home, typed="vehicles/car-b")
+    log = folder / "logs" / f"{folder.name}.csv"
+    control.save(data_home, {"started": "x", "log": str(log), "log_pid": 1})
+    t = [0.0]
+    f = gauges.Follower(data_home, clock=lambda: t[0], running=lambda st: True)
+
+    def look(**facts):
+        if facts:
+            unfiled.car_json(log).write_text(json.dumps({**unfiled.read_facts(log), **facts}))
+        t[0] += 3
+        f.tick()
+        live = f.live()
+        assert live["car"] == f.gauge_list()["car"] and live["gauges_id"] == f.gauge_list()["gauges_id"]
+        return live["car"] and live["car"]["name"], live["drive"]["id"], live["gauges_id"]
+
+    none = look()
+    assert none[0] is None  # car-b was typed, and the VIN isn't read yet
+    named = look(vin="match", vin_ending=END, cars=["vehicles/car-a"], typed=None)
+    assert named[0] == "car-a" and named[1] == none[1] and named[2] != none[2]
+    lost = look(unsure="lost")
+    assert lost[0] is None and lost[1] == named[1] and lost[2] == none[2]
+    (folder / "answer.json").write_text('{"car": "vehicles/car-b"}')
+    other = look()
+    assert other[0] == "car-b" and other[1] != named[1]  # never another name within one drive

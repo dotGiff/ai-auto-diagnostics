@@ -144,7 +144,7 @@ def test_start_status_stop_end_to_end(car, capsys):
     d = out["details"]
     assert d["running"] == {"log": True, "watch": True}
     log = Path(d["log"])
-    assert log.parent == car / "logs" and log.name.endswith(".csv") and "_test_drive_" in log.name
+    assert log.parents[2] == car.parents[1] / "unfiled" and log.name.endswith(".csv") and "_test_drive_" in log.name
     assert str(log) in out["files"]
     assert json.loads(Path(d["start_json"]).read_text())["reason"] == "manual"
 
@@ -162,6 +162,9 @@ def test_start_status_stop_end_to_end(car, capsys):
     assert code == 0, out
     d = out["details"]
     assert d["processes"]["log"] in ("stopped", "already stopped")
+    assert not log.exists()  # filed under the car named for it: this one gives no VIN
+    log = car / "logs" / log.name
+    assert (d["log"], d["car"], d["known_by"], d["waiting"]) == (str(log), "demo-car", "typed", False)
     assert d["rows"] > 0 and str(log) in out["files"]
     state = control.load(car.parents[1])
     assert state["stopped"] and not any(k.endswith("_pid") for k in state)
@@ -178,8 +181,9 @@ def test_start_status_stop_end_to_end(car, capsys):
 def test_a_second_stop_says_no_drive_is_running(car, capsys, monkeypatch):
     code, out = run(capsys, "start", "--hours", "0.01")
     assert code == 0, out
+    code, out = run(capsys, "stop")
+    assert code == 0
     watch = Path(out["details"]["watch"])
-    assert run(capsys, "stop")[0] == 0
     state = control.load(car.parents[1])
     spoken = []
     monkeypatch.setattr(control, "say_cue", lambda words, **k: spoken.append(words))

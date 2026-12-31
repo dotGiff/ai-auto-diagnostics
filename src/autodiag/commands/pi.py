@@ -2,7 +2,8 @@
 
     install      write and enable the systemd user units: the agent session at boot ([agent] pi_command, in tmux
                  session `autodiag`) and the key-on watcher (--no-drive for none). The watcher takes no car: it
-                 follows the adapter, and its drives go to the default car ([defaults] vehicle in config.toml).
+                 follows the adapter, and each drive is filed under the car whose VIN it read (`autodiag car file`
+                 lists those that need you to say which car it was).
                  With `serve = true` under [pi] in config.toml, also `autodiag serve`, the phone app's server;
                  without it, install takes that one away. Run again any time: it rewrites the units and picks up a
                  changed setting.
@@ -21,11 +22,12 @@ Linux with systemd only. Attach to the agent: tmux attach -t autodiag (leave it 
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 from autodiag import home, pi
 from autodiag.commands._common import live_output, text_of
 from autodiag.contract import Command, ExitCode, Result, UsageError, UserError
-from autodiag.drive import control
+from autodiag.drive import control, unfiled
 
 ACTIONS = ("install", "uninstall", "status", "boot", "update", "off", "reboot", "power-setup", "power-remove")
 
@@ -42,7 +44,8 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
 
 def _stop_drive() -> list[str]:
     """`drive stop` if a drive is running, so the logger closes its captures and writes its summary before systemd ends
-    it. Without a data home there is no drive to stop. Returns the name of the car's folder it was on, if it stopped."""
+    it. Without a data home there is no drive to stop. Returns the name of its car, or of the drive when its car isn't
+    known, if it stopped."""
     try:
         h = home.require_home()
     except UserError:
@@ -52,12 +55,19 @@ def _stop_drive() -> list[str]:
         st = control.load(h)
         if not (st and control.is_live(st)):
             return []
-        name = getattr(control.car_folder(st), "name", name)
+        car = unfiled.known(h, st["log"]) if control.car_folder(st) else None
+        name = car.name if car else name
         print(f"A drive is running for {name}: stopping it first.")
-        control.stop(h)
+        details = control.stop(h)
+        waits = bool(details.get("waiting"))
+        name = Path(st["log"]).stem if waits else details.get("car") or name
     except (UserError, OSError) as ex:  # the power still goes: say what was not stopped cleanly
         print(f"Couldn't stop the drive for {name} first ({getattr(ex, 'error', type(ex).__name__)}).")
         return []
+    if waits:
+        print(f"Run `autodiag car file <name> {name}` after the restart to say which car it was.")
+    else:
+        print(f"Run `autodiag drive notes --vehicle {name}` after the restart for its notes.")
     return [name]
 
 
@@ -91,10 +101,7 @@ def _run(ns: argparse.Namespace) -> Result:
             raise
         rep.data["drives_stopped"] = stopped
         said = text_of(tee)
-        rep.lines[:0] = [
-            *([said] if said else []),
-            *(f"Run `autodiag drive notes --vehicle {name}` after the restart for its notes." for name in stopped),
-        ]
+        rep.lines[:0] = [said] if said else []
     elif ns.action == "power-setup":
         rep = pi.power_setup()
     else:

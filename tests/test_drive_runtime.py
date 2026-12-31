@@ -119,7 +119,7 @@ def test_free_stem_skips_any_existing_drive_file(vdir):
     (vdir / "logs/2099-01-01_test_drive_1059.csv").write_text("x")
     (vdir / "logs/2099-01-01_test_drive_1059_2_watch.txt").write_text("x")
     (vdir / "logs/2099-01-01_test_drive_1059_3.summary.txt").write_text("x")
-    assert drive.free_stem(vdir / "logs", now).name == "2099-01-01_test_drive_1059_4"
+    assert drive.free_stem([vdir / "logs"], now) == "2099-01-01_test_drive_1059_4"
 
 
 def test_start_logger_writes_the_file_the_watcher_watches(vdir):

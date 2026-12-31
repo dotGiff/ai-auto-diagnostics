@@ -13,9 +13,20 @@ newest scan. Once a scan gave the car's own VIN, an advertised one (from a listi
   no_vin    the car gave no VIN; `reason` is no_answer, refused or garbled
   several   more than one saved car has it (`cars`)
   disagree  a folder has this VIN in one file and another VIN in a second file (`disagree`)
-Its `--json` keys: answer, reason, vin_ending, car, name, cars, disagree, adapter_restored; the keys only `new` fills
-are null, and the other way round. Only the last 6 characters
-of a VIN are ever shown."""
+Its `--json` keys: answer, reason, vin_ending, car, name, cars, disagree, adapter_restored.
+
+`autodiag car file`: say which car a drive is of. Each drive is filed under its car by itself when it ends; one whose
+car isn't sure waits in the data home's unfiled folder.
+  car file                             list the drives that wait and what is known about each, and file any that are
+                                       ready
+  car file <name> [<drive>]            file the drive under this car (owned or a listing). During the drive it is saved
+                                       and filed when the drive ends. Without <drive>: the one that waits. The other
+                                       drives with the same VIN, when no saved car has it, go along
+  car file <name> <drive> --from <car> move a drive that is under the wrong car: its files in logs/, nothing else
+A file is never replaced. Its `--json` keys: waiting (each drive's name, path, rows, vin_ending, cars and question),
+filed (drive, car, path), saved (drives filed once they end).
+
+Keys that belong to another action are null. Only the last 6 characters of a VIN are ever shown."""
 
 from __future__ import annotations
 
@@ -25,17 +36,21 @@ import re
 import tomllib
 from pathlib import Path
 
-from autodiag import config, home
+from autodiag import config, home, vin_check
 from autodiag.adapter import add_port_argument, port_setting
 from autodiag.adapter.session import open_adapter
 from autodiag.capture import which_car
-from autodiag.contract import Command, DataError, ExitCode, Result, UsageError
+from autodiag.commands import _drive_notes
+from autodiag.commands._common import live_output, text_of
+from autodiag.contract import Command, DataError, ExitCode, Result, UsageError, UserError
+from autodiag.drive import unfiled
 from autodiag.makes import MAKE_LINE
 from autodiag.vin_check import vin_check_digit_ok
 
-ACTIONS = ("new", "which")
-NEW_KEYS = ("profile", "year", "make", "model", "trim", "default_set")  # null in a `which` result
-WHICH_KEYS = ("answer", "reason", "cars", "disagree", "adapter_restored")  # null in a `new` result
+ACTIONS = ("new", "which", "file")
+NEW_KEYS = ("profile", "year", "make", "model", "trim", "default_set")  # null in another action's result
+WHICH_KEYS = ("answer", "reason", "cars", "disagree", "adapter_restored")  # as above
+FILE_KEYS = ("waiting", "filed", "saved")  # as above
 NEEDED = ("year", "make", "model")  # by `new`
 NOT_SET = "not set"
 VIN_LEN = 17
@@ -63,9 +78,18 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "action",
         choices=ACTIONS,
-        help="new: create the car's folder and profile.md; which: read the VIN and say which saved car is plugged in",
+        help="new: create the car's folder and profile.md; which: read the VIN and say which saved car is plugged in; "
+        "file: say which car a drive is of",
     )
-    parser.add_argument("name", nargs="?", help="new: folder name (default: <year>-<make>-<model>, lowercase, hyphens)")
+    parser.add_argument(
+        "name",
+        nargs="?",
+        help="new: folder name (default: <year>-<make>-<model>, lowercase, hyphens); file: the drive's car",
+    )
+    parser.add_argument("drive", nargs="?", help="file: the drive, like 2030-01-31_test_drive_0915")
+    parser.add_argument(
+        "--from", dest="from_car", metavar="CAR", help="file: the car the drive is under now, to move it from there"
+    )
     parser.add_argument("--year", type=int, help="new (required): model year, like 2015")
     parser.add_argument("--make", help="new (required): maker, like Example")
     parser.add_argument("--model", help='new (required): model, like "Demo Wagon"')
@@ -301,7 +325,10 @@ def _undo(car: Path, profile: Path) -> None:
 
 
 def _check_action(ns: argparse.Namespace) -> None:
-    """The arguments that go with the action: `new` needs its fields, `which` takes none of them."""
+    """The arguments that go with the action: `new` needs its fields, `which` and `file` take none of them."""
+    if ns.action != "file" and (ns.drive is not None or ns.from_car is not None):
+        what = "a drive" if ns.drive is not None else "--from"
+        raise UsageError("bad_usage", f"car {ns.action} doesn't take {what}.", "It is for `autodiag car file`.")
     if ns.action == "new":
         missing = [f"--{n}" for n in NEEDED if getattr(ns, n) is None]
         if missing:
@@ -311,10 +338,23 @@ def _check_action(ns: argparse.Namespace) -> None:
                 "Run `autodiag car new <name> --year <year> --make <make> --model <model>`.",
             )
         return
-    given = ["a name"] if ns.name is not None else []
+    given = ["a name"] if ns.name is not None and ns.action == "which" else []
     given += [f"--{n}" for n in (*NEEDED, "trim") if getattr(ns, n) is not None]
     given += ["--vin-ending"] if ns.vin_ending is not None else []
     given += ["--set-default"] if ns.set_default else []
+    if ns.action == "file":
+        given += ["--port"] if ns.port is not None else []
+        if given:
+            raise UsageError(
+                "bad_usage", f"car file doesn't take {', '.join(given)}.", "Run `autodiag car file <name> <drive>`."
+            )
+        if ns.from_car is not None and ns.drive is None:
+            raise UsageError(
+                "bad_usage",
+                "--from needs the car the drive belongs to and the drive.",
+                f"Run `autodiag car file <name> <drive> --from {ns.from_car}`.",
+            )
+        return
     if given:
         raise UsageError(
             "bad_usage",
@@ -395,7 +435,7 @@ def _which(ns: argparse.Namespace) -> Result:
         got = which_car.which_car(e, h)
     return Result(
         data={
-            **dict.fromkeys(NEW_KEYS),
+            **dict.fromkeys((*NEW_KEYS, *FILE_KEYS)),
             "answer": got.answer,
             "reason": got.reason,
             "vin_ending": got.vin_ending,
@@ -411,7 +451,145 @@ def _which(ns: argparse.Namespace) -> Result:
 
 def _run(ns: argparse.Namespace) -> Result:
     _check_action(ns)
-    return _which(ns) if ns.action == "which" else _new(ns)
+    return {"new": _new, "which": _which, "file": _file}[ns.action](ns)
+
+
+def _waits(h: Path, d: unfiled.Drive) -> list[str]:
+    """What `car file` prints for one drive that waits."""
+    return [f"{d.name} ({unfiled.rows(d.log)} rows)", *(f"  {line}" for line in unfiled.question(h, d))]
+
+
+def _open_drives(h: Path) -> list[unfiled.Drive]:
+    """The drives the user can answer for without naming one: those that wait, and the running one while its car isn't
+    sure."""
+    now = unfiled.running(h)
+    live = unfiled.get(h, now) if now else None
+    unsure = live is not None and (live.verdict.folder is None or unfiled.unread(live))
+    return unfiled.waiting(h) + ([live] if unsure else [])
+
+
+def _one_drive(h: Path, car: Path) -> str:
+    """The drive `car file <name>` means: the only one, or any of several with the same VIN that no saved car has."""
+    drives = _open_drives(h)
+    if not drives:
+        raise UsageError(
+            "nothing_waiting",
+            "No drive is waiting to be filed.",
+            f"To move a drive that is under the wrong car: `autodiag car file {car.name} <drive> --from <car>`.",
+        )
+    if len(drives) > 1 and not all(unfiled.same_unknown(d, drives[0]) for d in drives):
+        listed = " ".join(f"{d.name}: {unfiled.question(h, d)[0]}" for d in drives)
+        raise UsageError(
+            "which_drive",
+            f"{len(drives)} drives are waiting. {listed}",
+            f"Name the one you mean: `autodiag car file {car.name} <drive>`.",
+        )
+    return drives[0].name
+
+
+def _car_for(h: Path, ns: argparse.Namespace) -> Path:
+    try:
+        return home.resolve_vehicle(h, ns.name, listings=True)
+    except DataError as ex:
+        drives = [d for d in _open_drives(h) if ns.drive in (None, d.name)]
+        endings = {d.vin_ending for d in drives if d.verdict.why in ("which_or_new", "other_vin")}
+        ending = f" --vin-ending {next(iter(endings))}" if len(drives) == 1 and None not in endings and endings else ""
+        ex.fix = (
+            f"To add it: `autodiag car new {ns.name} --year <year> --make <make> --model <model>{ending}`, then run "
+            f"this again. Saved cars: {', '.join(p.name for p, _ in home.car_folders(h)) or 'none'}."
+        )
+        raise
+
+
+def _move(h: Path, ns: argparse.Namespace, car: Path) -> tuple[list[unfiled.Outcome], list[str]]:
+    """Move a drive from the car it is under now. (outcomes, extra lines to show)"""
+    source = home.resolve_vehicle(h, ns.from_car, listings=True)
+    if source == car:
+        raise UsageError("same_car", f"--from names the same car, {car.name}.", "Pass the car it is under now.")
+    logs = sorted(p.stem for p in (source / "logs").glob("*.csv") if not p.stem.endswith(("_annotated", "_notes")))
+    if ns.drive not in logs:
+        raise DataError(
+            "no_drive",
+            f"{source.name} has no drive {ns.drive}.",
+            f"Its newest: {', '.join(logs[-5:]) or 'none'}. Pass one of the names in {source / 'logs'}.",
+        )
+    facts = unfiled.read_facts(source / "logs" / f"{ns.drive}.csv")
+    got = unfiled.move(h, ns.drive, source, car)
+    more = []
+    if got.state == "filed":
+        ending = facts.get("vin_ending")
+        if ending and vin_check.profile_ending(source) == ending:
+            more.append(f"{source / 'profile.md'} still says that VIN ending, {ending}. If it is wrong, fix it there.")
+        if list((source / "reports").glob(f"{ns.drive[:10]}_drive-notes*")):
+            more.append(f"The voice notes report of that day stays in {source / 'reports'}.")
+    return [got], more
+
+
+def _file(ns: argparse.Namespace) -> Result:
+    h = home.require_home(write=True)
+    done, more = [], []
+    if ns.name is not None:
+        car = _car_for(h, ns)
+        if ns.from_car is not None:
+            done, more = _move(h, ns, car)
+        else:
+            drive = ns.drive or _one_drive(h, car)
+            if unfiled.get(h, drive) is None:
+                raise _not_waiting(h, drive, car)
+            done = unfiled.answer(h, drive, car)
+        if done[0].state == "stuck":
+            raise DataError("not_filed", done[0].problem, "Then run `autodiag car file` to see what is left.")
+    done += [got for got in unfiled.sweep(h) if got.drive not in {o.drive for o in done}]
+    files = [f for got in done for f in got.files]
+    filed = [got for got in done if got.state == "filed"]
+    lines = [line for got in done if got.state != "stuck" for line in unfiled.outcome_lines(h, got)] + more
+    if filed and ns.from_car is None:
+        with live_output() as tee:
+            wrong = [w for got in filed if (w := _drive_notes.finish(got.folder, got.drive, files))]
+        lines += [t for t in (text_of(tee), *wrong) if t]
+    left = _open_drives(h)
+    for d in left:
+        lines += _waits(h, d)
+    if not lines:
+        lines = ["No drive is waiting: each one is under its car."]
+    car = done[0].folder if ns.name is not None else None
+    return Result(
+        data={
+            **dict.fromkeys((*NEW_KEYS, *WHICH_KEYS, "vin_ending")),
+            "car": str(car) if car else None,
+            "name": car.name if car else None,
+            "waiting": [
+                {
+                    "drive": d.name,
+                    "path": str(d.folder),
+                    "rows": unfiled.rows(d.log),
+                    "vin_ending": d.vin_ending,
+                    "cars": [unfiled.name_of(c) for c in d.facts.get("cars") or []],
+                    "question": " ".join(unfiled.question(h, d)),
+                }
+                for d in left
+            ],
+            "filed": [{"drive": g.drive, "car": g.folder.name, "path": str(g.folder)} for g in filed],
+            "saved": [g.drive for g in done if g.state == "saved"],
+        },
+        text="\n".join(lines),
+        files=files,
+    )
+
+
+def _not_waiting(h: Path, drive: str, car: Path) -> UserError:
+    """The drive the user named isn't in unfiled/: say where it is."""
+    for folder, _ in home.car_folders(h):
+        if drive in {p.stem for p in (folder / "logs").glob("*.csv")}:
+            if folder == car:
+                return UsageError("already_filed", f"{drive} is already under {car.name}.", "There is nothing to do.")
+            return UsageError(
+                "already_filed",
+                f"{drive} is under {folder.name}.",
+                f"To move it: `autodiag car file {car.name} {drive} --from {folder.name}`.",
+            )
+    names = ", ".join(d.name for d in _open_drives(h)) or "none"
+    return DataError("no_drive", f"There is no drive {drive}.", f"Waiting now: {names}.")
 
 
 def _new(ns: argparse.Namespace) -> Result:
@@ -473,7 +651,7 @@ def _new(ns: argparse.Namespace) -> Result:
         lines.append(f"VIN ending: {NOT_SET}. `autodiag scan` reads it; add the last 6 to profile.md.")
     return Result(
         data={
-            **dict.fromkeys(WHICH_KEYS),
+            **dict.fromkeys((*WHICH_KEYS, *FILE_KEYS)),
             "car": str(car),
             "name": name,
             "profile": str(profile),
@@ -491,10 +669,10 @@ def _new(ns: argparse.Namespace) -> Result:
 
 COMMAND = Command(
     name="car",
-    summary="Create a car you own (new: its folder and profile.md, never overwriting one), or read the VIN and say "
-    "which saved car is plugged in (which).",
+    summary="Create a car you own (new: its folder and profile.md, never overwriting one), read the VIN and say "
+    "which saved car is plugged in (which), or say which car a drive is of (file).",
     run=_run,
-    result_keys=("car", "name", "vin_ending", *NEW_KEYS, *WHICH_KEYS),
+    result_keys=("car", "name", "vin_ending", *NEW_KEYS, *WHICH_KEYS, *FILE_KEYS),
     add_arguments=_add_arguments,
     example_argv=("new", "--year", "2015", "--make", "Example", "--model", "Demo Wagon"),
     error_argv=("new", "demo-car", "--year", "2015", "--make", "Example", "--model", "Demo Wagon"),

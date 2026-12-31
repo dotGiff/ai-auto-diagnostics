@@ -431,13 +431,13 @@ class DriveMarks(unittest.TestCase):
             mock.patch.object(ad.subprocess, "call", lambda argv, **kw: calls.append(argv) or 0),
         ):
             (Path(d) / "vehicles" / "demo-car").mkdir(parents=True)
-            (Path(d) / "config.toml").write_text('[defaults]\nvehicle = "demo-car"\n')
+            (Path(d) / "config.toml").write_text('[defaults]\nvehicle = "demo-car"\n')  # never the drive's car
             dc = ad.DriveControl(Path(d), ["--mic", "plughw:2,0"], port="/dev/x")
             self.assertTrue(dc.start("key_on", datetime(2099, 1, 2, 7, 31, 5), "started at key on"))
             dc.stop("engine off")
         start, stop = calls
         self.assertEqual(
-            start[-14:],
+            start[-12:],
             [
                 "drive",
                 "start",
@@ -449,8 +449,6 @@ class DriveMarks(unittest.TestCase):
                 "2099-01-02 07:31:05",
                 "--trigger-note",
                 "started at key on",
-                "--vehicle",
-                "demo-car",
                 "--port",
                 "/dev/x",
             ],

@@ -25,6 +25,11 @@ start  Checks an adapter port exists, then starts in the background (so they kee
          - with --mic: the cabin mic: logs/<drive>_memo.mka (Matroska audio: still readable if power is cut
            mid-drive). Narrate as you drive. Needs ffmpeg; macOS asks for microphone permission the first time.
            If the recording fails the drive still logs, and start exits 2 with error mic_failed.
+       Which car it is: the logger reads the car's VIN before the first row, for at most 5 s, and logs either way. The
+       drive's files are in unfiled/<drive>/ in the data home until it ends; then it is filed under the saved car with
+       that VIN. When that isn't sure, it waits there and `autodiag car file` takes your answer. --vehicle NAME says
+       which car it is, for one that gives no VIN or has none on file; the default vehicle setting is not used here.
+       If the adapter goes into another car during the log, the log ends.
        --enhanced: the logger also reads the make profile's enhanced values (`autodiag log --enhanced`).
        --drive-cue MIN: the watcher says once "MIN minutes driven. Park when safe."
        --no-ready-cue: the watcher doesn't say "Drive when ready" (for a tool that gives its own prompts).
@@ -35,7 +40,8 @@ start  Checks an adapter port exists, then starts in the background (so they kee
        (speed above 0 for 20 s) to the last (traffic stops count; stops over 3 min and parked idle don't), and
        `status` and `stop` report it with moving time and logging time apart, and add those to <drive>_start.json.
 stop   Stops all three cleanly (the logger saves its file), says "Drive stopped", and summarizes: drive clock,
-       alerts, and any captures (logs/<drive>_capture_*.json, saved when a new engine code appeared). A recording is
+       alerts, and any captures (logs/<drive>_capture_*.json, saved when a new engine code appeared). Then it files
+       the drive under its car, or says what to answer when the car isn't sure. A recording is
        kept as it is, then transcribed and lined up with the log (`notes run`, with the recording's own start
        time): --apply also saves the remarks into scorecard.json, --model picks the speech model, --no-notes skips
        it. Without the voice extra the drive still stops, and the result's notes say how to install it.
@@ -49,8 +55,8 @@ auto   The key-on watcher (what the Pi service runs). `run` polls the battery vo
        (the port opened, ATRV read, the port closed again, every 5 s, so a scan can take it between polls), starts
        `drive start --trigger REASON` when the car turns on (key_on, engine_running, booted_running, car_on), and
        `drive stop` after it is switched off; it logs to auto_drive.log and keeps its memory in .auto_drive.json,
-       both in the data home. It takes no car: it follows the adapter, and its drives go to the default car
-       ([defaults] vehicle in config.toml). `status` shows what it is doing, the possible drives it held back and
+       both in the data home. It takes no car: it follows the adapter, and each drive is filed under the car
+       whose VIN it read. `status` shows what it is doing, the possible drives it held back and
        why, and advice. `settings` shows the thresholds, or changes them ([drive.auto] in config.toml; see
        docs/data-format.md).
        The only request it sends the car is 0100, through the read-only guard, at most a few times an hour with the
@@ -82,8 +88,8 @@ from autodiag.adapter import add_port_argument, port_setting
 from autodiag.adapter.ports import find_ports, no_port_help
 from autodiag.commands import _drive_auto, _drive_notes
 from autodiag.commands._common import add_vehicle_argument, live_output, text_of, vehicle_dir
-from autodiag.contract import AdapterError, Command, ExitCode, Result, UsageError
-from autodiag.drive import control
+from autodiag.contract import AdapterError, Command, ExitCode, Result, UsageError, UserError
+from autodiag.drive import control, unfiled
 
 ACTIONS = ("start", "stop", "status", "mics", "auto", "notes")
 
@@ -178,8 +184,14 @@ def _check_flags(ns: argparse.Namespace) -> None:
 
 
 def _start(ns: argparse.Namespace) -> Result:
-    vdir = vehicle_dir(ns, write=True, listings=True)
-    h = home.require_home()
+    h = home.require_home(write=True)
+    typed = None  # only a car named on this command: a setting never says which car the adapter is in
+    if ns.vehicle:
+        try:
+            typed = home.resolve_vehicle(h, ns.vehicle, listings=True)
+        except UserError:
+            if not ns.trigger:  # a watcher's start is never refused for the car its old service file names
+                raise
     hours = _positive(config.get("drive.hours", ns.hours, h), "--hours")
     if hours * 3600 < 1:
         raise UsageError("bad_number", f"--hours {hours:g} is under a second.", "Pass e.g. --hours 4.")
@@ -191,7 +203,7 @@ def _start(ns: argparse.Namespace) -> Result:
     with live_output() as tee:
         st = control.start(
             h,
-            vdir,
+            typed,
             port=ns.port,
             mic=mic,
             hours=hours,
@@ -233,11 +245,14 @@ def _run(ns: argparse.Namespace) -> Result:
     h = home.require_home(write=True)  # status too: it adds the drive clock to <drive>_start.json
     asked = vehicle_dir(ns, write=True, listings=True) if ns.vehicle else None
     path, st = control.find(h)
-    vdir = control.car_folder(st or {})
+    vdir = unfiled.known(h, st["log"]) if control.car_folder(st or {}) else None
     wrote: list[str] = []
     with live_output() as tee:
         if asked and vdir and asked != vdir:
             print(f"This drive is on {vdir.name}, not {asked.name}: there is one adapter, so one drive at a time.")
+        if asked and not vdir and unfiled.held_folder(h, (st or {}).get("log")):
+            drive = unfiled.held_folder(h, st["log"]).name
+            print(f"To say this drive is of {asked.name}: `autodiag car file {asked.name} {drive}`.")
         if ns.action == "status":
             details = control.status(h, wrote)
             files = wrote
@@ -247,7 +262,7 @@ def _run(ns: argparse.Namespace) -> Result:
                 files = []
             else:
                 files = [*control.files_of(details), *sorted({str(path), str(control.state_path(h))})]
-                made = _drive_notes.after_stop(control.car_folder(details), details, ns, files)
+                made = _drive_notes.after_stop(h, details, ns, files)
                 if made:
                     details["notes"] = made
     return Result(data={"action": ns.action, "details": details}, text=text_of(tee), files=files)

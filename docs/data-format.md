@@ -23,6 +23,9 @@ like. It never goes inside a code checkout, and `autodiag init` refuses a folder
   AGENTS.md            notes for any agent working here; written once by init, then the owner's
   CLAUDE.md            one line pointing to AGENTS.md
   runs/                `autodiag go` prompts and answers for runbooks with no car (like compare)
+  unfiled/
+    <drive>/           the drive running now, and each one that waits to be filed under its car (below)
+      logs/
   vehicles/
     <year-make-model>/ one folder per car, like 2014-honda-accord, created by `autodiag car new`
       profile.md
@@ -97,7 +100,9 @@ The car's saved next step, one plan per car (a car you own or a listing), writte
 - autodiag reads a data home of its own version or older. It refuses to write to a newer one and says to upgrade.
 - What bumps the version: a change to where a file about a car is, or to its shape. Such a change ships with an
   `autodiag migrate` step and a test. What autodiag needs only while it runs isn't about a car and doesn't bump it: the
-  adapter lock, the running drive's state, the key-on watcher's memory and log, the protocol hint.
+  adapter lock, the running drive's state, the key-on watcher's memory and log, the protocol hint, and `unfiled/`, where
+  a drive is until its car is known. An older autodiag still reads every car, but doesn't see `unfiled/`: file what
+  waits there (`autodiag car file`) before you go back to 0.6.
 
 autodiag 0.6 and older kept three of those in a car's folder: `logs/.drive.json`, `logs/.auto_drive.json` with
 `logs/auto_drive.log`, and `protocol.json`. They stay where they are, unchanged, and you can delete them once no drive
@@ -121,6 +126,32 @@ has an ending, else by the VIN the newest scan read (or the scorecard's copy of 
 An advertised VIN (`vehicle.vin_source` `listing`, `seller` or `title`, or none given) stops no command: the output says
 when the car's own VIN is another one, and the scorecard's `vin_match` then fails. Once a scan has given the car's own
 VIN, `autodiag car which` goes by that one and leaves the advertised one out.
+
+## Drives and unfiled/
+
+Every drive started by `autodiag drive start` or the key-on watcher runs in `unfiled/<drive>/`, laid out like a car's
+folder. When it ends it is filed: its files move to the same place in its car's folder, the CSV last, and the empty
+folder goes. A file is never replaced. When a name is taken, nothing more moves and autodiag says which file is in the
+way. Filing that was cut short, by a power cut or anything else, carries on the next time the watcher, `autodiag car file`
+or `autodiag drive start` runs. A drive whose car isn't sure waits here until you answer with
+`autodiag car file <name> <drive>`. A start that logged nothing is removed by the next start.
+
+`logs/<drive>_car.json` stays with the drive:
+
+- `car`: the car's folder name, or null while it isn't sure. `known_by`: `vin` (its VIN is that car's), `typed`
+  (`--vehicle` on `drive start`) or `answered` (`autodiag car file`), or null.
+- `vin`: null before the logger tried to read it, else `match`, `unknown`, `no_vin`, `several` or `disagree`, as
+  `autodiag car which` answers. `vin_ending`: its last 6 characters, or null. `cars`: the saved cars it fits, as paths in
+  the data home. `typed`: the car named with `--vehicle`, as such a path, or null.
+- `unsure`, only when the car stopped answering for a while: `lost` (its VIN couldn't be read again after that) or
+  `after_gap` (its VIN was read only after that). `ended`: `other_car` when the log ended because the adapter was moved to
+  another car.
+
+`filing.json` in the drive's folder is there only while files are being moved, and says where to; `answer.json` only
+while your answer waits for the drive to end. When you name a car against the VIN, `<drive>_start.json` gets
+`car_disagreement`, one sentence that says so, and the car's VIN on file stays as it is.
+
+A car named for a drive with an unknown VIN, and with no VIN on file, gets that VIN's ending in `profile.md`.
 
 ## File names
 
@@ -147,7 +178,8 @@ commands find both.
 | `logs/<date>_<test>.csv`, then `logs/<date>_<HHMM>_<test>.csv` if taken | `autodiag log` (`--out` writes exactly the path given) |
 | `logs/<log stem>_capture_<HHMMSS>_<trigger>.json` | `autodiag log`, when a trigger fires during the log |
 | `logs/<date>_<HHMM>_leak_hunt.csv` | `autodiag leak-hunt` |
-| `logs/<date>_test_drive_<HHMM>.csv`, then `_2`, `_3` on a same-minute restart | `autodiag drive start` (the logger, `autodiag log --out`) |
+| `logs/<date>_test_drive_<HHMM>.csv`, then `_2`, `_3` when any car or waiting drive has the name | `autodiag drive start` (the logger, `autodiag log --out`); this and the drive's files below are in `unfiled/<drive>/` first |
+| `logs/<drive>_car.json` | `autodiag drive start` (the logger): which car the drive is of, and how that is known (above) |
 | `logs/<drive>_watch.txt` | `autodiag drive start`: the watcher's agent stream (ALERT, WATCH, CUE, RESUMED, ENDED) |
 | `logs/<drive>_watch.err` | `autodiag drive start`: the watcher's own notes and errors, kept off the agent stream |
 | `logs/<drive>.summary.txt` | `autodiag drive start`: the watcher's WATCHING, MOVING and 5-minute SUMMARY lines, only here |

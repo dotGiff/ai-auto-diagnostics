@@ -48,10 +48,9 @@ the serial port group, turning on linger, and the optional password-free power o
    ```
 
    Install starts the watcher and checks it is still running two seconds later; if not, it says so and how to see
-   why. It takes no car: the watcher follows the adapter, and saves its drives in the default car's folder (`--set-default`
-   above). With no default car set it can't start a drive; `autodiag pi status` says so. That can happen after an
-   upgrade from 0.6, where the car could be named in `pi install --vehicle` alone: set `vehicle` under `[defaults]` in
-   `config.toml`. `--no-drive` installs the agent session only, with no drive log at key on.
+   why. It takes no car: the watcher follows the adapter, and the logger reads the car's VIN. When a drive ends it is
+   filed under the saved car with that VIN. A drive whose car isn't sure, like the first one of a car with no VIN on
+   file, waits until you say which car it was: `autodiag car file` lists what waits. `--no-drive` installs the agent session only, with no drive log at key on.
 8. Let your services start at boot without a login (install says so when it is still off):
 
    ```sh
@@ -76,7 +75,9 @@ Reboot. About a minute later the agent session shows up in your phone's agent ap
 | Upgrade autodiag now | `autodiag pi update`, then the restart it prints (`systemctl --user restart` and the services you have; the watcher and the phone server run the old version until they restart) |
 | Power off | `autodiag pi off` (unplug when the green light stops blinking) |
 | Reboot | `autodiag pi reboot` |
-| Change the car its drives are saved for (one you own, or a listing) | `vehicle = "other-car"` under `[defaults]` in `config.toml`; no restart needed |
+| Which drives wait for their car? | `autodiag car file` |
+| Say which car a drive was (one you own, or a listing) | `autodiag car file <name> <drive>`, during the drive too |
+| Move a drive that is under the wrong car | `autodiag car file <name> <drive> --from <car>` |
 | Boot log | `~/.cache/autodiag/pi-boot.log` (the last line is in `autodiag pi status`) |
 | Watcher log | `journalctl --user -u autodiag-drive.service` |
 | Phone server log, when it is on | `journalctl --user -u autodiag-serve.service` |

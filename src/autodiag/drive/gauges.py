@@ -31,7 +31,7 @@ from pathlib import Path
 from autodiag import makes
 from autodiag.capture import triggers
 from autodiag.contract import DataError
-from autodiag.drive import auto, control
+from autodiag.drive import auto, control, unfiled
 from autodiag.drive.watch import Tail
 from autodiag.j1979 import GAUGES
 from autodiag.readers import READ_COL, readings
@@ -92,6 +92,10 @@ def note(line):
 
 def _short_hash(prefix, *parts):
     return f"{prefix}-{hashlib.sha256(chr(0).join(parts).encode()).hexdigest()[:8]}"
+
+
+def _named(car):
+    return {"name": car} if car else None
 
 
 def _decimals(did):
@@ -156,17 +160,29 @@ class _Span:
 class _Drive:
     """One running drive's log, read as it grows."""
 
-    def __init__(self, vehicle_dir, log, salt, now):
-        self.vehicle_dir, self.log = vehicle_dir, log
-        self.car = vehicle_dir.name
+    def __init__(self, folder, log, salt, now):
+        self.folder, self.log, self.salt = folder, log, salt
+        self.vehicle_dir, self.car = folder, None  # None while it isn't sure which car it is
+        self.named = None  # the last name given out: within one drive id it never changes to another
         # salted: without it the date and time in the file name could be found by trying them all
-        self.id = _short_hash("d", salt, self.car, log.name)
+        self.id = _short_hash("d", salt, folder.name, log.name)
         self.tail = None
         self.file = None  # which file `tail` reads
         self.started = False  # the first look at the log is done
         self.header, self.gauges, self.gauges_id = None, [], None
         self.before = now  # every row not read yet was written after this
         self._reset(now)
+
+    def is_of(self, car):
+        """The folder of the car the drive is of, None while that isn't sure."""
+        name = car.name if car else None
+        if name == self.car:
+            return
+        if name and self.named and name != self.named:  # the user corrected it: another drive, for the app
+            self.id = _short_hash("d", self.salt, self.folder.name, self.log.name, name)
+        self.vehicle_dir, self.car, self.named = car or self.folder, name, name or self.named
+        if self.header is not None:
+            self._list()
 
     def _reset(self, now):
         self.rows = False  # the log has a row
@@ -239,8 +255,11 @@ class _Drive:
         self.marked = READ_COL in header
         first = header.index("wall") + 1 if "wall" in header else 0
         self.bits = {c: 1 << (i - first) for i, c in enumerate(header) if i >= first and c in self.columns}
+        self._list()
+
+    def _list(self):
         self.gauges = gauge_entries(self.columns, self.vehicle_dir)
-        self.gauges_id = _short_hash("g", self.car, json.dumps(self.gauges))
+        self.gauges_id = _short_hash("g", self.car or "", json.dumps(self.gauges))
 
     def _add(self, t, row, span, read_t):
         if not self.rows:
@@ -357,10 +376,10 @@ class Follower:
             self.idle = _Seen("waiting" if self._watching(now) else "off")
 
     def _follow(self, vdir, log, now):
-        if self.drive and (self.drive.vehicle_dir, self.drive.log) == (vdir, log):
-            return
-        self.drive = _Drive(vdir, log, self.salt, now)
-        self.last_car = vdir.name
+        if not self.drive or (self.drive.folder, self.drive.log) != (vdir, log):
+            self.drive = _Drive(vdir, log, self.salt, now)
+        self.drive.is_of(unfiled.sure(self.home, log))
+        self.last_car = self.drive.car
 
     def _watching(self, now):
         """Is the key-on watcher alive? It rewrites its state file at every poll."""
@@ -392,7 +411,7 @@ class Follower:
         if d is None:
             return self.idle
         if d.gauges_id:
-            self.list = {"gauges_id": d.gauges_id, "car": {"name": d.car}, "gauges": d.gauges}
+            self.list = {"gauges_id": d.gauges_id, "car": _named(d.car), "gauges": d.gauges}
         return _Seen(
             state="drive",
             car=d.car,
@@ -450,7 +469,7 @@ class Follower:
             "state": state,
             "message": message,
             "poll_s": POLL_S.get(state, 1),
-            "car": {"name": s.car} if s.car else None,
+            "car": _named(s.car),
             "drive": drive,
             "gauges_id": s.gauges_id,
             "values": {key: self._value(s, key, now) for key in s.keys},
@@ -460,7 +479,7 @@ class Follower:
         """The answer to /v1/gauges: the running drive's list, or with no drive the last one seen."""
         s, last = self.seen, self.list
         if s.state == "drive" and not s.gauges_id:  # a new drive whose log has no columns yet
-            last = {"gauges_id": None, "car": {"name": s.car}, "gauges": []}
+            last = {"gauges_id": None, "car": _named(s.car), "gauges": []}
         return {"agreement": AGREEMENT, **last}
 
     def joining(self):

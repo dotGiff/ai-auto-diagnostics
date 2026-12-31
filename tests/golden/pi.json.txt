@@ -23,7 +23,6 @@ exit 0
       }
     },
     "adapter_problem": null,
-    "no_drive_why": null,
     "update": false,
     "serve": false,
     "agent_command": "claude --remote-control autodiag",

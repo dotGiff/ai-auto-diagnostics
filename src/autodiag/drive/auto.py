@@ -90,7 +90,7 @@ from autodiag.adapter import session
 from autodiag.adapter.ports import IS_LINUX, IS_WIN, find_ports
 from autodiag.capture.log import ECU_OK
 from autodiag.contract import AdapterError, DataError, UsageError, UserError
-from autodiag.drive import control
+from autodiag.drive import control, unfiled
 from autodiag.readers import newest_row
 
 # Thresholds (issue #85). 13.2 / 12.8 V fit the repo: the clear guard treats >= 13.0 V as running and
@@ -612,7 +612,21 @@ class Watcher:
             self.problem = (before[0], self.problem[1])
         return self.s["poll_s"]
 
+    def _moved_on(self):
+        """The running drive's log ended because the adapter is in another car now: finish that drive, and look at the
+        new car afresh. It wasn't stopped by hand, so there is no waiting for engine off."""
+        if not getattr(self.drive, "other_car", lambda: False)():
+            return False
+        why = "the adapter is in another car now"
+        self.log(f"Stopping the drive log: {why}.")
+        self.drive.stop(why)
+        self._after_stop(engine_off=False)
+        self._forget_car("The adapter was moved")
+        return True
+
     def _manual(self):
+        if self._moved_on():
+            return
         if self.drive.is_running():
             self._read_row()
             if getattr(self.drive, "said_unreadable", False):  # can't tell what the log says: assume nothing changed
@@ -664,12 +678,6 @@ class Watcher:
             self._once("ok", f"Adapter answering: {v:.1f} V. Watching for key on.")
             self.prev_volts, self.last_volts = (None if self.stale else self.last_volts), v
             self.stale = False
-            why = getattr(self.drive, "no_start_why", lambda: None)()
-            if why:  # nowhere to save a drive: nothing to ask the car for
-                self.new_car = True  # once there is, ask whether the car is already on
-                return self._once(f"nofolder {why}", f"No drive can start: {why}")
-            if self.said.get("why", "").startswith("nofolder"):
-                del self.said["why"]
             self.back, self.asked_silent, cand = False, False, self.surface  # (judged on this poll even if it
             # records a new one)
             trigger = self._decide(g, v)
@@ -1262,6 +1270,8 @@ class Watcher:
 
     def _driving(self):
         s = self.s
+        if self._moved_on():
+            return
         if not self.drive.is_running():
             self.log("The drive ended outside the watcher (stopped by hand, or the logger exited).")
             self._after_stop(engine_off=True)
@@ -1306,6 +1316,7 @@ class Watcher:
         self.recent.clear()
         self.dips = 0
         self.said = {}
+        getattr(self.drive, "file_ready", lambda: None)()  # `drive stop` files its own; this is for any other
 
     def run(self, state_path=None, boot=None):
         self.log("auto_drive watching: " + ", ".join(f"{k}={v}" for k, v in self.s.items()))
@@ -1399,36 +1410,13 @@ def port_busy(
 UNREADABLE = object()  # .drive.json is there but won't read
 
 
-def drive_folder(h):
-    """The folder a drive the watcher starts is written into: the configured car's ([defaults] vehicle). UserError when
-    none is configured or it isn't there. The one place that decides it (ticket 55 replaces it: the drive's own folder,
-    until the car is known)."""
-    name = config.get("defaults.vehicle", None, h)
-    if not name:
-        raise UsageError(
-            "no_vehicle",
-            "no car is set, so there is no folder to save the drive in.",
-            f'Set `vehicle = "<name>"` under [defaults] in {home.config_path(h)}.',
-        )
-    return home.resolve_vehicle(h, name, listings=True)
-
-
-def no_drive_why(h):
-    """Why the watcher has no folder to start a drive in, with the fix, or None."""
-    try:
-        drive_folder(h)
-    except UserError as ex:
-        return f"{ex.cause} {ex.fix}"
-    return None
-
-
 class DriveControl:
     """The normal `autodiag drive start` / `drive stop`, plus reading the running drive's state and CSV. home: the
     data home."""
 
     def __init__(self, home, drive_args=(), port=None, log=None):
         self.home, self.args, self.port = Path(home), list(drive_args), port
-        self.log, self.said_unreadable = log, False
+        self.log, self.said_unreadable, self.told = log, False, set()
 
     def _drive(self, *args):
         argv = [*control.AUTODIAG, "drive", *args]
@@ -1440,12 +1428,7 @@ class DriveControl:
         )
 
     def start(self, reason, at, note=""):
-        try:
-            folder = drive_folder(self.home)
-        except UserError as ex:
-            if self.log:
-                self.log(f"No drive started: {ex.cause} {ex.fix}")
-            return False
+        """No car is named: the drive's logger reads the VIN."""
         return (
             self._drive(
                 "start",
@@ -1456,17 +1439,31 @@ class DriveControl:
                 at.strftime("%Y-%m-%d %H:%M:%S"),
                 "--trigger-note",
                 note,
-                "--vehicle",
-                folder.name,
             )
             == 0
         )
 
-    def no_start_why(self):
-        return no_drive_why(self.home)
-
     def stop(self, why=""):
         return self._drive("stop") == 0
+
+    def other_car(self):
+        """The drive's logger ended its log because it read another car's VIN, and nobody has stopped the drive yet."""
+        st = self._state()
+        if not isinstance(st, dict) or st.get("stopped") or not isinstance(st.get("log"), str):
+            return False
+        return unfiled.read_facts(st["log"]).get("ended") == unfiled.OTHER_CAR and not control.ours(st, "log")
+
+    def file_ready(self):
+        """File the drives that have ended and whose car is known. A problem never stops the watcher."""
+        try:
+            done = unfiled.sweep(self.home)
+        except (UserError, OSError) as ex:
+            done = [unfiled.Outcome("Filing drives", "stuck", problem=getattr(ex, "cause", None) or str(ex))]
+        for got in done:
+            line = " ".join(unfiled.outcome_lines(self.home, got))
+            if self.log and line not in self.told:  # one that is stuck is said once
+                self.log(line)
+                self.told.add(line)
 
     def _state(self):
         try:
@@ -1695,10 +1692,12 @@ def cmd_run(h, port=None, out=print, vehicle=None):
     setting = config.get("adapter.port", port, h)
     lock_path = home.adapter_lock_path(h)
     boot = control.boot_id()
+    drive = DriveControl(h, s["drive_args"], port, log)
+    drive.file_ready()  # drives a power cut left behind
     w = Watcher(
         s,
         open_adapter=lambda: open_port(setting, lock_path),
-        drive=DriveControl(h, s["drive_args"], port, log),
+        drive=drive,
         log=log,
         port_busy=lambda: port_busy(setting=setting),
         saved=saved_state(h, boot),
@@ -1782,7 +1781,6 @@ def cmd_status(h):
         "last_volts": None,
         "updated": None,
         "adapter_problem": None,
-        "no_drive_why": None,
         "missed": [],
         "log_lines": [],
         "advice": [],
@@ -1827,9 +1825,6 @@ def cmd_status(h):
         text = ((state_file(h) or Path(h) / STATE).parent / LOG).read_text(encoding="utf-8")  # a 0.6 one: its own
     except OSError:
         text = ""
-    out["no_drive_why"] = no_drive_why(h)
-    if out["no_drive_why"]:
-        print(f"no drive can start yet: {out['no_drive_why']}")
     lines = text.splitlines()[-5:]
     out["log_lines"] = lines
     print("last log lines:" + "".join(f"\n  {ln}" for ln in lines) if lines else "log: none yet")

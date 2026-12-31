@@ -8,7 +8,7 @@ from pathlib import Path
 
 from autodiag.commands._common import live_output, text_of, vehicle_dir
 from autodiag.contract import Result, UsageError, UserError
-from autodiag.drive import notes
+from autodiag.drive import notes, unfiled
 
 SUBS = ("run", "transcribe", "analyze", "pending", "decide")
 HELP = "Run `autodiag drive notes run|transcribe|analyze|pending|decide` (see `autodiag drive --help`)."
@@ -146,7 +146,47 @@ def _remarks(results: list[dict]) -> list[dict]:
     return [{k: r.get(k) for k in keys} for r in results]
 
 
-def after_stop(vdir: Path, details: dict, ns: argparse.Namespace, written: list[str]) -> dict | None:
+def _held(h: Path, held: Path, details: dict, ns: argparse.Namespace, model: str, written: list[str]) -> dict | None:
+    """The recording of a drive that waits for its car: only turned into text, since the report and the scorecard are a
+    car's. None when the user named the car meanwhile: `details` and `written` then say where the files are now."""
+    memo = Path(details["memo"])
+    out = held / "logs" / f"{memo.stem}_notes.csv"
+    with unfiled.making_notes(held):
+        notes.transcribe(memo, out, details.get("recording_started"), model)
+    written.append(str(out))
+    got = unfiled.file_drive(h, held.name)
+    if got.state == "filed":
+        details.update(unfiled.moved_paths(details, held, got.folder), waiting=False)
+        details.update(unfiled.about(h, details["log"])[0])
+        written[:] = unfiled.moved_paths({"files": written}, held, got.folder)["files"]
+        for line in unfiled.outcome_lines(h, got):
+            print(f"  {line}")
+        return None
+    again = "`autodiag car file` finishes the notes when you say which car it is"
+    if ns.apply:
+        again += "; --apply was not used: run `autodiag drive notes analyze --notes <that file> --apply` after that"
+    print(f"  Your remarks are in {out}. {again}.")
+    return {"status": "held", "notes": str(out), "applied": False, "files": [str(out)]}
+
+
+def finish(car: Path, drive: str, written: list[str]) -> str | None:
+    """Line up the remarks of a drive that was filed after its recording was turned into text. Returns what went wrong,
+    if anything: the drive is filed either way."""
+    logs = car / "logs"
+    remarks, log = logs / f"{drive}_memo_notes.csv", logs / f"{drive}.csv"
+    if not remarks.exists() or (logs / f"{drive}_annotated.csv").exists():
+        return None
+    try:
+        notes.analyze(car, remarks, log, "auto", False, written)
+    except Exception as ex:  # noqa: BLE001  (the drive is filed: report it, never lose that result)
+        return (
+            f"Voice notes not made: {getattr(ex, 'cause', ex)} Retry with `autodiag drive notes analyze --notes "
+            f"{remarks} --log {log} --vehicle {car.name}`."
+        )
+    return None
+
+
+def after_stop(h: Path, details: dict, ns: argparse.Namespace, written: list[str]) -> dict | None:
     """What `drive stop` does with the cabin recording: transcribe it and line it up with the log (the old
     `drive stop` behaviour; --no-notes skips it, --apply saves the remarks, --model picks the speech model).
     The drive is already stopped, so a failure here is reported in the result, not raised."""
@@ -165,11 +205,24 @@ def after_stop(vdir: Path, details: dict, ns: argparse.Namespace, written: list[
     model = ns.model or notes.default_model()
     print(f"  Transcribing {memo} ({model}; a few minutes on a Pi)…")
     before = len(written)
+    made = None  # the remarks, when they are already in text
     try:
-        path, _ = notes.run(
-            vdir, memo, details.get("recording_started"), details["log"], model, "auto", ns.apply, written
-        )
+        if details.get("waiting"):
+            res = _held(h, unfiled.held_folder(h, details["log"]), details, ns, model, written)
+            if res:
+                return res
+            made = Path(written[-1])
+        vdir = Path(details["log"]).parent.parent
+        if made:
+            path = made
+            notes.analyze(vdir, made, details["log"], "auto", ns.apply, written)
+        else:
+            path, _ = notes.run(
+                vdir, memo, details.get("recording_started"), details["log"], model, "auto", ns.apply, written
+            )
     except Exception as ex:  # noqa: BLE001  (the drive is stopped: report it, never lose the stop's result)
+        memo, vdir = details["memo"], unfiled.known(h, details["log"])
+        car = f" --vehicle {vdir.name}" if vdir else ""
         kept = written[before] if len(written) > before else None  # transcribed, then analyze failed
         if isinstance(ex, UserError):
             error, cause, fix = ex.error, ex.cause, ex.fix
@@ -177,12 +230,12 @@ def after_stop(vdir: Path, details: dict, ns: argparse.Namespace, written: list[
             error, cause = "internal", f"{type(ex).__name__}: {ex}"
             fix = "If it fails again, file an issue."
         if kept:
-            retry = f"`autodiag drive notes analyze --notes {kept} --log {details['log']} --vehicle {vdir.name}`"
+            retry = f"`autodiag drive notes analyze --notes {kept} --log {details['log']}{car}`"
             fix += f" The remarks were kept in {kept}: retry with {retry}."
         else:  # the drive is stopped, so retrying `drive stop` can't help: name the notes command to run
             start = details.get("recording_started")
             retry = (
-                f"`autodiag drive notes run {memo} --vehicle {vdir.name} --log {details['log']}"
+                f"`autodiag drive notes run {memo}{car} --log {details['log']}"
                 + (f" --start {start}" if start else "")
                 + (" --apply" if ns.apply else "")
                 + "`"
