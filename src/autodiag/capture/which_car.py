@@ -129,19 +129,27 @@ def read_vin(e, *, seconds: float | None = None, running: bool = False, plain_on
             restored = back or (_put_back(e, running, e.class2 and not was_class2 and not heard) and back is None)
         finally:
             e.deadline = was_deadline
-    messages = [(h, m) for h, ms in sd.ecu_messages(lines).items() for m in ms]
-    gave = any(m[:2] == [0x49, 0x02] for _, m in messages)
-    noes = [sd._nrc(h, m) for h, m in messages if m[:2] == [0x7F, 0x09]]
-    refused = ended and not gave and bool(noes) and not any(code in (None, *NOT_NOW) for code in noes)
+    refused, garbled = _plain_reply(lines, ended)
     if vin:
         reason = None
     elif ran_out:
         reason = OUT_OF_TIME
-    elif gave:
+    elif garbled:
         reason = GARBLED
     else:
         reason = REFUSED if refused else NO_ANSWER
     return VinRead(vin, reason, refused, restored)
+
+
+def _plain_reply(lines: list[str], ended: bool) -> tuple[bool, bool]:
+    """(did the car say no, did it answer with something that is not a no) for the reply to the plain request. It said
+    no only when the whole reply came in undamaged and every computer in it ended on a refusal that will stand."""
+    replies = sd.ecu_messages(lines)
+    cut = sd._short_can(lines) or any("<" in ln for ln in lines)  # frames lost, or flagged <RX ERROR / <DATA ERROR
+    garbled = cut or any(m[:1] != [0x7F] for ms in replies.values() for m in ms)
+    whole = ended and not garbled and all(sd._data_line(ln) or sd._quiet_line(ln) for ln in lines)
+    last = [(ms[-1][:2], sd._nrc(h, ms[-1])) for h, ms in replies.items()]
+    return whole and bool(last) and all(m == [0x7F, 0x09] and c not in (None, *NOT_NOW) for m, c in last), garbled
 
 
 def _put_back(e, headers_on: bool, search: bool) -> bool:

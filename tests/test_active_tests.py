@@ -699,7 +699,7 @@ class TestHandBack:
 
         car.read = read
         car.hooks[when] = lambda c: dead.append(1) if ae(c) else None
-        monkeypatch.setattr(session, "time", types.SimpleNamespace(time=car.clock.now))
+        monkeypatch.setattr(session, "time", types.SimpleNamespace(time=car.clock.now, monotonic=car.clock.now))
         with pytest.raises(AdapterError) as ex:
             drive(car, said=Said())
         assert ex.value.error == "active_not_handed_back"

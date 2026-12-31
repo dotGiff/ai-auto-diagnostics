@@ -212,6 +212,24 @@ def test_no_vin_on_can(reply, reason, refused, ask, data_home):
     assert got.restored and car_requests(log) == ["0902"]
 
 
+@pytest.mark.parametrize(
+    "lines, reason, refused",
+    [
+        (["7E8 03 7F 09 78", "7E8 03 7F 09 31"], wc.REFUSED, True),  # "wait", then no
+        (["7E9 03 7F 09 11", "7E8 21 46 57 31 45 46 32 45"], wc.GARBLED, False),  # the VIN's first frame lost
+        (["7E8 10 14 49 02 01 31 46 54 <RX ERROR", "7E9 03 7F 09 11"], wc.GARBLED, False),
+        (["7E9 03 7F 09 11", "CAN ERROR"], wc.NO_ANSWER, False),
+        (["48 6B 10 7F 09 02 78", "48 6B 10 7F 09 02 11"], wc.REFUSED, True),
+    ],
+)
+def test_what_a_mixed_plain_reply_means(lines, reason, refused, plug, data_home):
+    def reply(hw, e):
+        hw.hook = lambda c: list(lines) if c == "0902" else None
+
+    got, _, _ = in_a_log(plug, data_home, can_car(), before=reply, plain_only=True)
+    assert (got.answer, got.reason, got.refused) == (wc.NO_VIN, reason, refused)
+
+
 @pytest.mark.parametrize("vin, answer", [(VIN, wc.MATCH), (BAD_DIGIT, wc.NO_VIN)])
 def test_another_computers_refusal_is_not_the_cars(vin, answer, ask, data_home):
     save(data_home, "mine", profile=VIN[-6:])
@@ -576,7 +594,8 @@ def test_check_goes_by_the_last_6_of_a_whole_vin_in_profile_md(tmp_path):
     d = save(tmp_path, "a", card=None)
     (d / "profile.md").write_text(f"# Demo\n- VIN: {SAME_ENDING}\n", encoding="utf-8")
     note = vin_check.check(d, VIN)
-    assert "ends 123456, as profile.md says" in note and SAME_ENDING[:11] not in note
+    assert "ends 123456, as profile.md says" in note and "whole VIN in profile.md differs" in note
+    assert SAME_ENDING[:11] not in note
 
 
 def test_check_adds_no_refusal_for_files_that_disagree(tmp_path):
@@ -600,3 +619,21 @@ def test_scan_and_module_refuse_a_car_known_only_by_its_scorecard(argv, plug, da
     out = capsys.readouterr()
     assert json.loads(out.out)["error"] == "vin_mismatch" and SECRET not in out.out + out.err
     assert not list((d / "scans").iterdir()) and not any(c.startswith("22") for c in hw.log)
+
+
+def test_a_listing_whose_advertised_vin_is_another_cars(plug, data_home, capsys):
+    """scan stops and says so; with the car's own ending in profile.md it saves, and the scorecard fails."""
+    new = ("scorecard", "init", "demo-listing", "--year", "2015", "--make", "Example", "--model", "Demo Wagon")
+    assert main([*new]) == 0
+    assert main(["scorecard", "vin", "demo-listing", "9ZZFAKE0XGA100023", "--source", "seller"]) == 0
+    plug(can_car())
+    assert main(["scan", "--vehicle", "demo-listing", "--json"]) == ExitCode.GUARD
+    out = capsys.readouterr().out
+    assert "may not be the car they listed" in out and "- VIN ending: 123456" in out
+    d = data_home / "listings" / "demo-listing"
+    with (d / "profile.md").open("a", encoding="utf-8") as fh:
+        fh.write("\n- VIN ending: 123456\n")
+    assert main(["scan", "--vehicle", "demo-listing", "--json"]) == 0
+    assert main(["scorecard", "fill-obd", "demo-listing"]) == 0
+    card = json.loads((d / "scorecard.json").read_text(encoding="utf-8"))
+    assert {c["id"]: c["status"] for c in card["checks"]}["vin_match"] == "fail"

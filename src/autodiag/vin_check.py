@@ -215,7 +215,7 @@ def check(vehicle_dir: Path, vin: str | None) -> str:
             f"If {name}/{PROFILE} is wrong, fix its VIN ending."
             if by_profile
             else f"If this is {name} and its saved VIN is wrong, put the line `- VIN ending: {ending}` in "
-            f"{name}/{PROFILE}: that line decides."
+            f"{name}/{PROFILE}: that line decides. If the seller gave that VIN, this may not be the car they listed."
         )
         raise VinMismatch(
             "vin_mismatch",
