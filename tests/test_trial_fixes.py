@@ -106,6 +106,7 @@ def test_an_answer_leaves_a_scan_of_another_car_with_the_same_ending(plug, data_
     got = run(capsys, "car", "file", "car-a", one)
     assert {f["drive"] for f in got["filed"]} == {one, same} and [w["drive"] for w in got["waiting"]] == [two]
     assert {json.loads(p.read_text())["vin"] for p in (a / "scans").glob("*.json")} == {VIN}
+    assert got["waiting"][0]["why"] == "which_or_new"  # car-a's own scan has another whole VIN
 
 
 def test_a_drives_answer_is_not_about_two_scans_of_different_cars(plug, data_home, capsys):  # noqa: F811
@@ -274,6 +275,14 @@ def test_marks_are_in_one_car_when_the_days_file_cant_be_written(where, own, old
     moved = b / "logs" / mine.name
     assert not list(a.rglob(f"*{HUNT}*")) and (moved.read_text() if moved.exists() else "") == own
     assert not list(a.rglob("*autodiag-tmp"))
+
+
+def test_a_log_without_times_in_another_car_leaves_the_marks_alone(old_hunt, data_home, capsys):
+    _, b, _ = old_hunt
+    (save(data_home, "car-c") / "logs").mkdir(exist_ok=True)
+    (data_home / f"vehicles/car-c/logs/{DAY}_1200_charging.csv").write_text("t,volts\n0,14.1\n")
+    run(capsys, "car", "file", "car-b", HUNT, "--from", "car-a")
+    assert "07:30:10" in (b / "logs" / f"{HUNT}_marks.txt").read_text(encoding="utf-8")
 
 
 def test_a_mark_of_two_hunts_stays_unsure_after_one_was_moved(old_hunt, capsys):

@@ -256,7 +256,9 @@ def car_question(home: Path, d: Drive, running: bool | None = False, also: list[
     read = f"The car's VIN ends {d.vin_ending}"
     either = " or ".join(fits)
     if d.verdict.why in ("which_or_new", "other_vin") and d.vin_ending:  # a car added since the drive read its VIN
-        has_it = [f for k, f in cars(home).items() if _fits_now(d.facts, k, _own(f))]
+        whole = _scan_vin(d) or d.vin_ending
+        saved = [(k, f, _own(f)) for k, f in cars(home).items()]
+        has_it = [f for k, f, own in saved if _fits_now(d.facts, k, own) and all(s.fits(whole) for s in own)]
         if has_it:
             fits, why = [homes.car_name(f) for f in has_it], ON_FILE_NOW
     has = (

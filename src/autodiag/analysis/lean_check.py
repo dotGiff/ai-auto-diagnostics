@@ -743,9 +743,11 @@ def claim_marks(log, take=True, rivals=()):
     own = log.with_name(f"{log.stem}{MARKS}")
     mine = _times(log)
     others = [
-        _times(p)
+        span
         for p in (*log.parent.glob(f"{day}_*.csv"), *rivals)
         if p != log and not p.stem.endswith(("_annotated", "_notes"))
+        # in another folder, a log whose times can't be told counts only when it is a hunt
+        if (span := _times(p)) or p.parent == log.parent or "leak_hunt" in p.stem
     ]
 
     def fits(s, span):
