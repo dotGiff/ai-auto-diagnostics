@@ -144,7 +144,7 @@ def test_an_adapter_that_names_no_protocol_does_not_undo_a_known_can_car(found):
     assert r.w.can is True and r.w.heard is False
 
 
-def test_unplugged_during_the_second_0100_still_counts_the_first():
+def test_unplugged_during_the_second_0100_still_counts_both():
     r = TruckRig([seg(10**6, OFF)])
     e = r.open_adapter()
     real = e.cmd
@@ -157,7 +157,7 @@ def test_unplugged_during_the_second_0100_still_counts_the_first():
     e.cmd = cmd
     with pytest.raises(OSError):
         r.w._confirm(ad.Guarded(e), 13.3)
-    assert len(r.w.confirms) == 1
+    assert len(r.w.confirms) == 2  # the second was sent too
 
 
 def test_a_poll_on_the_real_session_layer_finds_the_truck_and_leaves_automatic_search(monkeypatch, tmp_path):
