@@ -1678,16 +1678,19 @@ def saved_state(h, boot):
             return st
         # a new boot: timing starts fresh except the hour's 0100s (by age), and the record of misses stays
         return {"reboot": True, "missed": st.get("missed"), "ages": st.get("ages")}
+    missed = sorted({tuple(m): m for o in [*old, st] if o for m in Watcher._read_missed(o)}.values())
     here = [o for o in [*old, st] if o and boot and o.get("boot_id") == boot]
+    if here == [st]:  # 0.6 didn't run in this boot: a car's folder was copied in
+        return {**st, "missed": missed}
     files = here or [o for o in [*old, st] if o]
     ages = {k: a for o in reversed(files) if isinstance(o.get("ages"), dict) for k, a in o["ages"].items()}
     for k in ("probes", "confirms", "paced"):
         n = [a[k] if isinstance(a := o.get("ages"), dict) and isinstance(a.get(k), list) else [] for o in files]
         mine = n.pop() if files[-1] is st else []  # the data home's own are on top of what 0.6 sent
         ages[k] = max(n, key=len, default=[]) + mine
-    missed = {tuple(m): m for o in [*old, st] if o for m in Watcher._read_missed(o)}
-    same = any(o in here for o in old)
-    return {"reboot": True, "same_boot": same, "missed": sorted(missed.values()), "ages": ages}
+    asked = [o["ages"].get("last_probe") for o in files if isinstance(o.get("ages"), dict)]
+    ages["last_probe"] = min((a for a in asked if type(a) in (int, float)), default=None)
+    return {"reboot": True, "same_boot": bool(here), "missed": missed, "ages": ages}
 
 
 def cmd_run(h, port=None, out=print, vehicle=None):

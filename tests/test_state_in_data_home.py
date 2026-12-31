@@ -217,6 +217,24 @@ def test_a_car_folder_renamed_or_copied_is_no_new_0_6_file(cars, monkeypatch, ca
     assert control.load(cars)["log"] == "a later drive"
 
 
+def test_a_0_6_file_of_another_boot_leaves_this_boots_state_alone(cars, monkeypatch, capsys):
+    """A car folder copied in from another computer: only its missed drives are new."""
+    boot = control.boot_id()
+    started_new_watcher(cars, monkeypatch, capsys)
+    st = json.loads((cars / auto.STATE).read_text())
+    control.write_state(cars / auto.STATE, {**st, "armed": False})
+    watcher_0_6(cars, B, boot="another boot", ages={"confirms": [1] * 6})
+    again = auto.saved_state(cars, boot)
+    assert (again.get("reboot"), again["armed"], again["ages"]) == (None, False, st["ages"])
+    assert [m[:2] for m in again["missed"]] == [MISSED]
+
+
+def test_the_last_request_is_the_latest_of_all_the_files(cars):
+    watcher_0_6(cars, A, boot="now", ages={"last_probe": 10})
+    os.utime(watcher_0_6(cars, B, boot="now", ages={"last_probe": None}), (2**32, 2**32))
+    assert auto.saved_state(cars, "now")["ages"]["last_probe"] == 10
+
+
 def test_the_update_keeps_when_0_6_last_asked(cars):
     watcher_0_6(cars, A, boot="now", ages={"confirms": [], "last_probe": 10, "missed_at": {"cap": 20}})
     ages = auto.saved_state(cars, "now")["ages"]
@@ -520,14 +538,15 @@ def test_a_drive_stopped_by_hand_while_the_car_answers_stays_stopped():
     assert not r.starts() and r.w.armed is False
 
 
-def test_a_busy_port_between_two_lost_polls_is_no_absence():
+def test_a_busy_port_between_lost_polls_is_no_absence():
     r = Rig([seg(100, OFF), seg(10**6, RUN)])
     r.run_until(200)
     r.running = False  # by hand
     r.run_until(220)
     real, lost = r.w.open_adapter, lambda: None
     r.w.open_adapter = lost
-    r.w.tick()
+    r.run_until(233)  # three lost polls: one more after 10 s and it's gone
+    assert 0 < r.w.gone_s < auto.GONE_S
     r.busy = lambda: True
     r.run_until(300)
     r.busy = lambda: False

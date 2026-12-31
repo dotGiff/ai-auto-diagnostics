@@ -360,7 +360,7 @@ def find(home, live=None):
             was = read_state(old)
             if was and isinstance(was.get("log"), str) and live(was):
                 return old, was
-        except (DataError, OSError, TypeError, ValueError, OverflowError):  # the last three: a value that is no pid
+        except (DataError, OSError, TypeError, ValueError, OverflowError):  # no drive to be found there
             continue
     return path, st
 

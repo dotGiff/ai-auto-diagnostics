@@ -341,7 +341,7 @@ class Follower:
             path, st = control.find(self.home, live=live)
         except DataError as ex:
             self.bad = f"{ex.cause} {ex.fix}"
-        except (OSError, TypeError, ValueError, OverflowError) as ex:  # the last three: a value that is no pid
+        except (OSError, TypeError, ValueError, OverflowError) as ex:  # the last three: a value of the wrong kind
             self.bad = f"Can't read {path}: {ex}"
         else:
             vdir = control.car_folder(st) if running else None
