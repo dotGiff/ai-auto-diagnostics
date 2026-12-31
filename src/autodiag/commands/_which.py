@@ -125,8 +125,6 @@ def settle(e, h: Path, typed: Path | None, ns: argparse.Namespace) -> Path:
                 if car.verdict.folder == picked:
                     break
                 _say("The car doesn't give the VIN it gave before you answered, so your answer isn't used.")
-            if car.verdict.folder and car.verdict.folder.parent != home.vehicles_dir(h):
-                break  # a listing: it stops below
         else:
             if not car.verdict.folder and typed and _only_advertised(h, car, typed):
                 car.answer(typed)
@@ -135,6 +133,8 @@ def settle(e, h: Path, typed: Path | None, ns: argparse.Namespace) -> Path:
         q = car.question() or _other_car_now(car)
         picked = ask_car(h, q, "Stop, do nothing", listings=False) if can_ask(ns) else None
         if picked is None:
+            if car.verdict.folder and car.verdict.folder.parent != home.vehicles_dir(h):
+                break  # a listing: it stops below
             raise _not_settled(ns, q, car.typed)
         # The question can stay open for minutes: the VIN is read again, in case the adapter was moved meanwhile.
     if car.verdict.folder.parent != home.vehicles_dir(h):

@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -103,7 +104,7 @@ def _read(path: Path) -> dict:
     """A JSON object, {} when there is none or it doesn't read."""
     try:
         got = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return got if isinstance(got, dict) else {}
 
@@ -975,9 +976,11 @@ def same_unknown(d: Drive, other: Drive | None = None) -> bool:
     return unknown and (other is None or (d.vin_ending == other.vin_ending and d.verdict.why == "which_or_new"))
 
 
-def move(home: Path, drive: str, source: Path, to: Path) -> Outcome:
+def move(
+    home: Path, drive: str, source: Path, to: Path, before: Callable[[Path], object] = lambda source: None
+) -> Outcome:
     """Move a drive that is under the wrong car (`source`) to `to`: its own files in logs/, nothing else. A drive that
-    still runs there is moved once it has ended."""
+    still runs there is moved once it has ended. before(source): called once nothing stands in the way."""
     home = Path(home).absolute()
     root = homes.unfiled_dir(home)
     with filing_lock(home) as ours:
@@ -998,6 +1001,10 @@ def move(home: Path, drive: str, source: Path, to: Path) -> Outcome:
                 f"{taken[0]} already exists and autodiag never replaces a file, so nothing was moved. Rename it first."
             )
             return Outcome(drive, "stuck", problem=text)
+        try:
+            before(source)
+        except OSError as ex:
+            return Outcome(drive, "stuck", problem=_unwritable(source / "logs", ex))
         facts, key = read_facts(source / "logs" / f"{drive}.csv"), key_of(home, to)
         verdict = decide(home, facts, key)
         plan = {"drive": drive, "from": key_of(home, source), "to": key, "known_by": BY_ANSWER}

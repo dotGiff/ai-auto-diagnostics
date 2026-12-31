@@ -731,10 +731,10 @@ def _times(log):
     return (walls[0], walls[-1]) if walls and walls == sorted(walls) else None
 
 
-def claim_marks(log):
+def claim_marks(log, take=True):
     """Put the marks that fall in the log's time from the day's own files (autodiag 0.6 kept every mark of a day in
     <date>_spray_marks.txt) in the log's own file, so they move with it. Only marks that no other log of that day can
-    have. -> (how many, the files with marks that may be its own but aren't surely)."""
+    have, and none with take=False. -> (how many, the files with marks that may be its own but aren't surely)."""
     log, day = Path(log), log_date(log)
     if not day or not log.is_file():  # a scan has no log
         return 0, []
@@ -753,7 +753,7 @@ def claim_marks(log):
         near = [s for s in marks if fits(s, mine)]
         if not near:
             continue
-        sure = {s for s in near if mine and not any(fits(s, o) for o in others)}
+        sure = {s for s in near if take and mine and not any(fits(s, o) for o in others)}
         if f.name not in (f"{day}_spray{MARKS}", f"{day}{MARKS}"):  # the user's own file is left as it is
             sure = set()
         try:

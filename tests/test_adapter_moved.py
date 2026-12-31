@@ -154,8 +154,16 @@ def test_the_ending_alone_on_file_fits_both(command, ask, data_home):
 def test_a_listings_car_is_plugged_in_while_it_asks(command, ask, data_home):
     save(data_home, "car-a")
     save(data_home, "seen", profile=END, listing=True)
-    code, asked, acted, _ = ask(command, [None, VIN], ["car-a"])
-    assert code == ExitCode.DATA and not acted and len(asked) == 1
+    code, asked, acted, _ = ask(command, [None, VIN], ["car-a", ""])
+    assert code == ExitCode.DATA and not acted and [q["cars"] for q in asked] == [[], ["seen"]]
+
+
+@EVERY
+def test_an_advertised_vin_after_an_answer_only_asks_again(command, ask, data_home):
+    a = save(data_home, "car-a")
+    save(data_home, "seen", card=VIN, listing=True)
+    code, asked, acted, said = ask(command, [None, VIN], ["car-a", "car-a"])
+    assert code == 0 and acted and len(asked) == 2 and "Car: car-a" in said and a.is_dir()
 
 
 @EVERY

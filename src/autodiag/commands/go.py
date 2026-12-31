@@ -785,13 +785,18 @@ class _Run:
 
     # ---- the car's saved plan ----
 
+    @property
+    def plan_car(self) -> str:
+        """The car's name in a saved plan's commands, the same as `next show` gives."""
+        return step_name(self.home, self.vdir) if self.vdir else self.vehicle or ""
+
     def offer_plan(self) -> bool:
         """Offer the car's saved plan before the menu. True if it ran (the menu is skipped)."""
         assert self.vdir is not None
         try:
             plan = plans.read(self.vdir)
             if plan is not None:
-                plans.describe(plan, self.vehicle or "", self.values()["newest_scan"])  # each step filled, checked
+                plans.describe(plan, self.plan_car, self.values()["newest_scan"])  # each step filled, checked
         except UserError as err:
             say("")
             say(runbooks.mask_vins(f"Refused: the saved next step can't run. {err.cause} {err.fix}"))
@@ -861,9 +866,9 @@ class _Run:
         """A saved plan's `run` step: checked again filled in; a write asks first, showing the exact command and the
         allow-list's reason (never the step's own text); the approval flag is added only after a yes."""
         self.count += 1
-        values = self.values()
+        values = {**self.values(), "vehicle": self.plan_car}
         try:
-            info = plans.fill(step, self.vehicle or "", values["newest_scan"])
+            info = plans.fill(step, self.plan_car, values["newest_scan"])
         except UserError as err:
             self.header(step)
             say(f"  Refused: {err.cause} {err.fix}")
@@ -882,7 +887,7 @@ class _Run:
             say(f"  Skipped: {info['missing']}.")
             self.record(step, f"skipped: {info['missing']}", _shown(step, values))
             return
-        argv = step.argv(self.vehicle, values["newest_scan"])
+        argv = step.argv(self.plan_car, values["newest_scan"])
         if info["class"] != "READ_ONLY":
             what = "writes to the car" if info["class"] == "CAR_WRITES" else "changes the car's records"
             say(f"  This step {what}: {info['reason']}.")
@@ -1044,7 +1049,7 @@ def _plan_prompt_lines(run: _Run) -> list[str]:
     out = ["## Saved next step", "", *lines]
     try:
         plan = plans.read(run.vdir)
-        steps = plans.describe(plan, run.vehicle or "", run.values()["newest_scan"]) if plan else []
+        steps = plans.describe(plan, run.plan_car, run.values()["newest_scan"]) if plan else []
     except UserError:
         steps = []
     for s in steps:

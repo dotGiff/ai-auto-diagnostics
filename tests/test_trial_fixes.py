@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from pathlib import Path
 
 import pytest
 
@@ -80,6 +81,15 @@ def test_car_file_on_a_filed_scan_says_which_car_has_it(what, plug, data_home, c
     assert list((b / where).glob(f"{file}.*")) and not list(a.rglob(f"{file}*")) and not list(a.rglob(f"{drive}*"))
 
 
+def test_car_file_on_a_scan_saved_straight_to_its_car(plug, data_home, capsys):  # noqa: F811
+    save(data_home, "car-a", profile=END)
+    save(data_home, "car-b")
+    plug(can())
+    scan = Path(run(capsys, "scan")["files"][0]).stem
+    got = run(capsys, "car", "file", "car-b", scan, code=ExitCode.USAGE)
+    assert "is a scan under car-a" in got["cause"] and f"{scan}.json" in got["fix"]
+
+
 # ------------------------------------------------------------------------------- the marks 0.6 kept in one file a day
 DAY, HUNT = "2099-01-02", "2099-01-02_0730_leak_hunt"
 MARKS = "07:29:00 before\n07:30:10 intake front\nNOTE 07:30:20 windy\n07:30:59 late\n08:10:00 next hunt\n"
@@ -141,6 +151,25 @@ def test_no_word_about_marks_of_another_time_or_for_a_scan(old_hunt, capsys):
     assert main(["car", "file", "car-b", HUNT, "--from", "car-a"]) == 0
     assert "mark" not in capsys.readouterr().out
     assert lean_check.claim_marks(a / "logs" / f"{DAY}_0900_scan.csv") == (0, [])
+
+
+def test_a_refused_move_leaves_the_marks_alone(old_hunt, capsys):
+    a, b, day = old_hunt
+    (b / "logs").mkdir()
+    (b / "logs" / f"{HUNT}_car.json").write_text("{}")
+    (a / "logs" / f"{HUNT}_car.json").write_text('{"vin": null}')
+    before = snapshot(a)
+    assert run(capsys, "car", "file", "car-b", HUNT, "--from", "car-a", code=ExitCode.DATA)["error"] == "not_filed"
+    assert snapshot(a) == before
+
+
+def test_another_marks_file_of_that_name_is_never_added_to(old_hunt, capsys):
+    a, b, day = old_hunt
+    (b / "logs").mkdir()
+    (b / "logs" / f"{HUNT}_marks.txt").write_text("07:30:00 mine\n")
+    got = run(capsys, "car", "file", "car-b", HUNT, "--from", "car-a")
+    assert got["marks_left"] == [str(day)] and day.read_text(encoding="utf-8") == MARKS
+    assert (b / "logs" / f"{HUNT}_marks.txt").read_text() == "07:30:00 mine\n"
 
 
 def test_marks_cut_short_between_the_two_files(old_hunt, monkeypatch):
@@ -296,3 +325,19 @@ def test_a_kill_at_every_step_of_moving_a_scan_or_a_leak_hunt(what, source, data
                 shutil.rmtree(folder)
         cut_at[0] += 1
     assert cut_at[0] > 10
+
+
+def test_go_runs_the_plan_with_the_command_next_shows(data_home, monkeypatch, capsys):
+    """`compare` looks among listings first, so the plain name would be the listing's."""
+    from autodiag import plans, runbooks
+    from autodiag.commands import go
+
+    own = save(data_home, "car-a")
+    save(data_home, "car-a", listing=True)
+    run(capsys, "next", "set", "--reason", "x", "--step", "run: compare {vehicle}", "--vehicle", "car-a")
+    ran = []
+    monkeypatch.setattr(go._Run, "execute", lambda self, step, argv, *a, **k: ran.append(argv))
+    r = go._Run(runbooks.load("continue"), data_home, "car-a")
+    monkeypatch.setattr(go, "_until", lambda *a, **k: "y")
+    r._plan_step(plans.read(own).steps[0])
+    assert ran == [["compare", "vehicles/car-a"]]
