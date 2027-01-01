@@ -33,6 +33,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
@@ -61,10 +62,12 @@ ONLINE_PAUSE = 2.0
 CLOCK_WAIT = 90.0  # seconds boot waits, once online, for the clock to sync: an agent started on a stale clock can
 # have its login rejected (Claude Code's remote control said "Claude.ai login was rejected", 2026-12-20)
 CLOCK_PAUSE = 2.0
-WATCH_SETTLE = 2.0  # seconds install waits before checking the watcher it started is still running
-SERVE_SETTLE = 5.0  # the same for the phone server: longer, since it starts beside the watcher at a lower priority
+SERVICE_SETTLE = 5.0  # seconds install waits before it checks that the services it started still run
+RECENT = 300  # a service started again after a crash this many seconds ago or less is in trouble, not fine again
 SETTLE = 5.0  # seconds after the session starts before saying "ready" (remote control connects)
 
+ENABLE = ("enable", "restart")
+WATCH_WHY = f"journalctl --user -u {DRIVE_UNIT} -n 20"
 SERVE_WHY = f"journalctl --user -u {SERVE_UNIT} -n 20"
 NOT_SYSTEMD_FIX = "Run `autodiag pi` on the Pi (Raspberry Pi OS, or any Linux with systemd user services)."
 
@@ -311,11 +314,12 @@ def units_differ(home: Path) -> bool:
     return any(text is not None and text != render_unit(u, home=home) for u, text in texts.items())
 
 
-def install(home: Path, drive: bool = True, restart: bool = False) -> Report:
+def install(home: Path, drive: bool = True, restart: bool = False, off: Collection[str] = ()) -> Report:
     """Write and enable the units. `drive`: the key-on watcher's too; False installs none and takes away one an earlier
     install wrote. `[pi] serve` decides the phone server's unit the same way, and `[pi] update` the update timer's; a
     value that can't be read leaves them as they are. `restart`: the watcher too, even with its unit unchanged (an
-    update: it runs the old version until then). A watcher or agent service the user disabled stays off then."""
+    update: it runs the old version until then). off: units the user disabled, which stay so; one that runs all the
+    same is restarted."""
     check_systemd()
     _need("tmux", "Install it: sudo apt install tmux")
     units = unit_dir()
@@ -329,12 +333,6 @@ def install(home: Path, drive: bool = True, restart: bool = False) -> Report:
     if update:
         wanted |= {u: render_unit(u, home=home) for u in (UPDATE_UNIT, UPDATE_TIMER)}
     rep = Report()
-    kept = {
-        u
-        for u in (AGENT_UNIT, DRIVE_UNIT)
-        if restart and _read_unit(u) is not None and _unit_state(u)["enabled"] == "disabled"
-    }
-    off = DRIVE_UNIT in kept
     units.mkdir(parents=True, exist_ok=True)
     for name, text in wanted.items():
         path = units / name
@@ -358,12 +356,15 @@ def install(home: Path, drive: bool = True, restart: bool = False) -> Report:
                 pi_update.forget_download(cache=True)  # else it would still be switched to at the next boot
             (units / name).unlink()
             removed[str(units / name)] = why
-    steps = [("daemon-reload",), *([] if AGENT_UNIT in kept else [("enable", AGENT_UNIT)])]
+    steps = [("daemon-reload",), *([] if AGENT_UNIT in off else [("enable", AGENT_UNIT)])]
     if drive:
         # the watcher starts now; a rewritten unit needs a restart, an unchanged one only a start
         changed = restart or str(units / DRIVE_UNIT) in rep.files
-        if not off:
+        if DRIVE_UNIT in off:
+            steps += [("try-restart", DRIVE_UNIT)]
+        else:
             steps += [("enable", DRIVE_UNIT), ("restart" if changed else "start", DRIVE_UNIT)]
+        _forget_failure(DRIVE_UNIT)  # crashes from before this start don't count
     for step in steps:
         r = _systemctl(*step, timeout=pi_update.RESTART_LIMIT)  # a start may switch to a new version first
         if r.returncode != 0:
@@ -378,34 +379,36 @@ def install(home: Path, drive: bool = True, restart: bool = False) -> Report:
     if serve:
         # Last, and its trouble is only told, so it never holds up the drive log. Always a restart: it has nothing to
         # lose, and it reads [serve] port only when it starts.
-        for step in (("enable", SERVE_UNIT), ("restart", SERVE_UNIT)):
+        _forget_failure(SERVE_UNIT)
+        for step in [("try-restart", SERVE_UNIT)] if SERVE_UNIT in off else [(s, SERVE_UNIT) for s in ENABLE]:
             r = _systemctl(*step, timeout=pi_update.RESTART_LIMIT)
             if r.returncode != 0:
                 why = _first_line(r.stderr) or f"exit {r.returncode}"
                 problem = f"`systemctl --user {' '.join(step)}` failed: {why}"
                 break
     update_problem = f"can't read [pi] update: {bad_update}" if bad_update else None
-    if update:  # its trouble is only told too
-        for step in (("enable", UPDATE_TIMER), ("restart", UPDATE_TIMER)):
+    if update and UPDATE_TIMER not in off:  # its trouble is only told too
+        for step in [(s, UPDATE_TIMER) for s in ENABLE]:
             r = _systemctl(*step)
             if r.returncode != 0:
                 why = _first_line(r.stderr) or f"exit {r.returncode}"
                 update_problem = f"`systemctl --user {' '.join(step)}` failed: {why}"
                 break
-    watcher = server = None
+    watcher = watcher_problem = server = None
     if drive or serve:
         # a watcher that can't run (bad usage, no data home) exits within a second or two
-        time.sleep(SERVE_SETTLE if serve else WATCH_SETTLE)
+        time.sleep(SERVICE_SETTLE)
     if drive:
         watcher = _first_line(_systemctl("is-active", DRIVE_UNIT).stdout) or "unknown"
+        watcher_problem = None if DRIVE_UNIT in off and watcher == "inactive" else service_trouble(DRIVE_UNIT)
     if serve:
         server = _first_line(_systemctl("is-active", SERVE_UNIT).stdout) or "unknown"
-        if server != "active" and problem is None:  # `activating` too: it stopped, and systemd is about to try again
-            problem = f"it isn't running ({server})"
+        if problem is None and not (SERVE_UNIT in off and server == "inactive"):
+            problem = service_trouble(SERVE_UNIT)
     lingers = linger()
     rep.data = {
         "watcher": watcher,
-        "watcher_off": off,
+        "watcher_problem": watcher_problem,
         "phone_server": server,
         "phone_server_problem": problem,
         "updates": update,
@@ -419,12 +422,11 @@ def install(home: Path, drive: bool = True, restart: bool = False) -> Report:
     pi_update.services_set_up()
     rep.lines.append(f"Installed {AGENT_UNIT}: the agent starts in tmux session '{SESSION}' at the next boot.")
     rep.lines.append(f"  start it now: systemctl --user start {AGENT_UNIT}")
-    if off:
-        rep.lines.append(f"{DRIVE_UNIT} is disabled and stays off.")
-    elif drive:
-        rep.lines.append(f"Installed and started {DRIVE_UNIT}: the drive log starts at key on.")
-        if watcher not in ("active", "activating"):
-            rep.lines.append(f"  but the watcher is {watcher}; see why: journalctl --user -u {DRIVE_UNIT} -n 20")
+    if drive:
+        how = "Installed" if watcher_problem or DRIVE_UNIT in off else "Installed and started"
+        rep.lines.append(f"{how} {DRIVE_UNIT}: the drive log starts at key on.")
+        if watcher_problem:
+            rep.lines.append(f"  but {watcher_problem}; see why: {WATCH_WHY}")
     else:
         rep.lines.append("No key-on watcher (--no-drive).")
     if serve:
@@ -437,7 +439,8 @@ def install(home: Path, drive: bool = True, restart: bool = False) -> Report:
         rep.lines.append(f"Installed {UPDATE_TIMER}: it looks for a new version every 30 minutes.")
         if update_problem:
             rep.lines.append(f"  but {update_problem}; see why: journalctl --user -u {UPDATE_TIMER} -n 20")
-    elif update_problem:
+    rep.lines += [f"{u} is disabled and stays off." for u in wanted if u in off]
+    if not update and update_problem:
         rep.lines.append(f"Updates left as they are: {update_problem}")
     rep.lines += [f"Removed {p} ({why})." for p, why in removed.items()]
     if lingers != "yes":
@@ -579,6 +582,30 @@ def _unit_state(name: str) -> dict:
     return {"installed": installed, "enabled": enabled, "active": active}
 
 
+def disabled_units() -> list[str]:
+    """Installed ones that the user disabled."""
+    return [u for u in UNITS if u != UPDATE_UNIT and _unit_state(u)["enabled"] == "disabled"]
+
+
+def service_trouble(name: str) -> str | None:
+    """Why the watcher or the phone server isn't fine right now, or None. One that stops is started again by systemd
+    after 10 seconds, so between two crashes it can look up, or about to be: the count of those starts shows it."""
+    said = _systemctl("show", name, "-p", "ActiveState,SubState,NRestarts,ActiveEnterTimestampMonotonic").stdout
+    got = dict(ln.partition("=")[::2] for ln in said.splitlines())
+    active, sub = got.get("ActiveState", ""), got.get("SubState", "")
+    n, since = (
+        int(v) if v.isdigit() else 0 for v in (got.get("NRestarts", ""), got.get("ActiveEnterTimestampMonotonic", ""))
+    )
+    times = f" (started again {n} {'time' if n == 1 else 'times'} so far)" if n else ""
+    if active == "activating" and sub.startswith("auto-restart"):
+        return f"it stopped by itself and starts again in a few seconds{times}"
+    if active == "activating" and n:
+        return f"it stopped by itself and is being started again{times}"
+    if active == "active" and n and (up := time.monotonic() - since / 1e6) < RECENT:
+        return f"it stopped by itself and was started again {max(up, 0):.0f} seconds ago{times}"
+    return f"it isn't running ({active})" if active in ("failed", "inactive") else None
+
+
 def session_running() -> bool:
     exe = which("tmux")
     return exe is not None and _run([exe, "has-session", "-t", SESSION]).returncode == 0
@@ -608,6 +635,14 @@ def serve_setting(home: Path | None) -> tuple[bool | None, str | None]:
     return _on_off("pi.serve", home)
 
 
+def _trouble_now(name: str, units: dict[str, dict]) -> str | None:
+    """service_trouble, but none for one that isn't installed, or that the user turned off."""
+    s = units[name]
+    if not s["installed"] or (s["enabled"] == "disabled" and s["active"] == "inactive"):
+        return None
+    return service_trouble(name)
+
+
 def status(home: Path) -> Report:
     units = {u: _unit_state(u) for u in UNITS if u != UPDATE_UNIT}  # the timer says it: it runs only for a moment
     problem = auto.adapter_problem(home) if units[DRIVE_UNIT]["active"] == "active" else None
@@ -618,9 +653,12 @@ def status(home: Path) -> Report:
         "systemd": which("systemctl") is not None,
         "units": units,
         "adapter_problem": problem,
+        "watcher_problem": (watcher_problem := _trouble_now(DRIVE_UNIT, units)),
         "update": update,
         "updates": (updates := pi_update.told()),
+        "disk_full": (full := pi_update.disk_full()),
         "serve": serve,
+        "phone_server_problem": (server_problem := _trouble_now(SERVE_UNIT, units)),
         "agent_command": _agent_command_or_none(home),
         "session": session_running(),
         "linger": linger(),
@@ -633,6 +671,8 @@ def status(home: Path) -> Report:
     for u, s in units.items():
         word = s["enabled"] if s["installed"] else "not installed"
         rep.lines.append(f"{u}: {word}, {s['active']}")
+        if u == DRIVE_UNIT and watcher_problem:
+            rep.lines.append(f"  {watcher_problem}; see why: {WATCH_WHY}")
     if problem:
         rep.lines.append(f"key-on watcher: {auto.problem_text(problem)}")
     rep.lines.append(
@@ -642,11 +682,13 @@ def status(home: Path) -> Report:
     )
     if update is not None and update != units[UPDATE_TIMER]["installed"]:
         rep.lines.append("  not applied yet: autodiag pi install")
-    if updates["looked"]:
+    if full:  # said now, and instead of the last look and failure: no newer ones could be kept
+        rep.lines.append(f"  {pi_update.FULL_NOW}")
+    elif updates["looked"]:
         rep.lines.append(f"  last look: {updates['looked']}: {updates['result']}")
     if updates["waiting"]:
         rep.lines.append(f"  waiting: {updates['waiting']['version']} is downloaded; {updates['waiting']['why']}")
-    if updates["failed"]:
+    if updates["failed"] and not full:
         rep.lines.append(f"  last failure: {updates['failed']['why']} Fix: {updates['failed']['fix']}")
     rep.lines.append(
         "phone server: "
@@ -656,8 +698,8 @@ def status(home: Path) -> Report:
     server = units[SERVE_UNIT]
     if serve is not None and serve != server["installed"]:
         rep.lines.append("  not applied yet: autodiag pi install")
-    if server["installed"] and server["active"] not in ("active", "unknown"):
-        rep.lines.append(f"  it isn't running ({server['active']}); see why: {SERVE_WHY}")
+    if server_problem:
+        rep.lines.append(f"  {server_problem}; see why: {SERVE_WHY}")
     rep.lines.append(f"agent: {rep.data['agent_command'] or 'unreadable [agent] pi_command'}")
     rep.lines.append(f"tmux '{SESSION}': {'running' if rep.data['session'] else 'not running'}")
     rep.lines.append(f"linger: {rep.data['linger']}")

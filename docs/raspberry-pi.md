@@ -129,21 +129,25 @@ With `update = true` under `[pi]` in `config.toml`, and then `autodiag pi instal
    phone server. The agent session goes on; it uses the new version from its next command.
 
 `autodiag pi status` shows the version, the last look, a version that waits for a drive to end, and the last failure
-with its fix. Each change is also one line in the boot log.
+with its fix. It also says when the disk is full now, and when the key-on watcher or the phone server stopped by itself
+(a crash in the last 5 minutes), with the command that shows why. Each change is also one line in the boot log.
 
 - **Now:** `autodiag pi update` does all of it at once, also with `update = false`. During a drive it downloads and
   says that the switch comes later.
 - **Off:** set `update = false` and run `autodiag pi install`.
 - **A version that doesn't start** on your Pi is never switched to. The Pi tries it again after
   the next boot.
+- **A full disk:** the Pi deletes what it had downloaded, since drive logs need the space, and tries again after the
+  next boot. Free some space and run `autodiag pi update` to do it sooner.
+- **"Couldn't make a secure connection":** usually the Pi's clock is wrong. It sets itself once there is internet.
 - **Power lost during the switch** can leave autodiag half replaced. The next boot repairs it before the watcher
   starts, from what was downloaded, without internet. If it can't, install it again:
   `uv tool install --force ai-auto-diagnostics` (with your extras, such as `'ai-auto-diagnostics[voice]'`).
 - **Only for `uv tool install`** on a machine with systemd. A fixed version (`ai-auto-diagnostics==0.7.0`) stays;
   `pi status` says so. On a Mac, upgrade with `uv tool upgrade ai-auto-diagnostics`.
 - An update writes the service files again. Keep your own changes with `systemctl --user edit <service>`, which puts
-  them in a file beside it. A watcher or agent service you disabled (`systemctl --user
-  disable --now autodiag-drive.service`) stays off.
+  them in a file beside it. A service you disabled stays off: the watcher, the phone server, the agent or the update
+  timer (`systemctl --user disable --now autodiag-serve.service`). `autodiag pi install` turns them on again.
 - The Pi never goes back to an older version by itself. To do that: `uv tool install --force
   ai-auto-diagnostics==<version>`, then `autodiag pi install`.
 - Version 0.7 and older only upgraded at boot. With `update = true` such a Pi gets its last upgrade that way, and

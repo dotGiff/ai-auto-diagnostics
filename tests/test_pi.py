@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import stat
+import time
 from pathlib import Path
 
 import pytest
@@ -52,6 +53,7 @@ case "$cmd" in
     if [ -n "$FAKE_SERVER_DIES" ] && [ "$1" = autodiag-serve.service ]; then touch "$state/$1.failed"
     else touch "$state/$1"; fi ;;
   reset-failed) rm -f "$state/$1.failed" ;;
+  try-restart) if [ -f "$state/$1" ]; then exec "$0" --user restart "$1"; fi ;;
   stop)
     # like systemd: an inactive unit whose file is gone (after a daemon-reload) is no longer loaded
     if [ ! -f "$state/$1" ] && [ ! -f "$units/$1" ]; then
@@ -66,8 +68,15 @@ case "$cmd" in
     # like systemd: failed is remembered, even once the unit file is gone, until reset-failed
     if [ -f "$state/$1.failed" ]; then echo failed; exit 3; fi
     if [ -n "$FAKE_SERVER_LOOPS" ] && [ "$1" = autodiag-serve.service ]; then echo activating; exit 3; fi
+    if [ -n "$FAKE_WATCHER_LOOPS" ] && [ "$1" = autodiag-drive.service ]; then echo activating; exit 3; fi
     if [ -n "$FAKE_AGENT_FAILED" ] && [ "$1" = autodiag-agent.service ]; then echo failed; exit 3; fi
     if [ -f "$state/$1" ]; then echo active; else echo inactive; exit 3; fi ;;
+  show)
+    # $state/UNIT.show: what a test wants it to say
+    if [ -f "$state/$1.show" ]; then cat "$state/$1.show"; exit 0; fi
+    active=$("$0" --user is-active "$1")
+    sub=running; [ "$active" = activating ] && sub=auto-restart
+    printf 'ActiveState=%s\nSubState=%s\nNRestarts=0\nActiveEnterTimestampMonotonic=1\n' "$active" "$sub" ;;
   *) echo "fake systemctl: unknown $cmd" >&2; exit 1 ;;
 esac
 """
@@ -174,8 +183,7 @@ def box(tmp_path, data_home, monkeypatch):
     monkeypatch.setattr(pi, "SETTLE", 0)
     monkeypatch.setattr(pi, "CLOCK_WAIT", 0)
     monkeypatch.setattr(pi, "CLOCK_PAUSE", 0)
-    monkeypatch.setattr(pi, "WATCH_SETTLE", 0)
-    monkeypatch.setattr(pi, "SERVE_SETTLE", 0, raising=False)
+    monkeypatch.setattr(pi, "SERVICE_SETTLE", 0)
     monkeypatch.setattr(pi, "which", REAL_WHICH)  # safe here: PATH holds only the fakes
     (data_home / "vehicles" / "demo-wagon").mkdir(parents=True)
     (data_home / "vehicles" / "demo-wagon" / "profile.md").write_text("# Demo wagon\n")
@@ -255,6 +263,73 @@ def test_install_reports_a_watcher_that_died(box, capsys, monkeypatch):
     assert rc == 0 and out["details"]["watcher"] == "failed"
     main(["pi", "install", "--vehicle", "demo-wagon"])
     assert "journalctl --user -u autodiag-drive.service" in capsys.readouterr().out
+
+
+def shows(box, unit, active, sub, restarts=0, up=0.0):
+    """systemd says this of the unit from now on. up: seconds since it last started."""
+    (box.tmp / "state").mkdir(exist_ok=True)
+    (box.tmp / "state" / f"{unit}.show").write_text(
+        f"ActiveState={active}\nSubState={sub}\nNRestarts={restarts}\n"
+        f"ActiveEnterTimestampMonotonic={int((time.monotonic() - up) * 1e6)}\n"
+    )
+
+
+BOTH = [(pi.DRIVE_UNIT, "watcher_problem"), ("autodiag-serve.service", "phone_server_problem")]
+
+
+@pytest.mark.parametrize(("unit", "key"), BOTH)
+@pytest.mark.parametrize(
+    ("state", "said"),
+    [
+        (("activating", "auto-restart"), "stopped by itself and starts again in a few seconds"),
+        (("activating", "auto-restart-queued", 7), "(started again 7 times so far)"),
+        (("activating", "start-pre", 7), "stopped by itself"),  # its next start, after a crash
+        (("active", "running", 7, 20), "stopped by itself"),  # it runs for a few seconds each time
+        (("failed", "failed"), "isn't running (failed)"),
+    ],
+)
+def test_a_service_that_keeps_stopping_shows_in_install_and_status(box, capsys, unit, key, state, said):
+    set_config(box, SERVE_ON)
+    shows(box, unit, *state)
+    why = f"journalctl --user -u {unit} -n 20"
+    for action in ("install", "status"):
+        assert said in run(capsys, action)[1]["details"][key]
+        assert main(["pi", action]) == 0
+        text = capsys.readouterr().out
+        assert said in text and why in text
+        assert f"Installed and started {unit}" not in text
+
+
+@pytest.mark.parametrize(("unit", "key"), BOTH)
+@pytest.mark.parametrize(
+    "state",
+    [
+        ("active", "running"),
+        ("active", "running", 0, 3),
+        ("active", "running", 1, 86400),  # one crash long ago
+        ("activating", "start-pre"),  # the switch to a new version runs first
+    ],
+)
+def test_a_service_that_is_fine_is_never_called_broken(box, capsys, unit, key, state):
+    set_config(box, SERVE_ON)
+    shows(box, unit, *state)
+    for action in ("install", "status"):
+        assert run(capsys, action)[1]["details"][key] is None
+        main(["pi", action])
+        assert "journalctl" not in capsys.readouterr().out
+
+
+def test_install_forgets_old_crashes_before_it_starts_the_watcher(box, capsys):
+    run(capsys, "install")
+    log = calls(box)
+    reset = log.index(f"systemctl --user reset-failed {pi.DRIVE_UNIT}")
+    assert reset < log.index(f"systemctl --user restart {pi.DRIVE_UNIT}")
+
+
+def test_a_watcher_the_user_turned_off_is_no_trouble_in_status(box, capsys):
+    run(capsys, "install")
+    pi._systemctl("disable", "--now", pi.DRIVE_UNIT)
+    assert run(capsys, "status")[1]["details"]["watcher_problem"] is None
 
 
 def test_exec_lines_quote_spaces_and_escape_percent(box, capsys, tmp_path, monkeypatch):
@@ -825,7 +900,7 @@ def test_a_phone_server_that_keeps_crashing_is_not_called_running(box, capsys, m
     for action in (["install", "--no-drive"], ["status"]):
         assert main(["pi", *action]) == 0
         text = capsys.readouterr().out
-        assert "(activating)" in text and f"journalctl --user -u {SERVE} -n 20" in text
+        assert "stopped by itself" in text and f"journalctl --user -u {SERVE} -n 20" in text
 
 
 def test_a_phone_server_systemd_refuses_does_not_fail_install(box, capsys, monkeypatch):

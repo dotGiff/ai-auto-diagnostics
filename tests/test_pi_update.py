@@ -4,14 +4,17 @@ as programs of their own, from the downloaded and from the new version's folder.
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import shlex
+import ssl
 import subprocess
 import sys
 import threading
 import urllib.error
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -66,7 +69,7 @@ echo "Updated ai-auto-diagnostics" >&2
 SHIM = """import pathlib, os, sys
 from autodiag import pi, pi_update
 from autodiag.drive import control
-pi.WATCH_SETTLE = pi.SERVE_SETTLE = 0
+pi.SERVICE_SETTLE = 0
 pi_update.START_WAIT = 0.3
 control.boot_id = lambda: pathlib.Path(os.environ["FAKE_STATE"], "boot").read_text()
 at = sys.argv.index("autodiag.pi_update")
@@ -302,6 +305,7 @@ def test_power_goes_with_the_drive_and_the_next_boot_switches_offline(car_pi, ca
     (car_pi.tmp / "calls.log").unlink()
     details = boot(car_pi, capsys)
     assert details["started"] is True and details["upgraded"] is True
+    assert told(capsys)["result"] == f"updated to {NEW}"  # not what the look before the boot said
     log = calls(car_pi)
     assert installed(car_pi) == NEW
     # before the watcher was up, which start marks after the ExecStartPre line
@@ -422,9 +426,111 @@ def test_a_download_that_fails_is_tried_at_the_next_look(car_pi, capsys, monkeyp
     setup(car_pi, capsys)
     car_pi.pypi = NEW
     monkeypatch.setenv("FAKE_UV_FAIL", "connection lost")
-    assert "couldn't be downloaded: error: connection lost" in look(capsys)
+    said = look(capsys)
+    assert said.startswith(f"The Pi has no internet, or it dropped out, so {NEW} couldn't be downloaded.")
+    assert said.endswith("Details: error: connection lost.")
     monkeypatch.delenv("FAKE_UV_FAIL")
     assert look(capsys) == f"updated to {NEW}"
+
+
+NO_SPACE = "failed to write to file `x.whl`: No space left on device (os error 28)"
+
+
+@pytest.mark.parametrize(
+    ("uv", "lead", "fix"),
+    [
+        (NO_SPACE, "The Pi's disk is full, so", "Free some space"),
+        ("dns error: failed to lookup address information", "The Pi has no internet, or it", "internet"),
+        ("invalid peer certificate: Expired (error sending request)", "The Pi couldn't make a secure", "`date`"),
+        ("HTTP status server error (503)", f"The new version {NEW} couldn't be downloaded.", "autodiag pi update"),
+    ],
+)
+def test_a_failed_download_says_why_in_plain_words_first(car_pi, capsys, monkeypatch, uv, lead, fix):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    monkeypatch.setenv("FAKE_UV_FAIL", uv)
+    said = look(capsys)
+    assert said.startswith(lead) and said.endswith(f"Details: error: {uv}.")
+    assert fix in told(capsys)["failed"]["fix"]
+
+
+def test_a_download_that_fills_the_disk_is_taken_away(car_pi, capsys, monkeypatch):
+    """A drive log needs the space. And it isn't fetched again every 30 minutes, only to fail again."""
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    (pi_update.folder() / "uv").mkdir(parents=True)
+    monkeypatch.setenv("FAKE_UV_FAIL", NO_SPACE)
+    look(capsys)
+    assert not pi_update.stage().exists() and not (pi_update.folder() / "uv").exists()
+    assert "tried in this boot" in look(capsys)
+    monkeypatch.delenv("FAKE_UV_FAIL")
+    assert run(capsys, "update")[0] == 0 and installed(car_pi) == NEW
+
+
+@pytest.fixture
+def full(monkeypatch):
+    """A disk without a byte left: no state can be written."""
+
+    def no_room(*a, **k):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def on():
+        monkeypatch.setattr(pi_update.control, "write_state", no_room)
+        monkeypatch.setattr(pi, "log", no_room)
+        monkeypatch.setattr(pi_update.shutil, "disk_usage", lambda path: SimpleNamespace(free=0))
+
+    return on
+
+
+def test_a_full_disk_shows_in_status_now(car_pi, capsys, monkeypatch, full):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    monkeypatch.setenv("FAKE_UV_FAIL", "connection lost")
+    look(capsys)
+    full()
+    pi_update.main(["look"])
+    assert "disk is full" in "".join(capsys.readouterr())
+    assert run(capsys, "status")[1]["details"]["disk_full"] is True
+    main(["pi", "status"])
+    text = capsys.readouterr().out
+    assert "the Pi's disk is full now" in text and "last failure" not in text and "last look" not in text
+
+
+def test_by_hand_on_a_full_disk(car_pi, capsys, full):
+    setup(car_pi, capsys, "")
+    car_pi.pypi = NEW
+    full()
+    rc, err = run(capsys, "update")
+    assert rc == 2 and err["error"] == "update_failed"
+    assert err["cause"] == "The Pi's disk is full." and "Free some space" in err["fix"]
+
+
+def test_a_disk_that_fills_up_after_the_download_is_why_it_was_not_installed(car_pi, capsys, monkeypatch, full):
+    """No switch begins when its state can't be written."""
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    monkeypatch.setattr(pi_update, "_switch_now", lambda: None)
+    look(capsys)
+    full()
+    assert f"The Pi's disk is full, so {NEW} couldn't be installed." in look(capsys)
+    assert installed(car_pi) == __version__ and pi_update.ready_path().exists()
+
+
+def test_status_does_not_call_a_disk_with_room_full(car_pi, capsys):
+    setup(car_pi, capsys)
+    assert run(capsys, "status")[1]["details"]["disk_full"] is False
+
+
+@pytest.mark.parametrize("wrapped", [True, False])
+def test_a_certificate_failure_names_the_clock(car_pi, capsys, wrapped):
+    setup(car_pi, capsys)
+    bad = ssl.SSLCertVerificationError(1, "certificate verify failed: certificate is not yet valid")
+    car_pi.pypi = urllib.error.URLError(bad) if wrapped else bad
+    said = look(capsys)
+    assert "secure connection" in said and "clock" in said and "offline" not in said
+    assert told(capsys)["result"] == said
+    err = run(capsys, "update")[1]
+    assert "clock" in err["cause"] and "`date`" in err["fix"]
 
 
 def test_no_uv(car_pi, capsys):
@@ -439,7 +545,7 @@ def test_a_switch_that_fails_leaves_the_old_version_and_the_watcher_running(car_
     setup(car_pi, capsys)
     car_pi.pypi = NEW
     monkeypatch.setenv("FAKE_UV_FAIL_SWITCH", "disk full")
-    assert f"The switch to {NEW} failed: error: disk full" in look(capsys)
+    assert f"{NEW} couldn't be installed. Details: error: disk full." in look(capsys)
     assert installed(car_pi) == __version__ and (car_pi.state / pi.DRIVE_UNIT).exists()
     assert not pi_update.ready_path().exists()  # not again at every start of a service
     assert "tried in this boot" in look(capsys)
@@ -522,12 +628,33 @@ def test_what_install_only_says_is_kept(car_pi, capsys, monkeypatch):
     monkeypatch.setenv("FAKE_SERVER_DIES", "1")
     assert main(["pi", "update"]) == 0
     text = capsys.readouterr().out
-    assert "the phone server is failed" in text and "set up and running" not in text
+    assert "phone server: it isn't running (failed)" in text and "set up and running" not in text
     failed = told(capsys)["failed"]
     assert pi.SERVE_UNIT in failed["fix"]
     monkeypatch.delenv("FAKE_SERVER_DIES")
     run(capsys, "install")
     assert told(capsys)["failed"] is None  # the fix clears it
+
+
+@pytest.mark.parametrize("unit", [pi.DRIVE_UNIT, pi.SERVE_UNIT])
+def test_a_new_version_whose_service_keeps_stopping_is_no_good_update(car_pi, capsys, monkeypatch, unit):
+    """It exits at once, and systemd starts it again every 10 seconds."""
+    setup(car_pi, capsys, ON + "serve = true\n")
+    car_pi.pypi = NEW
+    monkeypatch.setenv("FAKE_WATCHER_LOOPS" if unit == pi.DRIVE_UNIT else "FAKE_SERVER_LOOPS", "1")
+    assert main(["pi", "update"]) == 0
+    text = capsys.readouterr().out
+    assert "Updated to 99.1.0" in text and "stopped by itself" in text and "set up and running" not in text
+    assert f"journalctl --user -u {unit} -n 20" in text
+    assert "stopped by itself" in told(capsys)["failed"]["why"]
+
+
+def test_by_hand_the_json_says_what_failed_after_the_switch(car_pi, capsys, monkeypatch):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    monkeypatch.setenv("FAKE_WATCHER_LOOPS", "1")
+    out = run(capsys, "update")[1]["details"]
+    assert out["upgraded"] is True and "stopped by itself" in out["failed"]["why"]
 
 
 def test_a_slow_answer_never_means_a_switch_during_a_drive(car_pi, capsys, monkeypatch, drive):
@@ -639,6 +766,47 @@ def test_downloads_cut_short_by_the_power_are_fetched_again(car_pi, capsys):
     assert "downloading" not in json.loads(pi_update.state_path().read_text())
 
 
+def test_a_version_marked_ready_is_no_longer_downloading(car_pi, capsys, monkeypatch):
+    """A cut right after it would make the next release fetch every package again."""
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    real, seen = pi_update._write, []
+
+    def write(path, data):
+        if path == pi_update.ready_path():
+            seen.append(json.loads(pi_update.state_path().read_text()).get("downloading"))
+        real(path, data)
+
+    monkeypatch.setattr(pi_update, "_write", write)
+    look(capsys)
+    assert seen == [None]
+
+
+def test_a_cut_between_a_new_unit_and_its_enabling_is_not_taken_for_the_users_choice(car_pi, capsys, monkeypatch):
+    """The new version brings a service: written, not enabled yet, and the power goes."""
+    setup(car_pi, capsys)
+    set_config(car_pi, ON + "serve = true\n")
+    pi._systemctl("disable", pi.AGENT_UNIT)
+    pi_update._remember(set_up="0.0.1")
+    real = pi._systemctl
+
+    def systemctl(*a, **k):
+        if a[0] == "daemon-reload":
+            raise PowerCut
+        return real(*a, **k)
+
+    with monkeypatch.context() as m:
+        m.setattr(pi, "_systemctl", systemctl)
+        (car_pi.units / pi.UPDATE_TIMER).unlink()
+        with pytest.raises(PowerCut):
+            pi_update.look()
+    assert (car_pi.units / pi.SERVE_UNIT).exists()
+    boot(car_pi, capsys)
+    wants = car_pi.units / pi.WANTS
+    assert (wants / pi.SERVE_UNIT).is_symlink() and (car_pi.units / "timers.target.wants" / pi.UPDATE_TIMER).exists()
+    assert not (wants / pi.AGENT_UNIT).is_symlink()  # that was the user's
+
+
 def test_power_lost_in_the_middle_of_the_switch_is_repaired_at_the_next_boot(car_pi, capsys, monkeypatch, drive):
     setup(car_pi, capsys)
     car_pi.pypi = NEW
@@ -729,6 +897,44 @@ def test_a_watcher_the_user_disabled_stays_off(car_pi, capsys):
     assert told(capsys)["failed"] is None
 
 
+def test_a_phone_server_and_timer_the_user_disabled_stay_off(car_pi, capsys):
+    setup(car_pi, capsys, ON + "serve = true\n")
+    pi._systemctl("disable", "--now", pi.SERVE_UNIT)
+    pi._systemctl("disable", "--now", pi.UPDATE_TIMER)
+    car_pi.pypi = NEW
+    assert main(["pi", "update"]) == 0
+    assert "set up and running" in capsys.readouterr().out
+    assert installed(car_pi) == NEW and not (car_pi.state / pi.SERVE_UNIT).exists()
+    assert not (car_pi.units / pi.WANTS / pi.SERVE_UNIT).exists()
+    assert not (car_pi.units / "timers.target.wants" / pi.UPDATE_TIMER).exists()
+    assert told(capsys)["failed"] is None
+    main(["pi", "status"])
+    assert "journalctl" not in capsys.readouterr().out
+    run(capsys, "install")  # by hand turns them on again
+    assert (car_pi.units / pi.WANTS / pi.SERVE_UNIT).exists()
+
+
+@pytest.mark.parametrize("unit", [pi.DRIVE_UNIT, pi.SERVE_UNIT])
+def test_a_disabled_service_that_runs_gets_the_new_version(car_pi, capsys, unit):
+    """`disable` without `--now`: it stays disabled, but its old files are gone."""
+    setup(car_pi, capsys, ON + "serve = true\n")
+    pi._systemctl("disable", unit)
+    car_pi.pypi = NEW
+    look(capsys)
+    assert f"systemctl --user try-restart {unit}" in calls(car_pi)
+    assert (car_pi.state / unit).exists() and not (car_pi.units / pi.WANTS / unit).exists()
+
+
+def test_a_version_that_waits_names_only_the_boot_when_the_timer_is_disabled(car_pi, capsys, drive):
+    setup(car_pi, capsys)
+    pi._systemctl("disable", "--now", pi.UPDATE_TIMER)
+    car_pi.pypi = NEW
+    drive()
+    run(capsys, "update")
+    drive.end()
+    assert told(capsys)["waiting"]["why"] == "the next boot switches to it."
+
+
 def test_a_unit_changed_by_hand_stays_until_the_next_version(car_pi, capsys):
     setup(car_pi, capsys)
     look(capsys)
@@ -763,9 +969,12 @@ def test_turned_off_again(car_pi, capsys, drive):
     drive.end()
     set_config(car_pi, "[pi]\nupdate = false\n")
     assert look(capsys) == "updates are off"  # before install too
+    assert told(capsys)["result"] == "updates are off"
+    pi_update._looked(f"{NEW} is downloaded and waits: a drive is running.")
     out = run(capsys, "install")[1]
     assert str(car_pi.units / pi.UPDATE_TIMER) in out["details"]["removed"]
     assert not list(car_pi.units.glob("**/autodiag-update*"))
+    assert told(capsys)["result"] == "updates were turned off"
     boot(car_pi, capsys)
     assert installed(car_pi) == __version__  # what was waiting is not switched to any more
 

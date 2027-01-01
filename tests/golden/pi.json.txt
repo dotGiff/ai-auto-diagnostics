@@ -28,6 +28,7 @@ exit 0
       }
     },
     "adapter_problem": null,
+    "watcher_problem": null,
     "update": false,
     "updates": {
       "version": "<VERSION>",
@@ -36,7 +37,9 @@ exit 0
       "waiting": null,
       "failed": null
     },
+    "disk_full": false,
     "serve": false,
+    "phone_server_problem": null,
     "agent_command": "claude --remote-control autodiag",
     "session": false,
     "linger": "unknown",
