@@ -552,6 +552,45 @@ def test_a_receipt_uv_wrote_in_other_words_is_still_repaired(car_pi, capsys):
     assert f"updated {__version__} -> {NEW}" in "\n".join(log_lines())
 
 
+@pytest.mark.parametrize("error", [pi.UserError("systemctl_failed", "No bus.", "Check it."), KeyError("bug")])
+def test_a_version_whose_services_fail_still_gets_the_next_one(car_pi, capsys, monkeypatch, error):
+    setup(car_pi, capsys)
+    pi_update._remember(switched=__version__)
+
+    def install(*a, **k):
+        raise error
+
+    with monkeypatch.context() as m:
+        m.setattr(pi, "install", install)
+        assert "The services weren't set up" in look(capsys)  # nothing newer: it stays the failure
+        assert "The services weren't set up" in told(capsys)["failed"]["why"]
+        car_pi.pypi = NEW
+        assert look(capsys) == f"updated to {NEW}"  # (the new version's install works)
+    assert told(capsys)["failed"] is None
+
+
+def test_the_fix_of_failed_services_clears_the_failure(car_pi, capsys, monkeypatch):
+    setup(car_pi, capsys)
+    pi_update._remember(switched=__version__)
+    with monkeypatch.context() as m:
+        m.setattr(pi_update, "finish", lambda: 1 / 0)
+        look(capsys)
+    run(capsys, "install")
+    assert told(capsys)["failed"] is None
+
+
+def test_an_install_whose_restart_switches_leaves_the_rest_to_the_new_version(car_pi, capsys, drive):
+    setup(car_pi, capsys, "[pi]\nserve = true\n", "--no-drive")
+    car_pi.pypi = NEW
+    drive()
+    run(capsys, "update")
+    drive.end()
+    run(capsys, "install", "--no-drive")
+    assert installed(car_pi) == NEW
+    assert json.loads(pi_update.state_path().read_text())["switched"] == NEW
+    assert boot(car_pi, capsys)["upgraded"] is True
+
+
 # --- power cuts ----------------------------------------------------------------------------------------------------
 class PowerCut(BaseException):
     pass

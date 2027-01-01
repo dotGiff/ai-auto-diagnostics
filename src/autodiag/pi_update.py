@@ -472,7 +472,7 @@ def switch() -> str:
                 ready_path().unlink()
                 return line
             whole = has and not begun and _packages(env) == before  # uv gave up before it replaced anything
-            fix = "The next boot tries again; or now: autodiag pi update" if whole else _reinstall(ready["receipt"])
+            fix = "Try again: autodiag pi update" if whole else _reinstall(ready["receipt"])
             _fail(ready.get("asked", version), f"The switch to {version} failed: {wrong}.", fix, skip=True)
             if whole:  # else what was downloaded stays, to repair it at the next start of a service
                 _drop_ready()
@@ -560,8 +560,9 @@ def _tell(installed: dict) -> None:
 
 def services_set_up() -> None:
     """`pi install` worked: nothing is left of an update to set up."""
-    if state_path().exists():
-        failed = _read(state_path()).get("failed")
+    st = _read(state_path())
+    if st and st.get("switched") in (None, __version__):  # else a restart just switched: the new one's are still to do
+        failed = st.get("failed")
         fixed = {"failed": None} if isinstance(failed, dict) and failed.get("services") else {}
         _remember(switched=None, set_up=__version__, **fixed)
 
@@ -676,7 +677,15 @@ def _check() -> Path:
 
 def _update(env: Path, by_hand: bool) -> str:
     """Look, download, switch, finish: as far as it gets now. Returns what happened."""
-    _catch_up()  # so the watcher's unit is this version's too, and its restart can switch
+    trouble = None
+    try:
+        _catch_up()  # so the watcher's unit is this version's too, and its restart can switch
+    except Exception as ex:  # a newer version may be what mends it, so go on
+        trouble = NotUpdated(
+            f"The services weren't set up: {_why(ex)}", getattr(ex, "fix", "Run `autodiag pi install`.")
+        )
+        trouble.version, trouble.services = __version__, True
+        _keep(trouble)
     if by_hand:
         _remember(tries=None)
     half = _read(state_path()).get("switching")  # a switch didn't end: that is repaired before anything else
@@ -689,13 +698,15 @@ def _update(env: Path, by_hand: bool) -> str:
     if not half and (not _ready() or (by_hand and not drive_running(data_home()))):
         try:
             version = newest()
-        except NotUpdated:
+        except NotUpdated as ex:
             if not _ready():
-                raise
+                raise (trouble or ex) from None
         else:
             waiting = _ready().get("version", __version__)
             if not newer(version, waiting):
                 if waiting == __version__:
+                    if trouble:
+                        raise trouble
                     _remember(failed=None)
                     return UP_TO_DATE
             elif not by_hand and _skipped(version):
@@ -727,7 +738,7 @@ def _update(env: Path, by_hand: bool) -> str:
     raise NotUpdated(f"The switch to {version} didn't happen.", "Run `autodiag pi update` again.", failed=False)
 
 
-def _keep(ex: UserError | OSError) -> str:
+def _keep(ex: Exception) -> str:
     """Record why there was no update; returns it."""
     why = _why(ex)
     if getattr(ex, "failed", True):
@@ -754,7 +765,7 @@ def look() -> str:
             if version_of(env)[0] not in (None, __version__) and "AUTODIAG_STARTED_OVER" not in os.environ:
                 _start_over(env)  # a service switched meanwhile
             result = _update(env, by_hand=False)
-        except (UserError, OSError) as ex:
+        except Exception as ex:  # a bug too: `pi status` is the only place anyone would see it
             return _keep(ex)
         _looked(result)
         return result
