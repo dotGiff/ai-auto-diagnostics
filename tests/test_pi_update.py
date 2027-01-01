@@ -1600,7 +1600,13 @@ def test_check_sees_the_lock_of_another_process(car_pi, capsys, name):
     env = {**os.environ, "PYTHONPATH": str(SRC)}
     with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, text=True) as other:
         assert other.stdout.readline() == "held\n"
+        if name == "switch.lock":  # a drive that starts holds it too
+            assert check(capsys)["update_running"] is False
+            pi_update._remember(switching="0.6.8")
         assert check(capsys)["update_running"] is True
+        receipt(car_pi, ', specifier = "<0.9"')
+        car_pi.pypi = NEW
+        assert "uv tool install" not in check_text(capsys)
         other.stdin.close()
     assert check(capsys)["update_running"] is False
 
@@ -1667,6 +1673,21 @@ def test_update_and_check_give_the_same_command_for_a_fixed_version(car_pi, caps
         drive()  # it restarts the watcher
         assert main(["pi", "update", "--json"]) == 2
         assert json.loads(capsys.readouterr().out)["fix"] == f"Once the drive has ended: {fix}"
+        drive.end()
+    assert told(capsys)["failed"]["fix"] == fix
+
+
+def test_the_kept_command_goes_by_the_services_as_they_are_now(car_pi, capsys):
+    setup(car_pi, capsys, ON + "serve = true\n")
+    receipt(car_pi, f', specifier = "=={__version__}"')
+    car_pi.pypi = NEW
+    (car_pi.state / "uv-gets").write_text(__version__)
+    look(capsys)
+    assert told(capsys)["failed"]["fix"].endswith(f"restart {pi.DRIVE_UNIT} {pi.SERVE_UNIT}")
+    pi._systemctl("disable", "--now", pi.SERVE_UNIT)
+    fix = told(capsys)["failed"]["fix"]
+    assert fix == f"Install it again: {check(capsys)['command']}"
+    assert fix.endswith(f"restart {pi.DRIVE_UNIT} && systemctl --user disable --now {pi.SERVE_UNIT}")
 
 
 def test_how_to_see_why_uv_keeps_it_installs_nothing(car_pi, capsys):

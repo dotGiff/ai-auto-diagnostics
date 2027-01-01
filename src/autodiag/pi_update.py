@@ -62,6 +62,8 @@ FINISH_LIMIT = 300
 START_WAIT = 5.0  # for a drive that is being started or filed
 
 DRIVE_RUNS = "a drive is running."
+AFTER_DRIVE = "Once the drive has ended: "
+AGAIN = "Install it again: "
 UP_TO_DATE = "up to date"
 OFFLINE = "offline, or PyPI didn't answer"
 CLOCK = "The Pi's clock being wrong is a usual cause."
@@ -214,6 +216,8 @@ def told() -> dict:
         if result == failed.get("why"):
             result = f"{__version__} is installed"
         failed = None
+    if isinstance(failed, dict) and AGAIN in str(failed.get("fix")):
+        failed = {**failed, "fix": _again_now(failed["fix"], ready)}
     return {
         "version": __version__,
         "looked": st.get("looked"),
@@ -252,7 +256,10 @@ def _updating():
 
 def _running() -> bool:
     """Whether an update is under way: a look, a download or a switch. Writes nothing."""
-    return any(is_held(folder() / name) for name in ("update.lock", "switch.lock"))
+    if is_held(folder() / "update.lock"):
+        return True
+    # a service that starts switches without that one; a drive that starts holds this one too, and switches nothing
+    return is_held(folder() / "switch.lock") and bool(_read(state_path()).get("switching"))
 
 
 def _switching(wait: float = SWITCH_WAIT):
@@ -448,7 +455,20 @@ def _wanted(receipt: str) -> dict:
 
 def _reinstall(receipt: str, env: Path | None = None) -> str:
     """The fix that installs the newest one over it, with the same extras. env: when it isn't this autodiag."""
-    return f"Install it again: {_install('uv', _wanted(receipt), env)}"
+    return f"{AGAIN}{_install('uv', _wanted(receipt), env)}"
+
+
+def _again_now(fix: str, ready: dict) -> str:
+    """A kept fix with its command made anew: which services are on, and whether a drive runs, may have changed."""
+    env = Path(ready["env"]) if ready else installed_env()
+    receipt = ready["receipt"] if ready else _text(env / RECEIPT) if env else ""
+    if not _wanted(receipt):  # its extras aren't known any more
+        return fix
+    return _after_drive() + fix.partition(AGAIN)[0].replace(AFTER_DRIVE, "") + _reinstall(receipt, env)
+
+
+def _after_drive() -> str:
+    return AFTER_DRIVE if drive_running(data_home()) == DRIVE_RUNS else ""
 
 
 # --- download ----------------------------------------------------------------------------------------------------
@@ -503,8 +523,7 @@ def _download(version: str, env: Path, receipt: str, staged: str, where: dict) -
             raise NotUpdated(
                 f"{version} is out, but autodiag was installed as a fixed version or from another place, so uv keeps "
                 f"{__version__}.",
-                ("Once the drive has ended: " if drive_running(data_home()) == DRIVE_RUNS else "")
-                + _reinstall(receipt, env),
+                _after_drive() + _reinstall(receipt, env),
             )
         raise NotUpdated(
             f"{version} is out, but uv keeps {__version__}. Right after a release PyPI can take a few minutes. "
@@ -989,7 +1008,7 @@ def check_now() -> pi.Report:
         lines.append(f"A drive is running{after if update or waiting else ''}.")
     elif drive:
         lines.append(f"It can't be seen whether a drive is running: {drive}")
-    if note and (update or waiting or fixed):
+    if note and (fixed or ((update or waiting) and not running)):  # a range's note has a command in it
         lines.append(note)
     if command and (update or waiting) and not running:
         lines.append(f"Update: {command}")
