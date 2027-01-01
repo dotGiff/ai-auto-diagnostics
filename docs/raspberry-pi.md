@@ -129,8 +129,8 @@ With `update = true` under `[pi]` in `config.toml`, and then `autodiag pi instal
    phone server. The agent session goes on; it uses the new version from its next command.
 
 `autodiag pi status` shows the version, the last look, a version that waits for a drive to end, and the last failure
-with its fix. It also says when the disk is full now, and when the key-on watcher or the phone server stopped by itself
-(a crash in the last 5 minutes), with the command that shows why. Each change is also one line in the boot log.
+with its fix. It also says when the disk is full now, and when the key-on watcher or the phone server doesn't run or
+was started again after a crash in the last 5 minutes, with the command that shows why. Each change is also one line in the boot log.
 
 - **Now:** `autodiag pi update` does all of it at once, also with `update = false`. During a drive it downloads and
   says that the switch comes later.

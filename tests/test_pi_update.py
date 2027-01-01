@@ -497,7 +497,6 @@ def full(monkeypatch):
 
     def on():
         monkeypatch.setattr(pi_update.control, "write_state", no_room)
-        monkeypatch.setattr(pi, "log", no_room)
         monkeypatch.setattr(pi_update.shutil, "disk_usage", lambda path: SimpleNamespace(free=0))
 
     return on
@@ -527,14 +526,55 @@ def test_by_hand_on_a_full_disk(car_pi, capsys, full):
 
 
 def test_a_disk_that_fills_up_after_the_download_is_why_it_was_not_installed(car_pi, capsys, monkeypatch, full):
-    """No switch begins when its state can't be written."""
+    """No switch begins when its state can't be written. And drive logs need the room the download takes."""
     setup(car_pi, capsys)
     car_pi.pypi = NEW
     monkeypatch.setattr(pi_update, "_switch_now", lambda: None)
     look(capsys)
     full()
     assert f"The Pi's disk is full, so {NEW} couldn't be installed." in look(capsys)
-    assert installed(car_pi) == __version__ and pi_update.ready_path().exists()
+    assert installed(car_pi) == __version__ and not pi_update.ready_path().exists()
+    assert not pi_update.stage().exists() and not (pi_update.folder() / "uv").exists()
+
+
+def test_a_disk_without_room_for_a_lock_is_cleared_too(car_pi, capsys, monkeypatch, drive):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    drive()
+    look(capsys)
+    real, room = pi_update.PortLock.acquire, lambda: not pi_update.stage().exists()
+
+    def acquire(self):
+        if not room():
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(self)
+
+    monkeypatch.setattr(pi_update.PortLock, "acquire", acquire)
+    monkeypatch.setattr(pi_update.shutil, "disk_usage", lambda p: SimpleNamespace(free=10**9 if room() else 0))
+    assert f"The Pi's disk is full, so {NEW} couldn't be installed." in look(capsys)
+    assert not pi_update.stage().exists() and not (pi_update.folder() / "uv").exists()
+    assert "tried in this boot" in look(capsys)  # not fetched again and again
+
+
+def test_a_half_done_switch_keeps_its_repair_on_a_full_disk(car_pi, capsys, monkeypatch):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    (car_pi.state / "half").touch()
+    look(capsys)
+    monkeypatch.setattr(pi_update.shutil, "disk_usage", lambda path: SimpleNamespace(free=0))
+    look(capsys)
+    assert pi_update.ready_path().exists() and pi_update.stage().exists()
+
+
+def test_updates_can_be_turned_off_on_a_full_disk(car_pi, capsys, drive, full):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    drive()
+    look(capsys)
+    full()
+    set_config(car_pi, "")
+    assert run(capsys, "install")[0] == 0
+    assert not pi_update.stage().exists() and not (car_pi.units / pi.UPDATE_TIMER).exists()
 
 
 def test_status_does_not_call_a_disk_with_room_full(car_pi, capsys):

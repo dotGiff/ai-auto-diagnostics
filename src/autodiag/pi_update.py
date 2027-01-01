@@ -205,15 +205,40 @@ def _drop_ready() -> None:
     _remember(waiting=None, switching=None, tries=None)
 
 
-def forget_download(cache: bool = False) -> None:
-    """cache: uv's downloads too."""
-    with _switching() as ours:
-        if ours:
+def forget_download(cache: bool = False, said: str | None = None) -> None:
+    """cache: uv's downloads too. said: what `pi status` shows as the last look's result."""
+
+    def forget() -> None:
+        ready_path().unlink(missing_ok=True)
+        for path in (stage(), *([folder() / "uv"] if cache else [])):
+            shutil.rmtree(path, ignore_errors=True)
+        with contextlib.suppress(UserError, OSError):  # a full disk: the files are what matters
             _drop_ready()
-            for path in (stage(), *([folder() / "uv"] if cache else [])):
-                shutil.rmtree(path, ignore_errors=True)
-            if cache and _read(state_path()).get("looked"):
-                _result("updates were turned off")
+            if said and _read(state_path()).get("looked"):
+                _result(said)
+
+    try:
+        with _switching() as ours:
+            if ours:
+                forget()
+    except OSError as ex:
+        if not _no_space(ex):
+            raise
+        forget()  # no room to write in the lock: it was free, and no switch can begin
+
+
+def _make_room() -> NotUpdated | None:
+    """On a full disk, take the download away: drive logs need the space. Not when a switch is half done, which is
+    repaired from it. Returns the failure that is, when a version was waiting."""
+    if not disk_full() or _read(state_path()).get("switching"):
+        return None
+    ready = _ready()
+    forget_download(cache=True)
+    if not ready:
+        return None
+    ex = NotUpdated(f"{FULL}, so {ready['version']} couldn't be installed.", FULL_FIX, skip=True)
+    ex.version = ready.get("asked", ready["version"])
+    return ex
 
 
 @contextlib.contextmanager
@@ -668,8 +693,7 @@ def _fail(version: str | None, why: str, fix: str, skip: bool = False, services:
     """Keep the failure for `pi status`, and log it once. services: `pi install` is what mends it."""
     was = _read(state_path()).get("failed")
     if not isinstance(was, dict) or was.get("why") != why:
-        with contextlib.suppress(OSError):
-            pi.log(f"update FAILED: {why} Fix: {fix}")
+        pi.log(f"update FAILED: {why} Fix: {fix}")
     boot = control.boot_id() if skip else None
     failed = {"at": pi._stamp(), "version": version, "why": why, "fix": fix, "skip": skip, "boot": boot}
     _remember(failed={**failed, "services": services})
@@ -789,7 +813,7 @@ def _update(env: Path, by_hand: bool) -> str:
     ready = _ready()
     version, asked = ready["version"], ready.get("asked", ready["version"])
     if not by_hand and not pi.update_setting(data_home())[0]:
-        forget_download(cache=True)  # else the next boot would switch to it
+        forget_download(cache=True, said="updates were turned off")  # else the next boot would switch to it
         return "updates were turned off"
     _switch_now()
     if _read(state_path()).get("switched"):
@@ -797,8 +821,8 @@ def _update(env: Path, by_hand: bool) -> str:
         return f"updated to {version}"
     st = _read(state_path())
     if _ready() and not st.get("switching"):
-        if disk_full():  # no switch begins without its state
-            raise NotUpdated(f"{FULL}, so {version} couldn't be installed.", FULL_FIX)
+        if full := _make_room():
+            raise full
         return f"{version} is downloaded and waits: {st.get('waiting') or 'try again.'}"
     failed = st.get("failed")
     if isinstance(failed, dict) and failed.get("version") == asked:
@@ -825,6 +849,8 @@ def look() -> str:
     on, bad = pi.update_setting(data_home())
     if not on:
         return _result(f"can't read [pi] update: {bad}" if bad else "updates are off")
+    if full := _make_room():
+        return _keep(full)
     with _updating() as ours:
         if not ours:
             return "another update is running"

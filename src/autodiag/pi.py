@@ -365,15 +365,16 @@ def install(home: Path, drive: bool = True, restart: bool = False, off: Collecti
             if name == SERVE_UNIT:
                 _forget_failure(name)
             if name == UPDATE_TIMER:
-                pi_update.forget_download(cache=True)  # else it would still be switched to at the next boot
+                # else it would still be switched to at the next boot
+                pi_update.forget_download(cache=True, said="updates were turned off")
             (units / name).unlink()
             removed[str(units / name)] = why
     steps = [("daemon-reload",), *([] if AGENT_UNIT in off else [("enable", AGENT_UNIT)])]
     if drive:
-        # the watcher starts now; a rewritten unit needs a restart, and one that runs unchanged only a start. One that
-        # waits for its next try after a crash: a restart too, else that try counts as one more crash
-        runs = _unit_state(DRIVE_UNIT)["active"] == "active"
-        changed = restart or not runs or str(units / DRIVE_UNIT) in rep.files
+        # the watcher starts now; a rewritten unit needs a restart, an unchanged one only a start. One that waits for
+        # its next try after a crash: a restart too, else that try counts as one more crash
+        waits = _show(DRIVE_UNIT).get("SubState", "").startswith("auto-restart")
+        changed = restart or waits or str(units / DRIVE_UNIT) in rep.files
         if DRIVE_UNIT in off:
             steps += [("try-restart", DRIVE_UNIT)]
         else:
@@ -603,11 +604,15 @@ def disabled_units() -> list[str]:
     return [u for u in UNITS if u != UPDATE_UNIT and _unit_state(u)["enabled"] == "disabled"]
 
 
+def _show(name: str) -> dict[str, str]:
+    said = _systemctl("show", name, "-p", "ActiveState,SubState,NRestarts,ActiveEnterTimestampMonotonic").stdout
+    return dict(ln.partition("=")[::2] for ln in said.splitlines())
+
+
 def service_trouble(name: str) -> str | None:
     """Why the watcher or the phone server isn't fine right now, or None. One that stops is started again by systemd
     after 10 seconds, so between two crashes it can look up, or about to be: the count of those starts shows it."""
-    said = _systemctl("show", name, "-p", "ActiveState,SubState,NRestarts,ActiveEnterTimestampMonotonic").stdout
-    got = dict(ln.partition("=")[::2] for ln in said.splitlines())
+    got = _show(name)
     active, sub = got.get("ActiveState", ""), got.get("SubState", "")
     n, since = (
         int(v) if v.isdigit() else 0 for v in (got.get("NRestarts", ""), got.get("ActiveEnterTimestampMonotonic", ""))
@@ -757,12 +762,13 @@ def wait_clock() -> bool | None:
 
 
 def log(line: str) -> str:
-    """Add a stamped line to the boot log and return it."""
+    """Add a stamped line to the boot log and return it. A full disk doesn't stop what it is about."""
     out = f"{_stamp()} {line}"
     path = log_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as f:
-        f.write(out + "\n")
+    with contextlib.suppress(OSError):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as f:
+            f.write(out + "\n")
     return out
 
 

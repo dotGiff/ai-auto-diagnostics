@@ -337,12 +337,27 @@ def test_a_watcher_the_user_turned_off_is_no_trouble_in_status(box, capsys):
 def test_install_restarts_a_watcher_that_waits_for_its_next_try(box, capsys):
     """A plain start would wait for that try, which then counts as one more crash."""
     run(capsys, "install")
-    (box.tmp / "state" / pi.DRIVE_UNIT).unlink()
     (box.tmp / "calls.log").unlink()
+    shows(box, pi.DRIVE_UNIT, "activating", "auto-restart", 3)
     run(capsys, "install")
     log = calls(box)
     at = log.index(f"systemctl --user restart {pi.DRIVE_UNIT}")
     assert log[at - 1] == f"systemctl --user reset-failed {pi.DRIVE_UNIT}"
+
+
+def test_install_never_cuts_a_switch_short(box, capsys):
+    """The watcher's ExecStartPre may be replacing autodiag's files: a restart would kill it."""
+    run(capsys, "install")
+    (box.tmp / "calls.log").unlink()
+    shows(box, pi.DRIVE_UNIT, "activating", "start-pre")
+    run(capsys, "install")
+    assert f"systemctl --user start {pi.DRIVE_UNIT}" in calls(box)
+    assert f"systemctl --user restart {pi.DRIVE_UNIT}" not in calls(box)
+
+
+def test_a_boot_log_that_cannot_be_written_stops_nothing(box, monkeypatch):
+    pi.log_path().mkdir(parents=True)
+    assert pi.log("hello").endswith(" hello")
 
 
 def test_exec_lines_quote_spaces_and_escape_percent(box, capsys, tmp_path, monkeypatch):
