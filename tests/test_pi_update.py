@@ -55,6 +55,18 @@ else
   version=$(cat "$FAKE_STATE/uv-gets")
   mkdir -p "$UV_CACHE_DIR"; echo "$version" > "$UV_CACHE_DIR/got"
 fi
+# Where a test put a site-packages: the old versions go file by file as their RECORD says, and the new ones come. Like
+# the real uv, a version of autodiag without a RECORD stops it, and one of another package just stays.
+for site in "$env"/lib/python*/site-packages; do
+  [ -d "$site" ] || continue
+  for info in "$site"/*.dist-info; do
+    if [ -f "$info/RECORD" ]; then rm -r "$info"; continue; fi
+    case "$info" in */ai_auto*) echo "error: failed to open file \`$info/RECORD\`: No such file" >&2; exit 2 ;; esac
+  done
+  for name in ai_auto_diagnostics madeup_dep; do
+    mkdir -p "$site/$name-$version.dist-info"; echo "$name" > "$site/$name-$version.dist-info/RECORD"
+  done
+done
 rm -f "$env/bin/autodiag"
 { echo '#!/bin/sh'
   if [ -f "$FAKE_STATE/broken" ]; then echo 'echo "ImportError: no such thing" >&2; exit 1'
@@ -427,7 +439,9 @@ def test_a_download_that_fails_is_tried_at_the_next_look(car_pi, capsys, monkeyp
     car_pi.pypi = NEW
     monkeypatch.setenv("FAKE_UV_FAIL", "connection lost")
     said = look(capsys)
-    assert said.startswith(f"The Pi has no internet, or it dropped out, so {NEW} couldn't be downloaded.")
+    assert said.startswith(
+        f"The Pi has no internet, or it is too slow or dropped out, so {NEW} couldn't be downloaded."
+    )
     assert said.endswith("Details: error: connection lost.")
     monkeypatch.delenv("FAKE_UV_FAIL")
     assert look(capsys) == f"updated to {NEW}"
@@ -442,6 +456,7 @@ NO_SPACE = "failed to write to file `x.whl`: No space left on device (os error 2
         (NO_SPACE, "The Pi's disk is full, so", "Free some space"),
         ("dns error: failed to lookup address information", "The Pi has no internet, or it", "internet"),
         ("invalid peer certificate: Expired (error sending request)", "The Pi couldn't make a secure", "`date`"),
+        ("Failed to download. Try increasing UV_HTTP_TIMEOUT (current value: 30s).", "The Pi has no inter", "internet"),
         ("HTTP status server error (503)", f"The new version {NEW} couldn't be downloaded.", "autodiag pi update"),
     ],
 )
@@ -450,8 +465,18 @@ def test_a_failed_download_says_why_in_plain_words_first(car_pi, capsys, monkeyp
     car_pi.pypi = NEW
     monkeypatch.setenv("FAKE_UV_FAIL", uv)
     said = look(capsys)
-    assert said.startswith(lead) and said.endswith(f"Details: error: {uv}.")
+    assert said.startswith(lead) and "UV_HTTP" not in said
+    assert said.endswith(f"Details: error: {uv}.") or "UV_HTTP" in uv
     assert fix in told(capsys)["failed"]["fix"]
+
+
+def test_details_leave_out_links_for_programmers(car_pi, capsys, monkeypatch):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    link = "https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof"
+    monkeypatch.setenv("FAKE_UV_FAIL", f"peer closed connection without sending TLS close_notify: {link}")
+    said = look(capsys)
+    assert said.endswith("Details: error: peer closed connection without sending TLS close_notify.")
 
 
 def test_a_download_that_fills_the_disk_is_taken_away(car_pi, capsys, monkeypatch):
@@ -664,6 +689,88 @@ def test_a_half_done_switch_that_must_wait_keeps_its_repair(car_pi, capsys, driv
     assert "switching" not in json.loads(pi_update.state_path().read_text())
 
 
+INFO = ("INSTALLER", "METADATA", "RECORD", "WHEEL")  # the order uv takes them away in
+
+
+def packages(box) -> Path:  # noqa: F811
+    """The installed autodiag and a package it needs, as uv keeps them."""
+    site = box.env / "lib/python3.13/site-packages"
+    for name in ("ai_auto_diagnostics", "madeup_dep"):
+        info = site / f"{name}-{__version__}.dist-info"
+        info.mkdir(parents=True)
+        for f in INFO:
+            (info / f).write_text("x")
+    return site
+
+
+@pytest.mark.parametrize("gone", [1, 2, 3, 4])
+@pytest.mark.parametrize("package", ["ai_auto_diagnostics", "madeup_dep"])
+@pytest.mark.parametrize("by", ["boot", "look", "update"])
+def test_a_switch_stopped_while_an_old_version_goes_is_repaired(car_pi, capsys, drive, package, gone, by):
+    """After its RECORD and before its folder is gone, uv can't take it away any more, and stops at it for ever."""
+    setup(car_pi, capsys)
+    site = packages(car_pi)
+    car_pi.pypi = NEW
+    drive()
+    look(capsys)
+    drive.end()
+    for f in INFO[:gone]:
+        (site / f"{package}-{__version__}.dist-info" / f).unlink()
+    pi_update._remember(switching=__version__)
+    if by == "boot":
+        boot(car_pi, capsys)
+    elif by == "look":
+        look(capsys)
+    else:
+        assert run(capsys, "update")[0] == 0
+    names = [f"ai_auto_diagnostics-{NEW}.dist-info", f"madeup_dep-{NEW}.dist-info"]
+    assert installed(car_pi) == NEW and sorted(p.name for p in site.iterdir()) == names
+    assert told(capsys)["waiting"] is None and told(capsys)["failed"] is None
+    assert "switching" not in json.loads(pi_update.state_path().read_text())
+
+
+def test_a_leftover_from_an_earlier_switch_does_not_stop_the_next_one(car_pi, capsys):
+    setup(car_pi, capsys)
+    site = packages(car_pi)
+    (site / "ai_auto_diagnostics-0.0.1.dist-info").mkdir()
+    (site / "madeup_dep-0.0.1.dist-info").mkdir()
+    (site / "madeup_dep-0.0.1.dist-info/RECORD").touch()  # a power cut can leave it empty too
+    car_pi.pypi = NEW
+    assert look(capsys) == f"updated to {NEW}"
+    assert not list(site.glob("*-0.0.1.dist-info"))
+
+
+def test_only_a_leftovers_own_folder_goes(car_pi, capsys, tmp_path):
+    site = packages(car_pi)
+    (site / "autodiag").mkdir()
+    (tmp_path / "mine").mkdir()
+    (site / "linked-1.0.dist-info").symlink_to(tmp_path / "mine")
+    before = sorted(site.iterdir())
+    pi_update._drop_leftovers(car_pi.env)
+    assert sorted(site.iterdir()) == before and (tmp_path / "mine").exists()
+
+
+def test_the_printed_fix_run_by_hand_clears_the_failure_at_once(car_pi, capsys, monkeypatch):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    (car_pi.state / "half").touch()
+    look(capsys)
+    got = told(capsys)
+    assert got["waiting"] and got["failed"]
+    monkeypatch.setattr(pi_update, "__version__", NEW)  # uv tool install --force
+    got = told(capsys)
+    assert got["waiting"] is None and got["failed"] is None and "couldn't" not in got["result"]
+
+
+def test_a_failure_of_a_newer_version_stays(car_pi, capsys, monkeypatch):
+    setup(car_pi, capsys)
+    car_pi.pypi = "99.2.0"
+    monkeypatch.setenv("FAKE_UV_FAIL", "connection lost")
+    look(capsys)
+    monkeypatch.setattr(pi_update, "__version__", NEW)
+    assert told(capsys)["failed"]["version"] == "99.2.0"
+
+
 def test_the_users_own_install_after_a_cut_stays(car_pi, capsys):
     setup(car_pi, capsys)
     car_pi.pypi = NEW
@@ -739,6 +846,7 @@ def test_trouble_found_while_catching_up_outlives_up_to_date(car_pi, capsys, mon
     look(capsys)
     assert "stopped by itself" in told(capsys)["failed"]["why"]
     monkeypatch.delenv("FAKE_WATCHER_LOOPS")
+    assert told(capsys)["failed"] is None  # it runs again: said at once, not after the next look
     look(capsys)
     assert told(capsys)["failed"] is None  # it runs again
 

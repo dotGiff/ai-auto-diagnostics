@@ -148,20 +148,37 @@ def disk_full() -> bool:
         return False
 
 
+def _has(version: object) -> bool:
+    """Whether the version that runs is this one or a newer one."""
+    return isinstance(version, str) and (version == __version__ or newer(__version__, version))
+
+
+def _over(failed: dict, ready: dict) -> bool:
+    """Whether a kept failure is over: that version came another way, or the services that had trouble run again."""
+    if failed.get("services"):
+        return bool(failed.get("live")) and failed.get("version") == __version__ and not pi.services_in_trouble()
+    version = failed.get("version")  # (the newest on PyPI then; uv may have picked an older one)
+    return _has(version) or (bool(ready) and version == ready.get("asked") and _has(ready["version"]))
+
+
 def told() -> dict:
     """What `autodiag pi status` says about updates."""
     st, ready = _read(state_path()), _ready()
     waiting = None
-    if ready:
+    if ready and not _has(ready["version"]):
         why = drive_running(data_home()) or st.get("waiting")
         if not why or (why == DRIVE_RUNS and not drive_running(data_home())):
             why = _later() or "`autodiag pi update` switches to it."
         waiting = {"version": ready["version"], "why": why}
-    failed = st.get("failed")
+    failed, result = st.get("failed"), st.get("result")
+    if isinstance(failed, dict) and _over(failed, ready):
+        if result == failed.get("why"):
+            result = f"{__version__} is installed"
+        failed = None
     return {
         "version": __version__,
         "looked": st.get("looked"),
-        "result": st.get("result"),
+        "result": result,
         "waiting": waiting,
         "failed": {k: failed.get(k) for k in ("at", "version", "why", "fix")} if isinstance(failed, dict) else None,
     }
@@ -320,12 +337,16 @@ def _uv(*args: str, tools: Path, links: Path, limit: float, **kw) -> subprocess.
     return pi._run([exe, *args], timeout=limit, env=env, **kw)
 
 
+FOR_PROGRAMMERS = r"(?i)[:,]?\s*(?:see\s+)?https?://docs\.rs/\S*|\s*try increasing UV_HTTP_TIMEOUT(?:\s*\([^)]*\))?\.?"
+
+
 def _said(r: subprocess.CompletedProcess[str]) -> str:
     """uv's error in one line: its `error:` line and the last cause, else its last line."""
     lines = [ln.strip() for ln in f"{r.stdout}\n{r.stderr}".splitlines() if ln.strip()]
     errors = [ln for ln in lines if ln.startswith("error:")]
     causes = [ln for ln in lines if ln.lower().startswith(("cause:", "caused by:"))]
-    return " ".join([*errors[:1], *causes[-1:]]) or (lines[-1] if lines else f"uv exited {r.returncode}")
+    said = " ".join([*errors[:1], *causes[-1:]]) or (lines[-1] if lines else f"uv exited {r.returncode}")
+    return re.sub(FOR_PROGRAMMERS, "", said)
 
 
 def _no_space(ex: BaseException | None) -> bool:
@@ -341,8 +362,8 @@ def _plainly(r: subprocess.CompletedProcess[str] | str, could_not: str) -> tuple
         lead, fix = f"It took too long, so {could_not}.", "Try again: autodiag pi update"
     elif re.search(r"(?i)certificate", all_of_it):
         lead, fix = f"The Pi couldn't make a secure connection, so {could_not}. {CLOCK}", CLOCK_FIX
-    elif re.search(r"(?i)dns error|sending request|\(connect\)|connection|unreachable|timed out", all_of_it):
-        lead = f"The Pi has no internet, or it dropped out, so {could_not}."
+    elif re.search(r"(?i)dns error|sending request|\(connect\)|connection|unreachable|time(?:d )?out", all_of_it):
+        lead = f"The Pi has no internet, or it is too slow or dropped out, so {could_not}."
         fix = "Check the Pi's internet, then run `autodiag pi update`."
     else:
         lead, fix = f"The new version {could_not}.", "Try again: autodiag pi update"
@@ -540,6 +561,7 @@ def switch() -> str:
             if why and (has or why == DRIVE_RUNS):  # one that doesn't start can't get worse
                 _remember(waiting=why)
                 return f"{version} waits: {why}"
+            _drop_leftovers(env)
             was, before = begun if isinstance(begun, str) else has or "?", _packages(env)
             _remember(switching=was, waiting=None, tries={"boot": control.boot_id(), "n": n + 1})
             try:
@@ -568,6 +590,18 @@ def _text(path: Path) -> str:
         return path.read_text(encoding="utf-8")
     except (OSError, ValueError):
         return ""
+
+
+def _drop_leftovers(env: Path) -> None:
+    """Take away what is left of a package's old version when uv was stopped while removing it. uv deletes the version's
+    `.dist-info` file by file, the list of its files (RECORD) among them, and stops at a folder without that list at
+    every later switch. Only this folder, which says what was installed: never the package's own code, which uv writes
+    over."""
+    for info in env.glob("lib/python*/site-packages/*.dist-info"):
+        with contextlib.suppress(OSError):
+            record = info / "RECORD"
+            if info.is_dir() and not info.is_symlink() and not (record.is_file() and record.stat().st_size):
+                shutil.rmtree(info)
 
 
 def _packages(env: Path) -> dict[str, int]:
@@ -639,7 +673,8 @@ def _tell(installed: dict) -> None:
     }
     if found:
         why = f"{__version__} is installed, but not all of it works. {'; '.join(found.values())}."
-        _fail(__version__, why, f"See why: journalctl --user -u {next(iter(found))} -n 20", services=True)
+        fix = f"See why: journalctl --user -u {next(iter(found))} -n 20"
+        _fail(__version__, why, fix, services=True, live=pi.UPDATE_TIMER not in found)
 
 
 def services_set_up() -> None:
@@ -694,14 +729,17 @@ def _fix(ex: BaseException) -> str:
     return FULL_FIX if _no_space(ex) else getattr(ex, "fix", "Run `autodiag pi update` to see it again.")
 
 
-def _fail(version: str | None, why: str, fix: str, skip: bool = False, services: bool = False) -> None:
-    """Keep the failure for `pi status`, and log it once. services: `pi install` is what mends it."""
+def _fail(
+    version: str | None, why: str, fix: str, skip: bool = False, services: bool = False, live: bool = False
+) -> None:
+    """Keep the failure for `pi status`, and log it once. services: `pi install` is what mends it. live: it is over
+    once the watcher and the phone server run."""
     was = _read(state_path()).get("failed")
     if not isinstance(was, dict) or was.get("why") != why:
         pi.log(f"update FAILED: {why} Fix: {fix}")
     boot = control.boot_id() if skip else None
     failed = {"at": pi._stamp(), "version": version, "why": why, "fix": fix, "skip": skip, "boot": boot}
-    _remember(failed={**failed, "services": services})
+    _remember(failed={**failed, "services": services, "live": live})
 
 
 def _skipped(version: str) -> bool:
