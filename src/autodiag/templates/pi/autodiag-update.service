@@ -1,17 +1,28 @@
 # Written by `autodiag pi install`; removed by `autodiag pi uninstall`. Edits are lost at the next install.
 [Unit]
-Description=autodiag: look for a new version, download it, and switch to it when no drive runs
-# At boot, after the services: they may switch to a version that waits, and this one then runs that version.
-After=autodiag-drive.service autodiag-serve.service autodiag-agent.service
+Description=autodiag: when the network connects, look for a new version, and switch to it when no drive runs
+# Not after the agent: that one waits for the network too, and gives up. Nothing waits for this one.
+After=default.target autodiag-drive.service autodiag-serve.service
+# One that can't run is tried 3 times, a minute apart.
+StartLimitIntervalSec=3600
+StartLimitBurst=3
 
 [Service]
-Type=oneshot
+Type=simple
 Environment="AUTODIAG_HOME=${home}"${cache}
 Environment=PYTHONUNBUFFERED=1
-ExecStart=${python} -P -m autodiag.pi_update look
+# First, switch to a new version that is downloaded and waits, unless a drive runs. Whatever happens, go on.
+${switch}
+# Waits for the network, maybe for hours, and ends after the first look that was answered.
+ExecStart=${python} -P -m autodiag.pi_wait
+Restart=on-failure
+RestartSec=60
 # Below everything else: a download may run during a drive.
 Nice=19
 CPUWeight=1
 IOSchedulingClass=idle
-# A slow download on a phone's hotspot has 30 min of this; the rest is waiting for internet and the switch.
+# As 0.8.0 had it: its service runs the update that writes this file, and systemd then counts from that one's start.
 TimeoutStartSec=3600
+
+[Install]
+WantedBy=default.target

@@ -4,7 +4,7 @@ autodiag: <VERSION>
 autodiag-agent.service: not installed, unknown
 autodiag-drive.service: not installed, unknown
 autodiag-serve.service: not installed, unknown
-autodiag-update.timer: not installed, unknown
+autodiag-update.service: not installed, unknown
 updates: off (change: `update = true` or `false` under [pi] in config.toml, then autodiag pi install)
 phone server: off (change: `serve = true` or `false` under [pi] in config.toml, then autodiag pi install)
 agent: claude --remote-control autodiag

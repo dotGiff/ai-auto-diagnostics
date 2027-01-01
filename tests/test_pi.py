@@ -1040,7 +1040,7 @@ def test_update_setting_order(box, capsys, monkeypatch, env, file, want):
     if file is not None:
         set_config(box, f"[pi]\nupdate = {file}\n")
     assert run(capsys, "install")[1]["details"]["updates"] is want
-    assert (box.units / pi.UPDATE_TIMER).exists() is want
+    assert (box.units / pi.UPDATE_UNIT).exists() is want
     d, log = boot_calls(box, capsys)
     assert d["update"] is want
     assert not any(c.startswith("uv ") for c in log)  # boot itself never updates

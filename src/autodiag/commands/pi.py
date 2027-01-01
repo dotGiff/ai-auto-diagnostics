@@ -4,15 +4,16 @@
                  session `autodiag`) and the key-on watcher (--no-drive for none). The watcher takes no car: it
                  follows the adapter, and each drive is filed under the car whose VIN it read (`autodiag car file`
                  lists those that need you to say which car it was).
-                 With `update = true` under [pi] in config.toml, also a timer that looks for a new version once after
-                 each boot and installs it when no drive runs; without it, install takes that one away.
+                 With `update = true` under [pi] in config.toml, also a service that looks for a new version once
+                 after each boot, when the network connects, and installs it when no drive runs; without it, install
+                 takes that one away.
                  With `serve = true` under [pi] in config.toml, also `autodiag serve`, the phone app's server;
                  without it, install takes that one away. Run again any time: it rewrites the units and picks up a
                  changed setting.
     uninstall    disable and remove the units, the boot log and folders install made that are now empty
     status       units, why the key-on watcher can't reach the adapter (if it can't), the version, updates (the last
-                 look, a version that waits for a drive to end, the last failure and its fix), phone server, agent
-                 session, linger, power rule, last log line
+                 look, whether it waits for the network to connect, a version that waits for a drive to end, the
+                 last failure and its fix), phone server, agent session, linger, power rule, last log line
     boot         what the agent unit runs at boot: wait for internet, start the agent
     update       update now, whatever [pi] update says: download the newest version, switch to it, and restart the
                  watcher and the phone server. While a drive runs it only downloads; the next boot switches, or

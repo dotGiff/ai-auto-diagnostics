@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **The Pi looks for an update when its network connects,** not a minute after boot. Before, when
+  the hotspot came on some minutes later, it had given up until the next boot. Now it waits for the connection, however
+  late, and tries again at the next one if PyPI didn't answer. Still one answered look per boot, and nothing is sent
+  while it waits. `autodiag pi status` says when it waits.
+- **`autodiag-update.timer` is gone,** `autodiag-update.service` does it alone. A Pi on 0.8.0 with updates on gets this
+  by itself; one where you disabled the timer keeps its updates off. In `autodiag pi status --json`, `units` names the
+  service instead of the timer, and `updates_wait_for_network` is new.
+
 ## 0.8.0 (2027-01-01)
 
 The Pi can update itself at boot, and your agent can check for a new version when you ask. Tried on a stand-in for the

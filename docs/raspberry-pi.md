@@ -120,8 +120,10 @@ pi_command = "claude --remote-control autodiag"   # the agent session started at
 
 With `update = true` under `[pi]` in `config.toml`, and then `autodiag pi install`, the Pi updates itself:
 
-1. Once, a minute after boot, it asks PyPI for a newer version. The request says nothing about you or your car. It
-   waits up to 3 minutes for internet. None is normal: the next boot tries again.
+1. Once after each boot, as soon as the Pi's network connects, it asks PyPI for a newer version. The request says
+   nothing about you or your car. A hotspot you turn on much later is fine: it waits for the connection, and sends
+   nothing meanwhile. If PyPI doesn't answer, because the hotspot dropped or has no internet, it tries again at the
+   next connection.
 2. It downloads the new version into a folder of its own and checks that it starts there. This can happen during a
    drive, at the lowest priority. The installed version isn't touched.
 3. It switches to the new version, which takes seconds and needs no internet. Never during a drive: then the next
@@ -129,10 +131,10 @@ With `update = true` under `[pi]` in `config.toml`, and then `autodiag pi instal
 4. It sets the services up again (with or without the key-on watcher, as before) and restarts the watcher and the
    phone server. The agent session goes on; it uses the new version from its next command.
 
-`autodiag pi status` shows the version, the last look, a version that waits for a drive to end, and the last failure
-with its fix. It also says when the disk is full now, and when the key-on watcher or the phone server doesn't run or
-was started again after a crash in the last 5 minutes, with the command that shows why. Each change is also one line
-in the boot log.
+`autodiag pi status` shows the version, the last look, whether it still waits for a connection, a version that waits for
+a drive to end, and the last failure with its fix. It also says when the disk is full now, and when the key-on watcher
+or the phone server doesn't run or was started again after a crash in the last 5 minutes, with the command that shows
+why. Each change is also one line in the boot log.
 
 - **Is there one?** `autodiag pi update --check` compares your version with the newest on PyPI and gives the command to
   update. It changes nothing and works with `update = false`, during a drive and on a Mac. It says when one is
@@ -145,7 +147,12 @@ in the boot log.
   the next boot.
 - **A full disk:** the Pi deletes what it had downloaded, since drive logs need the space, and tries again after the
   next boot. Free some space and run `autodiag pi update` to do it sooner.
-- **"Couldn't make a secure connection":** usually the Pi's clock is wrong. It sets itself once there is internet.
+- **"Couldn't make a secure connection":** usually the Pi's clock is wrong. It sets itself once there is internet, and
+  the Pi then looks again.
+- **How it waits:** `autodiag-update.service` runs from boot until PyPI has answered once. It listens to `nmcli monitor`
+  (NetworkManager, which Raspberry Pi OS has) and reads the kernel's list of routes every 10 seconds; without
+  NetworkManager, only the routes. When a hotspot is connected but has no internet, internet that comes later isn't
+  always noticed: turn the hotspot off and on, or run `autodiag pi update`.
 - **Power lost during the switch** can leave autodiag half replaced. The next boot repairs it before the watcher
   starts, from what was downloaded, without internet. If it can't, install it again with the command that
   `autodiag pi status` gives. If autodiag doesn't even start: `uv tool install --force
@@ -155,12 +162,16 @@ in the boot log.
   `pi status` says so. On a Mac, upgrade with `uv tool upgrade --no-cache ai-auto-diagnostics`.
   For any other install, `autodiag pi update --check` gives the whole command, services included.
 - An update writes the service files again. Keep your own changes with `systemctl --user edit <service>`, which puts
-  them in a file beside it. A service you disabled stays off: the watcher, the phone server, the agent or the update
-  timer (`systemctl --user disable --now autodiag-serve.service`). `autodiag pi install` turns them on again.
-- The Pi never goes back to an older version by itself. To do that: `uv tool install --force
-  ai-auto-diagnostics==<version>`, then `autodiag pi install`.
+  them in a file beside it. A service you disabled stays off: the watcher, the phone server, the agent or the
+  updates (`systemctl --user disable --now autodiag-serve.service`). `autodiag pi install` turns them on again.
+- The Pi never goes back to an older version by itself. To do that: `systemctl --user disable
+  autodiag-update.service`, `uv tool install --force ai-auto-diagnostics==<version>`, then `autodiag pi install`. Don't
+  skip the first for 0.8.0: with both versions' way to start the updates, the Pi can boot without the watcher, the phone
+  server or the agent.
 - Version 0.7 and older only upgraded at boot. With `update = true` such a Pi gets its last upgrade that way. The
   boot after that sets this up, and from the next one on it updates itself as above.
+- Version 0.8.0 looked a minute after boot, with a timer, and gave up after 3 minutes without internet. The update, or
+  `autodiag pi install`, takes that timer away. If you had disabled it, the updates stay off.
 
 ## Live gauges on your phone
 
@@ -259,12 +270,12 @@ install --json` lists them too, under `installed_paths`.
 | `~/.config/systemd/user/autodiag-agent.service` | `install` |
 | `~/.config/systemd/user/autodiag-drive.service` | `install` (not with `--no-drive`) |
 | `~/.config/systemd/user/autodiag-serve.service` | `install` (only with `[pi] serve = true`) |
-| `~/.config/systemd/user/autodiag-update.service`, `autodiag-update.timer` | `install` (only with `[pi] update = true`) |
+| `~/.config/systemd/user/autodiag-update.service` | `install` (only with `[pi] update = true`) |
 | `~/.config/systemd/user/default.target.wants/autodiag-agent.service` | `install` (a link, made by `systemctl --user enable`) |
 | `~/.config/systemd/user/default.target.wants/autodiag-drive.service` | `install` (a link, as above) |
 | `~/.config/systemd/user/default.target.wants/autodiag-serve.service` | `install` (a link, as above) |
-| `~/.config/systemd/user/timers.target.wants/autodiag-update.timer` | `install` (a link, as above) |
-| `~/.config/systemd/user/default.target.wants/`, `~/.config/systemd/user/timers.target.wants/`, `~/.config/systemd/user/`, `~/.config/systemd/`, `~/.config/` | `install`, each only if it was not there |
+| `~/.config/systemd/user/default.target.wants/autodiag-update.service` | `install` (a link, as above) |
+| `~/.config/systemd/user/default.target.wants/`, `~/.config/systemd/user/`, `~/.config/systemd/`, `~/.config/` | `install`, each only if it was not there |
 | `~/.cache/autodiag/pi-boot.log` | `boot` and updates (one line per step) |
 | `~/.cache/autodiag/update/` | updates: the version downloaded, uv's downloads, what the last look found |
 | `~/.cache/autodiag/`, `~/.cache/` | `boot` and updates, each only if it was not there |
