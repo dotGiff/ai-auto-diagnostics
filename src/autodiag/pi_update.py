@@ -91,10 +91,10 @@ def ready_path() -> Path:
 
 
 def state_path() -> Path:
-    """{looked, result, boot, failed, waiting, switching, tries, switched, set_up, unseen, downloading, off}, each
-    only while it means something. switching: the version before a switch that hasn't ended. switched: the version whose
+    """{looked, result, boot, failed, waiting, switching, tries, switched, set_up, unseen, downloading}, each only
+    while it means something. switching: the version before a switch that hasn't ended. switched: the version whose
     services aren't set up yet. set_up: the last one whose are. unseen: a release uv didn't take, and at how many
-    looks. off: the units the user had disabled when the set-up began."""
+    looks."""
     return folder() / "state.json"
 
 
@@ -307,6 +307,8 @@ def _plainly(r: subprocess.CompletedProcess[str] | str, could_not: str) -> tuple
     said, all_of_it = (r, r) if isinstance(r, str) else (_said(r), f"{r.stdout}\n{r.stderr}")
     if re.search(r"(?i)no space left|os error 28\b|quota exceeded", all_of_it) or disk_full():
         lead, fix = f"{FULL}, so {could_not}.", FULL_FIX
+    elif re.search(r"timed out after [\d.]+ s$|^it took too long$", said):  # our own limit, or `_upgrade`'s
+        lead, fix = f"It took too long, so {could_not}.", "Try again: autodiag pi update"
     elif re.search(r"(?i)certificate", all_of_it):
         lead, fix = f"The Pi couldn't make a secure connection, so {could_not}. {CLOCK}", CLOCK_FIX
     elif re.search(r"(?i)dns error|sending request|\(connect\)|connection|unreachable|timed out", all_of_it):
@@ -502,6 +504,8 @@ def switch() -> str:
         if has and (_wanted(now) not in ({}, _wanted(ready["receipt"])) if begun else now != ready["receipt"]):
             _drop_ready()
             return _result("autodiag was installed again since the download; the next look downloads it again")
+        if has and not begun and disk_full():  # it could take the old one away and have no room for the new one
+            return f"{version} waits: the Pi's disk is full"
         with _no_drive(data_home()) as why:
             if why and (has or why == DRIVE_RUNS):  # one that doesn't start can't get worse
                 _remember(waiting=why)
@@ -585,13 +589,11 @@ def finish() -> None:
     after a power cut; a second run changes nothing more."""
     h = data_home()
     if pi._read_unit(pi.AGENT_UNIT) is not None and h is not None:
-        off = _read(state_path()).get("off")
-        if off is None:  # kept: a unit that a cut left written and not yet enabled isn't the user's choice
-            _remember(off=(off := pi.disabled_units()))
-        _tell(pi.install(h, drive=pi._read_unit(pi.DRIVE_UNIT) is not None, restart=True, off=off).data)
+        drive = pi._read_unit(pi.DRIVE_UNIT) is not None
+        _tell(pi.install(h, drive=drive, restart=True, off=pi.disabled_units()).data)
     if not ready_path().exists():
         shutil.rmtree(stage(), ignore_errors=True)
-    _remember(switched=None, set_up=__version__, off=None)
+    _remember(switched=None, set_up=__version__)
 
 
 def _tell(installed: dict) -> None:
@@ -617,7 +619,7 @@ def services_set_up() -> None:
         failed = st.get("failed")
         fixed = {"failed": None} if isinstance(failed, dict) and failed.get("services") else {}
         with contextlib.suppress(UserError, OSError):  # a full disk: the services run all the same
-            _remember(switched=None, set_up=__version__, off=None, **fixed)
+            _remember(switched=None, set_up=__version__, **fixed)
 
 
 def _catch_up() -> bool:
@@ -625,7 +627,7 @@ def _catch_up() -> bool:
     the update at boot that versions up to 0.7 did). Whether there was one. Once for each version, so a unit the user
     changed by hand stays as it is until the next one."""
     h, st = data_home(), _read(state_path())
-    if not st.get("switched") and st.get("off") is None:  # (off: a set-up that a power cut stopped)
+    if not st.get("switched"):
         if st.get("set_up") == __version__:
             return False
         if h is None or not pi.units_differ(h):

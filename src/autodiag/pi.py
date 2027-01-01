@@ -67,6 +67,7 @@ RECENT = 300  # a service started again after a crash this many seconds ago or l
 SETTLE = 5.0  # seconds after the session starts before saying "ready" (remote control connects)
 
 ENABLE = ("enable", "restart")
+STOPPED = ("inactive", "failed")
 WATCH_WHY = f"journalctl --user -u {DRIVE_UNIT} -n 20"
 SERVE_WHY = f"journalctl --user -u {SERVE_UNIT} -n 20"
 NOT_SYSTEMD_FIX = "Run `autodiag pi` on the Pi (Raspberry Pi OS, or any Linux with systemd user services)."
@@ -282,6 +283,15 @@ def _write_unit(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
+def _link_unit(name: str) -> None:
+    """The link `systemctl enable` makes, before a new unit's file is there: a power cut between the two never leaves
+    one that looks like the user disabled it."""
+    link = unit_dir() / (TIMER_WANTS if name == UPDATE_TIMER else WANTS) / name
+    if name != UPDATE_UNIT and not link.is_symlink():
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(unit_dir() / name)
+
+
 def _unit_tmp(path: Path) -> Path:
     return path.with_name(f".{path.name}.tmp")
 
@@ -336,6 +346,8 @@ def install(home: Path, drive: bool = True, restart: bool = False, off: Collecti
     units.mkdir(parents=True, exist_ok=True)
     for name, text in wanted.items():
         path = units / name
+        if _read_unit(name) is None:
+            _link_unit(name)
         if _read_unit(name) != text:
             _write_unit(path, text)
             rep.files.append(str(path))
@@ -358,14 +370,17 @@ def install(home: Path, drive: bool = True, restart: bool = False, off: Collecti
             removed[str(units / name)] = why
     steps = [("daemon-reload",), *([] if AGENT_UNIT in off else [("enable", AGENT_UNIT)])]
     if drive:
-        # the watcher starts now; a rewritten unit needs a restart, an unchanged one only a start
-        changed = restart or str(units / DRIVE_UNIT) in rep.files
+        # the watcher starts now; a rewritten unit needs a restart, and one that runs unchanged only a start. One that
+        # waits for its next try after a crash: a restart too, else that try counts as one more crash
+        runs = _unit_state(DRIVE_UNIT)["active"] == "active"
+        changed = restart or not runs or str(units / DRIVE_UNIT) in rep.files
         if DRIVE_UNIT in off:
             steps += [("try-restart", DRIVE_UNIT)]
         else:
             steps += [("enable", DRIVE_UNIT), ("restart" if changed else "start", DRIVE_UNIT)]
-        _forget_failure(DRIVE_UNIT)  # crashes from before this start don't count
     for step in steps:
+        if step[0] in ("start", "restart", "try-restart"):
+            _forget_failure(step[1])  # crashes from before this don't count
         r = _systemctl(*step, timeout=pi_update.RESTART_LIMIT)  # a start may switch to a new version first
         if r.returncode != 0:
             raise UserError(
@@ -379,8 +394,9 @@ def install(home: Path, drive: bool = True, restart: bool = False, off: Collecti
     if serve:
         # Last, and its trouble is only told, so it never holds up the drive log. Always a restart: it has nothing to
         # lose, and it reads [serve] port only when it starts.
-        _forget_failure(SERVE_UNIT)
         for step in [("try-restart", SERVE_UNIT)] if SERVE_UNIT in off else [(s, SERVE_UNIT) for s in ENABLE]:
+            if step[0] != "enable":
+                _forget_failure(SERVE_UNIT)
             r = _systemctl(*step, timeout=pi_update.RESTART_LIMIT)
             if r.returncode != 0:
                 why = _first_line(r.stderr) or f"exit {r.returncode}"
@@ -400,10 +416,10 @@ def install(home: Path, drive: bool = True, restart: bool = False, off: Collecti
         time.sleep(SERVICE_SETTLE)
     if drive:
         watcher = _first_line(_systemctl("is-active", DRIVE_UNIT).stdout) or "unknown"
-        watcher_problem = None if DRIVE_UNIT in off and watcher == "inactive" else service_trouble(DRIVE_UNIT)
+        watcher_problem = None if DRIVE_UNIT in off and watcher in STOPPED else service_trouble(DRIVE_UNIT)
     if serve:
         server = _first_line(_systemctl("is-active", SERVE_UNIT).stdout) or "unknown"
-        if problem is None and not (SERVE_UNIT in off and server == "inactive"):
+        if problem is None and not (SERVE_UNIT in off and server in STOPPED):
             problem = service_trouble(SERVE_UNIT)
     lingers = linger()
     rep.data = {
@@ -638,7 +654,7 @@ def serve_setting(home: Path | None) -> tuple[bool | None, str | None]:
 def _trouble_now(name: str, units: dict[str, dict]) -> str | None:
     """service_trouble, but none for one that isn't installed, or that the user turned off."""
     s = units[name]
-    if not s["installed"] or (s["enabled"] == "disabled" and s["active"] == "inactive"):
+    if not s["installed"] or (s["enabled"] == "disabled" and s["active"] in STOPPED):
         return None
     return service_trouble(name)
 

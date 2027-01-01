@@ -330,6 +330,19 @@ def test_a_watcher_the_user_turned_off_is_no_trouble_in_status(box, capsys):
     run(capsys, "install")
     pi._systemctl("disable", "--now", pi.DRIVE_UNIT)
     assert run(capsys, "status")[1]["details"]["watcher_problem"] is None
+    (box.tmp / "state" / f"{pi.DRIVE_UNIT}.failed").touch()  # systemd remembers that from before
+    assert run(capsys, "status")[1]["details"]["watcher_problem"] is None
+
+
+def test_install_restarts_a_watcher_that_waits_for_its_next_try(box, capsys):
+    """A plain start would wait for that try, which then counts as one more crash."""
+    run(capsys, "install")
+    (box.tmp / "state" / pi.DRIVE_UNIT).unlink()
+    (box.tmp / "calls.log").unlink()
+    run(capsys, "install")
+    log = calls(box)
+    at = log.index(f"systemctl --user restart {pi.DRIVE_UNIT}")
+    assert log[at - 1] == f"systemctl --user reset-failed {pi.DRIVE_UNIT}"
 
 
 def test_exec_lines_quote_spaces_and_escape_percent(box, capsys, tmp_path, monkeypatch):
@@ -543,7 +556,7 @@ def test_uninstall_after_a_failed_enable_leaves_nothing(box, capsys, monkeypatch
     before = tree(box.home)
     monkeypatch.setenv("FAKE_SYSTEMCTL_FAIL", "enable")
     assert main(["pi", "install", "--no-drive"]) == 2
-    assert (box.units / pi.AGENT_UNIT).exists() and not (box.units / "default.target.wants").exists()
+    assert (box.units / pi.AGENT_UNIT).exists()
     monkeypatch.delenv("FAKE_SYSTEMCTL_FAIL")
     assert main(["pi", "uninstall"]) == 0
     assert tree(box.home) == before

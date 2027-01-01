@@ -467,6 +467,27 @@ def test_a_download_that_fills_the_disk_is_taken_away(car_pi, capsys, monkeypatc
     assert run(capsys, "update")[0] == 0 and installed(car_pi) == NEW
 
 
+def test_a_switch_that_takes_too_long_is_not_called_no_internet(car_pi, capsys, monkeypatch):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    monkeypatch.setenv("FAKE_UV_FAIL_SWITCH", "/usr/bin/uv: timed out after 200 s")
+    assert look(capsys).startswith(f"It took too long, so {NEW} couldn't be installed.")
+
+
+def test_no_switch_begins_on_a_full_disk(car_pi, capsys, monkeypatch, drive):
+    """It could take the old version away and have no room for the new one."""
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    drive()
+    look(capsys)
+    drive.end()
+    monkeypatch.setattr(pi_update.shutil, "disk_usage", lambda path: SimpleNamespace(free=0))
+    (car_pi.state / pi.DRIVE_UNIT).unlink()
+    n = len(calls(car_pi))
+    assert "disk is full" in pi_update.switch()
+    assert not any("--offline" in c for c in calls(car_pi)[n:]) and pi_update.ready_path().exists()
+
+
 @pytest.fixture
 def full(monkeypatch):
     """A disk without a byte left: no state can be written."""
@@ -764,6 +785,36 @@ def test_downloads_cut_short_by_the_power_are_fetched_again(car_pi, capsys):
     car_pi.pypi = NEW
     assert look(capsys) == f"updated to {NEW}" and not half.exists()
     assert "downloading" not in json.loads(pi_update.state_path().read_text())
+
+
+@pytest.mark.parametrize("config", [ON + "serve = true\n", "[pi]\nserve = true\n"])
+def test_an_install_by_hand_that_a_cut_stopped_is_finished_at_boot(car_pi, capsys, monkeypatch, config):
+    set_config(car_pi, config)
+    real = pi._systemctl
+
+    def systemctl(*a, **k):
+        if a == ("enable", pi.SERVE_UNIT):
+            raise PowerCut
+        return real(*a, **k)
+
+    with monkeypatch.context() as m:
+        m.setattr(pi, "_systemctl", systemctl)
+        with pytest.raises(PowerCut):
+            run(capsys, "install")
+    boot(car_pi, capsys)
+    assert (car_pi.units / pi.WANTS / pi.SERVE_UNIT).is_symlink()
+    assert (car_pi.units / pi.DRIVE_UNIT).exists()
+
+
+def test_a_service_disabled_while_the_set_up_keeps_failing_stays_off(car_pi, capsys, monkeypatch):
+    setup(car_pi, capsys)
+    pi_update._remember(switched=__version__)
+    monkeypatch.setenv("FAKE_SYSTEMCTL_FAIL", "daemon-reload")
+    look(capsys)
+    monkeypatch.delenv("FAKE_SYSTEMCTL_FAIL")
+    pi._systemctl("disable", "--now", pi.DRIVE_UNIT)
+    look(capsys)
+    assert not (car_pi.units / pi.WANTS / pi.DRIVE_UNIT).exists()
 
 
 def test_a_version_marked_ready_is_no_longer_downloading(car_pi, capsys, monkeypatch):
