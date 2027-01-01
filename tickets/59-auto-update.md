@@ -2,7 +2,7 @@
 id: 59
 title: "The Pi updates itself when a new version is released"
 release: next
-status: in progress
+status: built, waits for the real Pi
 depends_on: 33
 ---
 ## Why
@@ -46,7 +46,8 @@ With `[pi] update = true` (still off by default), the Pi follows releases on PyP
 - A real `uv tool install` in a temporary folder goes from an older real release to a newer one with extras kept.
 - On the Pi (Scott): a release reaches it with nobody touching it.
 
-## State (2026-12-31, before the change of 2027-01-01)
-Built and tried in a container with real systemd and uv: about 260 power cuts and stops over three rounds. One of them
-left updates stuck; that is fixed, and 80 stops and cuts aimed at it recovered. Left: the last "done when", on the real
-Pi. Small leftovers are in ticket 60.
+## State (2027-01-01)
+Built, with the boot-only look and `--check`. Tried in a container with real systemd, uv, pipx and pip: one look per boot,
+the way from the real 0.7.0, a drive during the look, and every stop and power cut aimed at the switch recovered. The
+commands it prints for pip, pipx and fixed-version installs were run as printed. Left: the last "done when", on the
+real Pi. Small leftovers are in ticket 60.

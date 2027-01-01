@@ -12,6 +12,8 @@ Found in the last trial of ticket 59 (2026-12-31, commit be6b8fe). None stops th
 2. A service that heals, is looked at, and crashes again: status shows the service's trouble, but `pi update` only says
    "up to date".
 3. `pi update` run during a boot switch gave an unexpected ImportError once.
+4. `pi update --check` in the first 50 ms or so of a switch, while uv replaces the files, ends in the same ImportError
+   ("This is a bug") or "command not found". The update finishes, and asking again works (trial of bfa7762, 2027-01-01).
 
 ## Done when
-- A test shows 1 and 2 failing first, then passing; 3 is explained or fixed.
+- A test shows 1 and 2 failing first, then passing; 3 and 4 are explained or fixed.
