@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 from typing import IO
 
@@ -42,6 +43,22 @@ else:
 
     def _unlock(f: IO[str]) -> None:
         fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+
+
+def is_held(path: Path) -> bool:
+    """Whether a process holds the lock in this file now. Only reads: a missing file stays missing. It has the lock
+    itself for a moment, so whoever takes it meanwhile should wait a little."""
+    try:
+        f = open(path, encoding="utf-8")
+    except OSError:
+        return False
+    with f:
+        for pause in (0.1, 0):  # twice: the other one may be looking too
+            if _try_lock(f):
+                _unlock(f)
+                return False
+            time.sleep(pause)
+    return True
 
 
 class PortLock:

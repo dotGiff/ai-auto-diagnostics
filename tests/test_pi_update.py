@@ -7,6 +7,7 @@ from __future__ import annotations
 import errno
 import io
 import json
+import os
 import shlex
 import ssl
 import subprocess
@@ -164,6 +165,14 @@ def next_boots_look(box, capsys) -> str:  # noqa: F811
     """The look of a later boot, without that boot's services."""
     (box.state / "boot").write_text((box.state / "boot").read_text() + "+")
     return look(capsys)
+
+
+def forced(box, services=True) -> str:  # noqa: F811
+    """The command that puts the newest over a uv install that uv would keep."""
+    command = "uv tool install --force --refresh-package ai-auto-diagnostics 'ai-auto-diagnostics[voice]'"
+    if services:  # by its path, and `pi install` leaves a watcher that runs on the old code
+        command += f" && {box.env}/bin/autodiag pi install && systemctl --user restart {pi.DRIVE_UNIT}"
+    return command
 
 
 def installed(box) -> str | None:  # noqa: F811
@@ -441,7 +450,7 @@ def test_a_pinned_install_says_how_to_unpin_it(car_pi, capsys):
     (car_pi.state / "uv-gets").write_text(__version__)
     assert "installed as a fixed version" in look(capsys)
     failed = told(capsys)["failed"]
-    assert failed["fix"] == "Install it again: uv tool install --force 'ai-auto-diagnostics[voice]'"
+    assert failed["fix"] == "Install it again: " + forced(car_pi)
     assert installed(car_pi) == __version__
 
 
@@ -1463,7 +1472,7 @@ def test_installs_it_cannot_update_say_why(car_pi, capsys, monkeypatch):
     monkeypatch.setattr(pi_update, "installed_env", lambda: car_pi.env)
     assert main(["pi", "update", "--json"]) == 2
     err = json.loads(capsys.readouterr().out)
-    assert err["error"] == "no_systemd" and "uv tool upgrade ai-auto-diagnostics" in err["fix"]
+    assert err["error"] == "no_systemd" and "uv tool upgrade --no-cache ai-auto-diagnostics" in err["fix"]
 
 
 # --- --check -----------------------------------------------------------------------------------------------------
@@ -1498,6 +1507,7 @@ def test_check_says_there_is_an_update_and_changes_nothing(car_pi, capsys, confi
         "newest": NEW,
         "update_available": True,
         "waiting": None,
+        "update_running": False,
         "drive_running": False,
         "fixed": None,
         "command": "autodiag pi update",
@@ -1564,7 +1574,43 @@ def test_check_during_another_update(car_pi, capsys):
     setup(car_pi, capsys)
     car_pi.pypi = NEW
     with pi_update._updating() as ours, pi_update._switching() as switch:
-        assert ours and switch and check(capsys)["update_available"] is True
+        before = everything(car_pi)
+        assert ours and switch
+        d = check(capsys)
+        assert d["update_available"] is True and d["update_running"] is True
+        text = check_text(capsys)
+        assert "An update is running now. `autodiag pi status` says how it went" in text and "Update:" not in text
+        car_pi.pypi = urllib.error.URLError("no route")
+        assert main(["pi", "update", "--check", "--json"]) == 3
+        assert "An update is running now." in json.loads(capsys.readouterr().out)["cause"]
+        assert everything(car_pi) == before
+    car_pi.pypi = NEW
+    assert check(capsys)["update_running"] is False  # the files stay, without a lock
+
+
+@pytest.mark.parametrize("name", ["update.lock", "switch.lock"])
+def test_check_sees_the_lock_of_another_process(car_pi, capsys, name):
+    setup(car_pi, capsys)
+    pi_update.folder().mkdir(parents=True, exist_ok=True)
+    code = (
+        "import sys; from pathlib import Path; from autodiag.adapter.lock import PortLock\n"
+        "with PortLock(Path(sys.argv[1])): print('held', flush=True); sys.stdin.read()"
+    )
+    argv = [sys.executable, "-c", code, str(pi_update.folder() / name)]
+    env = {**os.environ, "PYTHONPATH": str(SRC)}
+    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, text=True) as other:
+        assert other.stdout.readline() == "held\n"
+        assert check(capsys)["update_running"] is True
+        other.stdin.close()
+    assert check(capsys)["update_running"] is False
+
+
+def test_a_check_at_the_same_moment_does_not_stop_an_update(car_pi, capsys):
+    setup(car_pi, capsys)
+    pi_update.folder().mkdir(parents=True, exist_ok=True)
+    lock = pi_update.PortLock(pi_update.folder() / "update.lock").acquire()
+    threading.Timer(0.3, lock.release).start()
+    assert look(capsys) == "up to date"
 
 
 @pytest.mark.parametrize("downloaded", [False, True])
@@ -1600,14 +1646,71 @@ def test_check_says_a_fixed_version_is_fixed(car_pi, capsys, pin):
     car_pi.pypi = NEW
     d = check(capsys)
     assert d["fixed"] and d["update_available"] is True
-    assert d["command"] == (
-        "uv tool install --force 'ai-auto-diagnostics[voice]' && autodiag pi install"
-        f" && systemctl --user restart {pi.DRIVE_UNIT}"  # `pi install` leaves a watcher that runs on the old code
-    )
+    assert d["command"] == forced(car_pi)
     assert "uv keeps the installed version: it was installed" in check_text(capsys)
     car_pi.pypi = __version__
     text = check_text(capsys)
     assert "uv keeps the installed version: it was installed" in text and "Update:" not in text
+
+
+@pytest.mark.parametrize("services", [True, False])
+def test_update_and_check_give_the_same_command_for_a_fixed_version(car_pi, capsys, drive, services):
+    if services:
+        setup(car_pi, capsys)
+    receipt(car_pi, f', specifier = "=={__version__}"')
+    car_pi.pypi = NEW
+    (car_pi.state / "uv-gets").write_text(__version__)
+    assert main(["pi", "update", "--json"]) == 2
+    fix = json.loads(capsys.readouterr().out)["fix"]
+    assert fix == f"Install it again: {check(capsys)['command']}" == f"Install it again: {forced(car_pi, services)}"
+    if services:
+        drive()  # it restarts the watcher
+        assert main(["pi", "update", "--json"]) == 2
+        assert json.loads(capsys.readouterr().out)["fix"] == f"Once the drive has ended: {fix}"
+
+
+def test_how_to_see_why_uv_keeps_it_installs_nothing(car_pi, capsys):
+    car_pi.pypi = NEW
+    (car_pi.state / "uv-gets").write_text(__version__)
+    assert main(["pi", "update", "--json"]) == 2
+    assert json.loads(capsys.readouterr().out)["fix"].endswith(
+        f"uv pip install --dry-run --refresh-package ai-auto-diagnostics --python {car_pi.env}/bin/python "
+        f"'ai-auto-diagnostics[voice]=={NEW}'"
+    )
+
+
+@pytest.mark.parametrize("script", [True, False])
+@pytest.mark.parametrize("how", ["pipx", "pip"])
+def test_the_command_sets_up_services_with_the_autodiag_it_updated(car_pi, capsys, monkeypatch, tmp_path, how, script):
+    """In a virtual environment that isn't activated, `autodiag` is unknown or another one."""
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    monkeypatch.setattr(pi_update, "installed_env", lambda: None)
+    prefix = tmp_path / "my env"
+    (prefix / "bin").mkdir(parents=True)
+    if script:
+        (prefix / "bin" / "autodiag").touch()
+    if how == "pipx":
+        (prefix / "pipx_metadata.json").touch()
+    monkeypatch.setattr(sys, "prefix", str(prefix))
+    dist = SimpleNamespace(read_text={"INSTALLER": "pip\n"}.get, locate_file=lambda p: SRC / p)
+    monkeypatch.setattr(pi_update.importlib.metadata, "distribution", lambda name: dist)
+    first, then, last = check(capsys)["command"].split(" && ")
+    assert last == f"systemctl --user restart {pi.DRIVE_UNIT}"
+    if script or how == "pipx":
+        assert shlex.split(then) == [f"{prefix}/bin/autodiag", "pi", "install"]
+    else:
+        assert shlex.split(then) == [sys.executable, "-P", "-m", "autodiag", "pi", "install"]
+
+
+def test_uv_is_named_by_its_path_when_it_is_not_on_path(car_pi, capsys, monkeypatch):
+    receipt(car_pi, ', specifier = "==0.7.0"')
+    car_pi.pypi = NEW
+    where = car_pi.home / ".local/bin/uv"
+    where.parent.mkdir(parents=True, exist_ok=True)
+    (car_pi.bin / "uv").rename(where)
+    monkeypatch.setattr(pi, "which", lambda exe: str(where) if exe == "uv" else None)
+    assert check(capsys)["command"].startswith(f"{where} tool install --force ")
 
 
 def test_the_command_for_a_fixed_version_keeps_the_services_as_they_are(car_pi, capsys):
@@ -1616,7 +1719,7 @@ def test_the_command_for_a_fixed_version_keeps_the_services_as_they_are(car_pi, 
     receipt(car_pi, ', specifier = "==0.7.0"')
     car_pi.pypi = NEW
     assert check(capsys)["command"].endswith(
-        f" && autodiag pi install --no-drive && systemctl --user disable --now {pi.SERVE_UNIT}"
+        f" && {car_pi.env}/bin/autodiag pi install --no-drive && systemctl --user disable --now {pi.SERVE_UNIT}"
     )
     pi._systemctl("start", pi.AGENT_UNIT)
     pi._systemctl("disable", pi.AGENT_UNIT)  # it still runs, and an agent in it may run the command
@@ -1673,9 +1776,13 @@ def test_check_knows_when_a_range_keeps_the_new_one_out(car_pi, capsys, spec, la
 @pytest.mark.parametrize(
     ("spec", "fixed", "command"),
     [
-        ("ai-auto-diagnostics[voice]", False, "pipx upgrade ai-auto-diagnostics"),
-        ("ai-auto-diagnostics[voice]==0.7.0", True, "pipx install --force 'ai-auto-diagnostics[voice]'"),
-        ("git+https://example.com/x", True, "pipx install --force ai-auto-diagnostics"),
+        ("ai-auto-diagnostics[voice]", False, "PIP_NO_CACHE_DIR=1 pipx upgrade ai-auto-diagnostics"),
+        (
+            "ai-auto-diagnostics[voice]==0.7.0",
+            True,
+            "PIP_NO_CACHE_DIR=1 pipx install --force 'ai-auto-diagnostics[voice]'",
+        ),
+        ("git+https://example.com/x", True, "PIP_NO_CACHE_DIR=1 pipx install --force ai-auto-diagnostics"),
     ],
 )
 def test_check_with_pipx(car_pi, capsys, monkeypatch, spec, fixed, command):
@@ -1701,14 +1808,14 @@ def test_check_on_a_mac(car_pi, capsys):
     no_systemd(car_pi)
     car_pi.pypi = NEW
     d = check(capsys)
-    assert d["command"] == "uv tool upgrade ai-auto-diagnostics" and d["update_available"] is True
+    assert d["command"] == "uv tool upgrade --no-cache ai-auto-diagnostics" and d["update_available"] is True
 
 
 @pytest.mark.parametrize(
     ("how", "command"),
     [
-        ("pipx", "pipx upgrade ai-auto-diagnostics"),
-        ("pip", f"{shlex.quote(sys.executable)} -m pip install --upgrade ai-auto-diagnostics"),
+        ("pipx", "PIP_NO_CACHE_DIR=1 pipx upgrade ai-auto-diagnostics"),
+        ("pip", f"{shlex.quote(sys.executable)} -m pip install --upgrade --no-cache-dir ai-auto-diagnostics"),
         ("source", None),
         ("copy", None),
         ("uv", None),

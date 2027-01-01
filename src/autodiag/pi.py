@@ -203,8 +203,11 @@ def _env_value(value: str) -> str:
 
 
 def autodiag_exec() -> str:
-    """How a unit runs autodiag: the `autodiag` on PATH (~/.local/bin after `uv tool install`), else this Python."""
-    found = which("autodiag")
+    """How a unit runs autodiag: the `autodiag` on PATH (~/.local/bin after `uv tool install`), else this Python. Not
+    another autodiag that is on PATH while this one runs from a virtual environment that isn't activated."""
+    found, own = which("autodiag"), Path(sys.prefix) / "bin" / "autodiag"
+    if own.exists() and not (found and Path(found).resolve() == own.resolve()):
+        found = str(own)
     if found:
         return _systemd_word(found)
     return f"{_systemd_word(sys.executable)} -m autodiag"

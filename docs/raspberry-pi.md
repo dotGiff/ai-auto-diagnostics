@@ -135,8 +135,8 @@ was started again after a crash in the last 5 minutes, with the command that sho
 in the boot log.
 
 - **Is there one?** `autodiag pi update --check` compares your version with the newest on PyPI and gives the command to
-  update. It changes nothing, and works with `update = false`, during a drive and on a Mac. You can also ask the
-  agent: it runs the check and updates only when you say so. A data home made by 0.7 or older has an `AGENTS.md`
+  update. It changes nothing and works with `update = false`, during a drive and on a Mac. It says when an update is
+  running now. You can also ask the agent: it runs the check and updates only when you say so. A data home made by 0.7 or older has an `AGENTS.md`
   without this; the agent finds it in `autodiag pi --help`.
 - **Now:** `autodiag pi update` does all of it at once, also with `update = false`. During a drive it downloads and
   says that the switch comes later.
@@ -147,10 +147,13 @@ in the boot log.
   next boot. Free some space and run `autodiag pi update` to do it sooner.
 - **"Couldn't make a secure connection":** usually the Pi's clock is wrong. It sets itself once there is internet.
 - **Power lost during the switch** can leave autodiag half replaced. The next boot repairs it before the watcher
-  starts, from what was downloaded, without internet. If it can't, install it again:
-  `uv tool install --force ai-auto-diagnostics` (with your extras, such as `'ai-auto-diagnostics[voice]'`).
+  starts, from what was downloaded, without internet. If it can't, install it again with the command that
+  `autodiag pi status` gives. If autodiag doesn't even start: `uv tool install --force
+  --refresh-package ai-auto-diagnostics ai-auto-diagnostics` (with your extras, such as
+  `'ai-auto-diagnostics[voice]'`), then `autodiag pi install`.
 - **Only for `uv tool install`** on a machine with systemd. A fixed version (`ai-auto-diagnostics==0.7.0`) stays;
-  `pi status` says so. On a Mac, upgrade with `uv tool upgrade ai-auto-diagnostics`.
+  `pi status` says so. On a Mac, upgrade with `uv tool upgrade --no-cache ai-auto-diagnostics`.
+  For any other install, `autodiag pi update --check` gives the whole command, services included.
 - An update writes the service files again. Keep your own changes with `systemctl --user edit <service>`, which puts
   them in a file beside it. A service you disabled stays off: the watcher, the phone server, the agent or the update
   timer (`systemctl --user disable --now autodiag-serve.service`). `autodiag pi install` turns them on again.

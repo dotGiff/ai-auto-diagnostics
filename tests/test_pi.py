@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import stat
+import sys
 import time
 from pathlib import Path
 
@@ -361,6 +362,7 @@ def test_a_boot_log_that_cannot_be_written_stops_nothing(box, monkeypatch):
 
 
 def test_exec_lines_quote_spaces_and_escape_percent(box, capsys, tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "none"))
     odd = tmp_path / "my bin 50%"
     odd.mkdir()
     (odd / "autodiag").symlink_to(Path(pi.sys.executable))
@@ -1302,3 +1304,19 @@ def listed_paths() -> set[str]:
             if word.startswith("/"):
                 out.add(word.rstrip("/"))
     return out
+
+
+def test_the_units_run_this_autodiag_not_another_one_on_path(box, monkeypatch, tmp_path):
+    own = tmp_path / "venv/bin/autodiag"
+    own.parent.mkdir(parents=True)
+    own.touch()
+    other = box.bin / "autodiag"
+    other.unlink(missing_ok=True)
+    other.touch(0o755)
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "venv"))
+    assert pi.autodiag_exec() == str(own)
+    other.unlink()
+    assert pi.autodiag_exec() == str(own)
+    own.chmod(0o755)
+    other.symlink_to(own)  # as uv and pipx do: the name on PATH stays the same over updates
+    assert pi.autodiag_exec() == str(other)
