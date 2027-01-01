@@ -53,6 +53,7 @@ SWITCH_LIMIT = 200  # a whole switch, which takes seconds
 SWITCH_WAIT = 240  # for another service's switch to end
 PRE_LIMIT = 300  # a service's whole wait for the switch (`pi.switch_line`)
 RESTART_LIMIT = 400
+PIPX = "pipx_metadata.json"  # in the folder pipx installed it in
 SWITCH_TRIES = 3  # in one boot: a service that restarts every 10 seconds must not repeat a hopeless one for ever
 FINISH_LIMIT = 300
 START_WAIT = 5.0  # for a drive that is being started or filed
@@ -810,32 +811,62 @@ def _finish_as_new(env: Path) -> None:
         raise ex
 
 
-def _fixed(env: Path | None) -> str | None:
-    """Why uv would keep the installed version whatever is out, or None."""
-    need = _wanted(_text(env / RECEIPT)) if env else {}
+def _source() -> dict:
+    """What uv or pipx was told to install, like `_wanted`; {} when that isn't known."""
+    if env := installed_env():
+        return _wanted(_text(env / RECEIPT))
+    with contextlib.suppress(ValueError, KeyError, TypeError):
+        spec = json.loads(_text(Path(sys.prefix) / PIPX))["main_package"]["package_or_url"]
+        said = re.fullmatch(rf"{pi.PACKAGE}(?:\[(.*)\])?\s*([<>=!~].*)?", spec.strip())
+        if not said:
+            return {"name": pi.PACKAGE, "url": spec}
+        extras = {"extras": said[1].split(",")} if said[1] else {}
+        return {"name": pi.PACKAGE, **extras, **({"specifier": said[2]} if said[2] else {})}
+    return {}
+
+
+def _fixed(latest: str | None = None) -> str | None:
+    """Why `uv tool upgrade` or `pipx upgrade` would keep the installed version, though `latest` is out; or None."""
+    need = _source()
     if set(need) - {"name", "extras", "specifier"}:
         return "it was installed from another place than PyPI"
-    version = str(need.get("specifier", ""))
-    return f"it was installed as a fixed version ({version})" if "==" in version else None
+    spec = str(need.get("specifier", ""))
+    if "==" in spec:
+        return f"it was installed as a fixed version ({spec})"
+    for op, version in re.findall(r"(<=|<|~=)\s*([\w.]+)", spec) if latest else ():
+        if op == "~=":  # ~=0.7.1 takes 0.7.9, not 0.8
+            part = version.split(".")[:-1]
+            out = newer(latest, version) and latest.split(".")[: len(part)] != part
+        else:
+            out = newer(latest, version) or (op == "<" and not newer(version, latest))
+        if out:
+            return f"it was installed to stay on versions {spec}"
+    return None
 
 
-def _command() -> tuple[str | None, str]:
+def _command(fixed: str | None) -> tuple[str | None, str]:
     """(the command that updates this autodiag, "" or what to know about it). None: it can't be known, and the other
     says what to do."""
-    env = installed_env()
-    if env is not None:
-        if fixed := _fixed(env):
-            command = _reinstall(_text(env / RECEIPT)).partition(": ")[2]
-            if pi._read_unit(pi.AGENT_UNIT) is not None:
-                command += " && autodiag pi install"
-            return command, f"It won't update by itself: {fixed}. The command installs the newest from PyPI over it."
+    env, pipx = installed_env(), (Path(sys.prefix) / PIPX).is_file()
+    if fixed and (env or pipx):
+        tool = "uv tool" if env else "pipx"
+        extras = f"[{','.join(map(str, _source()['extras']))}]" if _source().get("extras") else ""
+        command = f"{tool} install --force {shlex.quote(pi.PACKAGE + extras)}"
+        if pi._read_unit(pi.AGENT_UNIT) is not None:  # as they are now: no watcher, and what is disabled
+            command += " && autodiag pi install" + ("" if pi._read_unit(pi.DRIVE_UNIT) is not None else " --no-drive")
+            if off := pi.disabled_units():
+                command += f" && systemctl --user disable --now {' '.join(off)}"
+        return command, f"{tool.split()[0]} keeps the installed version: {fixed}."
+    if env:
         return ("autodiag pi update" if pi.which("systemctl") else f"uv tool upgrade {pi.PACKAGE}"), ""
-    if (Path(sys.prefix) / "pipx_metadata.json").is_file():
+    if pipx:
         return f"pipx upgrade {pi.PACKAGE}", ""
     with contextlib.suppress(importlib.metadata.PackageNotFoundError, OSError, ValueError):
         dist = importlib.metadata.distribution(pi.PACKAGE)
-        if "dir_info" in json.loads(dist.read_text("direct_url.json") or "{}"):
-            return None, "It runs from a folder with its source: update that folder, such as with `git pull`."
+        folder_info = json.loads(dist.read_text("direct_url.json") or "{}").get("dir_info")
+        if folder_info is not None:
+            again = "" if folder_info.get("editable") else ", then install it from there again"
+            return None, f"It was installed from a folder with its source: update that folder{again}."
         ours = Path(str(dist.locate_file("autodiag"))).resolve() == Path(__file__).resolve().parent
         if ours and (dist.read_text("INSTALLER") or "").strip() == "pip":
             return shlex.join([sys.executable, "-m", "pip", "install", "--upgrade", pi.PACKAGE]), ""
@@ -847,7 +878,7 @@ def _check() -> Path:
     env = installed_env()
     if env is not None and pi.which("systemctl"):
         return env
-    command, note = _command()
+    command, note = _command(_fixed())
     fix = f"Update it yourself: {command}" if command else note
     if env is not None:
         why = "`autodiag pi update` is for the Pi, and this machine has no systemd, so nothing was updated."
@@ -874,8 +905,8 @@ def check_now() -> pi.Report:
             f"{fix}, then run `autodiag pi update --check` again.",
             exit_code=ExitCode.ADAPTER,
         ) from ex
-    command, note = _command()
-    fixed = _fixed(installed_env())
+    fixed = _fixed(latest)
+    command, note = _command(fixed)
     update = newer(latest, __version__)
     drive = drive_running(h)
     lines = [f"autodiag {__version__} is installed. The newest on PyPI is {latest}."]
@@ -1049,7 +1080,9 @@ def update_now() -> pi.Report:
         has = version_of(env)[0]
         if has not in (None, __version__):
             raise NotUpdated(f"autodiag was just updated to {has}.", "Run `autodiag pi update` again.", failed=False)
-        was = _read(state_path()).get("switching") or __version__  # a half-done switch's old one
+        st, ready = _read(state_path()), _ready()
+        half = ready and not newer(__version__, ready["version"]) and not _by_hand(st, env)
+        was = (half and st.get("switching")) or __version__  # a half-done switch's old one
         try:
             result = _update(env, by_hand=True)
         except (UserError, OSError) as ex:

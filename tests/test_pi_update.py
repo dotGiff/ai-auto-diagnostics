@@ -1369,6 +1369,22 @@ def test_by_hand_with_the_setting_off(car_pi, capsys):
     assert not (car_pi.units / pi.UPDATE_TIMER).exists()
 
 
+def test_by_hand_after_a_half_done_switch_was_replaced_by_hand(car_pi, capsys, monkeypatch):
+    """What is replaced is what the user installed since, not what was there before that switch."""
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    hook = car_pi.tmp / "hook"
+    hook.write_text("exit 1\n")
+    monkeypatch.setenv("FAKE_UV_HOOK", str(hook))
+    look(capsys)
+    monkeypatch.delenv("FAKE_UV_HOOK")
+    assert pi_update._read(pi_update.state_path())["switching"]
+    pi_update._remember(switching="0.6.8")
+    installed_by_hand(car_pi)
+    d = run(capsys, "update")[1]["details"]
+    assert d["from"] == __version__ and d["version"] == NEW
+
+
 def test_by_hand_during_a_drive(car_pi, capsys, drive):
     setup(car_pi, capsys, "")
     car_pi.pypi = NEW
@@ -1567,16 +1583,59 @@ def test_check_says_a_fixed_version_is_fixed(car_pi, capsys, pin):
     d = check(capsys)
     assert d["fixed"] and d["update_available"] is True
     assert d["command"] == "uv tool install --force 'ai-auto-diagnostics[voice]' && autodiag pi install"
-    assert "It won't update by itself: it was installed" in check_text(capsys)
+    assert "uv keeps the installed version: it was installed" in check_text(capsys)
     car_pi.pypi = __version__
     text = check_text(capsys)
-    assert "It won't update by itself: it was installed" in text and "Update:" not in text
+    assert "uv keeps the installed version: it was installed" in text and "Update:" not in text
 
 
-def test_check_takes_a_range_for_what_it_is(car_pi, capsys):
-    receipt(car_pi, ', specifier = ">=0.7"')
+def test_the_command_for_a_fixed_version_keeps_the_services_as_they_are(car_pi, capsys):
+    setup(car_pi, capsys, ON + "serve = true\n", "--no-drive")
+    pi._systemctl("disable", "--now", pi.SERVE_UNIT)
+    receipt(car_pi, ', specifier = "==0.7.0"')
+    car_pi.pypi = NEW
+    assert check(capsys)["command"].endswith(
+        f" && autodiag pi install --no-drive && systemctl --user disable --now {pi.SERVE_UNIT}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("spec", "latest", "stays"),
+    [
+        (">=0.7", NEW, False),
+        ("<0.8", "0.8.0", True),
+        ("<0.8", "0.7.9", False),
+        ("<=0.8", "0.8.0", False),
+        ("<=0.8", "0.8.1", True),
+        ("~=0.7.1", "0.7.9", False),
+        ("~=0.7.1", "0.8.0", True),
+        (">=0.5,<1", "1.0", True),
+    ],
+)
+def test_check_knows_when_a_range_keeps_the_new_one_out(car_pi, capsys, spec, latest, stays):
+    receipt(car_pi, f', specifier = "{spec}"')
+    car_pi.pypi = latest
     d = check(capsys)
-    assert d["fixed"] is None and d["command"] == "autodiag pi update"
+    assert bool(d["fixed"]) is stays
+    assert d["command"].startswith("uv tool install --force" if stays else "autodiag pi update")
+
+
+@pytest.mark.parametrize(
+    ("spec", "fixed", "command"),
+    [
+        ("ai-auto-diagnostics[voice]", False, "pipx upgrade ai-auto-diagnostics"),
+        ("ai-auto-diagnostics[voice]==0.7.0", True, "pipx install --force 'ai-auto-diagnostics[voice]'"),
+        ("git+https://example.com/x", True, "pipx install --force ai-auto-diagnostics"),
+    ],
+)
+def test_check_with_pipx(car_pi, capsys, monkeypatch, spec, fixed, command):
+    no_systemd(car_pi)
+    car_pi.pypi = NEW
+    monkeypatch.setattr(pi_update, "installed_env", lambda: None)
+    (car_pi.env / "pipx_metadata.json").write_text(json.dumps({"main_package": {"package_or_url": spec}}))
+    monkeypatch.setattr(sys, "prefix", str(car_pi.env))
+    d = check(capsys)
+    assert bool(d["fixed"]) is fixed and d["command"] == command
 
 
 def test_check_when_the_installed_one_is_newer_than_pypi(car_pi, capsys):
@@ -1601,6 +1660,7 @@ def test_check_on_a_mac(car_pi, capsys):
         ("pipx", "pipx upgrade ai-auto-diagnostics"),
         ("pip", f"{shlex.quote(sys.executable)} -m pip install --upgrade ai-auto-diagnostics"),
         ("source", None),
+        ("copy", None),
         ("uv", None),
         ("nothing", None),
     ],
@@ -1614,9 +1674,10 @@ def test_check_gives_the_command_of_the_install(car_pi, capsys, monkeypatch, tmp
     monkeypatch.setattr(sys, "prefix", str(prefix))
     if how == "pipx":
         (prefix / "pipx_metadata.json").touch()
-    files = {"INSTALLER": f"{how}\n", "direct_url.json": '{"url": "file:///x", "dir_info": {"editable": true}}'}
-    if how != "source":
-        del files["direct_url.json"]
+    files = {"INSTALLER": f"{how}\n"}
+    if how in ("source", "copy"):
+        folder_info = {"editable": True} if how == "source" else {}
+        files["direct_url.json"] = json.dumps({"url": "file:///x", "dir_info": folder_info})
 
     def distribution(name):
         if how == "nothing":
@@ -1627,6 +1688,7 @@ def test_check_gives_the_command_of_the_install(car_pi, capsys, monkeypatch, tmp
     d = check(capsys)
     assert d["command"] == command and bool(d["note"]) is (command is None)
     assert (d["note"] or command) in check_text(capsys)
+    assert ("install it from there again" in (d["note"] or "")) is (how == "copy")
 
 
 def test_check_is_only_for_update(car_pi, capsys):
