@@ -56,15 +56,21 @@ else
   mkdir -p "$UV_CACHE_DIR"; echo "$version" > "$UV_CACHE_DIR/got"
 fi
 # Where a test put a site-packages: the old versions go file by file as their RECORD says, and the new ones come. Like
-# the real uv, a version of autodiag without a RECORD stops it, and one of another package just stays.
+# the real uv, a version of autodiag without a whole RECORD stops it, and one of another package just stays.
 for site in "$env"/lib/python*/site-packages; do
   [ -d "$site" ] || continue
   for info in "$site"/*.dist-info; do
-    if [ -f "$info/RECORD" ]; then rm -r "$info"; continue; fi
+    whole=
+    if [ -f "$info/RECORD" ]; then
+      while read -r line || [ -n "$line" ]; do
+        case "$line" in *,*,*) whole=yes ;; *) whole=; break ;; esac
+      done < "$info/RECORD"
+    fi
+    if [ "$whole" ]; then rm -r "$info"; continue; fi
     case "$info" in */ai_auto*) echo "error: failed to open file \`$info/RECORD\`: No such file" >&2; exit 2 ;; esac
   done
   for name in ai_auto_diagnostics madeup_dep; do
-    mkdir -p "$site/$name-$version.dist-info"; echo "$name" > "$site/$name-$version.dist-info/RECORD"
+    mkdir -p "$site/$name-$version.dist-info"; echo "$name,," > "$site/$name-$version.dist-info/RECORD"
   done
 done
 rm -f "$env/bin/autodiag"
@@ -699,7 +705,7 @@ def packages(box) -> Path:  # noqa: F811
         info = site / f"{name}-{__version__}.dist-info"
         info.mkdir(parents=True)
         for f in INFO:
-            (info / f).write_text("x")
+            (info / f).write_text(f"{info.name}/RECORD,,\n")
     return site
 
 
@@ -729,12 +735,15 @@ def test_a_switch_stopped_while_an_old_version_goes_is_repaired(car_pi, capsys, 
     assert "switching" not in json.loads(pi_update.state_path().read_text())
 
 
-def test_a_leftover_from_an_earlier_switch_does_not_stop_the_next_one(car_pi, capsys):
+@pytest.mark.parametrize("record", [None, b"", b"a/b.py,sha256=x,1\na/c.py,sha2", b"\0" * 20, b"\xff\xfe,,\n"])
+def test_a_leftover_from_an_earlier_switch_does_not_stop_the_next_one(car_pi, capsys, record):
+    """A power cut can also leave a RECORD empty, cut short or full of nothing."""
     setup(car_pi, capsys)
     site = packages(car_pi)
-    (site / "ai_auto_diagnostics-0.0.1.dist-info").mkdir()
-    (site / "madeup_dep-0.0.1.dist-info").mkdir()
-    (site / "madeup_dep-0.0.1.dist-info/RECORD").touch()  # a power cut can leave it empty too
+    for info in (site / "ai_auto_diagnostics-0.0.1.dist-info", site / "madeup_dep-0.0.1.dist-info"):
+        info.mkdir()
+        if record is not None:
+            (info / "RECORD").write_bytes(record)
     car_pi.pypi = NEW
     assert look(capsys) == f"updated to {NEW}"
     assert not list(site.glob("*-0.0.1.dist-info"))
@@ -757,9 +766,26 @@ def test_the_printed_fix_run_by_hand_clears_the_failure_at_once(car_pi, capsys, 
     look(capsys)
     got = told(capsys)
     assert got["waiting"] and got["failed"]
-    monkeypatch.setattr(pi_update, "__version__", NEW)  # uv tool install --force
+    monkeypatch.setattr(pi_update, "__version__", NEW)
+    got = told(capsys)
+    assert got["waiting"] and got["failed"]  # the new autodiag runs, but what it needs isn't all there
+    receipt(car_pi)  # uv tool install --force
     got = told(capsys)
     assert got["waiting"] is None and got["failed"] is None and "couldn't" not in got["result"]
+
+
+def test_an_even_newer_version_by_hand_ends_a_half_done_switch(car_pi, capsys, monkeypatch):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    (car_pi.state / "half").touch()
+    look(capsys)
+    _write_exe(car_pi.env / "bin/autodiag", "#!/bin/sh\necho autodiag 99.2.0\n")
+    receipt(car_pi)
+    monkeypatch.setattr(pi_update, "__version__", "99.2.0")
+    assert told(capsys)["failed"] is None and told(capsys)["waiting"] is None
+    rc, out = run(capsys, "update")
+    assert rc == 0 and out["details"]["said"] == "up to date"
+    assert "switching" not in json.loads(pi_update.state_path().read_text())
 
 
 def test_a_failure_of_a_newer_version_stays(car_pi, capsys, monkeypatch):

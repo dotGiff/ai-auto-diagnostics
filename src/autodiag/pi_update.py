@@ -20,6 +20,7 @@ An older version runs steps 3 and 4 of a newer one: keep `python -m autodiag.pi_
 from __future__ import annotations
 
 import contextlib
+import csv
 import errno
 import http.client
 import json
@@ -91,10 +92,10 @@ def ready_path() -> Path:
 
 
 def state_path() -> Path:
-    """{looked, result, boot, failed, waiting, switching, tries, switched, set_up, unseen, downloading}, each only
-    while it means something. switching: the version before a switch that hasn't ended. switched: the version whose
-    services aren't set up yet. set_up: the last one whose are. unseen: a release uv didn't take, and at how many
-    looks."""
+    """{looked, result, boot, failed, waiting, switching, tries, receipt, switched, set_up, unseen, downloading}, each
+    only while it means something. switching: the version before a switch that hasn't ended. receipt: when uv had last
+    written its file about the installed tool, at that switch. switched: the version whose services aren't set up yet.
+    set_up: the last one whose are. unseen: a release uv didn't take, and at how many looks."""
     return folder() / "state.json"
 
 
@@ -148,30 +149,41 @@ def disk_full() -> bool:
         return False
 
 
-def _has(version: object) -> bool:
-    """Whether the version that runs is this one or a newer one."""
-    return isinstance(version, str) and (version == __version__ or newer(__version__, version))
+def _receipt_at(env: Path) -> int | None:
+    with contextlib.suppress(OSError):
+        return (env / RECEIPT).stat().st_mtime_ns
+    return None
 
 
-def _over(failed: dict, ready: dict) -> bool:
+def _has(version: object, st: dict, ready: dict) -> bool:
+    """Whether this version or a newer one is installed. One that runs can still lack a package it needs, when its
+    switch is half done; uv writes its receipt last, so a new one says that it was installed again since."""
+    if not isinstance(version, str) or version != __version__:
+        return isinstance(version, str) and newer(__version__, version)
+    return not (st.get("switching") and ready and _receipt_at(Path(ready["env"])) == st.get("receipt"))
+
+
+def _over(failed: dict, st: dict, ready: dict) -> bool:
     """Whether a kept failure is over: that version came another way, or the services that had trouble run again."""
     if failed.get("services"):
         return bool(failed.get("live")) and failed.get("version") == __version__ and not pi.services_in_trouble()
     version = failed.get("version")  # (the newest on PyPI then; uv may have picked an older one)
-    return _has(version) or (bool(ready) and version == ready.get("asked") and _has(ready["version"]))
+    return _has(version, st, ready) or (
+        bool(ready) and version == ready.get("asked") and _has(ready["version"], st, ready)
+    )
 
 
 def told() -> dict:
     """What `autodiag pi status` says about updates."""
     st, ready = _read(state_path()), _ready()
     waiting = None
-    if ready and not _has(ready["version"]):
+    if ready and not _has(ready["version"], st, ready):
         why = drive_running(data_home()) or st.get("waiting")
         if not why or (why == DRIVE_RUNS and not drive_running(data_home())):
             why = _later() or "`autodiag pi update` switches to it."
         waiting = {"version": ready["version"], "why": why}
     failed, result = st.get("failed"), st.get("result")
-    if isinstance(failed, dict) and _over(failed, ready):
+    if isinstance(failed, dict) and _over(failed, st, ready):
         if result == failed.get("why"):
             result = f"{__version__} is installed"
         failed = None
@@ -219,7 +231,7 @@ def _switching(wait: float = SWITCH_WAIT):
 def _drop_ready() -> None:
     """The downloaded version isn't wanted any more. Under `_switching`."""
     ready_path().unlink(missing_ok=True)
-    _remember(waiting=None, switching=None, tries=None)
+    _remember(waiting=None, switching=None, tries=None, receipt=None)
 
 
 def forget_download(cache: bool = False, said: str | None = None, half: bool = True) -> None:
@@ -563,7 +575,8 @@ def switch() -> str:
                 return f"{version} waits: {why}"
             _drop_leftovers(env)
             was, before = begun if isinstance(begun, str) else has or "?", _packages(env)
-            _remember(switching=was, waiting=None, tries={"boot": control.boot_id(), "n": n + 1})
+            tries = {"boot": control.boot_id(), "n": n + 1}
+            _remember(switching=was, waiting=None, tries=tries, receipt=_receipt_at(env))
             try:
                 wrong = _upgrade(ready, env, bool(begun) or not has, end)
             except NotUpdated as ex:
@@ -571,7 +584,7 @@ def switch() -> str:
             os.sync()
             if not wrong:
                 line = pi.log(f"updated {was} -> {version}")
-                _remember(switching=None, tries=None, switched=version, failed=None)
+                _remember(switching=None, tries=None, receipt=None, switched=version, failed=None)
                 ready_path().unlink()
                 _result(f"updated to {version}")
                 return line
@@ -580,6 +593,7 @@ def switch() -> str:
             if not whole:
                 fix = f"{'Free some space. ' if fix == FULL_FIX else ''}{_reinstall(ready['receipt'])}"
             _fail(ready.get("asked", version), why, fix, skip=True)
+            _remember(receipt=_receipt_at(env))
             if whole:  # else what was downloaded stays, to repair it at the next start of a service
                 _drop_ready()
             return _result(why)
@@ -595,13 +609,22 @@ def _text(path: Path) -> str:
 def _drop_leftovers(env: Path) -> None:
     """Take away what is left of a package's old version when uv was stopped while removing it. uv deletes the version's
     `.dist-info` file by file, the list of its files (RECORD) among them, and stops at a folder without that list at
-    every later switch. Only this folder, which says what was installed: never the package's own code, which uv writes
-    over."""
+    every later switch; a power cut can also leave the list cut short. Only this folder, which says what was installed:
+    never the package's own code, which uv writes over."""
     for info in env.glob("lib/python*/site-packages/*.dist-info"):
         with contextlib.suppress(OSError):
-            record = info / "RECORD"
-            if info.is_dir() and not info.is_symlink() and not (record.is_file() and record.stat().st_size):
+            if info.is_dir() and not info.is_symlink() and not _whole_record(info / "RECORD"):
                 shutil.rmtree(info)
+
+
+def _whole_record(path: Path) -> bool:
+    """Whether uv can read it: lines of three fields."""
+    try:
+        with path.open(encoding="utf-8", newline="") as f:
+            rows = [row for row in csv.reader(f) if row]
+    except (FileNotFoundError, ValueError, csv.Error):
+        return False
+    return bool(rows) and all(len(row) == 3 for row in rows)
 
 
 def _packages(env: Path) -> dict[str, int]:
@@ -827,6 +850,10 @@ def _update(env: Path, by_hand: bool) -> str:
     if half and not _ready():
         _remember(switching=None, tries=None)
         half = None
+    if half and _ready() and newer(__version__, _ready()["version"]):  # a newer one was installed by hand
+        half = None
+        if told()["failed"] is None:
+            _remember(failed=None)
     if not half and _ready() and not newer(_ready()["version"], __version__):
         forget_download()  # it, or a newer one, came another way
     # by hand, a version that waits for a drive to end stays: a new download could fail and leave none
