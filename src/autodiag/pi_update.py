@@ -92,11 +92,10 @@ def ready_path() -> Path:
 
 
 def state_path() -> Path:
-    """{looked, result, boot, failed, waiting, switching, tries, receipt, ended, switched, set_up, unseen,
-    downloading}, each only while it means something. switching: the version before a switch that hasn't ended.
-    receipt: when uv had last written its file about the installed tool, at that switch. ended: that switch failed (it
-    wasn't cut short). switched: the version whose services aren't set up yet. set_up: the last one whose are. unseen:
-    a release uv didn't take, and at how many looks."""
+    """{looked, result, boot, failed, waiting, switching, tries, ended, switched, set_up, unseen, downloading}, each
+    only while it means something. switching: the version before a switch that hasn't ended. ended: that switch failed
+    (it wasn't cut short), with what `_made` said of the installed one then. switched: the version whose services
+    aren't set up yet. set_up: the last one whose are. unseen: a release uv didn't take, and at how many looks."""
     return folder() / "state.json"
 
 
@@ -150,20 +149,25 @@ def disk_full() -> bool:
         return False
 
 
-def _receipt_at(env: Path) -> int | None:
+def _made(env: Path) -> list[int]:
+    """When uv made this environment, and when it last finished something in it."""
     with contextlib.suppress(OSError):
-        return (env / RECEIPT).stat().st_mtime_ns
-    return None
+        return [(env / f).stat().st_mtime_ns for f in ("pyvenv.cfg", RECEIPT)]
+    return []
 
 
 def _by_hand(st: dict, env: Path) -> bool:
-    """Whether the user installed autodiag again after a switch that failed: uv wrote its receipt again since."""
-    return bool(st.get("switching") and st.get("ended")) and _receipt_at(env) not in (None, st.get("receipt"))
+    """Whether the user installed autodiag again after a switch that failed: uv made it anew and finished
+    since. (`uv tool upgrade` only finishes, also when it changed nothing.)"""
+    made, before = _made(env), st.get("ended")
+    if not (st.get("switching") and isinstance(before, list) and made):
+        return False
+    return not before or all(now != then for now, then in zip(made, before, strict=False))
 
 
 def _has(version: object, st: dict, ready: dict) -> bool:
     """Whether this version or a newer one is installed. One that runs can still lack a package it needs, when its
-    switch is half done; uv writes its receipt last, so a new one says that it was installed again since."""
+    switch is half done."""
     if not isinstance(version, str) or version != __version__:
         return isinstance(version, str) and newer(__version__, version)
     return not (st.get("switching") and ready) or _by_hand(st, Path(ready["env"]))
@@ -237,7 +241,7 @@ def _switching(wait: float = SWITCH_WAIT):
 def _drop_ready() -> None:
     """The downloaded version isn't wanted any more. Under `_switching`."""
     ready_path().unlink(missing_ok=True)
-    _remember(waiting=None, switching=None, tries=None, receipt=None, ended=None)
+    _remember(waiting=None, switching=None, tries=None, ended=None)
 
 
 def forget_download(cache: bool = False, said: str | None = None, half: bool = True) -> None:
@@ -585,7 +589,7 @@ def switch() -> str:
             _drop_leftovers(env)
             was, before = begun if isinstance(begun, str) else has or "?", _packages(env)
             tries = {"boot": control.boot_id(), "n": n + 1}
-            _remember(switching=was, waiting=None, tries=tries, receipt=_receipt_at(env), ended=None)
+            _remember(switching=was, waiting=None, tries=tries, ended=None)
             try:
                 wrong = _upgrade(ready, env, bool(begun) or not has, end)
             except NotUpdated as ex:
@@ -593,7 +597,7 @@ def switch() -> str:
             os.sync()
             if not wrong:
                 line = pi.log(f"updated {was} -> {version}")
-                _remember(switching=None, tries=None, receipt=None, ended=None, switched=version, failed=None)
+                _remember(switching=None, tries=None, ended=None, switched=version, failed=None)
                 ready_path().unlink()
                 _result(f"updated to {version}")
                 return line
@@ -602,7 +606,7 @@ def switch() -> str:
             if not whole:
                 fix = f"{'Free some space. ' if fix == FULL_FIX else ''}{_reinstall(ready['receipt'])}"
             _fail(ready.get("asked", version), why, fix, skip=True)
-            _remember(receipt=_receipt_at(env), ended=True)
+            _remember(ended=_made(env))
             if whole:  # else what was downloaded stays, to repair it at the next start of a service
                 _drop_ready()
             return _result(why)

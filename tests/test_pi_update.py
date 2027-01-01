@@ -140,6 +140,13 @@ def receipt(box, pin=""):  # noqa: F811
     (box.env / "uv-receipt.toml").write_text(RECEIPT.format(link=box.link, pin=pin))
 
 
+def installed_by_hand(box):  # noqa: F811
+    """`uv tool install --force` makes the whole environment anew."""
+    (box.env / "pyvenv.cfg").unlink(missing_ok=True)
+    (box.env / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    receipt(box)
+
+
 def setup(box, capsys, config=ON, *argv):  # noqa: F811
     set_config(box, config)
     assert run(capsys, "install", *argv)[0] == 0
@@ -769,9 +776,24 @@ def test_the_printed_fix_run_by_hand_clears_the_failure_at_once(car_pi, capsys, 
     monkeypatch.setattr(pi_update, "__version__", NEW)
     got = told(capsys)
     assert got["waiting"] and got["failed"]  # the new autodiag runs, but what it needs isn't all there
-    receipt(car_pi)  # uv tool install --force
+    installed_by_hand(car_pi)
     got = told(capsys)
     assert got["waiting"] is None and got["failed"] is None and "couldn't" not in got["result"]
+
+
+def test_an_upgrade_by_hand_that_changes_nothing_leaves_the_repair(car_pi, capsys, monkeypatch):
+    """`uv tool upgrade` writes its receipt again with "Nothing to upgrade", which mends nothing."""
+    setup(car_pi, capsys)
+    (car_pi.env / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    car_pi.pypi = NEW
+    (car_pi.state / "half").touch()
+    look(capsys)
+    receipt(car_pi)
+    monkeypatch.setattr(pi_update, "__version__", NEW)
+    assert told(capsys)["waiting"] and told(capsys)["failed"]
+    (car_pi.state / "half").unlink()
+    boot(car_pi, capsys)
+    assert f"updated {__version__} -> {NEW}" in "\n".join(log_lines())
 
 
 @pytest.mark.parametrize("by", ["boot", "look", "update in a drive"])
@@ -782,7 +804,7 @@ def test_the_printed_fix_lasts(car_pi, capsys, monkeypatch, drive, by):
     (car_pi.state / "half").touch()
     look(capsys)
     _write_exe(car_pi.env / "bin/autodiag", f"#!/bin/sh\necho autodiag {NEW}\n")
-    receipt(car_pi)
+    installed_by_hand(car_pi)
     monkeypatch.setattr(pi_update, "__version__", NEW)
     monkeypatch.setenv("FAKE_UV_FAIL_SWITCH", "1")
     if by == "boot":
@@ -803,7 +825,7 @@ def test_an_even_newer_version_by_hand_ends_a_half_done_switch(car_pi, capsys, m
     (car_pi.state / "half").touch()
     look(capsys)
     _write_exe(car_pi.env / "bin/autodiag", "#!/bin/sh\necho autodiag 99.2.0\n")
-    receipt(car_pi)
+    installed_by_hand(car_pi)
     monkeypatch.setattr(pi_update, "__version__", "99.2.0")
     assert told(capsys)["failed"] is None and told(capsys)["waiting"] is None
     rc, out = run(capsys, "update")
@@ -925,9 +947,7 @@ def test_a_receipt_uv_wrote_in_other_words_is_still_repaired(car_pi, capsys):
     look(capsys)
     (car_pi.state / "half").unlink()
     path = car_pi.env / "uv-receipt.toml"
-    at = path.stat().st_mtime_ns
     path.write_text("# another uv\n" + path.read_text())
-    os.utime(path, ns=(at, at))  # uv wrote it during that switch, not by hand later
     boot(car_pi, capsys)
     assert f"updated {__version__} -> {NEW}" in "\n".join(log_lines())
 
