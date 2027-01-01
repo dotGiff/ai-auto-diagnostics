@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **The Pi can update itself.** With `update = true` under `[pi]` and `autodiag pi install`, it looks for a new version
+  after boot and every 30 minutes, downloads it, and switches when no drive runs, without internet. It then restarts
+  the key-on watcher and the phone server; a service you disabled stays off. Before, `update = true` only upgraded at
+  boot. A Pi on 0.7 or older with it on needs two boots: one to upgrade, one to set this up. Tried on a stand-in for
+  the Pi only so far.
+- **`autodiag pi update` does the whole job at once,** the services' restart included.
+- **`autodiag pi status` says more about updates:** the version, the last look, a version that waits, the last failure
+  in plain words with its fix, and a full disk.
+- **`pi install`, `pi update` and `pi status` say when the key-on watcher or the phone server keeps stopping,** and how
+  to see why.
+
 ## 0.7.0 (2026-12-31)
 
 autodiag no longer assumes which car it is plugged into: it reads the VIN, or asks you. Tested on made-up cars only so
