@@ -441,7 +441,9 @@ def _receipt_for_stage(text: str) -> str:
             return out
     except (ValueError, KeyError, TypeError, StopIteration, RuntimeError):
         pass
-    raise NotUpdated(f"uv's file about the installed autodiag ({RECEIPT}) can't be read.", _reinstall(text))
+    raise NotUpdated(
+        f"uv's file about the installed autodiag ({RECEIPT}) can't be read.", _after_drive() + _reinstall(text)
+    )
 
 
 def _wanted(receipt: str) -> dict:
@@ -894,8 +896,10 @@ def _and_services(env: Path | None = None) -> str:
     its code. What isn't there or is disabled now stays so. env: the folder it is installed in, when not this one's."""
     if pi._read_unit(pi.AGENT_UNIT) is None:
         return ""
-    off = pi.disabled_units()
-    there = [u for u in (pi.DRIVE_UNIT, pi.SERVE_UNIT) if pi._read_unit(u) is not None]
+    h = data_home()
+    goes = {pi.SERVE_UNIT: pi.serve_setting(h)[0] is False, pi.UPDATE_TIMER: pi.update_setting(h)[0] is False}
+    off = [u for u in pi.disabled_units() if not goes.get(u)]  # (`pi install` takes away what is turned off since)
+    there = [u for u in (pi.DRIVE_UNIT, pi.SERVE_UNIT) if pi._read_unit(u) is not None and not goes.get(u)]
     script = (env or Path(sys.prefix)) / "bin" / "autodiag"  # by its path: PATH may have none, or another one
     ours = [str(script)] if env or script.exists() else [sys.executable, "-P", "-m", "autodiag"]
     step = f" && {shlex.join(ours)} pi install" + ("" if pi.DRIVE_UNIT in there else " --no-drive")

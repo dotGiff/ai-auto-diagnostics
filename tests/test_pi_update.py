@@ -1680,6 +1680,18 @@ def test_update_and_check_give_the_same_command_for_a_fixed_version(car_pi, caps
     assert told(capsys)["failed"]["fix"] == fix
 
 
+def test_the_command_names_no_service_that_install_takes_away(car_pi, capsys):
+    """It would fail there, and what the user disabled would stay enabled."""
+    setup(car_pi, capsys, ON + "serve = true\n")
+    pi._systemctl("disable", "--now", pi.AGENT_UNIT)
+    pi._systemctl("disable", "--now", pi.UPDATE_TIMER)
+    receipt(car_pi, ', specifier = "==0.7.0"')
+    set_config(car_pi, "")
+    assert check(capsys)["command"].endswith(
+        f" pi install && systemctl --user restart {pi.DRIVE_UNIT} && systemctl --user disable --now {pi.AGENT_UNIT}"
+    )
+
+
 def test_the_kept_command_goes_by_the_services_as_they_are_now(car_pi, capsys):
     setup(car_pi, capsys, ON + "serve = true\n")
     receipt(car_pi, f', specifier = "=={__version__}"')
