@@ -6,11 +6,13 @@ After=default.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-Environment="AUTODIAG_HOME=${home}"
+Environment="AUTODIAG_HOME=${home}"${cache}
+# First, switch to a new version that is downloaded and waits, unless a drive runs. Whatever happens, go on.
+${switch}
 ExecStart=${autodiag} pi boot
 ExecStop=-${tmux} kill-session -t autodiag
-# boot waits up to 3 min for internet, then an upgrade when [pi] update is on (10 min limit) and a spoken line:
-# about 14 min at worst. 1200 s covers that and still stops a real hang.
+# A switch has 5 min; boot itself waits up to 3 min for internet and 90 s for the clock. 1200 s covers either and
+# still stops a real hang.
 TimeoutStartSec=1200
 
 [Install]

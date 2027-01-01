@@ -4,14 +4,18 @@
                  session `autodiag`) and the key-on watcher (--no-drive for none). The watcher takes no car: it
                  follows the adapter, and each drive is filed under the car whose VIN it read (`autodiag car file`
                  lists those that need you to say which car it was).
+                 With `update = true` under [pi] in config.toml, also a timer that looks for a new version every 30
+                 minutes and installs it when no drive runs; without it, install takes that one away.
                  With `serve = true` under [pi] in config.toml, also `autodiag serve`, the phone app's server;
                  without it, install takes that one away. Run again any time: it rewrites the units and picks up a
                  changed setting.
     uninstall    disable and remove the units, the boot log and folders install made that are now empty
-    status       units, why the key-on watcher can't reach the adapter (if it can't), boot updates, phone server,
-                 agent session, linger, power rule, last boot log line
-    boot         what the agent unit runs at boot: wait for internet, upgrade if [pi] update is on, start the agent
-    update       upgrade now: uv tool upgrade --no-cache ai-auto-diagnostics
+    status       units, why the key-on watcher can't reach the adapter (if it can't), the version, updates (the last
+                 look, a version that waits for a drive to end, the last failure and its fix), phone server, agent
+                 session, linger, power rule, last log line
+    boot         what the agent unit runs at boot: wait for internet, start the agent
+    update       update now, whatever [pi] update says: download the newest version, switch to it, and restart the
+                 watcher and the phone server. While a drive runs it only downloads; the switch comes after
     off, reboot  power off or reboot (say it first), without a password once power-setup has run
     power-setup  once, with sudo: let this user power off and reboot without a password (a polkit rule)
     power-remove undo power-setup
@@ -24,7 +28,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from autodiag import home, pi
+from autodiag import home, pi, pi_update
 from autodiag.commands._common import live_output, text_of
 from autodiag.contract import Command, ExitCode, Result, UsageError, UserError
 from autodiag.drive import control, unfiled
@@ -91,7 +95,7 @@ def _run(ns: argparse.Namespace) -> Result:
     elif ns.action == "boot":
         rep = pi.boot(h)
     elif ns.action == "update":
-        rep = pi.update_now()
+        rep = pi_update.update_now()
     elif ns.action in ("off", "reboot"):
         pi.check_systemd()  # before a drive is stopped: no systemd, no power off
         with live_output() as tee:

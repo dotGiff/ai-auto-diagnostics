@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from autodiag import pi
+from autodiag import __version__, pi
 from autodiag.adapter import ports
 from autodiag.capture import photo
 from autodiag.cli import main
@@ -166,6 +166,8 @@ def _normal(text: str, name: str, home: Path, work: Path) -> str:
     for stamp in (today.isoformat(), today.strftime("%Y%m%d")):
         text = re.sub(re.escape(stamp) + r"(?:[_T ]\d{2}:?\d{2}(?::?\d{2})?)?", "<NOW>", text)
     text = CLOCK.sub("<CLOCK>", text)
+    if name == "pi":  # `pi status` says it
+        text = text.replace(__version__, "<VERSION>")
     if name in RUN_TIME:
         text = RUN_TIME[name].sub("<N>", text)
     return text

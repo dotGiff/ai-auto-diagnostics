@@ -72,7 +72,7 @@ Reboot. About a minute later the agent session shows up in your phone's agent ap
 | --- | --- |
 | Is everything running? | `autodiag pi status` (it says when the key-on watcher can't reach the adapter, since when and why) |
 | See the agent's terminal | `tmux attach -t autodiag` (leave it running: Ctrl-b, then d) |
-| Upgrade autodiag now | `autodiag pi update`, then the restart it prints (`systemctl --user restart` and the services you have; the watcher and the phone server run the old version until they restart) |
+| Update autodiag now | `autodiag pi update` (or let the Pi do it: [Updates](#updates)) |
 | Power off | `autodiag pi off` (unplug when the green light stops blinking) |
 | Reboot | `autodiag pi reboot` |
 | Which drives wait for their car? | `autodiag car file` |
@@ -82,6 +82,7 @@ Reboot. About a minute later the agent session shows up in your phone's agent ap
 | Boot log | `~/.cache/autodiag/pi-boot.log` (the last line is in `autodiag pi status`) |
 | Watcher log | `journalctl --user -u autodiag-drive.service` |
 | Phone server log, when it is on | `journalctl --user -u autodiag-serve.service` |
+| Update log, when updates are on | `journalctl --user -u autodiag-update.service` |
 
 The Pi has no battery clock. Until it syncs time over the internet, boot log lines are marked `(clock not synced)`.
 Once online, boot waits up to 90 seconds for the clock to sync before it starts the agent: on a stale clock the
@@ -99,7 +100,7 @@ In `config.toml` in the data home, or the env var (env wins):
 
 ```toml
 [pi]
-update = false   # true: at each boot, `uv tool upgrade --no-cache ai-auto-diagnostics` before the agent starts; env AUTODIAG_PI_UPDATE
+update = false   # true: the Pi updates itself; run `autodiag pi install` after a change; env AUTODIAG_PI_UPDATE
 serve = false    # true: `autodiag pi install` adds the phone server; run it again after a change; env AUTODIAG_PI_SERVE
 
 [agent]
@@ -108,12 +109,50 @@ pi_command = "claude --remote-control autodiag"   # the agent session started at
 
 - `pi_command` runs in tmux in the data home, with `~/.local/bin` on PATH. Put the session name you want to see in
   your phone's app in it. When the agent exits, the window drops to a shell, so the session stays attachable.
-- With `update = true`, a failed upgrade (offline, a bad release) never stops the boot: the agent starts on the
-  version already installed, the Pi says "Update failed. Using the old version.", and the reason is in the boot log.
-  Updates are off by default: nothing changes on the Pi unless you run `autodiag pi update`.
+- Updates are off by default: nothing changes on the Pi unless you run `autodiag pi update`. Set `update` in the file:
+  the services don't see an env var from your shell.
 - The drive log's own settings are in [data-format.md](data-format.md#configtoml).
 - The services read the data home that was in effect when you ran `autodiag pi install` (it is written into them
   as `AUTODIAG_HOME`). Run install again after moving it.
+
+## Updates
+
+With `update = true` under `[pi]` in `config.toml`, and then `autodiag pi install`, the Pi updates itself:
+
+1. A minute after boot and every 30 minutes it asks PyPI for a newer version. The request says nothing about you or
+   your car. No internet is normal: it tries again next time.
+2. It downloads the new version into a folder of its own and checks that it starts there. This can happen during a
+   drive, at the lowest priority. The installed version isn't touched.
+3. It switches to the new version, which takes seconds and needs no internet. Never during a drive: the switch waits
+   for the first look after the drive, or for the next boot if the Pi loses power with the car.
+4. It sets the services up again (with or without the key-on watcher, as before) and restarts the watcher and the
+   phone server. The agent session goes on; it uses the new version from its next command.
+
+`autodiag pi status` shows the version, the last look, a version that waits for a drive to end, and the last failure
+with its fix. It also says when the disk is full now, and when the key-on watcher or the phone server doesn't run or
+was started again after a crash in the last 5 minutes, with the command that shows why. Each change is also one line
+in the boot log.
+
+- **Now:** `autodiag pi update` does all of it at once, also with `update = false`. During a drive it downloads and
+  says that the switch comes later.
+- **Off:** set `update = false` and run `autodiag pi install`.
+- **A version that doesn't start** on your Pi is never switched to. The Pi tries it again after
+  the next boot.
+- **A full disk:** the Pi deletes what it had downloaded, since drive logs need the space, and tries again after the
+  next boot. Free some space and run `autodiag pi update` to do it sooner.
+- **"Couldn't make a secure connection":** usually the Pi's clock is wrong. It sets itself once there is internet.
+- **Power lost during the switch** can leave autodiag half replaced. The next boot repairs it before the watcher
+  starts, from what was downloaded, without internet. If it can't, install it again:
+  `uv tool install --force ai-auto-diagnostics` (with your extras, such as `'ai-auto-diagnostics[voice]'`).
+- **Only for `uv tool install`** on a machine with systemd. A fixed version (`ai-auto-diagnostics==0.7.0`) stays;
+  `pi status` says so. On a Mac, upgrade with `uv tool upgrade ai-auto-diagnostics`.
+- An update writes the service files again. Keep your own changes with `systemctl --user edit <service>`, which puts
+  them in a file beside it. A service you disabled stays off: the watcher, the phone server, the agent or the update
+  timer (`systemctl --user disable --now autodiag-serve.service`). `autodiag pi install` turns them on again.
+- The Pi never goes back to an older version by itself. To do that: `uv tool install --force
+  ai-auto-diagnostics==<version>`, then `autodiag pi install`.
+- Version 0.7 and older only upgraded at boot. With `update = true` such a Pi gets its last upgrade that way, and
+  updates itself as above from the boot after that one.
 
 ## Live gauges on your phone
 
@@ -212,18 +251,21 @@ install --json` lists them too, under `installed_paths`.
 | `~/.config/systemd/user/autodiag-agent.service` | `install` |
 | `~/.config/systemd/user/autodiag-drive.service` | `install` (not with `--no-drive`) |
 | `~/.config/systemd/user/autodiag-serve.service` | `install` (only with `[pi] serve = true`) |
+| `~/.config/systemd/user/autodiag-update.service`, `autodiag-update.timer` | `install` (only with `[pi] update = true`) |
 | `~/.config/systemd/user/default.target.wants/autodiag-agent.service` | `install` (a link, made by `systemctl --user enable`) |
 | `~/.config/systemd/user/default.target.wants/autodiag-drive.service` | `install` (a link, as above) |
 | `~/.config/systemd/user/default.target.wants/autodiag-serve.service` | `install` (a link, as above) |
-| `~/.config/systemd/user/default.target.wants/`, `~/.config/systemd/user/`, `~/.config/systemd/`, `~/.config/` | `install`, each only if it was not there |
-| `~/.cache/autodiag/pi-boot.log` | `boot` and `update` (one line per step) |
-| `~/.cache/autodiag/`, `~/.cache/` | `boot` and `update`, each only if it was not there |
+| `~/.config/systemd/user/timers.target.wants/autodiag-update.timer` | `install` (a link, as above) |
+| `~/.config/systemd/user/default.target.wants/`, `~/.config/systemd/user/timers.target.wants/`, `~/.config/systemd/user/`, `~/.config/systemd/`, `~/.config/` | `install`, each only if it was not there |
+| `~/.cache/autodiag/pi-boot.log` | `boot` and updates (one line per step) |
+| `~/.cache/autodiag/update/` | updates: the version downloaded, uv's downloads, what the last look found |
+| `~/.cache/autodiag/`, `~/.cache/` | `boot` and updates, each only if it was not there |
 | `/etc/polkit-1/rules.d/50-autodiag-power.rules` | `power-setup` (with sudo) |
 
 `$XDG_CONFIG_HOME` and `$XDG_CACHE_HOME` replace `~/.config` and `~/.cache` when set. Not written by `autodiag pi`:
 linger (`sudo loginctl enable-linger`) and the packages, uv and autodiag from the setup steps.
 
-`autodiag pi uninstall` disables the services and removes their units, their links, the boot log, and each folder
+`autodiag pi uninstall` disables the services and removes their units, their links, the boot log, the updates folder, and each folder
 above that is left empty (an empty one that was there before install goes too). It stops the agent session last (if it is running), so
 running it from the agent works: the session ends when uninstall is done. It leaves linger on (undo: `sudo loginctl disable-linger $USER`) and leaves the power rule
 (undo: `autodiag pi power-remove`). A drive the watcher started keeps logging until you stop it.
@@ -540,7 +582,7 @@ Moving to a new, empty repo needs none of this: set origin to it and the next ru
 | `pi/autostart.sh update main` | `autodiag pi update` |
 | `pi/power.sh off`, `reboot` | `autodiag pi off`, `reboot` |
 | `pi/power.sh setup`, `remove` | `autodiag pi power-setup`, `power-remove` |
-| update mode `main` (`git pull` at boot) | `[pi] update = true` (`uv tool upgrade` at boot) |
+| update mode `main` (`git pull` at boot) | `[pi] update = true` (see [Updates](#updates)) |
 | `CAR_DIAG_UPDATE=main` / `off` | `AUTODIAG_PI_UPDATE=on` / `off` |
 | `CAR_DIAG_NO_PULL=1` | `AUTODIAG_PI_UPDATE=off` |
 | `CAR_DIAG_RC_NAME` | the name inside `[agent] pi_command` |

@@ -1,8 +1,7 @@
 """Ticket 33: `autodiag pi` against a temp HOME, a temp data home and fake `systemctl`, `loginctl`, `tmux`, `uv`,
 `sudo` and `timedatectl` on PATH. Nothing here runs a real systemctl or touches a real ~/.config/systemd.
 
-The update-setting cases port the old boot script's update-mode tests (`git pull` is gone: an upgrade is now
-`uv tool upgrade ai-auto-diagnostics`, on or off)."""
+Updates are in tests/test_pi_update.py, with this file's fake Pi."""
 
 from __future__ import annotations
 
@@ -10,6 +9,7 @@ import json
 import os
 import shutil
 import stat
+import time
 from pathlib import Path
 
 import pytest
@@ -21,7 +21,7 @@ REAL_WHICH = pi.which  # taken at import, before conftest's no_real_system_tools
 
 # systemctl --user: enable/disable make and remove the link in default.target.wants like the real one; start,
 # restart and stop keep an "active" marker; stopping an inactive unit whose file is gone fails "not loaded"; every
-# call is logged.
+# call is logged. start and restart first run the unit's ExecStartPre, as systemd does, while the unit isn't active.
 FAKE_SYSTEMCTL = r"""#!/bin/sh
 echo "systemctl $*" >> "$FAKE_LOG"
 if [ -n "$FAKE_SYSTEMCTL_FAIL" ] && [ "$FAKE_SYSTEMCTL_FAIL" = "$2" ]; then
@@ -30,13 +30,14 @@ fi
 [ "$1" = "--user" ] || { [ "$1" = poweroff ] || [ "$1" = reboot ]; exit $FAKE_POWER_RC; }
 shift
 units="$HOME/.config/systemd/user"
-wants="$units/default.target.wants"
 state="$FAKE_STATE"
 mkdir -p "$state"
 cmd="$1"; shift
 now=no
 [ "$1" = "--now" ] && { now=yes; shift; }
 [ "$1" = "--no-block" ] && shift
+wants="$units/default.target.wants"
+case "$1" in *.timer) wants="$units/timers.target.wants" ;; esac
 case "$cmd" in
   daemon-reload) ;;
   enable)
@@ -46,10 +47,13 @@ case "$cmd" in
   disable)
     rm -f "$wants/$1"; if [ $now = yes ]; then rm -f "$state/$1"; fi ;;
   start|restart)
+    pre=$(sed -n 's/^ExecStartPre=-//p' "$units/$1" | sed 's/\$\$/$/g; s/%%/%/g')
+    if [ -n "$pre" ]; then rm -f "$state/$1"; eval "$pre" >> "$FAKE_LOG" 2>&1; fi
     if [ -n "$FAKE_SERVER_REFUSED" ] && [ "$1" = autodiag-serve.service ]; then echo "Unit is masked." >&2; exit 1; fi
     if [ -n "$FAKE_SERVER_DIES" ] && [ "$1" = autodiag-serve.service ]; then touch "$state/$1.failed"
     else touch "$state/$1"; fi ;;
   reset-failed) rm -f "$state/$1.failed" ;;
+  try-restart) if [ -f "$state/$1" ]; then exec "$0" --user restart "$1"; fi ;;
   stop)
     # like systemd: an inactive unit whose file is gone (after a daemon-reload) is no longer loaded
     if [ ! -f "$state/$1" ] && [ ! -f "$units/$1" ]; then
@@ -64,8 +68,15 @@ case "$cmd" in
     # like systemd: failed is remembered, even once the unit file is gone, until reset-failed
     if [ -f "$state/$1.failed" ]; then echo failed; exit 3; fi
     if [ -n "$FAKE_SERVER_LOOPS" ] && [ "$1" = autodiag-serve.service ]; then echo activating; exit 3; fi
+    if [ -n "$FAKE_WATCHER_LOOPS" ] && [ "$1" = autodiag-drive.service ]; then echo activating; exit 3; fi
     if [ -n "$FAKE_AGENT_FAILED" ] && [ "$1" = autodiag-agent.service ]; then echo failed; exit 3; fi
     if [ -f "$state/$1" ]; then echo active; else echo inactive; exit 3; fi ;;
+  show)
+    # $state/UNIT.show: what a test wants it to say
+    if [ -f "$state/$1.show" ]; then cat "$state/$1.show"; exit 0; fi
+    active=$("$0" --user is-active "$1")
+    sub=running; [ "$active" = activating ] && sub=auto-restart
+    printf 'ActiveState=%s\nSubState=%s\nNRestarts=0\nActiveEnterTimestampMonotonic=1\n' "$active" "$sub" ;;
   *) echo "fake systemctl: unknown $cmd" >&2; exit 1 ;;
 esac
 """
@@ -86,8 +97,13 @@ esac
 
 FAKE_UV = """#!/bin/sh
 echo "uv $*" >> "$FAKE_LOG"
-if [ -n "$FAKE_UV_FAIL" ]; then echo "error: $FAKE_UV_FAIL" >&2; exit 2; fi
-echo "Updated ai-auto-diagnostics v0.2.0 -> v0.2.1" >&2
+exit 2
+"""
+
+# GNU timeout, which a Mac doesn't have: `timeout -k 10 SECONDS command ...`, without the limit.
+FAKE_TIMEOUT = """#!/bin/sh
+shift 3
+exec "$@"
 """
 
 # sudo runs the command as is; the tests point pi.POLKIT_RULE into a temp root, so tee makes its folder first.
@@ -104,7 +120,7 @@ echo "${FAKE_NTP:-yes}"
 
 
 # What the fakes run besides shell builtins (sudo runs tee, chmod and rm). Nothing that can reach the system.
-PLAIN_TOOLS = ("mkdir", "ln", "rm", "touch", "dirname", "tee", "chmod")
+PLAIN_TOOLS = ("mkdir", "ln", "rm", "touch", "dirname", "tee", "chmod", "sed", "cat", "ps")
 # Never found outside the fake bin in these tests: each one acts on the real machine.
 REAL_SYSTEM_TOOLS = (
     "systemctl",
@@ -141,6 +157,7 @@ def box(tmp_path, data_home, monkeypatch):
         "tmux": FAKE_TMUX,
         "uv": FAKE_UV,
         "sudo": FAKE_SUDO,
+        "timeout": FAKE_TIMEOUT,
         "timedatectl": FAKE_TIMEDATECTL,
         "agent-x": "#!/bin/sh\nexit 0\n",
     }.items():
@@ -166,8 +183,7 @@ def box(tmp_path, data_home, monkeypatch):
     monkeypatch.setattr(pi, "SETTLE", 0)
     monkeypatch.setattr(pi, "CLOCK_WAIT", 0)
     monkeypatch.setattr(pi, "CLOCK_PAUSE", 0)
-    monkeypatch.setattr(pi, "WATCH_SETTLE", 0)
-    monkeypatch.setattr(pi, "SERVE_SETTLE", 0, raising=False)
+    monkeypatch.setattr(pi, "SERVICE_SETTLE", 0)
     monkeypatch.setattr(pi, "which", REAL_WHICH)  # safe here: PATH holds only the fakes
     (data_home / "vehicles" / "demo-wagon").mkdir(parents=True)
     (data_home / "vehicles" / "demo-wagon" / "profile.md").write_text("# Demo wagon\n")
@@ -247,6 +263,101 @@ def test_install_reports_a_watcher_that_died(box, capsys, monkeypatch):
     assert rc == 0 and out["details"]["watcher"] == "failed"
     main(["pi", "install", "--vehicle", "demo-wagon"])
     assert "journalctl --user -u autodiag-drive.service" in capsys.readouterr().out
+
+
+def shows(box, unit, active, sub, restarts=0, up=0.0):
+    """systemd says this of the unit from now on. up: seconds since it last started."""
+    (box.tmp / "state").mkdir(exist_ok=True)
+    (box.tmp / "state" / f"{unit}.show").write_text(
+        f"ActiveState={active}\nSubState={sub}\nNRestarts={restarts}\n"
+        f"ActiveEnterTimestampMonotonic={int((time.monotonic() - up) * 1e6)}\n"
+    )
+
+
+BOTH = [(pi.DRIVE_UNIT, "watcher_problem"), ("autodiag-serve.service", "phone_server_problem")]
+
+
+@pytest.mark.parametrize(("unit", "key"), BOTH)
+@pytest.mark.parametrize(
+    ("state", "said"),
+    [
+        (("activating", "auto-restart"), "stopped by itself and starts again in a few seconds"),
+        (("activating", "auto-restart-queued", 7), "(started again 7 times so far)"),
+        (("activating", "start-pre", 7), "stopped by itself"),  # its next start, after a crash
+        (("active", "running", 7, 20), "stopped by itself"),  # it runs for a few seconds each time
+        (("failed", "failed"), "isn't running (failed)"),
+    ],
+)
+def test_a_service_that_keeps_stopping_shows_in_install_and_status(box, capsys, unit, key, state, said):
+    set_config(box, SERVE_ON)
+    shows(box, unit, *state)
+    why = f"journalctl --user -u {unit} -n 20"
+    for action in ("install", "status"):
+        assert said in run(capsys, action)[1]["details"][key]
+        assert main(["pi", action]) == 0
+        text = capsys.readouterr().out
+        assert said in text and why in text
+        assert f"Installed and started {unit}" not in text
+
+
+@pytest.mark.parametrize(("unit", "key"), BOTH)
+@pytest.mark.parametrize(
+    "state",
+    [
+        ("active", "running"),
+        ("active", "running", 0, 3),
+        ("active", "running", 1, 86400),  # one crash long ago
+        ("activating", "start-pre"),  # the switch to a new version runs first
+    ],
+)
+def test_a_service_that_is_fine_is_never_called_broken(box, capsys, unit, key, state):
+    set_config(box, SERVE_ON)
+    shows(box, unit, *state)
+    for action in ("install", "status"):
+        assert run(capsys, action)[1]["details"][key] is None
+        main(["pi", action])
+        assert "journalctl" not in capsys.readouterr().out
+
+
+def test_install_forgets_old_crashes_before_it_starts_the_watcher(box, capsys):
+    run(capsys, "install")
+    log = calls(box)
+    reset = log.index(f"systemctl --user reset-failed {pi.DRIVE_UNIT}")
+    assert reset < log.index(f"systemctl --user restart {pi.DRIVE_UNIT}")
+
+
+def test_a_watcher_the_user_turned_off_is_no_trouble_in_status(box, capsys):
+    run(capsys, "install")
+    pi._systemctl("disable", "--now", pi.DRIVE_UNIT)
+    assert run(capsys, "status")[1]["details"]["watcher_problem"] is None
+    (box.tmp / "state" / f"{pi.DRIVE_UNIT}.failed").touch()  # systemd remembers that from before
+    assert run(capsys, "status")[1]["details"]["watcher_problem"] is None
+
+
+def test_install_restarts_a_watcher_that_waits_for_its_next_try(box, capsys):
+    """A plain start would wait for that try, which then counts as one more crash."""
+    run(capsys, "install")
+    (box.tmp / "calls.log").unlink()
+    shows(box, pi.DRIVE_UNIT, "activating", "auto-restart", 3)
+    run(capsys, "install")
+    log = calls(box)
+    at = log.index(f"systemctl --user restart {pi.DRIVE_UNIT}")
+    assert log[at - 1] == f"systemctl --user reset-failed {pi.DRIVE_UNIT}"
+
+
+def test_install_never_cuts_a_switch_short(box, capsys):
+    """The watcher's ExecStartPre may be replacing autodiag's files: a restart would kill it."""
+    run(capsys, "install")
+    (box.tmp / "calls.log").unlink()
+    shows(box, pi.DRIVE_UNIT, "activating", "start-pre")
+    run(capsys, "install")
+    assert f"systemctl --user start {pi.DRIVE_UNIT}" in calls(box)
+    assert f"systemctl --user restart {pi.DRIVE_UNIT}" not in calls(box)
+
+
+def test_a_boot_log_that_cannot_be_written_stops_nothing(box, monkeypatch):
+    pi.log_path().mkdir(parents=True)
+    assert pi.log("hello").endswith(" hello")
 
 
 def test_exec_lines_quote_spaces_and_escape_percent(box, capsys, tmp_path, monkeypatch):
@@ -460,7 +571,7 @@ def test_uninstall_after_a_failed_enable_leaves_nothing(box, capsys, monkeypatch
     before = tree(box.home)
     monkeypatch.setenv("FAKE_SYSTEMCTL_FAIL", "enable")
     assert main(["pi", "install", "--no-drive"]) == 2
-    assert (box.units / pi.AGENT_UNIT).exists() and not (box.units / "default.target.wants").exists()
+    assert (box.units / pi.AGENT_UNIT).exists()
     monkeypatch.delenv("FAKE_SYSTEMCTL_FAIL")
     assert main(["pi", "uninstall"]) == 0
     assert tree(box.home) == before
@@ -627,7 +738,7 @@ def test_status_before_and_after_install(box, capsys):
     main(["pi", "status"])
     text = capsys.readouterr().out
     assert "autodiag-drive.service: enabled, active" in text
-    assert "boot updates: off" in text
+    assert "updates: off" in text
 
 
 def test_status_says_when_the_running_watcher_cannot_reach_the_adapter(box, capsys):
@@ -669,7 +780,7 @@ def test_status_on_a_machine_without_systemd(box, capsys):
 def test_status_shows_an_unreadable_update_setting(box, capsys, monkeypatch):
     monkeypatch.setenv("AUTODIAG_PI_UPDATE", "nightly")
     main(["pi", "status"])
-    assert "boot updates: unreadable (AUTODIAG_PI_UPDATE='nightly' is not valid" in capsys.readouterr().out
+    assert "updates: unreadable (AUTODIAG_PI_UPDATE='nightly' is not valid" in capsys.readouterr().out
 
 
 # --- the phone server (ticket 52) -----------------------------------------------------------------------------------
@@ -817,7 +928,7 @@ def test_a_phone_server_that_keeps_crashing_is_not_called_running(box, capsys, m
     for action in (["install", "--no-drive"], ["status"]):
         assert main(["pi", *action]) == 0
         text = capsys.readouterr().out
-        assert "(activating)" in text and f"journalctl --user -u {SERVE} -n 20" in text
+        assert "stopped by itself" in text and f"journalctl --user -u {SERVE} -n 20" in text
 
 
 def test_a_phone_server_systemd_refuses_does_not_fail_install(box, capsys, monkeypatch):
@@ -894,16 +1005,6 @@ def test_uninstall_names_the_phone_server_when_it_may_still_run(box, capsys, mon
     assert f"stop them by hand: systemctl --user stop {SERVE} {pi.AGENT_UNIT}" in capsys.readouterr().out
 
 
-def test_update_names_the_phone_server_restart_when_it_is_installed(box, capsys):
-    set_config(box, SERVE_ON)
-    run(capsys, "install")
-    main(["pi", "update"])
-    assert f"systemctl --user restart {pi.AGENT_UNIT} {pi.DRIVE_UNIT} {SERVE}" in capsys.readouterr().out
-    run(capsys, "install", "--no-drive")
-    main(["pi", "update"])
-    assert f"systemctl --user restart {pi.AGENT_UNIT} {SERVE}" in capsys.readouterr().out
-
-
 # --- boot and the update setting (ported from the old update-mode tests) ----------------------------------------
 def boot_calls(box, capsys):
     rc, out = run(capsys, "boot")
@@ -915,7 +1016,7 @@ def test_default_is_off_and_touches_no_network(box, capsys):
     d, log = boot_calls(box, capsys)
     assert d["update"] is False and d["upgraded"] is None
     assert not any(c.startswith("uv ") for c in log)
-    assert "boot updates are off; update now: autodiag pi update" in pi.log_path().read_text()
+    assert "updates are off; update now: autodiag pi update" in pi.log_path().read_text()
 
 
 @pytest.mark.parametrize(
@@ -936,46 +1037,11 @@ def test_update_setting_order(box, capsys, monkeypatch, env, file, want):
         monkeypatch.setenv("AUTODIAG_PI_UPDATE", env)
     if file is not None:
         set_config(box, f"[pi]\nupdate = {file}\n")
+    assert run(capsys, "install")[1]["details"]["updates"] is want
+    assert (box.units / pi.UPDATE_TIMER).exists() is want
     d, log = boot_calls(box, capsys)
     assert d["update"] is want
-    assert any(c == "uv tool upgrade --no-cache ai-auto-diagnostics" for c in log) is want
-
-
-def test_update_on_upgrades_before_the_agent_starts(box, capsys):
-    set_config(box, "[pi]\nupdate = true\n")
-    d, log = boot_calls(box, capsys)
-    assert d["upgraded"] is True
-    uv = log.index("uv tool upgrade --no-cache ai-auto-diagnostics")
-    tmux = next(i for i, c in enumerate(log) if c.startswith("tmux new-session"))
-    assert uv < tmux
-    assert "update done: Updated ai-auto-diagnostics" in pi.log_path().read_text()
-
-
-def test_failed_upgrade_still_starts_the_agent_and_says_so(box, capsys, monkeypatch):
-    set_config(box, "[pi]\nupdate = true\n")
-    monkeypatch.setenv("FAKE_UV_FAIL", "Failed to fetch: offline")
-    said = []
-    monkeypatch.setattr(pi, "say", said.append)
-    d, log = boot_calls(box, capsys)
-    assert d["started"] is True and d["upgraded"] is False
-    assert "update FAILED: error: Failed to fetch: offline" in pi.log_path().read_text()
-    assert said == ["autodiag ready.", "Update failed. Using the old version."]
-
-
-def test_unknown_update_value_does_not_stop_boot(box, capsys, monkeypatch):
-    monkeypatch.setenv("AUTODIAG_PI_UPDATE", "nightly")
-    d, log = boot_calls(box, capsys)
-    assert d["started"] is True and d["upgraded"] is False
-    assert not any(c.startswith("uv ") for c in log)
-    assert "can't read [pi] update" in pi.log_path().read_text()
-
-
-def test_no_uv_says_how_to_get_it(box, capsys):
-    set_config(box, "[pi]\nupdate = true\n")
-    (box.tmp / "bin" / "uv").unlink()
-    d, _ = boot_calls(box, capsys)
-    assert d["upgraded"] is False
-    assert "uv was not found" in pi.log_path().read_text()
+    assert not any(c.startswith("uv ") for c in log)  # boot itself never updates
 
 
 def test_boot_starts_the_agent_command_from_config(box, capsys, monkeypatch):
@@ -1093,37 +1159,6 @@ class _NoSleepTime:
         import time as real
 
         return real.strftime(fmt)
-
-
-def test_update_now(box, capsys, monkeypatch):
-    rc, out = run(capsys, "update")
-    assert rc == 0 and out["details"]["upgraded"] is True
-    monkeypatch.setenv("FAKE_UV_FAIL", "no network")
-    rc = main(["pi", "update", "--json"])
-    err = json.loads(capsys.readouterr().out)
-    assert rc == 2 and err["error"] == "update_failed"
-
-
-def test_update_now_skips_uvs_cache(box, capsys):
-    """uv's cached package list can predate a release made minutes ago ("Nothing to upgrade"), so update never
-    reads it."""
-    run(capsys, "update")
-    assert "uv tool upgrade --no-cache ai-auto-diagnostics" in calls(box)
-
-
-def test_update_now_names_the_watcher_restart_only_when_it_is_installed(box, capsys):
-    main(["pi", "update"])
-    text = capsys.readouterr().out
-    assert f"systemctl --user restart {pi.AGENT_UNIT}" in text and pi.DRIVE_UNIT not in text
-    run(capsys, "install")
-    main(["pi", "update"])
-    text = capsys.readouterr().out
-    assert f"systemctl --user restart {pi.AGENT_UNIT} {pi.DRIVE_UNIT}" in text
-    main(["pi", "install", "--no-drive"])
-    capsys.readouterr()
-    main(["pi", "update"])
-    text = capsys.readouterr().out
-    assert f"systemctl --user restart {pi.AGENT_UNIT}" in text and pi.DRIVE_UNIT not in text
 
 
 # --- power -------------------------------------------------------------------------------------------------------

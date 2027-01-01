@@ -80,7 +80,7 @@ SETTINGS: dict[str, Setting] = {
             bool,
             False,
             _parse_bool,
-            "at each Pi boot, upgrade autodiag first (`uv tool upgrade --no-cache ai-auto-diagnostics`)",
+            "the Pi updates autodiag by itself (run `autodiag pi install` after a change)",
         ),
         Setting(
             "pi.serve",
