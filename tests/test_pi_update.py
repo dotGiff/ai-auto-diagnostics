@@ -332,7 +332,7 @@ def test_drive_start_waits_for_a_switch_and_keeps_the_next_one_off(car_pi, capsy
     with pi_update._switching(0):
 
         def start():
-            with pi_update.no_switch():
+            with pi_update.no_switch("The drive starts"):
                 began.set()
 
         t = threading.Thread(target=start)
@@ -341,12 +341,12 @@ def test_drive_start_waits_for_a_switch_and_keeps_the_next_one_off(car_pi, capsy
     assert began.wait(5)
     t.join()
     assert "The drive starts right after" in capsys.readouterr().err
-    with pi_update.no_switch(), pi_update._switching(0) as ours:
+    with pi_update.no_switch("The drive starts"), pi_update._switching(0) as ours:
         assert not ours
 
 
 def test_drive_start_goes_on_where_updates_were_never_used(car_pi, capsys):
-    with pi_update.no_switch():
+    with pi_update.no_switch("The drive starts"):
         assert not pi_update.folder().exists()
 
 
@@ -505,6 +505,53 @@ def test_a_release_uv_never_takes_becomes_a_failure(car_pi, capsys):
     assert not any(c.startswith("uv ") for c in calls(car_pi)[n:])
 
 
+def test_a_failed_switch_to_an_older_pick_is_not_repeated_at_every_look(car_pi, capsys, monkeypatch):
+    """PyPI has 99.2.0, but 99.1.0 is the newest that suits this Pi."""
+    setup(car_pi, capsys)
+    car_pi.pypi = "99.2.0"
+    monkeypatch.setenv("FAKE_UV_FAIL_SWITCH", "disk full")
+    look(capsys)
+    n = len(calls(car_pi))
+    assert "tried in this boot" in look(capsys)
+    assert not any("uv " in c or "restart" in c for c in calls(car_pi)[n:])
+
+
+def test_what_install_only_says_is_kept(car_pi, capsys, monkeypatch):
+    setup(car_pi, capsys, ON + "serve = true\n")
+    car_pi.pypi = NEW
+    monkeypatch.setenv("FAKE_SERVER_DIES", "1")
+    assert main(["pi", "update"]) == 0
+    text = capsys.readouterr().out
+    assert "the phone server is failed" in text and "set up and running" not in text
+    failed = told(capsys)["failed"]
+    assert pi.SERVE_UNIT in failed["fix"]
+    monkeypatch.delenv("FAKE_SERVER_DIES")
+    run(capsys, "install")
+    assert told(capsys)["failed"] is None  # the fix clears it
+
+
+def test_a_slow_answer_never_means_a_switch_during_a_drive(car_pi, capsys, monkeypatch, drive):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    drive()
+    look(capsys)
+    monkeypatch.setattr(pi_update, "version_of", lambda *a, **k: (None, "timed out"))
+    assert "a drive is running" in pi_update.switch()
+    assert installed(car_pi) == __version__
+
+
+def test_a_receipt_uv_wrote_in_other_words_is_still_repaired(car_pi, capsys):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    (car_pi.state / "half").touch()
+    look(capsys)
+    (car_pi.state / "half").unlink()
+    path = car_pi.env / "uv-receipt.toml"
+    path.write_text("# another uv\n" + path.read_text())
+    boot(car_pi, capsys)
+    assert f"updated {__version__} -> {NEW}" in "\n".join(log_lines())
+
+
 # --- power cuts ----------------------------------------------------------------------------------------------------
 class PowerCut(BaseException):
     pass
@@ -540,6 +587,17 @@ def test_power_lost_between_steps(car_pi, capsys, monkeypatch, when):
     assert (car_pi.units / pi.UPDATE_TIMER).exists()
     st = json.loads(pi_update.state_path().read_text())
     assert "switched" not in st and "switching" not in st and not pi_update.ready_path().exists()
+
+
+def test_downloads_cut_short_by_the_power_are_fetched_again(car_pi, capsys):
+    setup(car_pi, capsys)
+    half = pi_update.folder() / "uv" / "rich-half-written"
+    half.parent.mkdir(parents=True)
+    half.touch()
+    pi_update._remember(downloading=True)
+    car_pi.pypi = NEW
+    assert look(capsys) == f"updated to {NEW}" and not half.exists()
+    assert "downloading" not in json.loads(pi_update.state_path().read_text())
 
 
 def test_power_lost_in_the_middle_of_the_switch_is_repaired_at_the_next_boot(car_pi, capsys, monkeypatch, drive):
@@ -623,10 +681,13 @@ def test_the_watcher_is_restarted_even_with_its_unit_unchanged(car_pi, capsys):
 def test_a_watcher_the_user_disabled_stays_off(car_pi, capsys):
     setup(car_pi, capsys)
     pi._systemctl("disable", "--now", pi.DRIVE_UNIT)
+    pi._systemctl("disable", pi.AGENT_UNIT)
     car_pi.pypi = NEW
     assert look(capsys) == f"updated to {NEW}"
     assert (car_pi.units / pi.DRIVE_UNIT).exists() and not (car_pi.state / pi.DRIVE_UNIT).exists()
     assert not (car_pi.units / pi.WANTS / pi.DRIVE_UNIT).exists()
+    assert not (car_pi.units / pi.WANTS / pi.AGENT_UNIT).exists()
+    assert told(capsys)["failed"] is None
 
 
 def test_a_unit_changed_by_hand_stays_until_the_next_version(car_pi, capsys):
@@ -668,6 +729,22 @@ def test_turned_off_again(car_pi, capsys, drive):
     assert not list(car_pi.units.glob("**/autodiag-update*"))
     boot(car_pi, capsys)
     assert installed(car_pi) == __version__  # what was waiting is not switched to any more
+
+
+def test_turned_off_during_the_download(car_pi, capsys, monkeypatch):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    real = pi_update.download
+
+    def download(*a):
+        set_config(car_pi, "[pi]\nupdate = false\n")
+        run(capsys, "install")
+        return real(*a)
+
+    monkeypatch.setattr(pi_update, "download", download)
+    assert look(capsys).endswith("updates were turned off")
+    boot(car_pi, capsys)
+    assert installed(car_pi) == __version__
 
 
 def test_a_bad_setting_changes_nothing(car_pi, capsys):
@@ -714,7 +791,7 @@ def test_by_hand_during_a_drive(car_pi, capsys, drive):
     drive()
     assert main(["pi", "update"]) == 0
     text = capsys.readouterr().out
-    assert f"{NEW} is downloaded and waits: a drive is running." in text and "The next boot switches to it" in text
+    assert f"{NEW} is downloaded and waits: a drive is running." in text and "the next boot switches to it" in text
     assert installed(car_pi) == __version__
     drive.end()
     car_pi.pypi = urllib.error.URLError("offline")  # what is downloaded is enough

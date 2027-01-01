@@ -142,7 +142,8 @@ with its fix. Each change is also one line in the boot log.
 - **Only for `uv tool install`** on a machine with systemd. A fixed version (`ai-auto-diagnostics==0.7.0`) stays;
   `pi status` says so. On a Mac, upgrade with `uv tool upgrade ai-auto-diagnostics`.
 - An update writes the service files again. Keep your own changes with `systemctl --user edit <service>`, which puts
-  them in a file beside it. A watcher you disabled (`systemctl --user disable --now autodiag-drive.service`) stays off.
+  them in a file beside it. A watcher or agent service you disabled (`systemctl --user
+  disable --now autodiag-drive.service`) stays off.
 - The Pi never goes back to an older version by itself. To do that: `uv tool install --force
   ai-auto-diagnostics==<version>`, then `autodiag pi install`.
 - Version 0.7 and older only upgraded at boot. With `update = true` such a Pi gets its last upgrade that way, and

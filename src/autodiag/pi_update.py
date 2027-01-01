@@ -63,6 +63,7 @@ class NotUpdated(UserError):
     sorts itself out by the next look."""
 
     version: str | None = None  # which one it was about
+    services = False  # `pi install` mends it
 
     def __init__(self, cause: str, fix: str, *, skip: bool = False, failed: bool = True, error="update_failed") -> None:
         super().__init__(error, cause, fix, exit_code=ExitCode.USAGE)
@@ -76,14 +77,16 @@ def folder() -> Path:
 
 
 def ready_path() -> Path:
-    """{version, env, bin, receipt} of a version that is downloaded and starts. There until it is switched to."""
+    """{version, asked, env, bin, receipt} of a version that is downloaded and starts. There until it is switched to.
+    asked: the newest on PyPI then; uv may have picked an older one that suits this Pi."""
     return folder() / "ready.json"
 
 
 def state_path() -> Path:
-    """{looked, result, boot, failed, waiting, switching, tries, switched, set_up, unseen}, each only while it means
-    something. switching: the version before a switch that hasn't ended. switched: the version whose services aren't
-    set up yet. set_up: the last one whose are. unseen: a release uv didn't take, and at how many looks."""
+    """{looked, result, boot, failed, waiting, switching, tries, switched, set_up, unseen, downloading}, each only
+    while it means something. switching: the version before a switch that hasn't ended. switched: the version whose
+    services aren't set up yet. set_up: the last one whose are. unseen: a release uv didn't take, and at how many
+    looks."""
     return folder() / "state.json"
 
 
@@ -119,6 +122,13 @@ def _remember(**changes: object) -> None:
         _write(state_path(), {k: v for k, v in {**_read(state_path()), **changes}.items() if v is not None})
 
 
+def _later() -> str:
+    """What switches to a waiting version by itself; "" for nothing."""
+    if pi._read_unit(pi.UPDATE_TIMER) is not None:
+        return "the next look or boot switches to it."
+    return "the next boot switches to it." if pi._read_unit(pi.AGENT_UNIT) is not None else ""
+
+
 def told() -> dict:
     """What `autodiag pi status` says about updates."""
     st, ready = _read(state_path()), _ready()
@@ -126,7 +136,7 @@ def told() -> dict:
     if ready:
         why = drive_running(data_home()) or st.get("waiting")
         if not why or (why == DRIVE_RUNS and not drive_running(data_home())):
-            why = "the next look or boot switches to it."
+            why = _later() or "`autodiag pi update` switches to it."
         waiting = {"version": ready["version"], "why": why}
     failed = st.get("failed")
     return {
@@ -184,13 +194,14 @@ def forget_download(cache: bool = False) -> None:
 
 
 @contextlib.contextmanager
-def no_switch() -> Iterator[None]:
+def no_switch(then: str) -> Iterator[None]:
     """Around the start of a drive: waits for a switch under way, so the drive's logger isn't started from half
-    replaced files, and keeps the next one off until the drive is known. Whatever goes wrong here, the drive starts."""
+    replaced files, and keeps the next one off until the drive is known. Around uninstall too, which takes away what
+    repairs a switch cut short. Whatever goes wrong here, it goes on. then: what comes after, for the user."""
     with contextlib.ExitStack() as held:
         with contextlib.suppress(UserError, OSError):
             if (folder() / "switch.lock").exists() and not held.enter_context(_switching(0)):
-                print("autodiag is being updated. The drive starts right after.", file=sys.stderr, flush=True)
+                print(f"autodiag is being updated. {then} right after.", file=sys.stderr, flush=True)
                 held.enter_context(_switching(PRE_LIMIT))
         yield
 
@@ -312,6 +323,18 @@ def download(version: str, env: Path) -> str:
         if not ours:
             raise NotUpdated("another update is switching versions.", "Try again in a few minutes.", failed=False)
         _drop_ready()  # from here on no service uses the stage folder
+    if _read(state_path()).get("downloading"):  # the power went: its files may be there without what was in them
+        shutil.rmtree(folder() / "uv", ignore_errors=True)
+    _remember(downloading=True)
+    os.sync()
+    try:
+        return _download(version, env, receipt, staged, where)
+    finally:
+        os.sync()  # everything uv fetched is on the card
+        _remember(downloading=None)
+
+
+def _download(version: str, env: Path, receipt: str, staged: str, where: dict) -> str:
     shutil.rmtree(stage(), ignore_errors=True)
     where["links"].mkdir(parents=True)
     # uv believes its own list of versions for 10 minutes. Without it, it asks again; the other packages stay.
@@ -328,6 +351,7 @@ def download(version: str, env: Path) -> str:
         )
     got, said = version_of(stage_env(), preexec_fn=_low)
     if got is None:
+        shutil.rmtree(folder() / "uv", ignore_errors=True)  # in case it is a damaged download: the next try is fresh
         raise NotUpdated(
             f"{version} doesn't start on this Pi ({said}), so {__version__} stays.",
             "Wait for the next version, or try this one again with `autodiag pi update`.",
@@ -360,7 +384,7 @@ def download(version: str, env: Path) -> str:
     os.sync()  # everything it needs is on the card before anything says it is
     links = [Path(e["install-path"]) for e in tomllib.loads(receipt)["tool"]["entrypoints"]]
     at = next((p.parent for p in links if p.name == "autodiag"), links[0].parent)
-    _write(ready_path(), {"version": got, "env": str(env), "bin": str(at), "receipt": receipt})
+    _write(ready_path(), {"version": got, "asked": version, "env": str(env), "bin": str(at), "receipt": receipt})
     _remember(failed=None, unseen=None)
     return got
 
@@ -427,11 +451,12 @@ def switch() -> str:
             _drop_ready()
             return f"{has} is installed already"
         now = _text(env / RECEIPT)
-        if has and now != ready["receipt"] and (_wanted(now) or not begun):
+        # (uv writes it again at the end of a switch, maybe in other words: then the switch is still to be done)
+        if has and (_wanted(now) not in ({}, _wanted(ready["receipt"])) if begun else now != ready["receipt"]):
             _drop_ready()
             return "autodiag was installed again since the download; the next look downloads it again"
         with _no_drive(data_home()) as why:
-            if why and has:  # one that doesn't start can't get worse
+            if why and (has or why == DRIVE_RUNS):  # one that doesn't start can't get worse
                 _remember(waiting=why)
                 return f"{version} waits: {why}"
             was, before = begun if isinstance(begun, str) else has or "?", _packages(env)
@@ -448,7 +473,7 @@ def switch() -> str:
                 return line
             whole = has and not begun and _packages(env) == before  # uv gave up before it replaced anything
             fix = "The next boot tries again; or now: autodiag pi update" if whole else _reinstall(ready["receipt"])
-            _fail(version, f"The switch to {version} failed: {wrong}.", fix, skip=True)
+            _fail(ready.get("asked", version), f"The switch to {version} failed: {wrong}.", fix, skip=True)
             if whole:  # else what was downloaded stays, to repair it at the next start of a service
                 _drop_ready()
             return f"the switch to {version} failed: {wrong}"
@@ -510,10 +535,35 @@ def finish() -> None:
     changes nothing more."""
     h = data_home()
     if pi._read_unit(pi.AGENT_UNIT) is not None and h is not None:
-        pi.install(h, drive=pi._read_unit(pi.DRIVE_UNIT) is not None, restart=True)
+        _tell(pi.install(h, drive=pi._read_unit(pi.DRIVE_UNIT) is not None, restart=True).data)
     if not ready_path().exists():
         shutil.rmtree(stage(), ignore_errors=True)
     _remember(switched=None, set_up=__version__)
+
+
+def _tell(installed: dict) -> None:
+    """Keep what install only says: nobody reads it here."""
+    up, server = ("active", "activating"), installed["phone_server"]
+    found = {}
+    if installed["watcher"] not in (None, *up) and not installed["watcher_off"]:
+        found[pi.DRIVE_UNIT] = f"the watcher is {installed['watcher']}"
+    if server not in (None, *up):
+        found[pi.SERVE_UNIT] = f"the phone server is {server}"
+    elif installed["phone_server_problem"]:
+        found[pi.SERVE_UNIT] = installed["phone_server_problem"]
+    if installed["updates_problem"]:
+        found[pi.UPDATE_TIMER] = installed["updates_problem"]
+    if found:
+        why = f"{__version__} is installed, but {'; '.join(found.values())}."
+        _fail(__version__, why, f"See why: journalctl --user -u {next(iter(found))} -n 20", services=True)
+
+
+def services_set_up() -> None:
+    """`pi install` worked: nothing is left of an update to set up."""
+    if state_path().exists():
+        failed = _read(state_path()).get("failed")
+        fixed = {"failed": None} if isinstance(failed, dict) and failed.get("services") else {}
+        _remember(switched=None, set_up=__version__, **fixed)
 
 
 def _catch_up() -> bool:
@@ -543,7 +593,7 @@ def after_boot() -> bool | None:
             return (_catch_up() or None) if ours else None
     except Exception as ex:
         with contextlib.suppress(Exception):
-            _fail(__version__, f"The services weren't set up: {_why(ex)}", "Run `autodiag pi install`.")
+            _fail(__version__, f"The services weren't set up: {_why(ex)}", "Run `autodiag pi install`.", services=True)
         return False
 
 
@@ -552,13 +602,14 @@ def _why(ex: BaseException) -> str:
     return ex.cause if isinstance(ex, UserError) else f"{type(ex).__name__}: {ex}."
 
 
-def _fail(version: str | None, why: str, fix: str, skip: bool = False) -> None:
-    """Keep the failure for `pi status`, and log it once."""
+def _fail(version: str | None, why: str, fix: str, skip: bool = False, services: bool = False) -> None:
+    """Keep the failure for `pi status`, and log it once. services: `pi install` is what mends it."""
     was = _read(state_path()).get("failed")
     if not isinstance(was, dict) or was.get("why") != why:
         pi.log(f"update FAILED: {why} Fix: {fix}")
     boot = control.boot_id() if skip else None
-    _remember(failed={"at": pi._stamp(), "version": version, "why": why, "fix": fix, "skip": skip, "boot": boot})
+    failed = {"at": pi._stamp(), "version": version, "why": why, "fix": fix, "skip": skip, "boot": boot}
+    _remember(failed={**failed, "services": services})
 
 
 def _skipped(version: str) -> bool:
@@ -600,8 +651,9 @@ def _finish_as_new(env: Path) -> None:
     r = pi._run(argv, timeout=FINISH_LIMIT)
     if r.returncode != 0:
         why = f"The new version is installed, but its services weren't set up: {_said(r)}"
-        _fail(_read(state_path()).get("switched"), why, "Run `autodiag pi install`.")
-        raise NotUpdated(why, "Run `autodiag pi install`.")
+        ex = NotUpdated(why, "Run `autodiag pi install`.")
+        ex.services = True
+        raise ex
 
 
 def _check() -> Path:
@@ -655,8 +707,10 @@ def _update(env: Path, by_hand: bool) -> str:
                     ex.version = version
                     raise
                 pi.log(f"downloaded {version}")
-    version = _ready()["version"]
+    ready = _ready()
+    version, asked = ready["version"], ready.get("asked", ready["version"])
     if not by_hand and not pi.update_setting(data_home())[0]:
+        forget_download(cache=True)  # else the next boot would switch to it
         return "updates were turned off"
     _switch_now()
     if _read(state_path()).get("switched"):
@@ -666,9 +720,9 @@ def _update(env: Path, by_hand: bool) -> str:
     if _ready() and not st.get("switching"):
         return f"{version} is downloaded and waits: {st.get('waiting') or 'try again.'}"
     failed = st.get("failed")
-    if isinstance(failed, dict) and failed.get("version") == version:
+    if isinstance(failed, dict) and failed.get("version") == asked:
         ex = NotUpdated(failed["why"], failed["fix"], skip=True)
-        ex.version = version
+        ex.version = asked
         raise ex
     raise NotUpdated(f"The switch to {version} didn't happen.", "Run `autodiag pi update` again.", failed=False)
 
@@ -678,7 +732,7 @@ def _keep(ex: UserError | OSError) -> str:
     why = _why(ex)
     if getattr(ex, "failed", True):
         fix = getattr(ex, "fix", "Run `autodiag pi update` to see it again.")
-        _fail(getattr(ex, "version", None), why, fix, getattr(ex, "skip", False))
+        _fail(getattr(ex, "version", None), why, fix, getattr(ex, "skip", False), getattr(ex, "services", False))
     _looked(why)
     return why
 
@@ -730,9 +784,13 @@ def update_now() -> pi.Report:
     lines = [f"autodiag {__version__} is {UP_TO_DATE}." if result == UP_TO_DATE else f"{result[0].upper()}{result[1:]}"]
     services = pi._read_unit(pi.AGENT_UNIT) is not None
     if waiting:
-        later = "The next look after that switches to it." if pi._read_unit(pi.UPDATE_TIMER) else ""
-        later = later or ("The next boot switches to it." if services else "")
-        lines.append(f"{later} To switch sooner, run `autodiag pi update` again then.".strip())
+        later = _later()
+        again = "run `autodiag pi update` again then."
+        after = f"After that {later} To switch sooner, {again}" if later else f"To switch, {again}"
+        lines.append(after)
+    elif done and told()["failed"]:
+        failed = told()["failed"]
+        lines.append(f"{failed['why']} {failed['fix']}")
     elif done and services:
         lines.append("Its services are set up and running. The agent session was left alone.")
     return pi.Report(

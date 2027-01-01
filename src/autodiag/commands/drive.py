@@ -205,7 +205,7 @@ def _start(ns: argparse.Namespace) -> Result:
     setting, _ = port_setting(ns)
     if not find_ports(setting):
         raise AdapterError("no_adapter", "No OBD adapter port was found.", no_port_help())
-    with live_output() as tee, pi_update.no_switch():
+    with live_output() as tee, pi_update.no_switch("The drive starts"):
         st = control.start(
             h,
             typed,

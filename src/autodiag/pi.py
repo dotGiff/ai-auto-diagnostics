@@ -315,7 +315,7 @@ def install(home: Path, drive: bool = True, restart: bool = False) -> Report:
     """Write and enable the units. `drive`: the key-on watcher's too; False installs none and takes away one an earlier
     install wrote. `[pi] serve` decides the phone server's unit the same way, and `[pi] update` the update timer's; a
     value that can't be read leaves them as they are. `restart`: the watcher too, even with its unit unchanged (an
-    update: it runs the old version until then), unless the user disabled it, which an update leaves."""
+    update: it runs the old version until then). A watcher or agent service the user disabled stays off then."""
     check_systemd()
     _need("tmux", "Install it: sudo apt install tmux")
     units = unit_dir()
@@ -329,7 +329,12 @@ def install(home: Path, drive: bool = True, restart: bool = False) -> Report:
     if update:
         wanted |= {u: render_unit(u, home=home) for u in (UPDATE_UNIT, UPDATE_TIMER)}
     rep = Report()
-    off = restart and _read_unit(DRIVE_UNIT) is not None and _unit_state(DRIVE_UNIT)["enabled"] == "disabled"
+    kept = {
+        u
+        for u in (AGENT_UNIT, DRIVE_UNIT)
+        if restart and _read_unit(u) is not None and _unit_state(u)["enabled"] == "disabled"
+    }
+    off = DRIVE_UNIT in kept
     units.mkdir(parents=True, exist_ok=True)
     for name, text in wanted.items():
         path = units / name
@@ -353,7 +358,7 @@ def install(home: Path, drive: bool = True, restart: bool = False) -> Report:
                 pi_update.forget_download(cache=True)  # else it would still be switched to at the next boot
             (units / name).unlink()
             removed[str(units / name)] = why
-    steps = [("daemon-reload",), ("enable", AGENT_UNIT)]
+    steps = [("daemon-reload",), *([] if AGENT_UNIT in kept else [("enable", AGENT_UNIT)])]
     if drive:
         # the watcher starts now; a rewritten unit needs a restart, an unchanged one only a start
         changed = restart or str(units / DRIVE_UNIT) in rep.files
@@ -400,6 +405,7 @@ def install(home: Path, drive: bool = True, restart: bool = False) -> Report:
     lingers = linger()
     rep.data = {
         "watcher": watcher,
+        "watcher_off": off,
         "phone_server": server,
         "phone_server_problem": problem,
         "updates": update,
@@ -410,6 +416,7 @@ def install(home: Path, drive: bool = True, restart: bool = False) -> Report:
         "next_steps": [] if lingers == "yes" else [linger_step()],
         "installed_paths": installed_paths(),
     }
+    pi_update.services_set_up()
     rep.lines.append(f"Installed {AGENT_UNIT}: the agent starts in tmux session '{SESSION}' at the next boot.")
     rep.lines.append(f"  start it now: systemctl --user start {AGENT_UNIT}")
     if off:
@@ -469,6 +476,11 @@ def _prune(path: Path, root: Path) -> list[str]:
 
 
 def uninstall() -> Report:
+    with pi_update.no_switch("Uninstall goes on"):
+        return _uninstall()
+
+
+def _uninstall() -> Report:
     check_systemd()
     units = unit_dir()
     rep = Report()
