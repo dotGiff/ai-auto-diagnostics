@@ -185,11 +185,19 @@ def _over(failed: dict, st: dict, ready: dict) -> bool:
     )
 
 
+def _replaced(st: dict, ready: dict) -> bool:
+    """Whether autodiag was installed again in other words since the download, as with a fixed version."""
+    now = _text(Path(ready["env"]) / RECEIPT)
+    if st.get("switching"):  # uv writes it again at the end of a switch, maybe in other words
+        return _wanted(now) not in ({}, _wanted(ready["receipt"]))
+    return now != ready["receipt"]
+
+
 def told() -> dict:
     """What `autodiag pi status` says about updates."""
     st, ready = _read(state_path()), _ready()
     waiting = None
-    if ready and not _has(ready["version"], st, ready):
+    if ready and not _has(ready["version"], st, ready) and not _replaced(st, ready):
         now, then = drive_running(data_home()), st.get("waiting")
         why = now or (None if then == DRIVE_RUNS else then)
         waiting = {"version": ready["version"], "why": why, "next": _then(ready["version"], now == DRIVE_RUNS)}
@@ -564,9 +572,7 @@ def switch() -> str:
             if by_hand:
                 _remember(failed=None)
             return _result(f"{has} is installed already")
-        now = _text(env / RECEIPT)
-        # (uv writes it again at the end of a switch, maybe in other words: then the switch is still to be done)
-        if has and (_wanted(now) not in ({}, _wanted(ready["receipt"])) if begun else now != ready["receipt"]):
+        if has and _replaced(st, ready):
             _drop_ready()
             return _result(f"autodiag was installed again since {version} was downloaded, so the download wasn't used")
         if has and not begun and disk_full():  # it could take the old one away and have no room for the new one
@@ -831,17 +837,31 @@ def _fixed(latest: str | None = None) -> str | None:
     if set(need) - {"name", "extras", "specifier"}:
         return "it was installed from another place than PyPI"
     spec = str(need.get("specifier", ""))
-    if "==" in spec:
+    if "==" in spec and "*" not in spec:
         return f"it was installed as a fixed version ({spec})"
-    for op, version in re.findall(r"(<=|<|~=)\s*([\w.]+)", spec) if latest else ():
-        if op == "~=":  # ~=0.7.1 takes 0.7.9, not 0.8
-            part = version.split(".")[:-1]
+    for op, version in re.findall(r"(<=|<|~=|==)\s*([\w.]+)", spec) if latest else ():
+        if op in ("~=", "=="):  # ~=0.7.1 and ==0.7.* take 0.7.9, not 0.8
+            part = version.strip(".").split(".")[: -1 if op == "~=" else None]
+            version = version.strip(".")
             out = newer(latest, version) and latest.split(".")[: len(part)] != part
         else:
             out = newer(latest, version) or (op == "<" and not newer(version, latest))
         if out:
             return f"it was installed to stay on versions {spec}"
     return None
+
+
+def _and_services() -> str:
+    """The rest of a command that installs another version by hand: its units, and the watcher and the phone server on
+    its code. What isn't there or is disabled now stays so."""
+    if pi._read_unit(pi.AGENT_UNIT) is None:
+        return ""
+    off = pi.disabled_units()
+    there = [u for u in (pi.DRIVE_UNIT, pi.SERVE_UNIT) if pi._read_unit(u) is not None]
+    step = " && autodiag pi install" + ("" if pi.DRIVE_UNIT in there else " --no-drive")
+    if on := [u for u in there if u not in off]:
+        step += f" && systemctl --user restart {' '.join(on)}"
+    return step + (f" && systemctl --user disable --now {' '.join(off)}" if off else "")
 
 
 def _command(fixed: str | None) -> tuple[str | None, str]:
@@ -851,16 +871,12 @@ def _command(fixed: str | None) -> tuple[str | None, str]:
     if fixed and (env or pipx):
         tool = "uv tool" if env else "pipx"
         extras = f"[{','.join(map(str, _source()['extras']))}]" if _source().get("extras") else ""
-        command = f"{tool} install --force {shlex.quote(pi.PACKAGE + extras)}"
-        if pi._read_unit(pi.AGENT_UNIT) is not None:  # as they are now: no watcher, and what is disabled
-            command += " && autodiag pi install" + ("" if pi._read_unit(pi.DRIVE_UNIT) is not None else " --no-drive")
-            if off := pi.disabled_units():
-                command += f" && systemctl --user disable --now {' '.join(off)}"
+        command = f"{tool} install --force {shlex.quote(pi.PACKAGE + extras)}{_and_services()}"
         return command, f"{tool.split()[0]} keeps the installed version: {fixed}."
     if env:
         return ("autodiag pi update" if pi.which("systemctl") else f"uv tool upgrade {pi.PACKAGE}"), ""
     if pipx:
-        return f"pipx upgrade {pi.PACKAGE}", ""
+        return f"pipx upgrade {pi.PACKAGE}{_and_services()}", ""
     with contextlib.suppress(importlib.metadata.PackageNotFoundError, OSError, ValueError):
         dist = importlib.metadata.distribution(pi.PACKAGE)
         folder_info = json.loads(dist.read_text("direct_url.json") or "{}").get("dir_info")
@@ -869,7 +885,8 @@ def _command(fixed: str | None) -> tuple[str | None, str]:
             return None, f"It was installed from a folder with its source: update that folder{again}."
         ours = Path(str(dist.locate_file("autodiag"))).resolve() == Path(__file__).resolve().parent
         if ours and (dist.read_text("INSTALLER") or "").strip() == "pip":
-            return shlex.join([sys.executable, "-m", "pip", "install", "--upgrade", pi.PACKAGE]), ""
+            pip = shlex.join([sys.executable, "-m", "pip", "install", "--upgrade", pi.PACKAGE])
+            return pip + _and_services(), ""
     return None, f"Update it the way you installed it, or install it with: uv tool install {pi.PACKAGE}"
 
 
@@ -965,8 +982,9 @@ def _update(env: Path, by_hand: bool) -> str:
         half = None
         if told()["failed"] is None:
             _remember(failed=None)
-    if not half and _ready() and not newer(_ready()["version"], __version__):
-        forget_download()  # it, or a newer one, came another way
+    if not half and (ready := _ready()):
+        if not newer(ready["version"], __version__) or _replaced(_read(state_path()), ready):
+            forget_download()  # it, or a newer one, came another way; or how autodiag is installed changed
     # by hand, a version that waits for a drive to end stays: a new download could fail and leave none
     if not half and (not _ready() or (by_hand and not drive_running(data_home()))):
         try:

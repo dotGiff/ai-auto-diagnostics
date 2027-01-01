@@ -1542,6 +1542,23 @@ def test_check_during_a_drive_and_with_a_version_that_waits(car_pi, capsys, driv
     assert everything(car_pi) == before
 
 
+def test_a_download_is_not_promised_once_the_user_fixed_the_version(car_pi, capsys, monkeypatch, drive):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    drive()
+    look(capsys)
+    drive.end()
+    receipt(car_pi, f', specifier = "=={__version__}"')
+    d = check(capsys)
+    assert d["waiting"] is None and d["fixed"]
+    main(["pi", "status"])
+    assert "waiting:" not in capsys.readouterr().out
+    (car_pi.state / "uv-gets").write_text(__version__)
+    assert main(["pi", "update", "--json"]) == 2
+    err = json.loads(capsys.readouterr().out)
+    assert "fixed version" in err["cause"] and "uv tool install --force" in err["fix"]
+
+
 def test_check_during_another_update(car_pi, capsys):
     setup(car_pi, capsys)
     car_pi.pypi = NEW
@@ -1582,7 +1599,10 @@ def test_check_says_a_fixed_version_is_fixed(car_pi, capsys, pin):
     car_pi.pypi = NEW
     d = check(capsys)
     assert d["fixed"] and d["update_available"] is True
-    assert d["command"] == "uv tool install --force 'ai-auto-diagnostics[voice]' && autodiag pi install"
+    assert d["command"] == (
+        "uv tool install --force 'ai-auto-diagnostics[voice]' && autodiag pi install"
+        f" && systemctl --user restart {pi.DRIVE_UNIT}"  # `pi install` leaves a watcher that runs on the old code
+    )
     assert "uv keeps the installed version: it was installed" in check_text(capsys)
     car_pi.pypi = __version__
     text = check_text(capsys)
@@ -1610,6 +1630,8 @@ def test_the_command_for_a_fixed_version_keeps_the_services_as_they_are(car_pi, 
         ("~=0.7.1", "0.7.9", False),
         ("~=0.7.1", "0.8.0", True),
         (">=0.5,<1", "1.0", True),
+        ("==0.7.*", "0.7.9", False),
+        ("==0.7.*", "0.8.0", True),
     ],
 )
 def test_check_knows_when_a_range_keeps_the_new_one_out(car_pi, capsys, spec, latest, stays):
