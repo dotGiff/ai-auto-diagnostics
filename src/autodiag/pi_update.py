@@ -92,10 +92,11 @@ def ready_path() -> Path:
 
 
 def state_path() -> Path:
-    """{looked, result, boot, failed, waiting, switching, tries, receipt, switched, set_up, unseen, downloading}, each
-    only while it means something. switching: the version before a switch that hasn't ended. receipt: when uv had last
-    written its file about the installed tool, at that switch. switched: the version whose services aren't set up yet.
-    set_up: the last one whose are. unseen: a release uv didn't take, and at how many looks."""
+    """{looked, result, boot, failed, waiting, switching, tries, receipt, ended, switched, set_up, unseen,
+    downloading}, each only while it means something. switching: the version before a switch that hasn't ended.
+    receipt: when uv had last written its file about the installed tool, at that switch. ended: that switch failed (it
+    wasn't cut short). switched: the version whose services aren't set up yet. set_up: the last one whose are. unseen:
+    a release uv didn't take, and at how many looks."""
     return folder() / "state.json"
 
 
@@ -155,12 +156,17 @@ def _receipt_at(env: Path) -> int | None:
     return None
 
 
+def _by_hand(st: dict, env: Path) -> bool:
+    """Whether the user installed autodiag again after a switch that failed: uv wrote its receipt again since."""
+    return bool(st.get("switching") and st.get("ended")) and _receipt_at(env) not in (None, st.get("receipt"))
+
+
 def _has(version: object, st: dict, ready: dict) -> bool:
     """Whether this version or a newer one is installed. One that runs can still lack a package it needs, when its
     switch is half done; uv writes its receipt last, so a new one says that it was installed again since."""
     if not isinstance(version, str) or version != __version__:
         return isinstance(version, str) and newer(__version__, version)
-    return not (st.get("switching") and ready and _receipt_at(Path(ready["env"])) == st.get("receipt"))
+    return not (st.get("switching") and ready) or _by_hand(st, Path(ready["env"]))
 
 
 def _over(failed: dict, st: dict, ready: dict) -> bool:
@@ -231,7 +237,7 @@ def _switching(wait: float = SWITCH_WAIT):
 def _drop_ready() -> None:
     """The downloaded version isn't wanted any more. Under `_switching`."""
     ready_path().unlink(missing_ok=True)
-    _remember(waiting=None, switching=None, tries=None, receipt=None)
+    _remember(waiting=None, switching=None, tries=None, receipt=None, ended=None)
 
 
 def forget_download(cache: bool = False, said: str | None = None, half: bool = True) -> None:
@@ -559,8 +565,11 @@ def switch() -> str:
         has, _ = version_of(env)
         if has and pi._unit_state(pi.DRIVE_UNIT)["active"] == "active":
             return ""  # the watcher runs and could begin a drive: its own restart does the switch
-        if has and (newer(has, version) or (has == version and not begun)):
+        by_hand = _by_hand(st, env)
+        if has and (newer(has, version) or (has == version and (by_hand or not begun))):
             _drop_ready()
+            if by_hand:
+                _remember(failed=None)
             return _result(f"{has} is installed already")
         now = _text(env / RECEIPT)
         # (uv writes it again at the end of a switch, maybe in other words: then the switch is still to be done)
@@ -576,7 +585,7 @@ def switch() -> str:
             _drop_leftovers(env)
             was, before = begun if isinstance(begun, str) else has or "?", _packages(env)
             tries = {"boot": control.boot_id(), "n": n + 1}
-            _remember(switching=was, waiting=None, tries=tries, receipt=_receipt_at(env))
+            _remember(switching=was, waiting=None, tries=tries, receipt=_receipt_at(env), ended=None)
             try:
                 wrong = _upgrade(ready, env, bool(begun) or not has, end)
             except NotUpdated as ex:
@@ -584,7 +593,7 @@ def switch() -> str:
             os.sync()
             if not wrong:
                 line = pi.log(f"updated {was} -> {version}")
-                _remember(switching=None, tries=None, receipt=None, switched=version, failed=None)
+                _remember(switching=None, tries=None, receipt=None, ended=None, switched=version, failed=None)
                 ready_path().unlink()
                 _result(f"updated to {version}")
                 return line
@@ -593,7 +602,7 @@ def switch() -> str:
             if not whole:
                 fix = f"{'Free some space. ' if fix == FULL_FIX else ''}{_reinstall(ready['receipt'])}"
             _fail(ready.get("asked", version), why, fix, skip=True)
-            _remember(receipt=_receipt_at(env))
+            _remember(receipt=_receipt_at(env), ended=True)
             if whole:  # else what was downloaded stays, to repair it at the next start of a service
                 _drop_ready()
             return _result(why)
@@ -850,7 +859,11 @@ def _update(env: Path, by_hand: bool) -> str:
     if half and not _ready():
         _remember(switching=None, tries=None)
         half = None
-    if half and _ready() and newer(__version__, _ready()["version"]):  # a newer one was installed by hand
+    if (
+        half
+        and not newer(_ready()["version"], __version__)
+        and (_by_hand(_read(state_path()), env) or newer(__version__, _ready()["version"]))
+    ):  # it, or a newer one, was installed by hand
         half = None
         if told()["failed"] is None:
             _remember(failed=None)

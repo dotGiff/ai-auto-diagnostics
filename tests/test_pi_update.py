@@ -774,6 +774,29 @@ def test_the_printed_fix_run_by_hand_clears_the_failure_at_once(car_pi, capsys, 
     assert got["waiting"] is None and got["failed"] is None and "couldn't" not in got["result"]
 
 
+@pytest.mark.parametrize("by", ["boot", "look", "update in a drive"])
+def test_the_printed_fix_lasts(car_pi, capsys, monkeypatch, drive, by):
+    """What was downloaded may be what was wrong, so a version installed by hand isn't repaired from it."""
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    (car_pi.state / "half").touch()
+    look(capsys)
+    _write_exe(car_pi.env / "bin/autodiag", f"#!/bin/sh\necho autodiag {NEW}\n")
+    receipt(car_pi)
+    monkeypatch.setattr(pi_update, "__version__", NEW)
+    monkeypatch.setenv("FAKE_UV_FAIL_SWITCH", "1")
+    if by == "boot":
+        boot(car_pi, capsys)
+    elif by == "look":
+        assert look(capsys) == "up to date"
+    else:
+        drive()
+        assert run(capsys, "update")[0] == 0
+    st = json.loads(pi_update.state_path().read_text())
+    assert told(capsys)["waiting"] is None and told(capsys)["failed"] is None
+    assert not st.get("switching") and not st.get("failed")
+
+
 def test_an_even_newer_version_by_hand_ends_a_half_done_switch(car_pi, capsys, monkeypatch):
     setup(car_pi, capsys)
     car_pi.pypi = NEW
@@ -902,7 +925,9 @@ def test_a_receipt_uv_wrote_in_other_words_is_still_repaired(car_pi, capsys):
     look(capsys)
     (car_pi.state / "half").unlink()
     path = car_pi.env / "uv-receipt.toml"
+    at = path.stat().st_mtime_ns
     path.write_text("# another uv\n" + path.read_text())
+    os.utime(path, ns=(at, at))  # uv wrote it during that switch, not by hand later
     boot(car_pi, capsys)
     assert f"updated {__version__} -> {NEW}" in "\n".join(log_lines())
 
