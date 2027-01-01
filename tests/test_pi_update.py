@@ -1800,7 +1800,8 @@ def test_no_boot_is_promised_when_nothing_starts_at_boot(car_pi, capsys, drive):
         ("==0.7.*", "0.8.0", True),
     ],
 )
-def test_check_knows_when_a_range_keeps_the_new_one_out(car_pi, capsys, spec, latest, stays):
+def test_check_knows_when_a_range_keeps_the_new_one_out(car_pi, capsys, monkeypatch, spec, latest, stays):
+    monkeypatch.setattr(pi_update, "__version__", "0.7.1")  # whatever this release is called
     receipt(car_pi, f', specifier = "{spec}"')
     car_pi.pypi = latest
     d = check(capsys)
