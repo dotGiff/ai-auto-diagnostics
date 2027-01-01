@@ -938,8 +938,8 @@ def _command(latest: str | None = None) -> tuple[str | None, str]:
             return _install_newest(), f"{'uv' if env else 'pipx'} keeps the installed version: {fixed}."
         note = ""
         if latest and newer(latest, __version__) and (spec := _kept_out(latest)):
-            note = f"It was installed to stay on versions {spec}, so an update won't be {latest}. To get that one: "
-            note += _install_newest()
+            note = f"It was installed to stay on versions {spec}, so an update won't be {latest}. "
+            note += f"To get that one{', once the drive has ended' if _after_drive() else ''}: {_install_newest()}"
         if env:
             return (
                 "autodiag pi update" if pi.which("systemctl") else f"{_tool('uv')} tool upgrade --no-cache {pi.PACKAGE}"
@@ -964,7 +964,7 @@ def _check() -> Path:
     if env is not None and pi.which("systemctl"):
         return env
     command, note = _command()
-    fix = f"Update it yourself: {command}" if command else note
+    fix = f"{_after_drive()}Update it yourself: {command}" if command else note
     if env is not None:
         why = "`autodiag pi update` is for the Pi, and this machine has no systemd, so nothing was updated."
         raise UsageError("no_systemd", why, fix)
@@ -982,7 +982,7 @@ def check_now() -> pi.Report:
         but = ", but the switch to it didn't finish" if waiting["unfinished"] else ""
         have = f"{waiting['version']} is already downloaded{but}. {waiting['next']}"
     if running:
-        have = "An update is running now. `autodiag pi status` says how it went once it is done."
+        have = "autodiag is looking for an update or installing one now. `autodiag pi status` says how it went."
     try:
         latest = newest()
     except NotUpdated as ex:

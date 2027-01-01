@@ -135,7 +135,7 @@ was started again after a crash in the last 5 minutes, with the command that sho
 in the boot log.
 
 - **Is there one?** `autodiag pi update --check` compares your version with the newest on PyPI and gives the command to
-  update. It changes nothing and works with `update = false`, during a drive and on a Mac. It says when an update is
+  update. It changes nothing and works with `update = false`, during a drive and on a Mac. It says when one is
   running now. You can also ask the agent: it runs the check and updates only when you say so. A data home made by 0.7
   or older has an `AGENTS.md` without this; the agent finds it in `autodiag pi --help`.
 - **Now:** `autodiag pi update` does all of it at once, also with `update = false`. During a drive it downloads and

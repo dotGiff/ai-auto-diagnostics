@@ -1579,10 +1579,13 @@ def test_check_during_another_update(car_pi, capsys):
         d = check(capsys)
         assert d["update_available"] is True and d["update_running"] is True
         text = check_text(capsys)
-        assert "An update is running now. `autodiag pi status` says how it went" in text and "Update:" not in text
+        assert (
+            "looking for an update or installing one now. `autodiag pi status` says how it went." in text
+            and "Update:" not in text
+        )
         car_pi.pypi = urllib.error.URLError("no route")
         assert main(["pi", "update", "--check", "--json"]) == 3
-        assert "An update is running now." in json.loads(capsys.readouterr().out)["cause"]
+        assert "or installing one now." in json.loads(capsys.readouterr().out)["cause"]
         assert everything(car_pi) == before
     car_pi.pypi = NEW
     assert check(capsys)["update_running"] is False  # the files stay, without a lock
@@ -1814,6 +1817,21 @@ def test_check_with_pipx(car_pi, capsys, monkeypatch, spec, fixed, command):
     monkeypatch.setattr(sys, "prefix", str(car_pi.env))
     d = check(capsys)
     assert bool(d["fixed"]) is fixed and d["command"] == command
+
+
+def test_a_command_to_run_by_hand_waits_for_the_drive(car_pi, capsys, monkeypatch, drive):
+    setup(car_pi, capsys)
+    receipt(car_pi, ', specifier = "<0.9"')
+    car_pi.pypi = NEW
+    assert "To get that one: uv" in check(capsys)["note"]
+    drive()
+    assert "To get that one, once the drive has ended: uv" in check(capsys)["note"]
+    monkeypatch.setattr(pi_update, "installed_env", lambda: None)
+    (car_pi.env / "pipx_metadata.json").touch()
+    monkeypatch.setattr(sys, "prefix", str(car_pi.env))
+    assert main(["pi", "update", "--json"]) == 2
+    fix = json.loads(capsys.readouterr().out)["fix"]
+    assert fix.startswith("Once the drive has ended: Update it yourself: PIP_NO_CACHE_DIR=1 pipx upgrade")
 
 
 def test_check_when_the_installed_one_is_newer_than_pypi(car_pi, capsys):
