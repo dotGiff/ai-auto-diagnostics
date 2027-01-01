@@ -316,6 +316,7 @@ def test_during_a_drive_it_only_downloads_and_switches_after_it(car_pi, capsys, 
     assert told(capsys)["waiting"] == {
         "version": NEW,
         "why": "a drive is running.",
+        "unfinished": False,
         "next": f"The next boot switches to {NEW}, or `autodiag pi update` once the drive has ended.",
     }
     main(["pi", "status"])
@@ -1254,7 +1255,7 @@ def test_a_version_that_waits_says_what_switches_to_it(car_pi, capsys, drive):
     run(capsys, "update")
     drive.end()
     want = f"The next boot switches to {NEW}, or `autodiag pi update` now."
-    assert told(capsys)["waiting"] == {"version": NEW, "why": None, "next": want}
+    assert told(capsys)["waiting"] == {"version": NEW, "why": None, "unfinished": False, "next": want}
     main(["pi", "status"])
     assert f"waiting: {NEW} is downloaded. {want}" in capsys.readouterr().out
     pi_update._remember(tries={"boot": control.boot_id(), "n": pi_update.SWITCH_TRIES})
@@ -1617,6 +1618,32 @@ def test_the_command_for_a_fixed_version_keeps_the_services_as_they_are(car_pi, 
     assert check(capsys)["command"].endswith(
         f" && autodiag pi install --no-drive && systemctl --user disable --now {pi.SERVE_UNIT}"
     )
+    pi._systemctl("start", pi.AGENT_UNIT)
+    pi._systemctl("disable", pi.AGENT_UNIT)  # it still runs, and an agent in it may run the command
+    assert f"systemctl --user disable {pi.AGENT_UNIT}" in check(capsys)["command"]
+
+
+def test_check_says_a_switch_did_not_finish(car_pi, capsys, monkeypatch):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    hook = car_pi.tmp / "hook"
+    hook.write_text("exit 1\n")
+    monkeypatch.setenv("FAKE_UV_HOOK", str(hook))
+    look(capsys)
+    assert check(capsys)["waiting"]["unfinished"] is True
+    text = check_text(capsys)
+    assert f"the switch to it didn't finish. The next boot finishes the switch to {NEW}, or" in text
+
+
+def test_no_boot_is_promised_when_nothing_starts_at_boot(car_pi, capsys, drive):
+    setup(car_pi, capsys, "")
+    car_pi.pypi = NEW
+    drive()
+    run(capsys, "update")
+    drive.end()
+    for unit in (pi.AGENT_UNIT, pi.DRIVE_UNIT):
+        pi._systemctl("disable", unit)
+    assert check(capsys)["waiting"]["next"] == f"Switch to {NEW} with `autodiag pi update` now."
 
 
 @pytest.mark.parametrize(
@@ -1638,8 +1665,9 @@ def test_check_knows_when_a_range_keeps_the_new_one_out(car_pi, capsys, spec, la
     receipt(car_pi, f', specifier = "{spec}"')
     car_pi.pypi = latest
     d = check(capsys)
-    assert bool(d["fixed"]) is stays
-    assert d["command"].startswith("uv tool install --force" if stays else "autodiag pi update")
+    assert d["fixed"] is None and d["command"] == "autodiag pi update"  # it takes an older one that suits
+    assert (f"to stay on versions {spec}, so" in (d["note"] or "")) is stays
+    assert ("To get that one: uv tool install --force" in (d["note"] or "")) is stays
 
 
 @pytest.mark.parametrize(

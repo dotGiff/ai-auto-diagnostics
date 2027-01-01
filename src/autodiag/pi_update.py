@@ -132,12 +132,15 @@ def _remember(**changes: object) -> None:
         _write(state_path(), {k: v for k, v in {**_read(state_path()), **changes}.items() if v is not None})
 
 
-def _then(version: str, drive: bool) -> str:
-    """What switches to a waiting version."""
+def _then(version: str, drive: bool, half: bool) -> str:
+    """What switches to a waiting version, or finishes that."""
     when = "once the drive has ended" if drive else "now"
-    if pi._read_unit(pi.AGENT_UNIT) is None:
-        return f"Switch to {version} with `autodiag pi update` {when}."
-    return f"The next boot switches to {version}, or `autodiag pi update` {when}."
+    off = pi.disabled_units()
+    at_boot = [u for u in pi.UNITS if u != pi.UPDATE_UNIT and u not in off and pi._read_unit(u) is not None]
+    if at_boot:
+        does = "finishes the switch" if half else "switches"
+        return f"The next boot {does} to {version}, or `autodiag pi update` {when}."
+    return f"{'Finish the switch' if half else 'Switch'} to {version} with `autodiag pi update` {when}."
 
 
 def disk_full() -> bool:
@@ -200,7 +203,9 @@ def told() -> dict:
     if ready and not _has(ready["version"], st, ready) and not _replaced(st, ready):
         now, then = drive_running(data_home()), st.get("waiting")
         why = now or (None if then == DRIVE_RUNS else then)
-        waiting = {"version": ready["version"], "why": why, "next": _then(ready["version"], now == DRIVE_RUNS)}
+        half = bool(st.get("switching"))
+        then = _then(ready["version"], now == DRIVE_RUNS, half)
+        waiting = {"version": ready["version"], "why": why, "unfinished": half, "next": then}
     failed, result = st.get("failed"), st.get("result")
     if isinstance(failed, dict) and _over(failed, st, ready):
         if result == failed.get("why"):
@@ -831,15 +836,21 @@ def _source() -> dict:
     return {}
 
 
-def _fixed(latest: str | None = None) -> str | None:
-    """Why `uv tool upgrade` or `pipx upgrade` would keep the installed version, though `latest` is out; or None."""
+def _fixed() -> str | None:
+    """Why `uv tool upgrade` or `pipx upgrade` would keep the installed version whatever is out, or None."""
     need = _source()
     if set(need) - {"name", "extras", "specifier"}:
         return "it was installed from another place than PyPI"
     spec = str(need.get("specifier", ""))
     if "==" in spec and "*" not in spec:
         return f"it was installed as a fixed version ({spec})"
-    for op, version in re.findall(r"(<=|<|~=|==)\s*([\w.]+)", spec) if latest else ():
+    return None
+
+
+def _kept_out(latest: str) -> str | None:
+    """The range it was installed with, when that doesn't take `latest`. An older release may still suit it."""
+    spec = str(_source().get("specifier", ""))
+    for op, version in re.findall(r"(<=|<|~=|==)\s*([\w.]+)", spec):
         if op in ("~=", "=="):  # ~=0.7.1 and ==0.7.* take 0.7.9, not 0.8
             part = version.strip(".").split(".")[: -1 if op == "~=" else None]
             version = version.strip(".")
@@ -847,7 +858,7 @@ def _fixed(latest: str | None = None) -> str | None:
         else:
             out = newer(latest, version) or (op == "<" and not newer(version, latest))
         if out:
-            return f"it was installed to stay on versions {spec}"
+            return spec
     return None
 
 
@@ -861,22 +872,33 @@ def _and_services() -> str:
     step = " && autodiag pi install" + ("" if pi.DRIVE_UNIT in there else " --no-drive")
     if on := [u for u in there if u not in off]:
         step += f" && systemctl --user restart {' '.join(on)}"
-    return step + (f" && systemctl --user disable --now {' '.join(off)}" if off else "")
+    for unit in off:  # `pi install` enables it; one that runs now may be the session this command is typed in
+        now = "" if pi._unit_state(unit)["active"] == "active" else "--now "
+        step += f" && systemctl --user disable {now}{unit}"
+    return step
 
 
-def _command(fixed: str | None) -> tuple[str | None, str]:
+def _install_newest() -> str:
+    """The command that installs the newest from PyPI over what uv or pipx keeps, with the same extras."""
+    extras = f"[{','.join(map(str, _source()['extras']))}]" if _source().get("extras") else ""
+    tool = "uv tool" if installed_env() else "pipx"
+    return f"{tool} install --force {shlex.quote(pi.PACKAGE + extras)}{_and_services()}"
+
+
+def _command(latest: str | None = None) -> tuple[str | None, str]:
     """(the command that updates this autodiag, "" or what to know about it). None: it can't be known, and the other
     says what to do."""
     env, pipx = installed_env(), (Path(sys.prefix) / PIPX).is_file()
-    if fixed and (env or pipx):
-        tool = "uv tool" if env else "pipx"
-        extras = f"[{','.join(map(str, _source()['extras']))}]" if _source().get("extras") else ""
-        command = f"{tool} install --force {shlex.quote(pi.PACKAGE + extras)}{_and_services()}"
-        return command, f"{tool.split()[0]} keeps the installed version: {fixed}."
-    if env:
-        return ("autodiag pi update" if pi.which("systemctl") else f"uv tool upgrade {pi.PACKAGE}"), ""
-    if pipx:
-        return f"pipx upgrade {pi.PACKAGE}{_and_services()}", ""
+    if env or pipx:
+        if fixed := _fixed():
+            return _install_newest(), f"{'uv' if env else 'pipx'} keeps the installed version: {fixed}."
+        note = ""
+        if latest and newer(latest, __version__) and (spec := _kept_out(latest)):
+            note = f"It was installed to stay on versions {spec}, so an update won't be {latest}. To get that one: "
+            note += _install_newest()
+        if env:
+            return ("autodiag pi update" if pi.which("systemctl") else f"uv tool upgrade {pi.PACKAGE}"), note
+        return f"pipx upgrade {pi.PACKAGE}{_and_services()}", note
     with contextlib.suppress(importlib.metadata.PackageNotFoundError, OSError, ValueError):
         dist = importlib.metadata.distribution(pi.PACKAGE)
         folder_info = json.loads(dist.read_text("direct_url.json") or "{}").get("dir_info")
@@ -895,7 +917,7 @@ def _check() -> Path:
     env = installed_env()
     if env is not None and pi.which("systemctl"):
         return env
-    command, note = _command(_fixed())
+    command, note = _command()
     fix = f"Update it yourself: {command}" if command else note
     if env is not None:
         why = "`autodiag pi update` is for the Pi, and this machine has no systemd, so nothing was updated."
@@ -909,7 +931,10 @@ def check_now() -> pi.Report:
     lock: it may run during a drive or another update."""
     st = told()
     waiting, h = st["waiting"], data_home()
-    have = f"{waiting['version']} is already downloaded. {waiting['next']}" if waiting else ""
+    have = ""
+    if waiting:
+        but = ", but the switch to it didn't finish" if waiting["unfinished"] else ""
+        have = f"{waiting['version']} is already downloaded{but}. {waiting['next']}"
     try:
         latest = newest()
     except NotUpdated as ex:
@@ -922,8 +947,8 @@ def check_now() -> pi.Report:
             f"{fix}, then run `autodiag pi update --check` again.",
             exit_code=ExitCode.ADAPTER,
         ) from ex
-    fixed = _fixed(latest)
-    command, note = _command(fixed)
+    fixed = _fixed()
+    command, note = _command(latest)
     update = newer(latest, __version__)
     drive = drive_running(h)
     lines = [f"autodiag {__version__} is installed. The newest on PyPI is {latest}."]
