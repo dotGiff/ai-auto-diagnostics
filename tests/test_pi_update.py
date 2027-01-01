@@ -556,6 +556,24 @@ def test_a_disk_without_room_for_a_lock_is_cleared_too(car_pi, capsys, monkeypat
     assert "tried in this boot" in look(capsys)  # not fetched again and again
 
 
+def test_a_switch_that_ran_out_of_space_leaves_no_download(car_pi, capsys, monkeypatch):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    monkeypatch.setenv("FAKE_UV_FAIL_SWITCH", NO_SPACE)
+    assert look(capsys).startswith(f"The Pi's disk is full, so {NEW} couldn't be installed.")
+    assert not pi_update.stage().exists() and not (pi_update.folder() / "uv").exists()
+    assert "disk is full" in told(capsys)["failed"]["why"]
+
+
+def test_a_look_leaves_a_download_by_hand_alone_on_a_full_disk(car_pi, capsys, monkeypatch):
+    setup(car_pi, capsys)
+    pi_update.stage().mkdir(parents=True)
+    monkeypatch.setattr(pi_update.shutil, "disk_usage", lambda path: SimpleNamespace(free=0))
+    with pi_update._updating() as ours:
+        assert ours and look(capsys) == "another update is running"
+    assert pi_update.stage().exists()
+
+
 def test_a_half_done_switch_keeps_its_repair_on_a_full_disk(car_pi, capsys, monkeypatch):
     setup(car_pi, capsys)
     car_pi.pypi = NEW
@@ -708,6 +726,21 @@ def test_a_new_version_whose_service_keeps_stopping_is_no_good_update(car_pi, ca
     assert "Updated to 99.1.0" in text and "stopped by itself" in text and "set up and running" not in text
     assert f"journalctl --user -u {unit} -n 20" in text
     assert "stopped by itself" in told(capsys)["failed"]["why"]
+
+
+def test_trouble_found_while_catching_up_outlives_up_to_date(car_pi, capsys, monkeypatch):
+    """The new version came by `uv tool upgrade`, or the boot did the switch: nothing newer is out."""
+    setup(car_pi, capsys)
+    pi_update._remember(switched=__version__)
+    monkeypatch.setenv("FAKE_WATCHER_LOOPS", "1")
+    assert main(["pi", "update"]) == 0
+    text = capsys.readouterr().out
+    assert "up to date" in text and "stopped by itself" in text and "journalctl" in text
+    look(capsys)
+    assert "stopped by itself" in told(capsys)["failed"]["why"]
+    monkeypatch.delenv("FAKE_WATCHER_LOOPS")
+    look(capsys)
+    assert told(capsys)["failed"] is None  # it runs again
 
 
 def test_by_hand_the_json_says_what_failed_after_the_switch(car_pi, capsys, monkeypatch):

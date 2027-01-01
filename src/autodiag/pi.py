@@ -664,6 +664,10 @@ def _trouble_now(name: str, units: dict[str, dict]) -> str | None:
     return service_trouble(name)
 
 
+def services_in_trouble() -> bool:
+    return any(_trouble_now(u, {u: _unit_state(u)}) for u in (DRIVE_UNIT, SERVE_UNIT))
+
+
 def status(home: Path) -> Report:
     units = {u: _unit_state(u) for u in UNITS if u != UPDATE_UNIT}  # the timer says it: it runs only for a moment
     problem = auto.adapter_problem(home) if units[DRIVE_UNIT]["active"] == "active" else None

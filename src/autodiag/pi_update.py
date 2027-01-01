@@ -205,10 +205,13 @@ def _drop_ready() -> None:
     _remember(waiting=None, switching=None, tries=None)
 
 
-def forget_download(cache: bool = False, said: str | None = None) -> None:
-    """cache: uv's downloads too. said: what `pi status` shows as the last look's result."""
+def forget_download(cache: bool = False, said: str | None = None, half: bool = True) -> None:
+    """cache: uv's downloads too. said: what `pi status` shows as the last look's result. half: also when a switch is
+    half done, which is repaired from it."""
 
     def forget() -> None:
+        if not half and _read(state_path()).get("switching"):
+            return
         ready_path().unlink(missing_ok=True)
         for path in (stage(), *([folder() / "uv"] if cache else [])):
             shutil.rmtree(path, ignore_errors=True)
@@ -228,13 +231,15 @@ def forget_download(cache: bool = False, said: str | None = None) -> None:
 
 
 def _make_room() -> NotUpdated | None:
-    """On a full disk, take the download away: drive logs need the space. Not when a switch is half done, which is
-    repaired from it. Returns the failure that is, when a version was waiting."""
-    if not disk_full() or _read(state_path()).get("switching"):
+    """On a full disk, or after a switch that had no space, take the download away: drive logs need the space. Returns
+    the failure that is, when a version was waiting."""
+    failed = _read(state_path()).get("failed")
+    left = isinstance(failed, dict) and failed.get("fix") == FULL_FIX and stage().exists()
+    if not disk_full() and not left:
         return None
     ready = _ready()
-    forget_download(cache=True)
-    if not ready:
+    forget_download(cache=True, half=False)
+    if not ready or ready_path().exists():
         return None
     ex = NotUpdated(f"{FULL}, so {ready['version']} couldn't be installed.", FULL_FIX, skip=True)
     ex.version = ready.get("asked", ready["version"])
@@ -799,7 +804,9 @@ def _update(env: Path, by_hand: bool) -> str:
                 if waiting == __version__:
                     if trouble:
                         raise trouble
-                    _remember(failed=None)
+                    failed = _read(state_path()).get("failed") or {}
+                    if failed.get("version") != __version__ or not pi.services_in_trouble():
+                        _remember(failed=None)
                     return UP_TO_DATE
             elif not by_hand and _skipped(version):
                 return f"{version} is out, but it was tried in this boot; see the last failure"
@@ -826,6 +833,7 @@ def _update(env: Path, by_hand: bool) -> str:
         return f"{version} is downloaded and waits: {st.get('waiting') or 'try again.'}"
     failed = st.get("failed")
     if isinstance(failed, dict) and failed.get("version") == asked:
+        _make_room()
         ex = NotUpdated(failed["why"], failed["fix"], skip=True)
         ex.version = asked
         raise ex
@@ -849,11 +857,18 @@ def look() -> str:
     on, bad = pi.update_setting(data_home())
     if not on:
         return _result(f"can't read [pi] update: {bad}" if bad else "updates are off")
-    if full := _make_room():
-        return _keep(full)
+    full = None
+    try:
+        with _updating():
+            pass
+    except OSError as ex:
+        if _no_space(ex):  # not even for the lock, so no other update runs
+            full = _make_room()
     with _updating() as ours:
         if not ours:
             return "another update is running"
+        if full := full or _make_room():
+            return _keep(full)
         first = _read(state_path()).get("boot")
         if (first is None or first != control.boot_id()) and pi.wait_online():
             pi.wait_clock()  # a clock that is far off can't check PyPI's certificate
@@ -907,7 +922,7 @@ def update_now() -> pi.Report:
         again = "run `autodiag pi update` again then."
         after = f"After that {later} To switch sooner, {again}" if later else f"To switch, {again}"
         lines.append(after)
-    elif done and told()["failed"]:
+    elif told()["failed"]:
         failed = told()["failed"]
         lines.append(f"{failed['why']} {failed['fix']}")
     elif done and services:
@@ -917,7 +932,7 @@ def update_now() -> pi.Report:
             "version": has,
             "upgraded": done,
             "waiting": waiting,
-            "failed": told()["failed"] if done else None,
+            "failed": None if waiting else told()["failed"],
             "said": result,
         },
         lines=lines,
