@@ -2,7 +2,7 @@
 id: 59
 title: "The Pi updates itself when a new version is released"
 release: next
-status: built, waits for the Pi check
+status: in progress
 depends_on: 33
 ---
 ## Why
@@ -12,14 +12,14 @@ version. It should do the whole job, with nobody there.
 
 ## Scope
 With `[pi] update = true` (still off by default), the Pi follows releases on PyPI:
-1. **Look:** soon after boot and every 30 minutes, ask PyPI whether there is a newer version. Offline or an error is
-   normal: say so in the log and try next time. Nothing about the car or the user is sent.
+1. **Look:** once, soon after boot (owner, 2027-01-01: no look every 30 minutes), ask PyPI whether there is a newer version. Offline or an error is
+   normal: say so in the log and try at the next boot. Nothing about the car or the user is sent.
 2. **Download, any time:** fetch the new version into a folder of its own and run its `--version` there, so a release
    that can't start on this Pi is never switched to. This may happen during a drive, at the lowest priority. It touches
    nothing that is installed.
 3. **Switch, never during a drive:** install from what was downloaded, without needing the internet. It takes seconds.
-   The chances to switch: right away when no drive runs, when the next look finds the drive over, and at the next boot
-   before the watcher starts. The Pi often runs on car power, so it can lose power as soon as a drive ends: the switch
+   The chances to switch: right away when no drive runs, at the next boot before the watcher starts, and
+   `autodiag pi update`. The Pi often runs on car power, so it can lose power as soon as a drive ends: the switch
    at boot has to work. A drive that starts just then must still be logged.
 4. **Then the rest:** `autodiag pi install` from the new version (new units, keeping the choice of `--no-drive`), and a
    restart of the watcher and the phone server. The agent session is left alone: it is a chat somebody may be using,
@@ -30,6 +30,10 @@ With `[pi] update = true` (still off by default), the Pi follows releases on PyP
    says so and downloads; the switch comes after.
 7. Turning it on or off: change the setting, run `autodiag pi install`. `uninstall` leaves nothing behind.
 8. A Pi that has `update = true` on an older version gets all of this by itself after its next boot upgrade.
+
+9. **For an agent, when the owner asks** (owner, 2027-01-01): `autodiag pi update --check` compares the installed version
+   with the newest on PyPI and changes nothing, with `--json`. It works with the setting off, during a drive and on a
+   Mac. Then `autodiag pi update` does the update. The text an agent reads first says both.
 
 ## Not in scope
 - Macs, and installs that aren't `uv tool install` (say why nothing is updated).
@@ -42,7 +46,7 @@ With `[pi] update = true` (still off by default), the Pi follows releases on PyP
 - A real `uv tool install` in a temporary folder goes from an older real release to a newer one with extras kept.
 - On the Pi (Scott): a release reaches it with nobody touching it.
 
-## State (2026-12-31)
+## State (2026-12-31, before the change of 2027-01-01)
 Built and tried in a container with real systemd and uv: about 260 power cuts and stops over three rounds. One of them
 left updates stuck; that is fixed, and 80 stops and cuts aimed at it recovered. Left: the last "done when", on the real
 Pi. Small leftovers are in ticket 60.
