@@ -7,8 +7,8 @@
 - `autodiag-drive.service` runs the key-on watcher for the adapter, whichever car it is in, restarting it if it stops.
 - `autodiag-serve.service`, only when `[pi] serve` is on, runs `autodiag serve` for a phone app, below the drive log's
   priority. Install takes it away again when the setting is off.
-- `autodiag-update.timer` and `autodiag-update.service`, only when `[pi] update` is on, look for a new version soon
-  after boot and every 30 minutes (`autodiag.pi_update`). Install takes them away again when the setting is off.
+- `autodiag-update.timer` and `autodiag-update.service`, only when `[pi] update` is on, look for a new version
+  once, a minute after boot (`autodiag.pi_update`). Install takes them away again when the setting is off.
 
 The first three also switch to a downloaded version before they start (`switch_line`).
 
@@ -405,12 +405,10 @@ def install(home: Path, drive: bool = True, restart: bool = False, off: Collecti
                 break
     update_problem = f"can't read [pi] update: {bad_update}" if bad_update else None
     if update and UPDATE_TIMER not in off:  # its trouble is only told too
-        for step in [(s, UPDATE_TIMER) for s in ENABLE]:
-            r = _systemctl(*step)
-            if r.returncode != 0:
-                why = _first_line(r.stderr) or f"exit {r.returncode}"
-                update_problem = f"`systemctl --user {' '.join(step)}` failed: {why}"
-                break
+        r = _systemctl("enable", UPDATE_TIMER)  # not started: a boot long ago would count, and it would look now
+        if r.returncode != 0:
+            why = _first_line(r.stderr) or f"exit {r.returncode}"
+            update_problem = f"`systemctl --user enable {UPDATE_TIMER}` failed: {why}"
     watcher = watcher_problem = server = None
     if drive or serve:
         # a watcher that can't run (bad usage, no data home) exits within a second or two
@@ -453,7 +451,8 @@ def install(home: Path, drive: bool = True, restart: bool = False, off: Collecti
     elif problem:
         rep.lines.append(f"Phone server left as it is: {problem}")
     if update:
-        rep.lines.append(f"Installed {UPDATE_TIMER}: it looks for a new version every 30 minutes.")
+        rep.lines.append(f"Installed {UPDATE_TIMER}: it looks for a new version once after each boot.")
+        rep.lines.append("  look now: autodiag pi update --check")
         if update_problem:
             rep.lines.append(f"  but {update_problem}; see why: journalctl --user -u {UPDATE_TIMER} -n 20")
     rep.lines += [f"{u} is disabled and stays off." for u in wanted if u in off]
@@ -712,7 +711,9 @@ def status(home: Path) -> Report:
     elif updates["looked"]:
         rep.lines.append(f"  last look: {updates['looked']}: {updates['result']}")
     if updates["waiting"]:
-        rep.lines.append(f"  waiting: {updates['waiting']['version']} is downloaded; {updates['waiting']['why']}")
+        w = updates["waiting"]
+        why = f"; {w['why']}" if w["why"] else "."
+        rep.lines.append(f"  waiting: {w['version']} is downloaded{why} {w['next']}")
     if updates["failed"] and not full:
         rep.lines.append(f"  last failure: {updates['failed']['why']} Fix: {updates['failed']['fix']}")
     rep.lines.append(

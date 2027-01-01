@@ -4,8 +4,8 @@
                  session `autodiag`) and the key-on watcher (--no-drive for none). The watcher takes no car: it
                  follows the adapter, and each drive is filed under the car whose VIN it read (`autodiag car file`
                  lists those that need you to say which car it was).
-                 With `update = true` under [pi] in config.toml, also a timer that looks for a new version every 30
-                 minutes and installs it when no drive runs; without it, install takes that one away.
+                 With `update = true` under [pi] in config.toml, also a timer that looks for a new version once after
+                 each boot and installs it when no drive runs; without it, install takes that one away.
                  With `serve = true` under [pi] in config.toml, also `autodiag serve`, the phone app's server;
                  without it, install takes that one away. Run again any time: it rewrites the units and picks up a
                  changed setting.
@@ -15,7 +15,12 @@
                  session, linger, power rule, last log line
     boot         what the agent unit runs at boot: wait for internet, start the agent
     update       update now, whatever [pi] update says: download the newest version, switch to it, and restart the
-                 watcher and the phone server. While a drive runs it only downloads; the switch comes after
+                 watcher and the phone server. While a drive runs it only downloads; the next boot switches, or
+                 `update` once the drive has ended
+    update --check
+                 only compare the installed version with the newest and give the command to update: changes nothing,
+                 and works on any machine. Agents: when the user asks whether there is an update, run this and tell
+                 them. Run `update` only when they ask for the update itself
     off, reboot  power off or reboot (say it first), without a password once power-setup has run
     power-setup  once, with sudo: let this user power off and reboot without a password (a polkit rule)
     power-remove undo power-setup
@@ -44,6 +49,11 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
         help="install: not used any more, the key-on watcher follows the adapter",
     )
     parser.add_argument("--no-drive", action="store_true", help="install: no key-on watcher, only the agent session")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="update: only say whether there is a newer version and how to update; changes nothing",
+    )
 
 
 def _stop_drive() -> list[str]:
@@ -82,6 +92,8 @@ def _stop_drive() -> list[str]:
 def _run(ns: argparse.Namespace) -> Result:
     if ns.action != "install" and (ns.vehicle or ns.no_drive):
         raise UsageError("bad_usage", f"--vehicle and --no-drive are for install, not {ns.action}.", "Leave them off.")
+    if ns.check and ns.action != "update":
+        raise UsageError("bad_usage", f"--check is for update, not {ns.action}.", "Run `autodiag pi update --check`.")
     # Only these read the data home; uninstall, update and power must work after it is gone or moved.
     h = home.require_home() if ns.action in ("install", "status", "boot") else None
     if ns.action == "install":
@@ -95,7 +107,7 @@ def _run(ns: argparse.Namespace) -> Result:
     elif ns.action == "boot":
         rep = pi.boot(h)
     elif ns.action == "update":
-        rep = pi_update.update_now()
+        rep = pi_update.check_now() if ns.check else pi_update.update_now()
     elif ns.action in ("off", "reboot"):
         pi.check_systemd()  # before a drive is stopped: no systemd, no power off
         with live_output() as tee:

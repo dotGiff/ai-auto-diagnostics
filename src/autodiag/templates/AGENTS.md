@@ -22,6 +22,8 @@ writes it. Code lives elsewhere; nothing here is code.
   drive runs), ask the owner `question`, naming the `cars` that fit, else the `saved_cars`. Then run its `command` with their answer.
   For a car that isn't saved, ask its year, make and model and run `new_car_command` first. Never answer for them,
   from the default car or anything else. A null `car_question` means nothing is waiting.
+- When the owner asks whether autodiag has an update, run `autodiag pi update --check --json` (on any machine; it
+  changes nothing) and tell them. Update only when they ask for it, with the `command` it gives.
 - Unknown is never "none". A code, module or test that wasn't read is "not read" or "not run yet", never clean.
 
 ## Skills

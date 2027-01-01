@@ -20,6 +20,7 @@ import pytest
 
 from autodiag import __version__, pi, pi_update
 from autodiag.cli import main
+from autodiag.commands.pi import COMMAND
 from autodiag.drive import control, unfiled
 from test_pi import SERVE_ON, _write_exe, box, calls, listed_paths, run, set_config, tree  # noqa: F401
 
@@ -154,9 +155,15 @@ def setup(box, capsys, config=ON, *argv):  # noqa: F811
 
 
 def look(capsys) -> str:
-    """One run of the timer's service."""
+    """One run of the timer's service, in the same boot."""
     assert pi_update.main(["look"]) == 0
     return capsys.readouterr().out.strip()
+
+
+def next_boots_look(box, capsys) -> str:  # noqa: F811
+    """The look of a later boot, without that boot's services."""
+    (box.state / "boot").write_text((box.state / "boot").read_text() + "+")
+    return look(capsys)
 
 
 def installed(box) -> str | None:  # noqa: F811
@@ -239,17 +246,13 @@ def test_offline_is_normal(car_pi, capsys, error):
     assert look(capsys) == f"updated to {NEW}"
 
 
-def test_only_the_first_look_of_a_boot_waits_for_internet(car_pi, capsys, monkeypatch):
+def test_the_look_waits_for_internet_and_the_clock(car_pi, capsys, monkeypatch):
     setup(car_pi, capsys)
     waits = []
     monkeypatch.setattr(pi, "wait_online", lambda: waits.append("online") or True)
     monkeypatch.setattr(pi, "wait_clock", lambda: waits.append("clock"))
     look(capsys)
-    look(capsys)
     assert waits == ["online", "clock"]
-    (car_pi.state / "boot").write_text("boot-2")
-    look(capsys)
-    assert len(waits) == 4
 
 
 @pytest.mark.parametrize(
@@ -303,14 +306,18 @@ def test_a_receipt_it_cannot_change_stops_the_download(car_pi, capsys):
 
 
 # --- a drive -----------------------------------------------------------------------------------------------------
-def test_during_a_drive_it_only_downloads_and_switches_at_a_later_look(car_pi, capsys, drive):
+def test_during_a_drive_it_only_downloads_and_switches_after_it(car_pi, capsys, drive):
     setup(car_pi, capsys)
     car_pi.pypi = NEW
     drive()
     assert look(capsys) == f"{NEW} is downloaded and waits: a drive is running."
     assert installed(car_pi) == __version__
     assert not any("restart" in c or "--offline" in c for c in calls(car_pi))
-    assert told(capsys)["waiting"] == {"version": NEW, "why": "a drive is running."}
+    assert told(capsys)["waiting"] == {
+        "version": NEW,
+        "why": "a drive is running.",
+        "next": f"The next boot switches to {NEW}, or `autodiag pi update` once the drive has ended.",
+    }
     main(["pi", "status"])
     assert f"waiting: {NEW} is downloaded; a drive is running." in capsys.readouterr().out
     downloads = sum(c == "uv tool upgrade ai-auto-diagnostics" for c in calls(car_pi))
@@ -437,17 +444,19 @@ def test_a_pinned_install_says_how_to_unpin_it(car_pi, capsys):
     assert installed(car_pi) == __version__
 
 
-def test_pypi_shows_a_release_before_uv_can_get_it(car_pi, capsys):
+def test_a_release_uv_does_not_take_says_both_reasons(car_pi, capsys):
+    """PyPI shows a release some minutes before uv can get it, and some releases don't suit this Pi at all."""
     setup(car_pi, capsys)
     car_pi.pypi = NEW
     (car_pi.state / "uv-gets").write_text(__version__)
-    assert "uv can't get it yet" in look(capsys)
-    assert told(capsys)["failed"] is None and log_lines() == []
+    said = look(capsys)
+    assert "a few minutes" in said and "may need a newer Python" in said
+    assert told(capsys)["failed"]["version"] == NEW
     (car_pi.state / "uv-gets").write_text(NEW)
-    assert look(capsys) == f"updated to {NEW}"
+    assert next_boots_look(car_pi, capsys) == f"updated to {NEW}"
 
 
-def test_a_download_that_fails_is_tried_at_the_next_look(car_pi, capsys, monkeypatch):
+def test_a_download_that_fails_is_tried_at_the_next_boot(car_pi, capsys, monkeypatch):
     setup(car_pi, capsys)
     car_pi.pypi = NEW
     monkeypatch.setenv("FAKE_UV_FAIL", "connection lost")
@@ -457,7 +466,7 @@ def test_a_download_that_fails_is_tried_at_the_next_look(car_pi, capsys, monkeyp
     )
     assert said.endswith("Details: error: connection lost.")
     monkeypatch.delenv("FAKE_UV_FAIL")
-    assert look(capsys) == f"updated to {NEW}"
+    assert next_boots_look(car_pi, capsys) == f"updated to {NEW}"
 
 
 NO_SPACE = "failed to write to file `x.whl`: No space left on device (os error 28)"
@@ -493,7 +502,7 @@ def test_details_leave_out_links_for_programmers(car_pi, capsys, monkeypatch):
 
 
 def test_a_download_that_fills_the_disk_is_taken_away(car_pi, capsys, monkeypatch):
-    """A drive log needs the space. And it isn't fetched again every 30 minutes, only to fail again."""
+    """A drive log needs the space. And it isn't fetched again in the same boot, only to fail again."""
     setup(car_pi, capsys)
     car_pi.pypi = NEW
     (pi_update.folder() / "uv").mkdir(parents=True)
@@ -756,6 +765,25 @@ def test_a_leftover_from_an_earlier_switch_does_not_stop_the_next_one(car_pi, ca
     assert not list(site.glob("*-0.0.1.dist-info"))
 
 
+def test_uv_stopped_in_its_first_try_does_not_stop_the_second(car_pi, capsys, monkeypatch):
+    """Only uv is stopped, and the switch goes on: what uv left of the old version must not fail its second try."""
+    setup(car_pi, capsys)
+    site = packages(car_pi)
+    car_pi.pypi = NEW
+    hook = car_pi.tmp / "hook"
+    hook.write_text(
+        'if [ ! -e "$FAKE_STATE/once" ]; then touch "$FAKE_STATE/once"; '
+        'rm "$env"/lib/python*/site-packages/*.dist-info/RECORD; exit 137; fi\n'
+    )
+    monkeypatch.setenv("FAKE_UV_HOOK", str(hook))
+    assert look(capsys) == f"updated to {NEW}"
+    assert sorted(p.name for p in site.iterdir()) == [
+        f"ai_auto_diagnostics-{NEW}.dist-info",
+        f"madeup_dep-{NEW}.dist-info",
+    ]
+    assert told(capsys)["failed"] is None
+
+
 def test_only_a_leftovers_own_folder_goes(car_pi, capsys, tmp_path):
     site = packages(car_pi)
     (site / "autodiag").mkdir()
@@ -854,21 +882,7 @@ def test_the_users_own_install_after_a_cut_stays(car_pi, capsys):
     assert "switching" not in json.loads(pi_update.state_path().read_text())
 
 
-def test_a_release_uv_never_takes_becomes_a_failure(car_pi, capsys):
-    setup(car_pi, capsys)
-    car_pi.pypi = NEW
-    (car_pi.state / "uv-gets").write_text(__version__)
-    look(capsys)
-    look(capsys)
-    assert told(capsys)["failed"] is None
-    assert "may need a newer Python" in look(capsys)
-    assert told(capsys)["failed"]["version"] == NEW
-    n = len(calls(car_pi))
-    look(capsys)
-    assert not any(c.startswith("uv ") for c in calls(car_pi)[n:])
-
-
-def test_a_failed_switch_to_an_older_pick_is_not_repeated_at_every_look(car_pi, capsys, monkeypatch):
+def test_a_failed_switch_to_an_older_pick_is_not_repeated_in_the_same_boot(car_pi, capsys, monkeypatch):
     """PyPI has 99.2.0, but 99.1.0 is the newest that suits this Pi."""
     setup(car_pi, capsys)
     car_pi.pypi = "99.2.0"
@@ -901,7 +915,11 @@ def test_a_new_version_whose_service_keeps_stopping_is_no_good_update(car_pi, ca
     monkeypatch.setenv("FAKE_WATCHER_LOOPS" if unit == pi.DRIVE_UNIT else "FAKE_SERVER_LOOPS", "1")
     assert main(["pi", "update"]) == 0
     text = capsys.readouterr().out
-    assert "Updated to 99.1.0" in text and "stopped by itself" in text and "set up and running" not in text
+    assert (
+        f"Updated autodiag from {__version__} to {NEW}." in text
+        and "stopped by itself" in text
+        and "set up and running" not in text
+    )
     assert f"journalctl --user -u {unit} -n 20" in text
     assert "stopped by itself" in told(capsys)["failed"]["why"]
 
@@ -1228,14 +1246,19 @@ def test_a_disabled_service_that_runs_gets_the_new_version(car_pi, capsys, unit)
     assert (car_pi.state / unit).exists() and not (car_pi.units / pi.WANTS / unit).exists()
 
 
-def test_a_version_that_waits_names_only_the_boot_when_the_timer_is_disabled(car_pi, capsys, drive):
-    setup(car_pi, capsys)
-    pi._systemctl("disable", "--now", pi.UPDATE_TIMER)
+def test_a_version_that_waits_says_what_switches_to_it(car_pi, capsys, drive):
+    """The same with the setting off: a service's start switches, not the timer's look."""
+    setup(car_pi, capsys, "")
     car_pi.pypi = NEW
     drive()
     run(capsys, "update")
     drive.end()
-    assert told(capsys)["waiting"]["why"] == "the next boot switches to it."
+    want = f"The next boot switches to {NEW}, or `autodiag pi update` now."
+    assert told(capsys)["waiting"] == {"version": NEW, "why": None, "next": want}
+    main(["pi", "status"])
+    assert f"waiting: {NEW} is downloaded. {want}" in capsys.readouterr().out
+    pi_update._remember(tries={"boot": control.boot_id(), "n": pi_update.SWITCH_TRIES})
+    assert told(capsys)["waiting"]["next"] == want  # also when this boot's tries are used up
 
 
 def test_a_unit_changed_by_hand_stays_until_the_next_version(car_pi, capsys):
@@ -1257,7 +1280,11 @@ def test_install_adds_the_timer_only_when_updates_are_on(car_pi, capsys):
     out = run(capsys, "install")[1]
     assert out["details"]["updates"] is True and out["details"]["updates_problem"] is None
     assert (car_pi.units / "timers.target.wants" / pi.UPDATE_TIMER).is_symlink()
-    assert "OnUnitInactiveSec=30min" in (car_pi.units / pi.UPDATE_TIMER).read_text()
+    timer = (car_pi.units / pi.UPDATE_TIMER).read_text()
+    assert [ln for ln in timer.splitlines() if ln.startswith("On")] == ["OnBootSec=1min"]  # once, and never again
+    # systemd runs a timer whose time has passed as soon as it is started: that would be a look now
+    log = [c for c in calls(car_pi) if pi.UPDATE_TIMER in c and "is-" not in c]
+    assert log[-1] == f"systemctl --user enable {pi.UPDATE_TIMER}" and not any("start" in c for c in log)
     service = (car_pi.units / pi.UPDATE_UNIT).read_text()
     assert "-P -m autodiag.pi_update look\n" in service and f'"AUTODIAG_HOME={car_pi.data}"' in service
     assert "After=autodiag-drive.service" in service
@@ -1273,7 +1300,7 @@ def test_turned_off_again(car_pi, capsys, drive):
     set_config(car_pi, "[pi]\nupdate = false\n")
     assert look(capsys) == "updates are off"  # before install too
     assert told(capsys)["result"] == "updates are off"
-    pi_update._looked(f"{NEW} is downloaded and waits: a drive is running.")
+    pi_update._result(f"{NEW} is downloaded and waits: a drive is running.")
     out = run(capsys, "install")[1]
     assert str(car_pi.units / pi.UPDATE_TIMER) in out["details"]["removed"]
     assert not list(car_pi.units.glob("**/autodiag-update*"))
@@ -1331,7 +1358,13 @@ def test_by_hand_with_the_setting_off(car_pi, capsys):
     rc, out = run(capsys, "update")
     assert rc == 0 and installed(car_pi) == NEW
     d = out["details"]
-    assert d["version"] == NEW and d["upgraded"] is True and d["waiting"] is None and d["said"] == f"updated to {NEW}"
+    assert (
+        d["from"] == __version__
+        and d["version"] == NEW
+        and d["upgraded"] is True
+        and d["waiting"] is None
+        and d["said"] == f"updated to {NEW}"
+    )
     assert f"systemctl --user restart {pi.DRIVE_UNIT}" in calls(car_pi)
     assert not (car_pi.units / pi.UPDATE_TIMER).exists()
 
@@ -1342,12 +1375,14 @@ def test_by_hand_during_a_drive(car_pi, capsys, drive):
     drive()
     assert main(["pi", "update"]) == 0
     text = capsys.readouterr().out
-    assert f"{NEW} is downloaded and waits: a drive is running." in text and "the next boot switches to it" in text
+    assert f"{NEW} is downloaded and waits: a drive is running." in text
+    assert f"The next boot switches to {NEW}, or `autodiag pi update` once the drive has ended." in text
+    assert f"autodiag {__version__} is still the installed one." in text
     assert installed(car_pi) == __version__
     drive.end()
     car_pi.pypi = urllib.error.URLError("offline")  # what is downloaded is enough
     assert main(["pi", "update"]) == 0
-    assert "Updated to 99.1.0" in capsys.readouterr().out and installed(car_pi) == NEW
+    assert f"Updated autodiag from {__version__} to {NEW}." in capsys.readouterr().out and installed(car_pi) == NEW
 
 
 def test_by_hand_nothing_newer_and_offline(car_pi, capsys):
@@ -1357,6 +1392,7 @@ def test_by_hand_nothing_newer_and_offline(car_pi, capsys):
     assert main(["pi", "update", "--json"]) == 2
     err = json.loads(capsys.readouterr().out)
     assert err["error"] == "update_failed" and "internet" in err["fix"]
+    assert f"autodiag {__version__} stays installed" in err["cause"]
 
 
 def test_by_hand_tries_a_failed_version_again(car_pi, capsys):
@@ -1405,11 +1441,202 @@ def test_installs_it_cannot_update_say_why(car_pi, capsys, monkeypatch):
     assert err["error"] == "not_uv_tool" and "nothing was updated" in err["cause"]
     setup(car_pi, capsys)
     assert "wasn't installed with `uv tool install`" in look(capsys)
-    assert "uv tool install" in told(capsys)["failed"]["fix"]
+    assert told(capsys)["failed"]["fix"]
     (car_pi.bin / "systemctl").unlink()  # a Mac
+    monkeypatch.setattr(pi_update, "installed_env", lambda: car_pi.env)
     assert main(["pi", "update", "--json"]) == 2
     err = json.loads(capsys.readouterr().out)
     assert err["error"] == "no_systemd" and "uv tool upgrade ai-auto-diagnostics" in err["fix"]
+
+
+# --- --check -----------------------------------------------------------------------------------------------------
+def check(capsys) -> dict:
+    rc, out = run(capsys, "update", "--check")
+    assert rc == 0 and out["action"] == "update"
+    return out["details"]
+
+
+def check_text(capsys) -> str:
+    assert main(["pi", "update", "--check"]) == 0
+    return capsys.readouterr().out
+
+
+def everything(box) -> dict:  # noqa: F811
+    """Every file and folder, with what is in it and when it changed."""
+    return {
+        str(p): (p.lstat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+        for top in (box.home, box.data, box.env)
+        for p in [top, *top.rglob("*")]
+    }
+
+
+@pytest.mark.parametrize("config", [ON, ""])
+def test_check_says_there_is_an_update_and_changes_nothing(car_pi, capsys, config):
+    setup(car_pi, capsys, config)
+    car_pi.pypi = NEW
+    before = everything(car_pi)
+    d = check(capsys)
+    assert d == {
+        "installed": __version__,
+        "newest": NEW,
+        "update_available": True,
+        "waiting": None,
+        "drive_running": False,
+        "fixed": None,
+        "command": "autodiag pi update",
+        "note": None,
+        "failed": None,
+    }
+    text = check_text(capsys)
+    assert f"autodiag {__version__} is installed. The newest on PyPI is {NEW}." in text
+    assert "There is an update." in text and "Update: autodiag pi update\n" in text
+    assert everything(car_pi) == before
+    assert not any(c.startswith("uv ") or "start" in c for c in calls(car_pi))
+
+
+def test_check_where_nothing_was_ever_set_up_makes_no_folder(car_pi, capsys):
+    before = everything(car_pi)
+    assert check(capsys)["update_available"] is False
+    text = check_text(capsys)
+    assert "There is no update." in text and "Update:" not in text
+    assert everything(car_pi) == before and not pi_update.folder().exists()
+
+
+def test_check_without_a_data_home(car_pi, capsys, monkeypatch, tmp_path):
+    monkeypatch.setenv("AUTODIAG_HOME", str(tmp_path / "none"))
+    car_pi.pypi = NEW
+    assert check(capsys)["update_available"] is True
+
+
+def test_check_during_a_drive_and_with_a_version_that_waits(car_pi, capsys, drive):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    drive()
+    car_pi.pypi = __version__
+    assert "A drive is running.\n" in check_text(capsys)
+    car_pi.pypi = NEW
+    d = check(capsys)
+    assert d["drive_running"] is True and d["waiting"] is None
+    assert "A drive is running: the switch comes after it." in check_text(capsys)
+    look(capsys)
+    before = everything(car_pi)
+    d = check(capsys)
+    assert d["waiting"]["version"] == NEW and d["command"] == "autodiag pi update"
+    assert f"{NEW} is already downloaded. The next boot switches to {NEW}" in check_text(capsys)
+    assert everything(car_pi) == before
+
+
+def test_check_during_another_update(car_pi, capsys):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    with pi_update._updating() as ours, pi_update._switching() as switch:
+        assert ours and switch and check(capsys)["update_available"] is True
+
+
+@pytest.mark.parametrize("downloaded", [False, True])
+def test_check_offline_still_says_what_is_installed(car_pi, capsys, drive, downloaded):
+    setup(car_pi, capsys)
+    if downloaded:
+        car_pi.pypi = NEW
+        drive()
+        look(capsys)
+        drive.end()
+    car_pi.pypi = urllib.error.URLError("no route")
+    before = everything(car_pi)
+    assert main(["pi", "update", "--check", "--json"]) == 3
+    err = json.loads(capsys.readouterr().out)
+    assert set(err) == {"error", "cause", "fix"}
+    assert f"autodiag {__version__} is installed" in err["cause"] and "offline" in err["cause"]
+    assert (f"{NEW} is already downloaded" in err["cause"]) is downloaded
+    assert "internet" in err["fix"] and "`autodiag pi update --check`" in err["fix"]
+    assert everything(car_pi) == before
+
+
+def test_check_with_a_wrong_clock(car_pi, capsys):
+    car_pi.pypi = urllib.error.URLError(ssl.SSLCertVerificationError("not yet valid"))
+    assert main(["pi", "update", "--check", "--json"]) == 3
+    err = json.loads(capsys.readouterr().out)
+    assert "clock" in err["cause"] and "`date`" in err["fix"]
+
+
+@pytest.mark.parametrize("pin", [', specifier = "==0.7.0"', ', git = "https://example.com/x"'])
+def test_check_says_a_fixed_version_is_fixed(car_pi, capsys, pin):
+    setup(car_pi, capsys)
+    receipt(car_pi, pin)
+    car_pi.pypi = NEW
+    d = check(capsys)
+    assert d["fixed"] and d["update_available"] is True
+    assert d["command"] == "uv tool install --force 'ai-auto-diagnostics[voice]' && autodiag pi install"
+    assert "It won't update by itself: it was installed" in check_text(capsys)
+    car_pi.pypi = __version__
+    text = check_text(capsys)
+    assert "It won't update by itself: it was installed" in text and "Update:" not in text
+
+
+def test_check_takes_a_range_for_what_it_is(car_pi, capsys):
+    receipt(car_pi, ', specifier = ">=0.7"')
+    d = check(capsys)
+    assert d["fixed"] is None and d["command"] == "autodiag pi update"
+
+
+def test_check_when_the_installed_one_is_newer_than_pypi(car_pi, capsys):
+    car_pi.pypi = "0.0.1"
+    assert check(capsys)["update_available"] is False
+
+
+def no_systemd(box):  # noqa: F811
+    (box.bin / "systemctl").unlink()
+
+
+def test_check_on_a_mac(car_pi, capsys):
+    no_systemd(car_pi)
+    car_pi.pypi = NEW
+    d = check(capsys)
+    assert d["command"] == "uv tool upgrade ai-auto-diagnostics" and d["update_available"] is True
+
+
+@pytest.mark.parametrize(
+    ("how", "command"),
+    [
+        ("pipx", "pipx upgrade ai-auto-diagnostics"),
+        ("pip", f"{shlex.quote(sys.executable)} -m pip install --upgrade ai-auto-diagnostics"),
+        ("source", None),
+        ("uv", None),
+        ("nothing", None),
+    ],
+)
+def test_check_gives_the_command_of_the_install(car_pi, capsys, monkeypatch, tmp_path, how, command):
+    no_systemd(car_pi)
+    car_pi.pypi = NEW
+    monkeypatch.setattr(pi_update, "installed_env", lambda: None)
+    prefix = tmp_path / "prefix"
+    prefix.mkdir()
+    monkeypatch.setattr(sys, "prefix", str(prefix))
+    if how == "pipx":
+        (prefix / "pipx_metadata.json").touch()
+    files = {"INSTALLER": f"{how}\n", "direct_url.json": '{"url": "file:///x", "dir_info": {"editable": true}}'}
+    if how != "source":
+        del files["direct_url.json"]
+
+    def distribution(name):
+        if how == "nothing":
+            raise pi_update.importlib.metadata.PackageNotFoundError(name)
+        return SimpleNamespace(read_text=files.get, locate_file=lambda p: SRC / p)
+
+    monkeypatch.setattr(pi_update.importlib.metadata, "distribution", distribution)
+    d = check(capsys)
+    assert d["command"] == command and bool(d["note"]) is (command is None)
+    assert (d["note"] or command) in check_text(capsys)
+
+
+def test_check_is_only_for_update(car_pi, capsys):
+    assert main(["pi", "status", "--check", "--json"]) == 2
+    assert "pi update --check" in json.loads(capsys.readouterr().out)["fix"]
+
+
+def test_what_an_agent_reads_first_names_the_check():
+    for text in ((SRC / "autodiag/templates/AGENTS.md").read_text(), COMMAND.description):
+        assert "update --check" in text and "only when they ask for" in text
 
 
 # --- from an older version, and at boot -----------------------------------------------------------------------------

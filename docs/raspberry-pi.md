@@ -72,6 +72,7 @@ Reboot. About a minute later the agent session shows up in your phone's agent ap
 | --- | --- |
 | Is everything running? | `autodiag pi status` (it says when the key-on watcher can't reach the adapter, since when and why) |
 | See the agent's terminal | `tmux attach -t autodiag` (leave it running: Ctrl-b, then d) |
+| Is there a new version? | `autodiag pi update --check` (or ask the agent; it changes nothing) |
 | Update autodiag now | `autodiag pi update` (or let the Pi do it: [Updates](#updates)) |
 | Power off | `autodiag pi off` (unplug when the green light stops blinking) |
 | Reboot | `autodiag pi reboot` |
@@ -119,12 +120,12 @@ pi_command = "claude --remote-control autodiag"   # the agent session started at
 
 With `update = true` under `[pi]` in `config.toml`, and then `autodiag pi install`, the Pi updates itself:
 
-1. A minute after boot and every 30 minutes it asks PyPI for a newer version. The request says nothing about you or
-   your car. No internet is normal: it tries again next time.
+1. Once, a minute after boot, it asks PyPI for a newer version. The request says nothing about you or your car. It
+   waits up to 3 minutes for internet. None is normal: the next boot tries again.
 2. It downloads the new version into a folder of its own and checks that it starts there. This can happen during a
    drive, at the lowest priority. The installed version isn't touched.
-3. It switches to the new version, which takes seconds and needs no internet. Never during a drive: the switch waits
-   for the first look after the drive, or for the next boot if the Pi loses power with the car.
+3. It switches to the new version, which takes seconds and needs no internet. Never during a drive: then the next
+   boot switches, before the key-on watcher starts, or `autodiag pi update` does once the drive has ended.
 4. It sets the services up again (with or without the key-on watcher, as before) and restarts the watcher and the
    phone server. The agent session goes on; it uses the new version from its next command.
 
@@ -133,6 +134,10 @@ with its fix. It also says when the disk is full now, and when the key-on watche
 was started again after a crash in the last 5 minutes, with the command that shows why. Each change is also one line
 in the boot log.
 
+- **Is there one?** `autodiag pi update --check` compares your version with the newest on PyPI and gives the command to
+  update. It changes nothing, and works with `update = false`, during a drive and on a Mac. You can also ask the
+  agent: it runs the check and updates only when you say so. A data home made by 0.7 or older has an `AGENTS.md`
+  without this; the agent finds it in `autodiag pi --help`.
 - **Now:** `autodiag pi update` does all of it at once, also with `update = false`. During a drive it downloads and
   says that the switch comes later.
 - **Off:** set `update = false` and run `autodiag pi install`.
@@ -151,8 +156,8 @@ in the boot log.
   timer (`systemctl --user disable --now autodiag-serve.service`). `autodiag pi install` turns them on again.
 - The Pi never goes back to an older version by itself. To do that: `uv tool install --force
   ai-auto-diagnostics==<version>`, then `autodiag pi install`.
-- Version 0.7 and older only upgraded at boot. With `update = true` such a Pi gets its last upgrade that way, and
-  updates itself as above from the boot after that one.
+- Version 0.7 and older only upgraded at boot. With `update = true` such a Pi gets its last upgrade that way. The
+  boot after that sets this up, and from the next one on it updates itself as above.
 
 ## Live gauges on your phone
 

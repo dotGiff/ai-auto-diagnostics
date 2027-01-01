@@ -2890,7 +2890,7 @@ exit 0
     {
       "name": "pi",
       "summary": "Set up a Raspberry Pi: agent session at boot, drive log at key on, updates, power off and reboot.",
-      "usage": "autodiag pi <action> [--vehicle <NAME>] [--no-drive]",
+      "usage": "autodiag pi <action> [--vehicle <NAME>] [--no-drive] [--check]",
       "arguments": [
         {
           "name": "action",
@@ -2932,6 +2932,17 @@ exit 0
           "nargs": 0,
           "metavar": "no_drive",
           "help": "install: no key-on watcher, only the agent session",
+          "default": false,
+          "choices": null
+        },
+        {
+          "name": "--check",
+          "positional": false,
+          "required": false,
+          "takes_value": false,
+          "nargs": 0,
+          "metavar": "check",
+          "help": "update: only say whether there is a newer version and how to update; changes nothing",
           "default": false,
           "choices": null
         }
