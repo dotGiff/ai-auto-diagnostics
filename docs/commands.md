@@ -630,7 +630,7 @@ Result keys: `command`, `format`, `files`, `photo`, `converter`.
 Set up a Raspberry Pi: agent session at boot, drive log at key on, updates, power off and reboot.
 
 ```
-autodiag pi <action> [--vehicle <NAME>] [--no-drive] [--json]
+autodiag pi <action> [--vehicle <NAME>] [--no-drive] [--check] [--json]
 ```
 
 Arguments:
@@ -638,6 +638,7 @@ Arguments:
 - `action` (positional, required): what to do; `autodiag pi --help` describes each. Choices: `install`, `uninstall`, `status`, `boot`, `update`, `off`, `reboot`, `power-setup`, `power-remove`.
 - `--vehicle` (option, optional): install: not used any more, the key-on watcher follows the adapter.
 - `--no-drive` (option, optional): install: no key-on watcher, only the agent session.
+- `--check` (option, optional): update: only say whether there is a newer version and how to update; changes nothing.
 
 Result keys: `command`, `format`, `files`, `action`, `details`.
 
