@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.8.1 (2027-01-01)
+
+A Pi whose hotspot comes up late no longer misses its look for an update. Tried on a stand-in for the Pi only so far.
+
 - **The Pi looks for an update when its network connects,** not a minute after boot. Before, when
   the hotspot came on some minutes later, it had given up until the next boot. Now it waits for the connection, however
   late. If PyPI didn't answer or the download was cut short, it tries again at the next connection, or after some

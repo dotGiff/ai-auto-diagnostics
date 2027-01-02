@@ -1,8 +1,8 @@
 ---
 id: 61
 title: "The Pi looks for an update when its network connects"
-release: next
-status: in progress
+release: 0.8.1
+status: done
 depends_on: 59
 ---
 ## Why
