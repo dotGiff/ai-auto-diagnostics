@@ -104,7 +104,7 @@ def state_path() -> Path:
     """{looked, result, failed, waiting, switching, tries, cuts, ended, switched, set_up, downloading}, each only while
     it means something. cuts: how often the internet failed during a version's download in this boot. switching: the
     version before a switch that hasn't ended. ended: that switch failed (it wasn't cut short), with what `_made` said
-    of the installed one then. switched: the version whose services aren't set up yet. set_up: the last one whose are."""
+    of the installed one then. switched: the version whose services aren't set up yet. set_up: the last whose are."""
     return folder() / "state.json"
 
 
