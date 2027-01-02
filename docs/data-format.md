@@ -368,7 +368,7 @@ enabled = true                 # speak cues out loud; env AUTODIAG_VOICE (1/0, o
 port = "auto"                  # serial port, or auto to search; env AUTODIAG_PORT
 
 [pi]
-update = false                 # the Pi looks for a new version at each boot (raspberry-pi.md); env AUTODIAG_PI_UPDATE
+update = false                 # the Pi looks for a new version once after each boot (raspberry-pi.md); env AUTODIAG_PI_UPDATE
 serve = false                  # keep `autodiag serve` running on the Pi (raspberry-pi.md); env AUTODIAG_PI_SERVE
 
 [agent]

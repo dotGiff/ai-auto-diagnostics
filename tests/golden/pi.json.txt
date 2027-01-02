@@ -21,7 +21,7 @@ exit 0
         "enabled": "unknown",
         "active": "unknown"
       },
-      "autodiag-update.timer": {
+      "autodiag-update.service": {
         "installed": false,
         "enabled": "unknown",
         "active": "unknown"
@@ -37,6 +37,7 @@ exit 0
       "waiting": null,
       "failed": null
     },
+    "updates_wait_for_network": false,
     "disk_full": false,
     "serve": false,
     "phone_server_problem": null,

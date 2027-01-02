@@ -7,8 +7,8 @@
 - `autodiag-drive.service` runs the key-on watcher for the adapter, whichever car it is in, restarting it if it stops.
 - `autodiag-serve.service`, only when `[pi] serve` is on, runs `autodiag serve` for a phone app, below the drive log's
   priority. Install takes it away again when the setting is off.
-- `autodiag-update.timer` and `autodiag-update.service`, only when `[pi] update` is on, look for a new version
-  once, a minute after boot (`autodiag.pi_update`). Install takes them away again when the setting is off.
+- `autodiag-update.service`, only when `[pi] update` is on, waits at boot for the network to connect and then looks for
+  a new version once (`autodiag.pi_wait`, `autodiag.pi_update`). Install takes it away again when the setting is off.
 
 The first three also switch to a downloaded version before they start (`switch_line`).
 
@@ -28,10 +28,8 @@ import os
 import re
 import shlex
 import shutil
-import socket
 import subprocess
 import sys
-import threading
 import time
 from collections.abc import Collection
 from dataclasses import dataclass, field
@@ -39,25 +37,25 @@ from importlib import resources
 from pathlib import Path
 from string import Template
 
-from autodiag import __version__, config, pi_update, voice
+from autodiag import __version__, config, pi_update, pi_wait, voice
 from autodiag.contract import DataError, ExitCode, UsageError, UserError
 from autodiag.drive import auto
+from autodiag.pi_wait import online
 
 AGENT_UNIT = "autodiag-agent.service"
 DRIVE_UNIT = "autodiag-drive.service"
 SERVE_UNIT = "autodiag-serve.service"
 UPDATE_UNIT = "autodiag-update.service"
-UPDATE_TIMER = "autodiag-update.timer"
-UNITS = (AGENT_UNIT, DRIVE_UNIT, SERVE_UNIT, UPDATE_TIMER, UPDATE_UNIT)
+UNITS = (AGENT_UNIT, DRIVE_UNIT, SERVE_UNIT, UPDATE_UNIT)
+OLD_TIMER = "autodiag-update.timer"  # 0.8.0 started the update service with it; install and uninstall take it away
 SESSION = "autodiag"  # the tmux session the agent runs in: `tmux attach -t autodiag`
 PACKAGE = "ai-auto-diagnostics"
 POLKIT_RULE = Path("/etc/polkit-1/rules.d/50-autodiag-power.rules")
 WANTS = "default.target.wants"
 TIMER_WANTS = "timers.target.wants"
+CGROUP = Path("/proc/self/cgroup")
 
-ONLINE_HOST = "pypi.org"  # any lookup that works means internet; an update needs this one anyway
 ONLINE_WAIT = 180.0  # seconds boot waits for internet (no battery clock, maybe no hotspot yet)
-ONLINE_TRY = 5.0  # one lookup's limit, so a hanging DNS can't stretch the wait
 ONLINE_PAUSE = 2.0
 CLOCK_WAIT = 90.0  # seconds boot waits, once online, for the clock to sync: an agent started on a stale clock can
 # have its login rejected (Claude Code's remote control said "Claude.ai login was rejected", 2026-12-20)
@@ -105,12 +103,12 @@ def installed_paths() -> list[str]:
         str(units / AGENT_UNIT),
         str(units / DRIVE_UNIT),
         f"{units / SERVE_UNIT} ([pi] serve = true only)",
-        f"{units / UPDATE_UNIT}, {units / UPDATE_TIMER} ([pi] update = true only)",
+        f"{units / UPDATE_UNIT} ([pi] update = true only)",
         f"{units / WANTS / AGENT_UNIT} (link, made by systemctl enable)",
         f"{units / WANTS / DRIVE_UNIT} (link, made by systemctl enable)",
         f"{units / WANTS / SERVE_UNIT} (link, made by systemctl enable)",
-        f"{units / TIMER_WANTS / UPDATE_TIMER} (link, made by systemctl enable)",
-        f"{units / WANTS}/, {units / TIMER_WANTS}/, {units}/, {units.parent}/, {units.parent.parent}/ (each if new)",
+        f"{units / WANTS / UPDATE_UNIT} (link, made by systemctl enable)",
+        f"{units / WANTS}/, {units}/, {units.parent}/, {units.parent.parent}/ (each if new)",
         str(log_path()),
         f"{pi_update.folder()}/ (updates: the version downloaded, uv's downloads, what the last look found)",
         f"{cache_dir()}/, {cache_dir().parent}/ (each if new)",
@@ -289,10 +287,33 @@ def _write_unit(path: Path, text: str) -> None:
 def _link_unit(name: str) -> None:
     """The link `systemctl enable` makes, before a new unit's file is there: a power cut between the two never leaves
     one that looks like the user disabled it."""
-    link = unit_dir() / (TIMER_WANTS if name == UPDATE_TIMER else WANTS) / name
-    if name != UPDATE_UNIT and not link.is_symlink():
+    link = unit_dir() / WANTS / name
+    if not link.is_symlink():
         link.parent.mkdir(parents=True, exist_ok=True)
         link.symlink_to(unit_dir() / name)
+
+
+def _old_timer() -> list[Path]:
+    """What is there of 0.8.0's timer: its file and its link."""
+    return [p for p in (unit_dir() / OLD_TIMER, unit_dir() / TIMER_WANTS / OLD_TIMER) if p.is_symlink() or p.exists()]
+
+
+def _remove_old_timer() -> None:
+    """Stopped but not disabled, the file first: a power cut on the way never leaves one that looks like the user
+    disabled it."""
+    if there := _old_timer():
+        _systemctl("stop", OLD_TIMER)
+        for path in there:
+            path.unlink()
+        _prune(unit_dir() / TIMER_WANTS, unit_dir().parent.parent)
+
+
+def _in_update_service() -> bool:
+    """Whether this process belongs to the update service, which would end it when that is stopped."""
+    try:
+        return f"/{UPDATE_UNIT}" in CGROUP.read_text(encoding="utf-8")
+    except OSError:
+        return False
 
 
 def _unit_tmp(path: Path) -> Path:
@@ -317,19 +338,19 @@ def installed_home() -> Path | None:
 
 
 def units_differ(home: Path) -> bool:
-    """Whether an installed unit isn't what this version writes, or `[pi] update` is on and its timer isn't there:
-    `pi install` hasn't run since this version came."""
+    """Whether an installed unit isn't what this version writes, `[pi] update` is on and its service isn't there, or an
+    older version's timer is: `pi install` hasn't run since this version came."""
     texts = {u: _read_unit(u) for u in UNITS}
     if texts[AGENT_UNIT] is None:
         return False  # not installed: nothing to bring up to date
-    if update_setting(home)[0] and texts[UPDATE_TIMER] is None:
+    if _old_timer() or (update_setting(home)[0] and texts[UPDATE_UNIT] is None):
         return True
     return any(text is not None and text != render_unit(u, home=home) for u, text in texts.items())
 
 
 def install(home: Path, drive: bool = True, restart: bool = False, off: Collection[str] = ()) -> Report:
     """Write and enable the units. `drive`: the key-on watcher's too; False installs none and takes away one an earlier
-    install wrote. `[pi] serve` decides the phone server's unit the same way, and `[pi] update` the update timer's; a
+    install wrote. `[pi] serve` decides the phone server's unit the same way, and `[pi] update` the update service's; a
     value that can't be read leaves them as they are. `restart`: the watcher too, even with its unit unchanged (an
     update: it runs the old version until then). off: units the user disabled, which stay so; one that runs all the
     same is restarted."""
@@ -344,7 +365,10 @@ def install(home: Path, drive: bool = True, restart: bool = False, off: Collecti
         wanted[SERVE_UNIT] = render_unit(SERVE_UNIT, home=home)
     update, bad_update = update_setting(home)
     if update:
-        wanted |= {u: render_unit(u, home=home) for u in (UPDATE_UNIT, UPDATE_TIMER)}
+        wanted[UPDATE_UNIT] = render_unit(UPDATE_UNIT, home=home)
+    from_timer = update and (units / OLD_TIMER).exists()
+    if from_timer and UPDATE_UNIT in disabled_units():  # the command that 0.8.0 gives for pipx relies on this
+        off = {*off, UPDATE_UNIT}
     rep = Report()
     units.mkdir(parents=True, exist_ok=True)
     for name, text in wanted.items():
@@ -358,20 +382,28 @@ def install(home: Path, drive: bool = True, restart: bool = False, off: Collecti
     for name, gone, what, why in (
         (DRIVE_UNIT, not drive, "the watcher", "--no-drive"),
         (SERVE_UNIT, serve is False, "the phone server", "[pi] serve is off"),
-        (UPDATE_TIMER, update is False, "the update timer", "[pi] update is off"),
-        (UPDATE_UNIT, update is False, "", "[pi] update is off"),
+        (UPDATE_UNIT, update is False, "the update service", "[pi] update is off"),
     ):
         if gone and (units / name).exists():
-            # (the update service itself has nothing to disable, and one that runs now sees the setting)
-            if name != UPDATE_UNIT and _systemctl("disable", "--now", name).returncode != 0:
-                rep.lines.append(f"Could not stop {what}; stop it by hand: systemctl --user stop {name}")
-            if name == SERVE_UNIT:
+            # (a switch under way ends first; and an update that runs this itself ends by itself)
+            with pi_update.no_switch("Install goes on") if name == UPDATE_UNIT else contextlib.nullcontext():
+                now = [] if name == UPDATE_UNIT and _in_update_service() else ["--now"]
+                if _systemctl("disable", *now, name).returncode != 0:
+                    rep.lines.append(f"Could not stop {what}; stop it by hand: systemctl --user stop {name}")
+            if name in (SERVE_UNIT, UPDATE_UNIT):
                 _forget_failure(name)
-            if name == UPDATE_TIMER:
+            if name == UPDATE_UNIT:
                 # else it would still be switched to at the next boot
                 pi_update.forget_download(cache=True, said="updates were turned off")
             (units / name).unlink()
             removed[str(units / name)] = why
+    if from_timer and UPDATE_UNIT not in off:
+        # only once the new file is on the card: 0.8.0's comes after services that come after default.target, so at a
+        # boot with that one linked there systemd would leave some of them out
+        os.sync()
+        _link_unit(UPDATE_UNIT)
+    if update is not None:
+        _remove_old_timer()
     steps = [("daemon-reload",), *([] if AGENT_UNIT in off else [("enable", AGENT_UNIT)])]
     if drive:
         # the watcher starts now; a rewritten unit needs a restart, an unchanged one only a start. One that waits for
@@ -407,11 +439,11 @@ def install(home: Path, drive: bool = True, restart: bool = False, off: Collecti
                 problem = f"`systemctl --user {' '.join(step)}` failed: {why}"
                 break
     update_problem = f"can't read [pi] update: {bad_update}" if bad_update else None
-    if update and UPDATE_TIMER not in off:  # its trouble is only told too
-        r = _systemctl("enable", UPDATE_TIMER)  # not started: a boot long ago would count, and it would look now
+    if update and UPDATE_UNIT not in off:  # its trouble is only told too
+        r = _systemctl("enable", UPDATE_UNIT)  # not started: this boot had its look, or the user can ask for one
         if r.returncode != 0:
             why = _first_line(r.stderr) or f"exit {r.returncode}"
-            update_problem = f"`systemctl --user enable {UPDATE_TIMER}` failed: {why}"
+            update_problem = f"`systemctl --user enable {UPDATE_UNIT}` failed: {why}"
     watcher = watcher_problem = server = None
     if drive or serve:
         # a watcher that can't run (bad usage, no data home) exits within a second or two
@@ -454,10 +486,11 @@ def install(home: Path, drive: bool = True, restart: bool = False, off: Collecti
     elif problem:
         rep.lines.append(f"Phone server left as it is: {problem}")
     if update:
-        rep.lines.append(f"Installed {UPDATE_TIMER}: it looks for a new version once after each boot.")
+        rep.lines.append(f"Installed {UPDATE_UNIT}: it looks for a new version once after each boot, when the Pi is")
+        rep.lines.append("  connected to a network.")
         rep.lines.append("  look now: autodiag pi update --check")
         if update_problem:
-            rep.lines.append(f"  but {update_problem}; see why: journalctl --user -u {UPDATE_TIMER} -n 20")
+            rep.lines.append(f"  but {update_problem}; see why: journalctl --user -u {UPDATE_UNIT} -n 20")
     rep.lines += [f"{u} is disabled and stays off." for u in wanted if u in off]
     if not update and update_problem:
         rep.lines.append(f"Updates left as they are: {update_problem}")
@@ -506,7 +539,7 @@ def _uninstall() -> Report:
     check_systemd()
     units = unit_dir()
     rep = Report()
-    present = [u for u in UNITS if (units / u).exists()]
+    present = [u for u in (*UNITS, OLD_TIMER) if (units / u).exists()]
     # The agent session may be the one running this (from the phone): stopping the agent unit kills it. So the
     # watcher and the phone server go first, then every file, and the agent is stopped last, without waiting for it.
     failed = []
@@ -525,10 +558,10 @@ def _uninstall() -> Report:
         "inactive",
         "failed",
     )
-    if UPDATE_TIMER in present:
-        step("disable", "--now", UPDATE_TIMER)
+    if OLD_TIMER in present:
+        step("disable", "--now", OLD_TIMER)
     if UPDATE_UNIT in present:
-        step("stop", UPDATE_UNIT)  # before the watcher goes: an update under way would start it again
+        step("disable", "--now", UPDATE_UNIT)  # before the watcher goes: an update under way would start it again
         _forget_failure(UPDATE_UNIT)
     if DRIVE_UNIT in present:
         step("disable", "--now", DRIVE_UNIT)
@@ -542,7 +575,7 @@ def _uninstall() -> Report:
         # the stop at the end; after the files go there is no second reload.
         step("daemon-reload")
     removed = []
-    for u in UNITS:
+    for u in (*UNITS, OLD_TIMER):
         for path in (units / WANTS / u, units / TIMER_WANTS / u, units / u, _unit_tmp(units / u)):
             if path.is_symlink() or path.exists():
                 path.unlink()
@@ -570,7 +603,7 @@ def _uninstall() -> Report:
         step("stop", "--no-block", AGENT_UNIT)  # last: this may end the session running uninstall
     if failed:
         rep.lines += [f"Failed: {f}" for f in failed]
-        installed = [u for u in (UPDATE_TIMER, DRIVE_UNIT, SERVE_UNIT, AGENT_UNIT) if u in present]
+        installed = [u for u in (UPDATE_UNIT, DRIVE_UNIT, SERVE_UNIT, AGENT_UNIT) if u in present]
         what = (
             "the services may still run until a reboot; stop them"
             if len(installed) > 1
@@ -602,8 +635,9 @@ def _unit_state(name: str) -> dict:
 
 
 def disabled_units() -> list[str]:
-    """Installed ones that the user disabled."""
-    return [u for u in UNITS if u != UPDATE_UNIT and _unit_state(u)["enabled"] == "disabled"]
+    """Installed ones that the user disabled. While 0.8.0's timer is there, that one says it for the update service."""
+    timer = (unit_dir() / OLD_TIMER).exists()
+    return [u for u in UNITS if _unit_state(OLD_TIMER if timer and u == UPDATE_UNIT else u)["enabled"] == "disabled"]
 
 
 def _show(name: str) -> dict[str, str]:
@@ -671,7 +705,7 @@ def services_in_trouble() -> bool:
 
 
 def status(home: Path) -> Report:
-    units = {u: _unit_state(u) for u in UNITS if u != UPDATE_UNIT}  # the timer says it: it runs only for a moment
+    units = {u: _unit_state(u) for u in UNITS}
     problem = auto.adapter_problem(home) if units[DRIVE_UNIT]["active"] == "active" else None
     update, bad = update_setting(home)
     serve, bad_serve = serve_setting(home)
@@ -683,6 +717,9 @@ def status(home: Path) -> Report:
         "watcher_problem": (watcher_problem := _trouble_now(DRIVE_UNIT, units)),
         "update": update,
         "updates": (updates := pi_update.told()),
+        "updates_wait_for_network": (
+            waits := units[UPDATE_UNIT]["active"] == "active" and not _old_timer() and not pi_update._running()
+        ),
         "disk_full": (full := pi_update.disk_full()),
         "serve": serve,
         "phone_server_problem": (server_problem := _trouble_now(SERVE_UNIT, units)),
@@ -697,7 +734,12 @@ def status(home: Path) -> Report:
     rep.lines.append(f"autodiag: {__version__}")
     for u, s in units.items():
         word = s["enabled"] if s["installed"] else "not installed"
-        rep.lines.append(f"{u}: {word}, {s['active']}")
+        once = (
+            " (it runs once after each boot)"
+            if u == UPDATE_UNIT and (word, s["active"]) == ("enabled", "inactive")
+            else ""
+        )
+        rep.lines.append(f"{u}: {word}, {s['active']}{once}")
         if u == DRIVE_UNIT and watcher_problem:
             rep.lines.append(f"  {watcher_problem}; see why: {WATCH_WHY}")
     if problem:
@@ -707,8 +749,19 @@ def status(home: Path) -> Report:
         + ("on" if update else "off" if update is False else f"unreadable ({bad})")
         + " (change: `update = true` or `false` under [pi] in config.toml, then autodiag pi install)"
     )
-    if update is not None and update != units[UPDATE_TIMER]["installed"]:
+    if update is not None and (update != units[UPDATE_UNIT]["installed"] or _old_timer()):
         rep.lines.append("  not applied yet: autodiag pi install")
+    linked = waits and pi_wait.connected()
+    if linked and pi_update.CLOCK in (updates["result"] or "") and clock_synced() is False:
+        rep.lines.append("  waiting for the Pi's clock to be set, then it looks for a new version")
+    elif linked:
+        rep.lines.append(
+            "  connected, but it couldn't look for a new version yet (no internet?); it tries again every few minutes"
+        )
+    elif waits:
+        rep.lines.append("  waiting for the next network connection, then it looks for a new version")
+    elif units[UPDATE_UNIT]["active"] == "active":
+        rep.lines.append("  looking for a new version now")
     if full:  # said now, and instead of the last look and failure: no newer ones could be kept
         rep.lines.append(f"  {pi_update.FULL_NOW}")
     elif updates["looked"]:
@@ -778,19 +831,6 @@ def log(line: str) -> str:
         with path.open("a", encoding="utf-8") as f:
             f.write(out + "\n")
     return out
-
-
-def online(host: str = ONLINE_HOST, limit: float = ONLINE_TRY) -> bool:
-    """One name lookup, cut off after `limit` seconds. A daemon thread, so a hung lookup never holds up exit."""
-    found = threading.Event()
-
-    def lookup() -> None:
-        with contextlib.suppress(OSError, UnicodeError):
-            socket.getaddrinfo(host, 443)
-            found.set()
-
-    threading.Thread(target=lookup, daemon=True).start()
-    return found.wait(limit)
 
 
 def wait_online() -> bool:

@@ -80,7 +80,8 @@ SETTINGS: dict[str, Setting] = {
             bool,
             False,
             _parse_bool,
-            "the Pi looks for a new version once after each boot (run `autodiag pi install` after a change)",
+            "the Pi looks for a new version once after each boot, when its network connects (run `autodiag pi install` "
+            "after a change)",
         ),
         Setting(
             "pi.serve",

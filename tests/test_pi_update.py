@@ -4,6 +4,7 @@ as programs of their own, from the downloaded and from the new version's folder.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import io
 import json
@@ -13,13 +14,14 @@ import ssl
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from autodiag import __version__, pi, pi_update
+from autodiag import __version__, pi, pi_update, pi_wait
 from autodiag.cli import main
 from autodiag.commands.pi import COMMAND
 from autodiag.drive import control, unfiled
@@ -156,7 +158,7 @@ def setup(box, capsys, config=ON, *argv):  # noqa: F811
 
 
 def look(capsys) -> str:
-    """One run of the timer's service, in the same boot."""
+    """One look of the update service, in the same boot."""
     assert pi_update.main(["look"]) == 0
     return capsys.readouterr().out.strip()
 
@@ -188,7 +190,7 @@ def boot(box, capsys):  # noqa: F811
     (box.state / "boot").write_text((box.state / "boot").read_text() + "+")
     for f in [*box.state.glob("autodiag-*"), *box.state.glob("tmux")]:
         f.unlink()
-    for unit in (pi.DRIVE_UNIT, pi.SERVE_UNIT, pi.AGENT_UNIT):
+    for unit in (pi.DRIVE_UNIT, pi.SERVE_UNIT, pi.AGENT_UNIT, pi.UPDATE_UNIT):
         if (box.units / unit).exists():
             pi._systemctl("start", unit)
     return run(capsys, "boot")[1]["details"]
@@ -489,6 +491,7 @@ NO_SPACE = "failed to write to file `x.whl`: No space left on device (os error 2
         ("dns error: failed to lookup address information", "The Pi has no internet, or it", "internet"),
         ("invalid peer certificate: Expired (error sending request)", "The Pi couldn't make a secure", "`date`"),
         ("Failed to download. Try increasing UV_HTTP_TIMEOUT (current value: 30s).", "The Pi has no inter", "internet"),
+        ("request or response body error: error reading a body", "The Pi has no internet, or it", "internet"),
         ("HTTP status server error (503)", f"The new version {NEW} couldn't be downloaded.", "autodiag pi update"),
     ],
 )
@@ -649,7 +652,7 @@ def test_updates_can_be_turned_off_on_a_full_disk(car_pi, capsys, drive, full):
     full()
     set_config(car_pi, "")
     assert run(capsys, "install")[0] == 0
-    assert not pi_update.stage().exists() and not (car_pi.units / pi.UPDATE_TIMER).exists()
+    assert not pi_update.stage().exists() and not (car_pi.units / pi.UPDATE_UNIT).exists()
 
 
 def test_status_does_not_call_a_disk_with_room_full(car_pi, capsys):
@@ -1043,7 +1046,7 @@ def test_power_lost_between_steps(car_pi, capsys, monkeypatch, when):
         elif when == "before_finish":
             m.setattr(pi_update, "_finish_as_new", cut)
         else:  # the new version's services are half written
-            m.setattr(pi_update, "_finish_as_new", lambda env: (car_pi.units / pi.UPDATE_TIMER).unlink() or cut())
+            m.setattr(pi_update, "_finish_as_new", lambda env: (car_pi.units / pi.UPDATE_UNIT).unlink() or cut())
         with pytest.raises(PowerCut):
             pi_update.look()
     assert installed(car_pi) == (__version__ if when in ("download", "before_ready", "before_switch") else NEW)
@@ -1051,7 +1054,7 @@ def test_power_lost_between_steps(car_pi, capsys, monkeypatch, when):
     assert details["started"] is True
     look(capsys)
     assert installed(car_pi) == NEW
-    assert (car_pi.units / pi.UPDATE_TIMER).exists()
+    assert (car_pi.units / pi.UPDATE_UNIT).exists()
     st = json.loads(pi_update.state_path().read_text())
     assert "switched" not in st and "switching" not in st and not pi_update.ready_path().exists()
 
@@ -1128,13 +1131,13 @@ def test_a_cut_between_a_new_unit_and_its_enabling_is_not_taken_for_the_users_ch
 
     with monkeypatch.context() as m:
         m.setattr(pi, "_systemctl", systemctl)
-        (car_pi.units / pi.UPDATE_TIMER).unlink()
+        (car_pi.units / pi.UPDATE_UNIT).unlink()
         with pytest.raises(PowerCut):
             pi_update.look()
     assert (car_pi.units / pi.SERVE_UNIT).exists()
     boot(car_pi, capsys)
     wants = car_pi.units / pi.WANTS
-    assert (wants / pi.SERVE_UNIT).is_symlink() and (car_pi.units / "timers.target.wants" / pi.UPDATE_TIMER).exists()
+    assert (wants / pi.SERVE_UNIT).is_symlink() and (car_pi.units / pi.WANTS / pi.UPDATE_UNIT).exists()
     assert not (wants / pi.AGENT_UNIT).is_symlink()  # that was the user's
 
 
@@ -1207,7 +1210,7 @@ def test_no_drive_stays_no_drive(car_pi, capsys):
     assert look(capsys) == f"updated to {NEW}"
     assert installed(car_pi) == NEW
     assert not (car_pi.units / pi.DRIVE_UNIT).exists() and not (car_pi.units / pi.SERVE_UNIT).exists()
-    assert (car_pi.units / pi.UPDATE_TIMER).exists()
+    assert (car_pi.units / pi.UPDATE_UNIT).exists()
 
 
 def test_the_watcher_is_restarted_even_with_its_unit_unchanged(car_pi, capsys):
@@ -1228,16 +1231,16 @@ def test_a_watcher_the_user_disabled_stays_off(car_pi, capsys):
     assert told(capsys)["failed"] is None
 
 
-def test_a_phone_server_and_timer_the_user_disabled_stay_off(car_pi, capsys):
+def test_a_phone_server_and_updates_the_user_disabled_stay_off(car_pi, capsys):
     setup(car_pi, capsys, ON + "serve = true\n")
     pi._systemctl("disable", "--now", pi.SERVE_UNIT)
-    pi._systemctl("disable", "--now", pi.UPDATE_TIMER)
+    pi._systemctl("disable", "--now", pi.UPDATE_UNIT)
     car_pi.pypi = NEW
     assert main(["pi", "update"]) == 0
     assert "set up and running" in capsys.readouterr().out
     assert installed(car_pi) == NEW and not (car_pi.state / pi.SERVE_UNIT).exists()
     assert not (car_pi.units / pi.WANTS / pi.SERVE_UNIT).exists()
-    assert not (car_pi.units / "timers.target.wants" / pi.UPDATE_TIMER).exists()
+    assert not (car_pi.units / pi.WANTS / pi.UPDATE_UNIT).exists()
     assert told(capsys)["failed"] is None
     main(["pi", "status"])
     assert "journalctl" not in capsys.readouterr().out
@@ -1257,7 +1260,7 @@ def test_a_disabled_service_that_runs_gets_the_new_version(car_pi, capsys, unit)
 
 
 def test_a_version_that_waits_says_what_switches_to_it(car_pi, capsys, drive):
-    """The same with the setting off: a service's start switches, not the timer's look."""
+    """The same with the setting off: a service's start switches, not the look."""
     setup(car_pi, capsys, "")
     car_pi.pypi = NEW
     drive()
@@ -1281,24 +1284,296 @@ def test_a_unit_changed_by_hand_stays_until_the_next_version(car_pi, capsys):
     assert unit.read_text().endswith("# mine\n")
 
 
-def test_install_adds_the_timer_only_when_updates_are_on(car_pi, capsys):
+def test_install_adds_the_update_service_only_when_updates_are_on(car_pi, capsys):
     run(capsys, "install")
-    assert not (car_pi.units / pi.UPDATE_TIMER).exists()
+    assert not (car_pi.units / pi.UPDATE_UNIT).exists()
     set_config(car_pi, ON)
     main(["pi", "status"])
     assert "not applied yet: autodiag pi install" in capsys.readouterr().out
     out = run(capsys, "install")[1]
     assert out["details"]["updates"] is True and out["details"]["updates_problem"] is None
-    assert (car_pi.units / "timers.target.wants" / pi.UPDATE_TIMER).is_symlink()
-    timer = (car_pi.units / pi.UPDATE_TIMER).read_text()
-    assert [ln for ln in timer.splitlines() if ln.startswith("On")] == ["OnBootSec=1min"]  # once, and never again
-    # systemd runs a timer whose time has passed as soon as it is started: that would be a look now
-    log = [c for c in calls(car_pi) if pi.UPDATE_TIMER in c and "is-" not in c]
-    assert log[-1] == f"systemctl --user enable {pi.UPDATE_TIMER}" and not any("start" in c for c in log)
+    assert (car_pi.units / pi.WANTS / pi.UPDATE_UNIT).is_symlink()
+    # only for the next boots: starting it would be a look now
+    log = [c for c in calls(car_pi) if pi.UPDATE_UNIT in c and "is-" not in c and " show " not in c]
+    assert log[-1] == f"systemctl --user enable {pi.UPDATE_UNIT}" and not any("start" in c for c in log)
     service = (car_pi.units / pi.UPDATE_UNIT).read_text()
-    assert "-P -m autodiag.pi_update look\n" in service and f'"AUTODIAG_HOME={car_pi.data}"' in service
-    assert "After=autodiag-drive.service" in service
-    assert "Nice=19" in service and "ExecStartPre" not in service
+    assert "-P -m autodiag.pi_wait\n" in service and f'"AUTODIAG_HOME={car_pi.data}"' in service
+    # the agent's own start waits for the network too: this one doesn't wait for that, and nothing waits for this
+    assert f"After=default.target {pi.DRIVE_UNIT} {pi.SERVE_UNIT}\n" in service
+    assert not any(pi.UPDATE_UNIT in (car_pi.units / u).read_text() for u in (pi.AGENT_UNIT, pi.DRIVE_UNIT))
+    assert "Nice=19" in service and "Type=simple" in service
+    assert "ExecStartPre" not in service  # the agent's own switch would wait for one at this priority
+
+
+# 0.8.0 had a timer and a service without [Install]
+TIMER_080 = "[Timer]\nOnBootSec=1min\n\n[Install]\nWantedBy=timers.target\n"
+SERVICE_080 = (
+    f"[Unit]\nAfter={pi.DRIVE_UNIT} {pi.AGENT_UNIT}\n"
+    "[Service]\nType=oneshot\nExecStart=python -P -m autodiag.pi_update look\n"
+)
+
+
+def as_080(box):  # noqa: F811
+    """The update's units as 0.8.0 wrote them, its timer started."""
+    (box.units / pi.WANTS / pi.UPDATE_UNIT).unlink()
+    (box.units / pi.UPDATE_UNIT).write_text(SERVICE_080)
+    (box.units / pi.OLD_TIMER).write_text(TIMER_080)
+    pi._systemctl("enable", "--now", pi.OLD_TIMER)
+
+
+def no_timer(box) -> bool:  # noqa: F811
+    return not list(box.units.glob("**/*.timer")) and not (box.units / pi.TIMER_WANTS).exists()
+
+
+@pytest.mark.parametrize("way", ["look", "boot", "install"])
+@pytest.mark.parametrize("disabled", [False, True])
+def test_the_timer_of_080_goes(car_pi, capsys, way, disabled):
+    """Its choice stays: also by hand, since 0.8.0's own update command for pipx disables the timer only afterwards."""
+    setup(car_pi, capsys)
+    as_080(car_pi)
+    if disabled:
+        pi._systemctl("disable", "--now", pi.OLD_TIMER)
+    main(["pi", "status"])
+    assert "not applied yet: autodiag pi install" in capsys.readouterr().out
+    if way == "look":
+        car_pi.pypi = NEW
+        assert look(capsys) == f"updated to {NEW}"
+    elif way == "boot":
+        pi_update._remember(switched=__version__)
+        assert boot(car_pi, capsys)["upgraded"] is True
+    else:
+        assert run(capsys, "install")[0] == 0
+    assert no_timer(car_pi) and not (car_pi.state / pi.OLD_TIMER).exists()
+    assert (car_pi.units / pi.WANTS / pi.UPDATE_UNIT).is_symlink() is not disabled
+    assert "autodiag.pi_wait" in (car_pi.units / pi.UPDATE_UNIT).read_text()
+    assert (pi.UPDATE_UNIT in pi.disabled_units()) is disabled
+    main(["pi", "status"])
+    assert "not applied yet" not in capsys.readouterr().out
+    run(capsys, "install")  # the next one by hand turns it on, as with the others
+    assert (car_pi.units / pi.WANTS / pi.UPDATE_UNIT).is_symlink()
+
+
+@pytest.mark.parametrize("disabled", [False, True])
+def test_a_power_cut_while_the_timer_goes(car_pi, capsys, monkeypatch, disabled):
+    """After any of install's steps, the next start ends with the timer gone and the user's choice kept."""
+    setup(car_pi, capsys)
+    real = {"unlink": Path.unlink, "write": pi._write_unit, "link": pi._link_unit, "ctl": pi._systemctl}
+    n, reached = 0, []
+    while not reached:  # until a run gets to the end of install's work on the files
+        n += 1
+        pi_update._remember(set_up=__version__)
+        pi._systemctl("enable", pi.UPDATE_UNIT)
+        as_080(car_pi)
+        if disabled:
+            pi._systemctl("disable", "--now", pi.OLD_TIMER)
+        left = [n]
+
+        def then_cut(do, left=left):
+            def step(*a, **k):
+                if left[0] == 0:
+                    raise PowerCut
+                left[0] -= 1
+                if a[0] == "daemon-reload":
+                    reached.append(True)
+                return do(*a, **k)
+
+            return step
+
+        with monkeypatch.context() as m, contextlib.suppress(PowerCut):
+            m.setattr(Path, "unlink", then_cut(real["unlink"]))
+            m.setattr(pi, "_write_unit", then_cut(real["write"]))
+            m.setattr(pi, "_link_unit", then_cut(real["link"]))
+            m.setattr(pi, "_systemctl", then_cut(real["ctl"]))
+            pi_update.finish()
+        # linked from default.target, 0.8.0's service would be after units that are after that target: systemd then
+        # leaves some of them out at boot
+        linked = (car_pi.units / pi.WANTS / pi.UPDATE_UNIT).is_symlink()
+        assert not linked or pi.AGENT_UNIT not in (car_pi.units / pi.UPDATE_UNIT).read_text(), n
+        pi_update._remember(switched=__version__)
+        assert pi_update.after_boot() is True
+        assert no_timer(car_pi), n
+        assert (car_pi.units / pi.WANTS / pi.UPDATE_UNIT).is_symlink() is not disabled, n
+    assert n > 5
+
+
+def test_uninstall_and_off_take_the_timer_of_080_too(car_pi, capsys):
+    before = tree(car_pi.home)
+    setup(car_pi, capsys)
+    as_080(car_pi)
+    set_config(car_pi, "")
+    run(capsys, "install")
+    assert no_timer(car_pi) and not (car_pi.units / pi.UPDATE_UNIT).exists()
+    setup(car_pi, capsys)
+    as_080(car_pi)
+    assert run(capsys, "uninstall")[1]["details"]["systemctl_failed"] == []
+    assert tree(car_pi.home) == before and not (car_pi.state / pi.OLD_TIMER).exists()
+
+
+def test_status_says_when_it_waits_for_the_network(car_pi, capsys, monkeypatch):
+    setup(car_pi, capsys)
+
+    def said() -> str:
+        assert main(["pi", "status"]) == 0
+        return capsys.readouterr().out
+
+    waiting = "waiting for the next network connection, then it looks for a new version"
+    monkeypatch.setattr(pi_wait, "connected", lambda: False)
+    assert f"{pi.UPDATE_UNIT}: enabled, inactive (it runs once after each boot)" in said()
+    (car_pi.state / pi.UPDATE_UNIT).touch()
+    assert waiting in said() and f"{pi.UPDATE_UNIT}: enabled, active\n" in said()
+    assert run(capsys, "status")[1]["details"]["updates_wait_for_network"] is True
+    with pi_update._updating():
+        assert waiting not in said() and "  looking for a new version now\n" in said()
+    monkeypatch.setattr(pi_wait, "connected", lambda: True)
+    assert "  connected, but it couldn't look for a new version yet (no internet?)" in (now := said())
+    assert waiting not in now
+    monkeypatch.setattr(pi_wait, "connected", lambda: False)
+    pi_update._result(f"Couldn't make a secure connection to PyPI. {pi_update.CLOCK}")
+    assert waiting in said()
+    monkeypatch.setenv("FAKE_NTP", "no")
+    assert waiting in said()  # the clock can't set itself without a network
+    monkeypatch.setattr(pi_wait, "connected", lambda: True)
+    assert "waiting for the Pi's clock to be set" in said()
+    (car_pi.state / pi.UPDATE_UNIT).unlink()
+    assert waiting not in said()
+
+
+@pytest.mark.parametrize("inside", [False, True])
+def test_turned_off_ends_the_service_but_not_an_update_that_does_it(car_pi, capsys, monkeypatch, inside):
+    """An update sets the services up from inside its own service: stopping that would end it half way."""
+    setup(car_pi, capsys)
+    (car_pi.state / pi.UPDATE_UNIT).touch()
+    group = car_pi.tmp / "cgroup"
+    unit = pi.UPDATE_UNIT if inside else pi.AGENT_UNIT
+    group.write_text(f"0::/user.slice/app.slice/{unit}\n")
+    monkeypatch.setattr(pi, "CGROUP", group)
+    set_config(car_pi, "")
+    run(capsys, "install")
+    assert (car_pi.state / pi.UPDATE_UNIT).exists() is inside
+    assert not list(car_pi.units.glob("**/autodiag-update*"))
+
+
+def test_turned_off_while_it_switches_waits_for_the_switch(car_pi, capsys, monkeypatch):
+    setup(car_pi, capsys)
+    look(capsys)
+    pi_update.forget_download()  # (makes the lock)
+    set_config(car_pi, "")
+    order, holds, real = [], threading.Event(), pi._systemctl
+
+    def systemctl(*a, **k):
+        if a[0] == "disable":
+            order.append(("stopped", pi_update.is_held(pi_update.folder() / "switch.lock")))
+        return real(*a, **k)
+
+    def switch():
+        with pi_update._switching(0):
+            holds.set()
+            time.sleep(0.5)
+            order.append("switched")
+
+    monkeypatch.setattr(pi, "_systemctl", systemctl)
+    t = threading.Thread(target=switch)
+    t.start()
+    assert holds.wait(5)
+    run(capsys, "install")
+    t.join()
+    assert order == ["switched", ("stopped", True)]  # and no switch begins while it is stopped
+
+
+# --- what the waiting service is told ----------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("pypi", "code"),
+    [
+        (__version__, 0),
+        (NEW, 0),
+        (urllib.error.URLError("no route"), pi_wait.NOT_ANSWERED),
+        (ValueError("a hotspot's login page"), pi_wait.NOT_ANSWERED),
+        (urllib.error.URLError(ssl.SSLCertVerificationError("not yet valid")), pi_wait.CLOCK_WRONG),
+    ],
+)
+def test_the_look_says_whether_it_counts(car_pi, capsys, monkeypatch, pypi, code):
+    setup(car_pi, capsys)
+    car_pi.pypi = pypi
+    monkeypatch.setenv(pi_wait.CODES, "1")
+    assert pi_update.main(["look"]) == code
+    monkeypatch.delenv(pi_wait.CODES)
+    assert pi_update.main(["look"]) == 0  # 0.8.0's service would call it failed
+
+
+def test_a_download_without_internet_is_tried_again_in_the_same_boot(car_pi, capsys, monkeypatch):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    monkeypatch.setenv(pi_wait.CODES, "1")
+    monkeypatch.setenv("FAKE_UV_FAIL", "dns error: failed to lookup address information")
+    assert pi_update.main(["look"]) == pi_wait.NOT_ANSWERED
+    capsys.readouterr()
+    assert "no internet" in told(capsys)["failed"]["why"]
+    monkeypatch.delenv("FAKE_UV_FAIL")
+    assert pi_update.main(["look"]) == 0
+    capsys.readouterr()
+    assert installed(car_pi) == NEW and told(capsys)["failed"] is None
+
+
+@pytest.mark.parametrize("trouble", [False, True])
+def test_a_download_that_never_gets_through_ends_until_the_next_boot(car_pi, capsys, monkeypatch, trouble):
+    """Each try may use up some of a phone's data. Also when the services' trouble is kept in between."""
+    setup(car_pi, capsys)
+    if trouble:
+        monkeypatch.setattr(pi_update, "_catch_up", lambda: 1 / 0)
+    car_pi.pypi = NEW
+    monkeypatch.setenv(pi_wait.CODES, "1")
+    monkeypatch.setenv("FAKE_UV_FAIL", "connection lost")
+    codes = [pi_update.main(["look"]) for _ in range(5)]
+    assert codes == [pi_wait.NOT_ANSWERED] * 4 + [0]
+    capsys.readouterr()
+    assert "no internet" in told(capsys)["failed"]["why"]
+    (car_pi.state / "boot").write_text("boot-2")
+    assert pi_update.main(["look"]) == pi_wait.NOT_ANSWERED
+
+
+@pytest.mark.parametrize("uv", [NO_SPACE, "HTTP status server error (503)", "/usr/bin/uv: timed out after 1800 s"])
+def test_another_failed_download_isnt_repeated_in_the_same_boot(car_pi, capsys, monkeypatch, uv):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    monkeypatch.setenv(pi_wait.CODES, "1")
+    monkeypatch.setenv("FAKE_UV_FAIL", uv)
+    assert pi_update.main(["look"]) == 0
+    capsys.readouterr()
+    assert pi_update.main(["look"]) == 0 and "tried in this boot" in capsys.readouterr().out
+
+
+def test_no_answer_is_no_answer_when_the_services_have_trouble_too(car_pi, capsys, monkeypatch):
+    setup(car_pi, capsys)
+    monkeypatch.setenv(pi_wait.CODES, "1")
+    monkeypatch.setattr(pi_update, "_catch_up", lambda: 1 / 0)
+    car_pi.pypi = urllib.error.URLError("no route")
+    assert pi_update.main(["look"]) == pi_wait.NOT_ANSWERED
+    capsys.readouterr()
+    assert "weren't set up" in told(capsys)["failed"]["why"]
+    car_pi.pypi = __version__
+    assert pi_update.main(["look"]) == 0
+
+
+def test_another_update_and_the_setting_off(car_pi, capsys, monkeypatch):
+    setup(car_pi, capsys)
+    monkeypatch.setenv(pi_wait.CODES, "1")
+    with pi_update._updating():
+        assert pi_update.main(["look"]) == pi_wait.BUSY
+    set_config(car_pi, "")
+    assert pi_update.main(["look"]) == 0
+
+
+def test_the_waiting_service_sets_up_what_a_boot_switched_to(car_pi, capsys, monkeypatch):
+    """Without the agent's service nothing else does, and the network may never come."""
+    setup(car_pi, capsys)
+    pi_update._remember(switched=__version__)
+    assert pi_update.main(["after_boot"]) == 0
+    assert "switched" not in pi_update._read(pi_update.state_path())
+    assert car_pi.asked == []
+    monkeypatch.setenv(pi_wait.CODES, "1")
+    assert pi_update.main(["after_boot"]) == 0
+    set_config(car_pi, "")
+    assert pi_update.main(["after_boot"]) == pi_wait.OFF
 
 
 def test_turned_off_again(car_pi, capsys, drive):
@@ -1312,7 +1587,7 @@ def test_turned_off_again(car_pi, capsys, drive):
     assert told(capsys)["result"] == "updates are off"
     pi_update._result(f"{NEW} is downloaded and waits: a drive is running.")
     out = run(capsys, "install")[1]
-    assert str(car_pi.units / pi.UPDATE_TIMER) in out["details"]["removed"]
+    assert str(car_pi.units / pi.UPDATE_UNIT) in out["details"]["removed"]
     assert not list(car_pi.units.glob("**/autodiag-update*"))
     assert told(capsys)["result"] == "updates were turned off"
     boot(car_pi, capsys)
@@ -1339,7 +1614,7 @@ def test_a_bad_setting_changes_nothing(car_pi, capsys):
     setup(car_pi, capsys)
     set_config(car_pi, '[pi]\nupdate = "often"\n')
     out = run(capsys, "install")[1]["details"]
-    assert "can't read [pi] update" in out["updates_problem"] and (car_pi.units / pi.UPDATE_TIMER).exists()
+    assert "can't read [pi] update" in out["updates_problem"] and (car_pi.units / pi.UPDATE_UNIT).exists()
     assert "can't read [pi] update" in look(capsys)
     assert boot(car_pi, capsys)["started"] is True
 
@@ -1357,7 +1632,7 @@ def test_uninstall_leaves_nothing(car_pi, capsys, drive):
     assert rc == 0 and out["details"]["systemctl_failed"] == []
     assert tree(car_pi.home) == before
     log = calls(car_pi)
-    stop = log.index(f"systemctl --user stop {pi.UPDATE_UNIT}")
+    stop = log.index(f"systemctl --user disable --now {pi.UPDATE_UNIT}")
     assert stop < log.index(f"systemctl --user disable --now {pi.DRIVE_UNIT}")
 
 
@@ -1376,7 +1651,7 @@ def test_by_hand_with_the_setting_off(car_pi, capsys):
         and d["said"] == f"updated to {NEW}"
     )
     assert f"systemctl --user restart {pi.DRIVE_UNIT}" in calls(car_pi)
-    assert not (car_pi.units / pi.UPDATE_TIMER).exists()
+    assert not (car_pi.units / pi.UPDATE_UNIT).exists()
 
 
 def test_by_hand_after_a_half_done_switch_was_replaced_by_hand(car_pi, capsys, monkeypatch):
@@ -1684,7 +1959,7 @@ def test_the_command_names_no_service_that_install_takes_away(car_pi, capsys):
     """It would fail there, and what the user disabled would stay enabled."""
     setup(car_pi, capsys, ON + "serve = true\n")
     pi._systemctl("disable", "--now", pi.AGENT_UNIT)
-    pi._systemctl("disable", "--now", pi.UPDATE_TIMER)
+    pi._systemctl("disable", "--now", pi.UPDATE_UNIT)
     receipt(car_pi, ', specifier = "==0.7.0"')
     set_config(car_pi, "")
     assert check(capsys)["command"].endswith(
@@ -1783,6 +2058,18 @@ def test_no_boot_is_promised_when_nothing_starts_at_boot(car_pi, capsys, drive):
     for unit in (pi.AGENT_UNIT, pi.DRIVE_UNIT):
         pi._systemctl("disable", unit)
     assert check(capsys)["waiting"]["next"] == f"Switch to {NEW} with `autodiag pi update` now."
+
+
+def test_a_boot_that_only_has_the_look_switches_when_the_network_connects(car_pi, capsys, drive):
+    setup(car_pi, capsys)
+    for unit in (pi.AGENT_UNIT, pi.DRIVE_UNIT):
+        pi._systemctl("disable", unit)
+    car_pi.pypi = NEW
+    drive()
+    look(capsys)
+    drive.end()
+    want = f"The next boot switches to {NEW}, once its network connects, or `autodiag pi update` now."
+    assert check(capsys)["waiting"]["next"] == want
 
 
 @pytest.mark.parametrize(
@@ -1922,13 +2209,13 @@ def test_a_pi_updated_by_an_older_version_sets_itself_up_at_boot(car_pi, capsys)
     details = boot(car_pi, capsys)
     assert details["started"] is True and details["upgraded"] is True
     assert "ExecStartPre=-" in (car_pi.units / pi.DRIVE_UNIT).read_text()
-    assert (car_pi.units / "timers.target.wants" / pi.UPDATE_TIMER).is_symlink()
+    assert (car_pi.units / pi.WANTS / pi.UPDATE_UNIT).is_symlink()
     assert boot(car_pi, capsys)["upgraded"] is None  # once
 
 
 def test_the_agent_starts_whatever_the_update_does(car_pi, capsys, monkeypatch):
     setup(car_pi, capsys)
-    (car_pi.units / pi.UPDATE_TIMER).unlink()
+    (car_pi.units / pi.UPDATE_UNIT).unlink()
     monkeypatch.setattr(pi_update, "finish", lambda: 1 / 0)
     details = boot(car_pi, capsys)
     assert details["started"] is True and details["upgraded"] is False

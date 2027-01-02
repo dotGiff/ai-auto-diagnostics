@@ -1,9 +1,0 @@
-# Written by `autodiag pi install`; removed by `autodiag pi uninstall`. Edits are lost at the next install.
-[Unit]
-Description=autodiag: look for a new version once, a minute after boot
-
-[Timer]
-OnBootSec=1min
-
-[Install]
-WantedBy=timers.target
