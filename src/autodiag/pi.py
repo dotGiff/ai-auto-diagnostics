@@ -28,10 +28,8 @@ import os
 import re
 import shlex
 import shutil
-import socket
 import subprocess
 import sys
-import threading
 import time
 from collections.abc import Collection
 from dataclasses import dataclass, field
@@ -39,9 +37,10 @@ from importlib import resources
 from pathlib import Path
 from string import Template
 
-from autodiag import __version__, config, pi_update, voice
+from autodiag import __version__, config, pi_update, pi_wait, voice
 from autodiag.contract import DataError, ExitCode, UsageError, UserError
 from autodiag.drive import auto
+from autodiag.pi_wait import online
 
 AGENT_UNIT = "autodiag-agent.service"
 DRIVE_UNIT = "autodiag-drive.service"
@@ -56,9 +55,7 @@ WANTS = "default.target.wants"
 TIMER_WANTS = "timers.target.wants"
 CGROUP = Path("/proc/self/cgroup")
 
-ONLINE_HOST = "pypi.org"  # any lookup that works means internet; an update needs this one anyway
 ONLINE_WAIT = 180.0  # seconds boot waits for internet (no battery clock, maybe no hotspot yet)
-ONLINE_TRY = 5.0  # one lookup's limit, so a hanging DNS can't stretch the wait
 ONLINE_PAUSE = 2.0
 CLOCK_WAIT = 90.0  # seconds boot waits, once online, for the clock to sync: an agent started on a stale clock can
 # have its login rejected (Claude Code's remote control said "Claude.ai login was rejected", 2026-12-20)
@@ -756,6 +753,8 @@ def status(home: Path) -> Report:
         rep.lines.append("  not applied yet: autodiag pi install")
     if waits and pi_update.CLOCK in (updates["result"] or "") and clock_synced() is False:
         rep.lines.append("  waiting for the Pi's clock to be set, then it looks for a new version")
+    elif waits and pi_wait.connected():
+        rep.lines.append("  connected, but without internet so far; it tries again every few minutes")
     elif waits:
         rep.lines.append("  waiting for the next network connection, then it looks for a new version")
     elif units[UPDATE_UNIT]["active"] == "active":
@@ -829,19 +828,6 @@ def log(line: str) -> str:
         with path.open("a", encoding="utf-8") as f:
             f.write(out + "\n")
     return out
-
-
-def online(host: str = ONLINE_HOST, limit: float = ONLINE_TRY) -> bool:
-    """One name lookup, cut off after `limit` seconds. A daemon thread, so a hung lookup never holds up exit."""
-    found = threading.Event()
-
-    def lookup() -> None:
-        with contextlib.suppress(OSError, UnicodeError):
-            socket.getaddrinfo(host, 443)
-            found.set()
-
-    threading.Thread(target=lookup, daemon=True).start()
-    return found.wait(limit)
 
 
 def wait_online() -> bool:

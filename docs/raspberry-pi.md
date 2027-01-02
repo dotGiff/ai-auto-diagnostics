@@ -122,8 +122,8 @@ With `update = true` under `[pi]` in `config.toml`, and then `autodiag pi instal
 
 1. Once after each boot, as soon as the Pi's network connects, it asks PyPI for a newer version. The request says
    nothing about you or your car. A hotspot you turn on much later is fine: it waits for the connection, and sends
-   nothing meanwhile. If PyPI doesn't answer, because the hotspot dropped or has no internet, it tries again at the
-   next connection. A download that the hotspot cuts short waits for the next boot, or for `autodiag pi update`.
+   nothing meanwhile. If PyPI doesn't answer, or the download is cut short, because the hotspot dropped or has no
+   internet, it tries again: at once at the next connection, or after some minutes on one that stays.
 2. It downloads the new version into a folder of its own and checks that it starts there. This can happen during a
    drive, at the lowest priority. The installed version isn't touched.
 3. It switches to the new version, which takes seconds and needs no internet. Never during a drive: then the next
@@ -149,10 +149,11 @@ why. Each change is also one line in the boot log.
   next boot. Free some space and run `autodiag pi update` to do it sooner.
 - **"Couldn't make a secure connection":** usually the Pi's clock is wrong. It sets itself once there is internet, and
   the Pi then looks again.
-- **How it waits:** `autodiag-update.service` runs from boot until PyPI has answered once. It listens to `nmcli monitor`
-  (NetworkManager, which Raspberry Pi OS has) and reads the kernel's list of routes every 10 seconds; without
-  NetworkManager, only the routes. When a hotspot is connected but has no internet, internet that comes later isn't
-  always noticed: turn the hotspot off and on, or run `autodiag pi update`.
+- **How it waits:** `autodiag-update.service` runs from boot until one look for a new version got through. It listens to
+  `nmcli monitor` (NetworkManager, which Raspberry Pi OS has) and reads the kernel's list of routes every 10 seconds;
+  without NetworkManager, only the routes. When the hotspot is connected but has no internet, as when the phone lost
+  its signal, it asks for PyPI's address after 2 minutes, then after 5, then every 10, and looks again once it gets
+  one. A download that the internet cuts short 5 times waits for the next boot, or for `autodiag pi update`.
 - **Power lost during the switch** can leave autodiag half replaced. The next boot repairs it before the watcher
   starts, from what was downloaded, without internet. If it can't, install it again with the command that
   `autodiag pi status` gives. If autodiag doesn't even start: `uv tool install --force

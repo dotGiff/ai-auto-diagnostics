@@ -57,6 +57,7 @@ PIPX = "pipx_metadata.json"  # in the folder pipx installed it in
 # uv and pip believe their own list of versions for 10 minutes, and could put the old version back. These ask again.
 UV_FRESH = "--refresh-package ai-auto-diagnostics"
 PIPX_FRESH = "PIP_NO_CACHE_DIR=1"  # not --pip-args: pipx keeps those for every later upgrade
+DOWNLOAD_TRIES = 5  # in one boot, when the internet fails: one that always does must not use up a phone's data
 SWITCH_TRIES = 3  # in one boot: a service that restarts every 10 seconds must not repeat a hopeless one for ever
 FINISH_LIMIT = 300
 START_WAIT = 5.0  # for a drive that is being started or filed
@@ -66,6 +67,7 @@ AFTER_DRIVE = "Once the drive has ended: "
 AGAIN = "Install it again: "
 UP_TO_DATE = "up to date"
 OFFLINE = "offline, or PyPI didn't answer"
+CUT = "The Pi has no internet, or it is too slow or dropped out"
 CLOCK = "The Pi's clock being wrong is a usual cause."
 CLOCK_FIX = "Check the time with `date` (the Pi sets it from the internet), then run `autodiag pi update`."
 FULL = "The Pi's disk is full"
@@ -79,7 +81,7 @@ class NotUpdated(UserError):
 
     version: str | None = None  # which one it was about
     services = False  # `pi install` mends it
-    again = 0  # what tells `pi_wait` that PyPI wasn't asked, so this look doesn't count
+    again = 0  # what tells `pi_wait` that the internet failed, so this look doesn't count
 
     def __init__(self, cause: str, fix: str, *, failed: bool = True, error="update_failed") -> None:
         super().__init__(error, cause, fix, exit_code=ExitCode.USAGE)
@@ -419,7 +421,7 @@ def _plainly(r: subprocess.CompletedProcess[str] | str, could_not: str) -> tuple
     elif re.search(r"(?i)certificate", all_of_it):
         lead, fix = f"The Pi couldn't make a secure connection, so {could_not}. {CLOCK}", CLOCK_FIX
     elif re.search(r"(?i)dns error|sending request|\(connect\)|connection|unreachable|time(?:d )?out", all_of_it):
-        lead = f"The Pi has no internet, or it is too slow or dropped out, so {could_not}."
+        lead = f"{CUT}, so {could_not}."
         fix = "Check the Pi's internet, then run `autodiag pi update`."
     else:
         lead, fix = f"The new version {could_not}.", "Try again: autodiag pi update"
@@ -517,7 +519,10 @@ def _download(version: str, env: Path, receipt: str, staged: str, where: dict) -
         (stage_env() / RECEIPT).write_text(staged, encoding="utf-8")
         r = _uv("tool", "upgrade", pi.PACKAGE, **where, limit=DOWNLOAD_LIMIT)
     if r.returncode != 0:
-        raise NotUpdated(*_plainly(r, f"{version} couldn't be downloaded"))
+        no = NotUpdated(*_plainly(r, f"{version} couldn't be downloaded"))
+        if no.cause.startswith(CUT):
+            no.again = pi_wait.NOT_ANSWERED
+        raise no
     got, said = version_of(stage_env(), preexec_fn=_low)
     if got is None:
         shutil.rmtree(folder() / "uv", ignore_errors=True)  # in case it is a damaged download: the next try is fresh
@@ -800,22 +805,36 @@ def _fix(ex: BaseException) -> str:
     return FULL_FIX if _no_space(ex) else getattr(ex, "fix", "Run `autodiag pi update` to see it again.")
 
 
-def _fail(version: str | None, why: str, fix: str, services: bool = False, live: bool = False) -> None:
+def _fail(
+    version: str | None, why: str, fix: str, services: bool = False, live: bool = False, cut: bool = False
+) -> None:
     """Keep the failure for `pi status`, and log it once. services: `pi install` is what mends it. live: it is over
-    once the watcher and the phone server run."""
+    once the watcher and the phone server run. cut: the internet failed during the download."""
     was = _read(state_path()).get("failed")
     if not isinstance(was, dict) or was.get("why") != why:
         pi.log(f"update FAILED: {why} Fix: {fix}")
     failed = {"at": pi._stamp(), "version": version, "why": why, "fix": fix, "boot": control.boot_id()}
-    _remember(failed={**failed, "services": services, "live": live})
+    cuts = _cuts(version) + 1 if cut else 0
+    _remember(failed={**failed, "services": services, "live": live, "cuts": cuts})
+
+
+def _failed_now(version: str | None) -> dict:
+    """This version's failure in this boot; {} for none."""
+    failed = _read(state_path()).get("failed")
+    if not isinstance(failed, dict) or failed.get("version") != version:
+        return {}
+    return failed if control.same_boot(failed.get("boot"), control.boot_id()) else {}
+
+
+def _cuts(version: str | None) -> int:
+    """How often in a row the internet failed during this version's download, in this boot."""
+    return _failed_now(version).get("cuts") or 0
 
 
 def _skipped(version: str) -> bool:
-    """Whether this version already failed in this boot, as when the services that started first couldn't switch."""
-    failed = _read(state_path()).get("failed")
-    if not isinstance(failed, dict) or failed.get("version") != version:
-        return False
-    return control.same_boot(failed.get("boot"), control.boot_id())
+    """Whether this version already failed in this boot, as when the services that started first couldn't switch. A
+    download that was cut short is tried some more times."""
+    return bool(_failed_now(version)) and not 0 < _cuts(version) < DOWNLOAD_TRIES
 
 
 def _result(said: str) -> str:
@@ -1125,7 +1144,8 @@ def _keep(ex: Exception) -> str:
     why = _why(ex)
     with contextlib.suppress(UserError, OSError):  # a full disk: `pi status` looks for that itself
         if getattr(ex, "failed", True):
-            _fail(getattr(ex, "version", None), why, _fix(ex), getattr(ex, "services", False))
+            version, cut = getattr(ex, "version", None), getattr(ex, "again", 0) == pi_wait.NOT_ANSWERED
+            _fail(version, why, _fix(ex), getattr(ex, "services", False), cut=cut)
         _result(why)
     return why
 

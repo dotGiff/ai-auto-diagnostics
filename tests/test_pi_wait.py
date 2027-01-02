@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import ast
 import os
+import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -46,6 +48,7 @@ class Net:
         self.answers: list = []  # an exit code for each look, or (code, what happens during it)
         self.before_check: list = []  # what happens before each reading of the routes
         self.checks = 0
+        self.lookups: list[bool] = []  # what each name lookup finds
 
     def up(self) -> None:
         self.route.write_text(HEAD + DEFAULT + LOCAL)
@@ -95,6 +98,7 @@ def net(tmp_path, monkeypatch):
     monkeypatch.setattr(pi_wait, "BUSY_WAIT", 0)
     monkeypatch.setattr(pi_wait, "run", net.run)
     monkeypatch.setattr(pi_wait, "clock_set", lambda: True)
+    monkeypatch.setattr(pi_wait, "online", lambda: net.lookups.pop(0))
     read = pi_wait.connected
 
     def connected() -> bool:
@@ -194,8 +198,45 @@ def test_drops_before_the_answer_and_connects_again(net):
     assert pi_wait.main() == 0 and net.looks == 2
 
 
-def test_no_answer_on_a_connection_that_stays_isnt_repeated(net):
-    """It doesn't keep asking over the network; only news of the connection makes it look again."""
+@pytest.fixture
+def clock(monkeypatch):
+    """A clock that runs 10 seconds with each reading of the routes."""
+    now = [0.0]
+    read = pi_wait.connected
+
+    def connected() -> bool:
+        now[0] += 10
+        return read()
+
+    monkeypatch.setattr(pi_wait, "connected", connected)
+    monkeypatch.setattr(pi_wait.time, "monotonic", lambda: now[0])
+    return now
+
+
+def test_internet_that_comes_back_on_a_connection_that_stayed(net, clock, monkeypatch):
+    """After 2 minutes, 5, and then every 10 it asks for one address; only when that works it looks."""
+    net.up()
+    found, at = iter([False, False, False, True, True]), []
+    monkeypatch.setattr(pi_wait, "online", lambda: at.append((clock[0], net.looks)) or next(found))
+    net.answers = [NOT_ANSWERED, NOT_ANSWERED, 0]
+    assert pi_wait.main() == 0 and net.looks == 3
+    waits = [round(b - a, -1) for (a, _), (b, _) in zip([(20, 0), *at], at, strict=False)]
+    assert waits == [120, 300, 600, 600, 600]
+    assert [n for _, n in at] == [1, 1, 1, 1, 2]
+
+
+def test_a_new_connection_is_tried_at_once_and_starts_the_waits_over(net, clock, monkeypatch):
+    net.up()
+    at = []
+    monkeypatch.setattr(pi_wait, "online", lambda: at.append(clock[0]) or len(at) > 3)
+    net.before_check = [nothing] * 50 + [net.down, lambda: (net.up(), at.append(clock[0]))]
+    net.answers = [NOT_ANSWERED, NOT_ANSWERED, 0]
+    assert pi_wait.main() == 0 and net.looks == 3
+    assert at[0] < at[1] < at[2] < at[3] < at[2] + 150  # two lookups, the new connection, 2 minutes
+
+
+def test_no_answer_on_a_connection_that_stays_isnt_repeated_at_once(net):
+    """Only news of the connection makes it look again before the 2 minutes are over."""
     net.up()
     net.answers = [NOT_ANSWERED, 0]
     net.before_check = [nothing] * 500 + [lambda: net.say("tailscale0: connected (externally)\n")] + [nothing] * 20
@@ -256,6 +297,20 @@ def test_a_connection_that_comes_during_a_look_counts(net):
     net.up()
     net.answers = [(NOT_ANSWERED, lambda: net.say(CONNECTED)), 0]
     assert pi_wait.main() == 0 and net.looks == 2
+
+
+@pytest.mark.parametrize("how", ["found", "unknown", "hangs"])
+def test_one_lookup(monkeypatch, how):
+    stuck = threading.Event()
+
+    def getaddrinfo(host, port):
+        if how == "unknown":
+            raise socket.gaierror("Temporary failure in name resolution")
+        return stuck.wait(30) if how == "hangs" else []
+
+    monkeypatch.setattr(pi_wait.socket, "getaddrinfo", getaddrinfo)
+    assert pi_wait.online(limit=0.05 if how == "hangs" else 5 if how == "found" else 0.2) is (how == "found")
+    stuck.set()
 
 
 # --- the clock, another update, trouble --------------------------------------------------------------------------

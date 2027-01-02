@@ -1,11 +1,14 @@
 """What `autodiag-update.service` runs from boot on: wait until the Pi's network connects, have `pi_update` look for a
 new version, and end with the first look that PyPI answered.
 
-The network often comes late in a car (a phone's hotspot), so this may wait for hours, also during a drive. It asks
-nothing over the network meanwhile. Connected means a default route, which is read from the kernel every 10 seconds.
+The network often comes late in a car (a phone's hotspot), so this may wait for hours, also during a drive. It sends
+nothing until there is one. Connected means a default route, which is read from the kernel every 10 seconds.
 `nmcli monitor` (NetworkManager) is listened to as well, where it is there: it tells at once, and it tells what the
 route can't, as when the hotspot dropped for a moment or, where NetworkManager checks for that, its internet came back.
-Only that lets a look that wasn't answered be tried again on a route that stayed.
+
+A new connection is tried at once. On one that stays after a look without an answer (a phone that lost its signal keeps
+its hotspot up), it asks for PyPI's address 2 minutes later, then after 5, then every 10, and looks again when it gets
+one. One answer ends all of it until the next boot.
 
 This is a small program of its own. It imports nothing of autodiag and starts the look as another one: an update by hand
 can replace autodiag's files while this waits, and the look then is the new version's.
@@ -13,12 +16,15 @@ can replace autodiag's files while this waits, and the look then is the new vers
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import select
 import shutil
+import socket
 import subprocess
 import sys
+import threading
 import time
 
 ROUTES, ROUTES6 = "/proc/net/route", "/proc/net/ipv6_route"
@@ -26,6 +32,8 @@ VPN = ("lo", "tailscale", "wg", "tun")
 CHECK = 10.0  # seconds between two readings of the routes
 SETTLE = 2.0  # a connection comes with several messages, and its name server a moment later
 MONITOR_AGAIN = 600.0  # before nmcli is started again when it ended
+AGAIN = (120.0, 300.0, 600.0)  # on a connection that stays: the waits before another try, the last one repeated
+LOOKUP = 5.0  # one name lookup's limit
 BUSY_WAIT = 60.0  # before the next try, when another update runs
 LOOK_LIMIT = 3600  # a slow download on a phone's hotspot has 30 minutes of it
 
@@ -52,6 +60,19 @@ def connected() -> bool:
             if len(words) >= 10 and words[0] != "Iface" and is_default(words) and int(words[flags], 16) & 0x201 == 1:
                 return True  # up (1), not a refusal (0x200)
     return False
+
+
+def online(host: str = "pypi.org", limit: float = LOOKUP) -> bool:
+    """One name lookup, cut off after `limit` seconds. A daemon thread, so a hung lookup never holds up exit."""
+    found = threading.Event()
+
+    def lookup() -> None:
+        with contextlib.suppress(OSError, UnicodeError):
+            socket.getaddrinfo(host, 443)
+            found.set()
+
+    threading.Thread(target=lookup, daemon=True).start()
+    return found.wait(limit)
 
 
 def clock_set() -> bool:
@@ -132,14 +153,27 @@ def main() -> int:
         return 0
     monitor = Monitor()
     tried = clock_wrong = False  # for this connection
+    misses, again_at = 0, 0.0
+
+    def missed() -> None:
+        nonlocal misses, again_at
+        again_at = time.monotonic() + AGAIN[min(misses, len(AGAIN) - 1)]
+        misses += 1
+
     while True:
         if monitor.news(0 if not tried and connected() else CHECK):
             tried = False
         if not connected():
             tried = clock_wrong = False
             continue
-        if tried and not (clock_wrong and clock_set()):
-            continue
+        if not tried:
+            misses = 0
+        elif not (clock_wrong and clock_set()):
+            if time.monotonic() < again_at:
+                continue
+            if not online():
+                missed()
+                continue
         time.sleep(SETTLE)
         monitor.drop_news()  # one look for all of them; what comes during it counts
         unset = not clock_set()
@@ -151,7 +185,8 @@ def main() -> int:
         if code not in (NOT_ANSWERED, CLOCK_WRONG):
             return code
         tried, clock_wrong = True, code == CLOCK_WRONG and unset
-        print("no answer; waiting for the next connection", flush=True)
+        missed()
+        print("no answer; trying again at the next connection, or in some minutes on this one", flush=True)
 
 
 if __name__ == "__main__":

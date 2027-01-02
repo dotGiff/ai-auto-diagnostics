@@ -1416,12 +1416,17 @@ def test_status_says_when_it_waits_for_the_network(car_pi, capsys, monkeypatch):
         return capsys.readouterr().out
 
     waiting = "waiting for the next network connection, then it looks for a new version"
+    monkeypatch.setattr(pi_wait, "connected", lambda: False)
     assert f"{pi.UPDATE_UNIT}: enabled, inactive (it runs once after each boot)" in said()
     (car_pi.state / pi.UPDATE_UNIT).touch()
     assert waiting in said() and f"{pi.UPDATE_UNIT}: enabled, active\n" in said()
     assert run(capsys, "status")[1]["details"]["updates_wait_for_network"] is True
     with pi_update._updating():
         assert waiting not in said() and "  looking for a new version now\n" in said()
+    monkeypatch.setattr(pi_wait, "connected", lambda: True)
+    assert "  connected, but without internet so far; it tries again every few minutes\n" in (now := said())
+    assert waiting not in now
+    monkeypatch.setattr(pi_wait, "connected", lambda: False)
     pi_update._result(f"Couldn't make a secure connection to PyPI. {pi_update.CLOCK}")
     assert waiting in said()
     monkeypatch.setenv("FAKE_NTP", "no")
@@ -1490,6 +1495,44 @@ def test_the_look_says_whether_it_counts(car_pi, capsys, monkeypatch, pypi, code
     assert pi_update.main(["look"]) == code
     monkeypatch.delenv(pi_wait.CODES)
     assert pi_update.main(["look"]) == 0  # 0.8.0's service would call it failed
+
+
+def test_a_download_without_internet_is_tried_again_in_the_same_boot(car_pi, capsys, monkeypatch):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    monkeypatch.setenv(pi_wait.CODES, "1")
+    monkeypatch.setenv("FAKE_UV_FAIL", "dns error: failed to lookup address information")
+    assert pi_update.main(["look"]) == pi_wait.NOT_ANSWERED
+    capsys.readouterr()
+    assert "no internet" in told(capsys)["failed"]["why"]
+    monkeypatch.delenv("FAKE_UV_FAIL")
+    assert pi_update.main(["look"]) == 0
+    capsys.readouterr()
+    assert installed(car_pi) == NEW and told(capsys)["failed"] is None
+
+
+def test_a_download_that_never_gets_through_ends_until_the_next_boot(car_pi, capsys, monkeypatch):
+    """Each try may use up some of a phone's data."""
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    monkeypatch.setenv(pi_wait.CODES, "1")
+    monkeypatch.setenv("FAKE_UV_FAIL", "connection lost")
+    codes = [pi_update.main(["look"]) for _ in range(6)]
+    assert codes == [pi_wait.NOT_ANSWERED] * 5 + [0]
+    assert "tried in this boot" in capsys.readouterr().out
+    (car_pi.state / "boot").write_text("boot-2")
+    assert pi_update.main(["look"]) == pi_wait.NOT_ANSWERED
+
+
+@pytest.mark.parametrize("uv", [NO_SPACE, "HTTP status server error (503)", "/usr/bin/uv: timed out after 1800 s"])
+def test_another_failed_download_isnt_repeated_in_the_same_boot(car_pi, capsys, monkeypatch, uv):
+    setup(car_pi, capsys)
+    car_pi.pypi = NEW
+    monkeypatch.setenv(pi_wait.CODES, "1")
+    monkeypatch.setenv("FAKE_UV_FAIL", uv)
+    assert pi_update.main(["look"]) == 0
+    capsys.readouterr()
+    assert pi_update.main(["look"]) == 0 and "tried in this boot" in capsys.readouterr().out
 
 
 def test_no_answer_is_no_answer_when_the_services_have_trouble_too(car_pi, capsys, monkeypatch):

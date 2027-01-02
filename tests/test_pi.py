@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from autodiag import pi
+from autodiag import pi, pi_wait
 from autodiag.cli import main
 
 REAL_WHICH = pi.which  # taken at import, before conftest's no_real_system_tools swaps it out
@@ -1250,10 +1250,10 @@ def test_online_gives_up_on_a_hung_lookup(monkeypatch):
     import threading
 
     stuck = threading.Event()
-    monkeypatch.setattr(pi.socket, "getaddrinfo", lambda *a: stuck.wait(30))
+    monkeypatch.setattr(pi_wait.socket, "getaddrinfo", lambda *a: stuck.wait(30))
     assert pi.online(limit=0.05) is False
     stuck.set()
-    monkeypatch.setattr(pi.socket, "getaddrinfo", lambda *a: [])
+    monkeypatch.setattr(pi_wait.socket, "getaddrinfo", lambda *a: [])
     assert pi.online(limit=5) is True
 
 
