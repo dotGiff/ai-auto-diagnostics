@@ -751,10 +751,13 @@ def status(home: Path) -> Report:
     )
     if update is not None and (update != units[UPDATE_UNIT]["installed"] or _old_timer()):
         rep.lines.append("  not applied yet: autodiag pi install")
-    if waits and pi_update.CLOCK in (updates["result"] or "") and clock_synced() is False:
+    linked = waits and pi_wait.connected()
+    if linked and pi_update.CLOCK in (updates["result"] or "") and clock_synced() is False:
         rep.lines.append("  waiting for the Pi's clock to be set, then it looks for a new version")
-    elif waits and pi_wait.connected():
-        rep.lines.append("  connected, but without internet so far; it tries again every few minutes")
+    elif linked:
+        rep.lines.append(
+            "  connected, but it couldn't look for a new version yet (no internet?); it tries again every few minutes"
+        )
     elif waits:
         rep.lines.append("  waiting for the next network connection, then it looks for a new version")
     elif units[UPDATE_UNIT]["active"] == "active":

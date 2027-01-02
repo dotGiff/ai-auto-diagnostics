@@ -491,6 +491,7 @@ NO_SPACE = "failed to write to file `x.whl`: No space left on device (os error 2
         ("dns error: failed to lookup address information", "The Pi has no internet, or it", "internet"),
         ("invalid peer certificate: Expired (error sending request)", "The Pi couldn't make a secure", "`date`"),
         ("Failed to download. Try increasing UV_HTTP_TIMEOUT (current value: 30s).", "The Pi has no inter", "internet"),
+        ("request or response body error: error reading a body", "The Pi has no internet, or it", "internet"),
         ("HTTP status server error (503)", f"The new version {NEW} couldn't be downloaded.", "autodiag pi update"),
     ],
 )
@@ -1424,12 +1425,14 @@ def test_status_says_when_it_waits_for_the_network(car_pi, capsys, monkeypatch):
     with pi_update._updating():
         assert waiting not in said() and "  looking for a new version now\n" in said()
     monkeypatch.setattr(pi_wait, "connected", lambda: True)
-    assert "  connected, but without internet so far; it tries again every few minutes\n" in (now := said())
+    assert "  connected, but it couldn't look for a new version yet (no internet?)" in (now := said())
     assert waiting not in now
     monkeypatch.setattr(pi_wait, "connected", lambda: False)
     pi_update._result(f"Couldn't make a secure connection to PyPI. {pi_update.CLOCK}")
     assert waiting in said()
     monkeypatch.setenv("FAKE_NTP", "no")
+    assert waiting in said()  # the clock can't set itself without a network
+    monkeypatch.setattr(pi_wait, "connected", lambda: True)
     assert "waiting for the Pi's clock to be set" in said()
     (car_pi.state / pi.UPDATE_UNIT).unlink()
     assert waiting not in said()
@@ -1511,15 +1514,19 @@ def test_a_download_without_internet_is_tried_again_in_the_same_boot(car_pi, cap
     assert installed(car_pi) == NEW and told(capsys)["failed"] is None
 
 
-def test_a_download_that_never_gets_through_ends_until_the_next_boot(car_pi, capsys, monkeypatch):
-    """Each try may use up some of a phone's data."""
+@pytest.mark.parametrize("trouble", [False, True])
+def test_a_download_that_never_gets_through_ends_until_the_next_boot(car_pi, capsys, monkeypatch, trouble):
+    """Each try may use up some of a phone's data. Also when the services' trouble is kept in between."""
     setup(car_pi, capsys)
+    if trouble:
+        monkeypatch.setattr(pi_update, "_catch_up", lambda: 1 / 0)
     car_pi.pypi = NEW
     monkeypatch.setenv(pi_wait.CODES, "1")
     monkeypatch.setenv("FAKE_UV_FAIL", "connection lost")
-    codes = [pi_update.main(["look"]) for _ in range(6)]
-    assert codes == [pi_wait.NOT_ANSWERED] * 5 + [0]
-    assert "tried in this boot" in capsys.readouterr().out
+    codes = [pi_update.main(["look"]) for _ in range(5)]
+    assert codes == [pi_wait.NOT_ANSWERED] * 4 + [0]
+    capsys.readouterr()
+    assert "no internet" in told(capsys)["failed"]["why"]
     (car_pi.state / "boot").write_text("boot-2")
     assert pi_update.main(["look"]) == pi_wait.NOT_ANSWERED
 
@@ -2051,6 +2058,18 @@ def test_no_boot_is_promised_when_nothing_starts_at_boot(car_pi, capsys, drive):
     for unit in (pi.AGENT_UNIT, pi.DRIVE_UNIT):
         pi._systemctl("disable", unit)
     assert check(capsys)["waiting"]["next"] == f"Switch to {NEW} with `autodiag pi update` now."
+
+
+def test_a_boot_that_only_has_the_look_switches_when_the_network_connects(car_pi, capsys, drive):
+    setup(car_pi, capsys)
+    for unit in (pi.AGENT_UNIT, pi.DRIVE_UNIT):
+        pi._systemctl("disable", unit)
+    car_pi.pypi = NEW
+    drive()
+    look(capsys)
+    drive.end()
+    want = f"The next boot switches to {NEW}, once its network connects, or `autodiag pi update` now."
+    assert check(capsys)["waiting"]["next"] == want
 
 
 @pytest.mark.parametrize(

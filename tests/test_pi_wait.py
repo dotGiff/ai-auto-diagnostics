@@ -342,6 +342,12 @@ def test_a_clock_that_was_set_just_after_the_look_counts(net, monkeypatch):
     assert pi_wait.main() == 0 and net.looks == 2
 
 
+def test_a_bad_certificate_on_a_connection_that_stays_is_tried_again_later(net, clock):
+    net.up()
+    net.lookups, net.answers = [True, True], [CLOCK_WRONG, BUSY, 0]
+    assert pi_wait.main() == 0 and net.looks == 3 and clock[0] > 120
+
+
 def test_updates_turned_off_since_ends_it(net):
     net.first = pi_wait.OFF
     assert pi_wait.main() == 0 and net.steps == ["after_boot"] and not net.log.exists()

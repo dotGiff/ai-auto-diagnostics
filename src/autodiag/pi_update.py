@@ -101,10 +101,10 @@ def ready_path() -> Path:
 
 
 def state_path() -> Path:
-    """{looked, result, failed, waiting, switching, tries, ended, switched, set_up, downloading}, each only while it
-    means something. switching: the version before a switch that hasn't ended. ended: that switch failed (it wasn't cut
-    short), with what `_made` said of the installed one then. switched: the version whose services aren't set up yet.
-    set_up: the last one whose are."""
+    """{looked, result, failed, waiting, switching, tries, cuts, ended, switched, set_up, downloading}, each only while
+    it means something. cuts: how often the internet failed during a version's download in this boot. switching: the
+    version before a switch that hasn't ended. ended: that switch failed (it wasn't cut short), with what `_made` said
+    of the installed one then. switched: the version whose services aren't set up yet. set_up: the last one whose are."""
     return folder() / "state.json"
 
 
@@ -147,7 +147,8 @@ def _then(version: str, drive: bool, half: bool) -> str:
     at_boot = [u for u in pi.UNITS if u not in off and pi._read_unit(u) is not None]
     if at_boot:
         does = "finishes the switch" if half else "switches"
-        return f"The next boot {does} to {version}, or `autodiag pi update` {when}."
+        connects = ", once its network connects" if at_boot == [pi.UPDATE_UNIT] else ""
+        return f"The next boot {does} to {version}{connects}, or `autodiag pi update` {when}."
     return f"{'Finish the switch' if half else 'Switch'} to {version} with `autodiag pi update` {when}."
 
 
@@ -420,7 +421,9 @@ def _plainly(r: subprocess.CompletedProcess[str] | str, could_not: str) -> tuple
         lead, fix = f"It took too long, so {could_not}.", "Try again: autodiag pi update"
     elif re.search(r"(?i)certificate", all_of_it):
         lead, fix = f"The Pi couldn't make a secure connection, so {could_not}. {CLOCK}", CLOCK_FIX
-    elif re.search(r"(?i)dns error|sending request|\(connect\)|connection|unreachable|time(?:d )?out", all_of_it):
+    elif re.search(
+        r"(?i)dns error|sending request|\(connect\)|connection|unreachable|time(?:d )?out|response body", all_of_it
+    ):
         lead = f"{CUT}, so {could_not}."
         fix = "Check the Pi's internet, then run `autodiag pi update`."
     else:
@@ -508,6 +511,15 @@ def download(version: str, env: Path) -> str:
         _remember(downloading=None)
 
 
+def _cut_again(version: str) -> bool:
+    """Count a download that the internet cut short. Whether to try it again in this boot."""
+    was, boot = _read(state_path()).get("cuts"), control.boot_id()
+    same = isinstance(was, dict) and was.get("version") == version and control.same_boot(was.get("boot"), boot)
+    n = (was["n"] if same else 0) + 1
+    _remember(cuts={"version": version, "boot": boot, "n": n})
+    return n < DOWNLOAD_TRIES
+
+
 def _download(version: str, env: Path, receipt: str, staged: str, where: dict) -> str:
     shutil.rmtree(stage(), ignore_errors=True)
     where["links"].mkdir(parents=True)
@@ -520,7 +532,7 @@ def _download(version: str, env: Path, receipt: str, staged: str, where: dict) -
         r = _uv("tool", "upgrade", pi.PACKAGE, **where, limit=DOWNLOAD_LIMIT)
     if r.returncode != 0:
         no = NotUpdated(*_plainly(r, f"{version} couldn't be downloaded"))
-        if no.cause.startswith(CUT):
+        if no.cause.startswith(CUT) and _cut_again(version):
             no.again = pi_wait.NOT_ANSWERED
         raise no
     got, said = version_of(stage_env(), preexec_fn=_low)
@@ -547,7 +559,7 @@ def _download(version: str, env: Path, receipt: str, staged: str, where: dict) -
     os.sync()  # everything it needs is on the card before anything says it is
     links = [Path(e["install-path"]) for e in tomllib.loads(receipt)["tool"]["entrypoints"]]
     at = next((p.parent for p in links if p.name == "autodiag"), links[0].parent)
-    _remember(failed=None, downloading=None)
+    _remember(failed=None, downloading=None, cuts=None)
     _write(ready_path(), {"version": got, "asked": version, "env": str(env), "bin": str(at), "receipt": receipt})
     return got
 
@@ -809,32 +821,21 @@ def _fail(
     version: str | None, why: str, fix: str, services: bool = False, live: bool = False, cut: bool = False
 ) -> None:
     """Keep the failure for `pi status`, and log it once. services: `pi install` is what mends it. live: it is over
-    once the watcher and the phone server run. cut: the internet failed during the download."""
+    once the watcher and the phone server run. cut: the internet failed, so this boot may try again."""
     was = _read(state_path()).get("failed")
     if not isinstance(was, dict) or was.get("why") != why:
         pi.log(f"update FAILED: {why} Fix: {fix}")
     failed = {"at": pi._stamp(), "version": version, "why": why, "fix": fix, "boot": control.boot_id()}
-    cuts = _cuts(version) + 1 if cut else 0
-    _remember(failed={**failed, "services": services, "live": live, "cuts": cuts})
-
-
-def _failed_now(version: str | None) -> dict:
-    """This version's failure in this boot; {} for none."""
-    failed = _read(state_path()).get("failed")
-    if not isinstance(failed, dict) or failed.get("version") != version:
-        return {}
-    return failed if control.same_boot(failed.get("boot"), control.boot_id()) else {}
-
-
-def _cuts(version: str | None) -> int:
-    """How often in a row the internet failed during this version's download, in this boot."""
-    return _failed_now(version).get("cuts") or 0
+    _remember(failed={**failed, "services": services, "live": live, "cut": cut})
 
 
 def _skipped(version: str) -> bool:
-    """Whether this version already failed in this boot, as when the services that started first couldn't switch. A
-    download that was cut short is tried some more times."""
-    return bool(_failed_now(version)) and not 0 < _cuts(version) < DOWNLOAD_TRIES
+    """Whether this version already failed in this boot, as when the services that started first couldn't switch. Not
+    for a download that the internet cut short."""
+    failed = _read(state_path()).get("failed")
+    if not isinstance(failed, dict) or failed.get("version") != version or failed.get("cut"):
+        return False
+    return control.same_boot(failed.get("boot"), control.boot_id())
 
 
 def _result(said: str) -> str:
@@ -1071,7 +1072,7 @@ def _update(env: Path, by_hand: bool) -> str:
         trouble.version, trouble.services = __version__, True
         _keep(trouble)
     if by_hand:
-        _remember(tries=None)
+        _remember(tries=None, cuts=None)
     half = _read(state_path()).get("switching")  # a switch didn't end: that is repaired before anything else
     if half and not _ready():
         _remember(switching=None, tries=None)
