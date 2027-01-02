@@ -16,6 +16,9 @@ Found in the last trial of ticket 59 (2026-12-31, commit be6b8fe). None stops th
    ("This is a bug") or "command not found". The update finishes, and asking again works (trial of bfa7762, 2027-01-01).
 5. `pi uninstall` while the agent service still waits for the internet at boot: systemd lists
    `autodiag-agent.service` as failed until the next boot (trial of ticket 61, 2027-01-01).
+6. For the 1 to 2 seconds between a late connection and its look, `pi status` says it couldn't look yet: `status()`
+   shows that whenever the service waits and a route is up, also when no look failed since. And after 5 cut downloads
+   it doesn't say that the next boot tries again (retest of ticket 61, 2027-01-01).
 
 ## Done when
-- A test shows 1 and 2 failing first, then passing; 3 to 5 are explained or fixed.
+- A test shows 1 and 2 failing first, then passing; 3 to 6 are explained or fixed.
