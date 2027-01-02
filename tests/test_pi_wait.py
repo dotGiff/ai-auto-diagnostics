@@ -141,6 +141,7 @@ def nothing() -> None:
         (HEAD + DEFAULT, None, True),
         (HEAD + LOCAL, V6_NONE + V6_LOCAL, False),
         (HEAD + REFUSED, V6_NONE, False),
+        (HEAD, V6_NONE + V6_DEFAULT.replace("wlan0", "tailscale0"), False),
         (HEAD, V6_NONE + V6_DEFAULT, True),
         (None, V6_DEFAULT, True),
         (None, None, False),

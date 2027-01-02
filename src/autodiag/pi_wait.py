@@ -22,6 +22,7 @@ import sys
 import time
 
 ROUTES, ROUTES6 = "/proc/net/route", "/proc/net/ipv6_route"
+VPN = ("lo", "tailscale", "wg", "tun")
 CHECK = 10.0  # seconds between two readings of the routes
 SETTLE = 2.0  # a connection comes with several messages, and its name server a moment later
 MONITOR_AGAIN = 600.0  # before nmcli is started again when it ended
@@ -36,11 +37,11 @@ NEWS = re.compile(rb"now the primary connection|now in the 'connected' state|Con
 
 
 def connected() -> bool:
-    """Whether a network that leads to others is up: a default route, IPv4 or IPv6, that isn't a refusal. (The VPN
-    `tailscale0` and `lo` have none here.)"""
+    """Whether a network that leads to others is up: a default route, IPv4 or IPv6, that isn't a refusal. A
+    VPN's doesn't count: IPv6 lists those of every routing table, with the network down too."""
     for path, is_default, flags in (
         (ROUTES, lambda f: f[1] == f[7] == "00000000", 3),
-        (ROUTES6, lambda f: f[1] == "00" and f[9] != "lo", 8),
+        (ROUTES6, lambda f: f[1] == "00" and not f[9].startswith(VPN), 8),
     ):
         try:
             with open(path, encoding="ascii", errors="replace") as f:

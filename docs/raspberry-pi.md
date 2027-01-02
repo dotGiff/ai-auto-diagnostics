@@ -123,7 +123,7 @@ With `update = true` under `[pi]` in `config.toml`, and then `autodiag pi instal
 1. Once after each boot, as soon as the Pi's network connects, it asks PyPI for a newer version. The request says
    nothing about you or your car. A hotspot you turn on much later is fine: it waits for the connection, and sends
    nothing meanwhile. If PyPI doesn't answer, because the hotspot dropped or has no internet, it tries again at the
-   next connection.
+   next connection. A download that the hotspot cuts short waits for the next boot, or for `autodiag pi update`.
 2. It downloads the new version into a folder of its own and checks that it starts there. This can happen during a
    drive, at the lowest priority. The installed version isn't touched.
 3. It switches to the new version, which takes seconds and needs no internet. Never during a drive: then the next

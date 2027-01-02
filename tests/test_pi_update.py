@@ -1301,6 +1301,7 @@ def test_install_adds_the_update_service_only_when_updates_are_on(car_pi, capsys
     assert f"After=default.target {pi.DRIVE_UNIT} {pi.SERVE_UNIT}\n" in service
     assert not any(pi.UPDATE_UNIT in (car_pi.units / u).read_text() for u in (pi.AGENT_UNIT, pi.DRIVE_UNIT))
     assert "Nice=19" in service and "Type=simple" in service
+    assert "ExecStartPre" not in service  # the agent's own switch would wait for one at this priority
 
 
 # 0.8.0 had a timer and a service without [Install]
@@ -1407,7 +1408,7 @@ def test_uninstall_and_off_take_the_timer_of_080_too(car_pi, capsys):
     assert tree(car_pi.home) == before and not (car_pi.state / pi.OLD_TIMER).exists()
 
 
-def test_status_says_when_it_waits_for_the_network(car_pi, capsys):
+def test_status_says_when_it_waits_for_the_network(car_pi, capsys, monkeypatch):
     setup(car_pi, capsys)
 
     def said() -> str:
@@ -1420,7 +1421,11 @@ def test_status_says_when_it_waits_for_the_network(car_pi, capsys):
     assert waiting in said() and f"{pi.UPDATE_UNIT}: enabled, active\n" in said()
     assert run(capsys, "status")[1]["details"]["updates_wait_for_network"] is True
     with pi_update._updating():
-        assert waiting not in said()
+        assert waiting not in said() and "  looking for a new version now\n" in said()
+    pi_update._result(f"Couldn't make a secure connection to PyPI. {pi_update.CLOCK}")
+    assert waiting in said()
+    monkeypatch.setenv("FAKE_NTP", "no")
+    assert "waiting for the Pi's clock to be set" in said()
     (car_pi.state / pi.UPDATE_UNIT).unlink()
     assert waiting not in said()
 

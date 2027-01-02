@@ -1,9 +1,11 @@
 # Written by `autodiag pi install`; removed by `autodiag pi uninstall`. Edits are lost at the next install.
 [Unit]
 Description=autodiag: when the network connects, look for a new version, and switch to it when no drive runs
-# Not after the agent: that one waits for the network too, and gives up. Nothing waits for this one.
+# After these two, which may switch to a version that waits. Not after the agent: that one waits for the network too,
+# and gives up. Nothing waits for this one, so it doesn't switch before it starts: at its low priority the agent's own
+# switch would wait for it.
 After=default.target autodiag-drive.service autodiag-serve.service
-# One that can't run is tried 3 times, a minute apart.
+# One that can't run, as while the agent's start switches, is tried 3 times, a minute apart.
 StartLimitIntervalSec=3600
 StartLimitBurst=3
 
@@ -11,8 +13,6 @@ StartLimitBurst=3
 Type=simple
 Environment="AUTODIAG_HOME=${home}"${cache}
 Environment=PYTHONUNBUFFERED=1
-# First, switch to a new version that is downloaded and waits, unless a drive runs. Whatever happens, go on.
-${switch}
 # Waits for the network, maybe for hours, and ends after the first look that was answered.
 ExecStart=${python} -P -m autodiag.pi_wait
 Restart=on-failure

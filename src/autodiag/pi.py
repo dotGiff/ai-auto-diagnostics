@@ -10,7 +10,7 @@
 - `autodiag-update.service`, only when `[pi] update` is on, waits at boot for the network to connect and then looks for
   a new version once (`autodiag.pi_wait`, `autodiag.pi_update`). Install takes it away again when the setting is off.
 
-Each also switches to a downloaded version before it starts (`switch_line`).
+The first three also switch to a downloaded version before they start (`switch_line`).
 
 `autodiag pi uninstall` disables and removes them, the boot log and any folder install made that is now empty.
 `autodiag pi power-setup` (needs sudo once) lets this user power off and reboot without a password, so the agent can
@@ -754,8 +754,12 @@ def status(home: Path) -> Report:
     )
     if update is not None and (update != units[UPDATE_UNIT]["installed"] or _old_timer()):
         rep.lines.append("  not applied yet: autodiag pi install")
-    if waits:
+    if waits and pi_update.CLOCK in (updates["result"] or "") and clock_synced() is False:
+        rep.lines.append("  waiting for the Pi's clock to be set, then it looks for a new version")
+    elif waits:
         rep.lines.append("  waiting for the next network connection, then it looks for a new version")
+    elif units[UPDATE_UNIT]["active"] == "active":
+        rep.lines.append("  looking for a new version now")
     if full:  # said now, and instead of the last look and failure: no newer ones could be kept
         rep.lines.append(f"  {pi_update.FULL_NOW}")
     elif updates["looked"]:
